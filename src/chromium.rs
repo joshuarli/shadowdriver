@@ -1312,17 +1312,12 @@ fn chromium_args(profile_dir: &Path, port: u16, headless: bool, http_only: bool)
         "--no-default-browser-check".to_string(),
         "--use-mock-keychain".to_string(),
         format!("--disable-features={disable_features}"),
-        // Allow mixed content on HTTPS pages.
         "--allow-running-insecure-content".to_string(),
-        // Stability: prevent "page unresponsive" and form-resubmit dialogs.
         "--disable-hang-monitor".to_string(),
         "--disable-prompt-on-repost".to_string(),
-        // Performance: don't throttle background tabs or background renderers.
         "--disable-background-timer-throttling".to_string(),
         "--disable-renderer-backgrounding".to_string(),
-        // Suppress infobars ("Chrome is being controlled…" etc.).
         "--disable-infobars".to_string(),
-        // Suppress background network traffic and extensions.
         "--disable-field-trial-config".to_string(),
         "--disable-background-networking".to_string(),
         "--disable-client-side-phishing-detection".to_string(),
@@ -1332,7 +1327,6 @@ fn chromium_args(profile_dir: &Path, port: u16, headless: bool, http_only: bool)
         "--disable-extensions".to_string(),
         "--disable-breakpad".to_string(),
         "--disable-sync".to_string(),
-        // Prevent WebRTC from leaking the real IP address when behind a proxy.
         "--force-webrtc-ip-handling-policy=default_public_interface_only".to_string(),
         "about:blank".to_string(),
     ]);

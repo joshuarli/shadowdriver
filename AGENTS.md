@@ -111,6 +111,7 @@ processes, even if a prior session left processes behind.
 
 ## Conventions
 
+- **Prefer serial investigation over explore agents.** Do not spawn explore/research subagents to look through this codebase. Read files directly, inline in the conversation. The overhead of agent dispatch and context duplication outweighs any parallelism benefit when files are a few keystrokes away. Regular coding subagents (for independent implementation tasks) are fine.
 - **No banner/separator comments.** No `// ---`, `// ====`, `// ── Section ──`.
 - **Comments document why, not what.** Tricky constants, workarounds, and
   non-obvious behavior must have comments. Don't silently drop existing

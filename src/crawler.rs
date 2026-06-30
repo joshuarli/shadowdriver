@@ -1209,43 +1209,53 @@ impl CrawlerSession {
         let SessionInner::Chromium(inner) = self.inner.as_ref() else {
             unreachable!();
         };
-        let target = inner
-            .conn
-            .command(
-                None,
-                "Target.createTarget",
-                obj(&[("url", strv("about:blank"))]),
-            )
-            .await
-            .map_err(CrawlerError::from)?;
-        let target_id = field_str(&target, "targetId")
-            .ok_or_else(|| {
-                CrawlerError::protocol(
-                    ProtocolErrorKind::MissingField,
-                    "Target.createTarget missing targetId",
-                )
-            })?
-            .to_string();
-        let attach = inner
-            .conn
-            .command(
-                None,
-                "Target.attachToTarget",
-                obj(&[
-                    ("targetId", strv(&target_id)),
-                    ("flatten", json::Value::Bool(true)),
-                ]),
-            )
-            .await
-            .map_err(CrawlerError::from)?;
-        let context = field_str(&attach, "sessionId")
-            .ok_or_else(|| {
-                CrawlerError::protocol(
-                    ProtocolErrorKind::MissingField,
-                    "Target.attachToTarget missing sessionId",
-                )
-            })?
-            .to_string();
+        // Try to reuse the initial about:blank target the browser opened at
+        // startup. Creating a second target via Target.createTarget leaves the
+        // initial tab orphaned, which on macOS can steal keyboard focus from
+        // the tab we actually navigate.
+        let (target_id, context) =
+            if let Some((tid, sid)) = try_attach_initial_target(&inner.conn).await {
+                (tid, sid)
+            } else {
+                let target = inner
+                    .conn
+                    .command(
+                        None,
+                        "Target.createTarget",
+                        obj(&[("url", strv("about:blank"))]),
+                    )
+                    .await
+                    .map_err(CrawlerError::from)?;
+                let tid = field_str(&target, "targetId")
+                    .ok_or_else(|| {
+                        CrawlerError::protocol(
+                            ProtocolErrorKind::MissingField,
+                            "Target.createTarget missing targetId",
+                        )
+                    })?
+                    .to_string();
+                let attach = inner
+                    .conn
+                    .command(
+                        None,
+                        "Target.attachToTarget",
+                        obj(&[
+                            ("targetId", strv(&tid)),
+                            ("flatten", json::Value::Bool(true)),
+                        ]),
+                    )
+                    .await
+                    .map_err(CrawlerError::from)?;
+                let sid = field_str(&attach, "sessionId")
+                    .ok_or_else(|| {
+                        CrawlerError::protocol(
+                            ProtocolErrorKind::MissingField,
+                            "Target.attachToTarget missing sessionId",
+                        )
+                    })?
+                    .to_string();
+                (tid, sid)
+            };
         inner
             .targets
             .lock()
@@ -1274,6 +1284,44 @@ impl CrawlerSession {
             .ok();
         Ok(tab)
     }
+}
+
+/// Find and attach to the initial about:blank page target the browser opens
+/// at startup. Returns (targetId, sessionId) on success, None if no suitable
+/// target exists (e.g. attaching to an already-controlled browser that had
+/// its initial tab closed).
+async fn try_attach_initial_target(conn: &CdpConnection) -> Option<(String, String)> {
+    let result = conn
+        .command(None, "Target.getTargets", obj(&[]))
+        .await
+        .ok()?;
+    let targets = match &result {
+        json::Value::Object(map) => match map.get("targetInfos") {
+            Some(json::Value::Array(arr)) => arr,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    for target in targets {
+        if field_str(target, "type") != Some("page") {
+            continue;
+        }
+        let target_id = field_str(target, "targetId")?.to_string();
+        let attach = conn
+            .command(
+                None,
+                "Target.attachToTarget",
+                obj(&[
+                    ("targetId", strv(&target_id)),
+                    ("flatten", json::Value::Bool(true)),
+                ]),
+            )
+            .await
+            .ok()?;
+        let session_id = field_str(&attach, "sessionId")?.to_string();
+        return Some((target_id, session_id));
+    }
+    None
 }
 
 impl SessionInner {
