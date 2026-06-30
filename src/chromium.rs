@@ -311,7 +311,7 @@ impl Pool {
         let completed: Arc<Mutex<Vec<ResponseKey>>> = Arc::new(Mutex::new(Vec::new()));
         let active: Arc<Mutex<FxHashMap<ResponseKey, ActiveRequest>>> =
             Arc::new(Mutex::new(FxHashMap::default()));
-        let main_document: Arc<Mutex<Option<(String, String)>>> = Arc::new(Mutex::new(None));
+        let main_document: Arc<Mutex<Option<(String, String, u16)>>> = Arc::new(Mutex::new(None));
         let _target_handler = {
             let handler_conn = conn.clone();
             let sessions = Arc::clone(&sessions);
@@ -445,7 +445,8 @@ impl Pool {
                 if resource_type == "Document" {
                     let mut doc = main_document.lock().unwrap();
                     if doc.is_none() {
-                        *doc = Some((response_url, mime));
+                        let status = get_field(response, "status").as_u64().unwrap_or(0) as u16;
+                        *doc = Some((response_url, mime, status));
                     }
                 }
             })
@@ -524,12 +525,39 @@ impl Pool {
             });
         }
 
-        if let Some((doc_url, content_type)) = main_document.lock().unwrap().clone()
+        if let Some((doc_url, content_type, _http_status)) = main_document.lock().unwrap().clone()
             && !is_html(&content_type)
         {
             return Err(BrowserError::NotHtml {
                 url: doc_url,
                 content_type,
+            });
+        }
+
+        // If the server responded with a transient HTTP error, surface it so
+        // the cloner retries with backoff instead of permanently failing.
+        if let Some((doc_url, _content_type, http_status)) = main_document.lock().unwrap().clone()
+            && (matches!(http_status, 408 | 425 | 429) || http_status >= 500)
+        {
+            return Err(BrowserError::HttpStatus {
+                url: doc_url,
+                status: http_status,
+            });
+        }
+
+        // If no Document network response was ever received for this
+        // navigation, the browser's network stack is broken.  The CDP
+        // commands succeed — navigate returned OK, loadEventFired fired,
+        // JS evaluates fine — but the page content never arrived.
+        // Mark the connection as dead so the pool restarts the browser
+        // instead of handing a zombie connection to the next caller.
+        if main_document.lock().unwrap().is_none() && url != "about:blank" {
+            conn.inner.dead.store(true, Ordering::Release);
+            return Err(BrowserError::ConnectionDead {
+                backend: "chromium",
+                message:
+                    "no Document network response received — browser network stack may be dead"
+                        .into(),
             });
         }
 
@@ -1328,6 +1356,7 @@ fn chromium_args(profile_dir: &Path, port: u16, headless: bool, http_only: bool)
         "--disable-breakpad".to_string(),
         "--disable-sync".to_string(),
         "--force-webrtc-ip-handling-policy=default_public_interface_only".to_string(),
+        "--disable-dev-shm-usage".to_string(),
         "about:blank".to_string(),
     ]);
     args
