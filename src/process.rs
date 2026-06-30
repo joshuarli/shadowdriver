@@ -385,7 +385,7 @@ fn walk_for_tracking_files(root: &Path, max_depth: usize, out: &mut Vec<PathBuf>
     };
     for entry in entries.filter_map(|e| e.ok()) {
         let path = entry.path();
-        if path.is_dir() && !path.file_name().map_or(false, |n| n == "." || n == "..") {
+        if path.is_dir() && !path.file_name().is_some_and(|n| n == "." || n == "..") {
             walk_for_tracking_files(&path, max_depth - 1, out);
         }
     }
