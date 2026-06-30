@@ -1,0 +1,21 @@
+[package]
+name = "shadowdriver-py"
+version = "0.1.0"
+edition = "2024"
+description = "Python bindings for shadowdriver"
+license = "MIT"
+
+[lib]
+name = "shadowdriver"
+crate-type = ["cdylib"]
+
+[dependencies]
+shadowdriver = { path = ".." }
+pyo3 = { version = "0.28", features = ["extension-module", "abi3-py313"] }
+pyo3-async-runtimes = { version = "0.28", features = ["tokio-runtime"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+miniserde = "0.1"
+fastrand = "2"
+
+[lints]
+workspace = true
