@@ -149,13 +149,8 @@ pub async fn poll_bidi(port: u16, timeout: Duration) -> Result<(), String> {
 
 /// Try to read an existing port from a previous run.
 pub fn read_existing_port(profile_dir: &Path) -> Option<u16> {
-    // Check process listing first for a port.
-    if let Some(port) = read_bidi_port_from_processes(profile_dir) {
-        return Some(port);
-    }
-    // Then check the port file.
     if let Some(port) = read_port_file(profile_dir)
-        && port_owned_by_profile_process(port, profile_dir)
+        && browser_pid_alive(profile_dir)
     {
         return Some(port);
     }
@@ -168,85 +163,34 @@ pub fn read_port_file(profile_dir: &Path) -> Option<u16> {
     data.trim().parse().ok()
 }
 
-fn read_bidi_port_from_processes(profile_dir: &Path) -> Option<u16> {
-    let profile_str = profile_dir.to_string_lossy();
-    // On macOS, we scan `ps ax` for processes with --remote-debugging-port in
-    // their command line.
-    if let Ok(output) = Command::new("ps")
-        .args(["ax", "-o", "pid=,command="])
-        .output()
+// macOS libproc — enumerate children of a process without shelling out.
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn proc_listchildpids(pid: i32, buffer: *mut i32, buffersize: i32) -> i32;
+}
+
+/// Return every descendant PID of `root_pid` (children, grandchildren, …).
+fn descendant_pids(root_pid: u32) -> Vec<u32> {
+    let mut all = Vec::new();
+    #[cfg(target_os = "macos")]
     {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        for line in stdout.lines() {
-            if line.contains(&*profile_str) {
-                // Look for --remote-debugging-port <port> in the command line.
-                if let Some(port) = extract_debug_port(line) {
-                    return Some(port);
+        let mut stack = vec![root_pid as i32];
+        let mut buf = vec![0i32; 256];
+        while let Some(pid) = stack.pop() {
+            let n = unsafe { proc_listchildpids(pid, buf.as_mut_ptr(), buf.len() as i32 * 4) };
+            let count = if n <= 0 { 0 } else { n as usize };
+            for &child in &buf[..count.min(buf.len())] {
+                if child != 0 {
+                    stack.push(child);
+                    all.push(child as u32);
                 }
             }
         }
     }
-    None
+    all
 }
 
-fn extract_debug_port(cmdline: &str) -> Option<u16> {
-    let parts: Vec<&str> = cmdline.split_whitespace().collect();
-    for i in 0..parts.len().saturating_sub(1) {
-        if parts[i] == "--remote-debugging-port" {
-            return parts.get(i + 1)?.parse().ok();
-        }
-    }
-    for part in parts {
-        if let Some(port) = part.strip_prefix("--remote-debugging-port=") {
-            return port.parse().ok();
-        }
-    }
-    None
-}
-
-pub fn port_owned_by_profile_process(port: u16, profile_dir: &Path) -> bool {
-    // Fast path: if the saved browser PID is alive, the port is valid.
-    if browser_pid_alive(profile_dir) {
-        return true;
-    }
-    // Fall back to `ps` for code paths that haven't saved the PID.
-    let profile_str = profile_dir.to_string_lossy();
-    if let Ok(output) = Command::new("ps")
-        .args(["ax", "-o", "pid=,command="])
-        .output()
-    {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        for line in stdout.lines() {
-            if line.contains(&*profile_str) && line.contains(&port.to_string()) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// Get PIDs of processes whose command line contains the profile directory.
-pub fn profile_process_pids(profile_dir: &Path) -> Vec<u32> {
-    let profile_str = profile_dir.to_string_lossy();
-    let mut pids = Vec::new();
-    if let Ok(output) = Command::new("ps")
-        .args(["ax", "-o", "pid=,command="])
-        .output()
-    {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        for line in stdout.lines() {
-            if line.contains(&*profile_str)
-                && let Some(pid_str) = line.split_whitespace().next()
-                && let Ok(pid) = pid_str.parse()
-            {
-                pids.push(pid);
-            }
-        }
-    }
-    pids
-}
-
-/// Check whether the browser saved for this profile is still alive.
+/// Check whether the tracked browser PID is still alive (signal-0 probe).
 pub fn browser_pid_alive(profile_dir: &Path) -> bool {
     if let Some(pid) = read_browser_pid(profile_dir) {
         let Ok(pid) = i32::try_from(pid) else {
@@ -257,9 +201,7 @@ pub fn browser_pid_alive(profile_dir: &Path) -> bool {
         };
         return rustix::process::test_kill_process(pid).is_ok();
     }
-    // Fall back to `ps` for code paths that haven't been updated to
-    // save the browser PID yet.
-    !profile_process_pids(profile_dir).is_empty()
+    false
 }
 
 /// Clean up stale lock files from a previous crashed session.
@@ -312,24 +254,22 @@ pub fn kill_process_group(leader_pid: u32) {
     let _ = rustix::process::kill_process_group(pgid, Signal::KILL);
 }
 
-/// Fallback kill for any browser processes that survived the process-group
-/// kill. On macOS, Chromium subprocesses (GPU, renderer, network, utility)
-/// can be in a different process group than the main browser, so they never
-/// receive signals sent via killpg(). Scan `ps` for every process whose
-/// command line references the profile directory and SIGKILL any survivors.
+/// Kill every descendant of `root_pid` that survived the process-group
+/// kill. On macOS, Chromium subprocesses (GPU, renderer, network) can be
+/// in a different process group, so killpg() misses them.  Walk the
+/// process tree deterministically via `proc_listchildpids` — no `ps`.
 ///
 /// Graceful shutdown (SIGTERM + 2 s wait) was already attempted by the
 /// caller, so this sends SIGKILL directly.
-fn kill_profile_processes_ps_fallback(profile_dir: &Path) {
-    let pids = profile_process_pids(profile_dir);
-    for pid in pids {
-        let Ok(pid) = i32::try_from(pid) else {
+fn kill_stragglers(root_pid: u32) {
+    for pid in descendant_pids(root_pid) {
+        let Ok(pid_i32) = i32::try_from(pid) else {
             continue;
         };
-        let Some(pid) = Pid::from_raw(pid) else {
+        let Some(pid_obj) = Pid::from_raw(pid_i32) else {
             continue;
         };
-        let _ = rustix::process::kill_process(pid, Signal::KILL);
+        let _ = rustix::process::kill_process(pid_obj, Signal::KILL);
     }
 }
 
@@ -351,28 +291,34 @@ fn clear_browser_pid(profile_dir: &Path) {
     let _ = fs::remove_file(profile_dir.join("browser-pid"));
 }
 
-/// Terminate all browser processes using this profile.
+/// Terminate all browser processes for this profile.
+///
+/// Kills the process group, then walks the process tree (children,
+/// grandchildren, …) via `proc_listchildpids` and kills every straggler
+/// that escaped the process group.  Only clears the tracking files after
+/// confirming the tracked PID is dead, so a subsequent run can retry if
+/// termination fails.
 pub fn terminate_profile_processes(profile_dir: &Path) {
     if let Some(pid) = read_browser_pid(profile_dir) {
         kill_process_group(pid);
+        kill_stragglers(pid);
+    }
+
+    if browser_pid_alive(profile_dir) {
+        return;
     }
     clear_browser_pid(profile_dir);
 
-    // Fallback: individually kill any processes that survived the
-    // process-group kill (e.g. Chromium subprocesses on macOS that
-    // are in a different process group).
-    kill_profile_processes_ps_fallback(profile_dir);
-
-    // Clean up after termination.
     cleanup_stale_locks(profile_dir);
     cleanup_caches(profile_dir);
     clear_bidi_port(profile_dir);
 }
 
-/// Clear the BiDi port tracking files.
+/// Clear all tracking files for this profile directory.
 pub fn clear_bidi_port(profile_dir: &Path) {
     let _ = fs::remove_file(profile_dir.join("bidi-port"));
     let _ = fs::remove_file(profile_dir.join("WebDriverBiDiServer.json"));
+    let _ = fs::remove_file(profile_dir.join("devtools-port"));
 }
 
 /// Save the BiDi port to the tracking file.
@@ -381,4 +327,66 @@ pub fn save_bidi_port(profile_dir: &Path, port: u16) -> Result<(), String> {
     let mut f = fs::File::create(&path).map_err(|e| format!("create port file: {e}"))?;
     write!(f, "{port}").map_err(|e| format!("write port: {e}"))?;
     Ok(())
+}
+
+/// Terminate every shadowdriver-managed browser process that left
+/// tracking files behind. Walks the cache directories for profile dirs
+/// containing `browser-pid`, `bidi-port`, or `devtools-port` files,
+/// then calls `terminate_profile_processes` on each one.
+///
+/// This is deterministic: every browser shadowdriver launches writes
+/// a tracking file. If no tracking file exists, no shadowdriver browser
+/// is — or was — running. No `ps` heuristic scanning needed.
+pub fn kill_all_managed_browsers() {
+    for dir in find_managed_profile_dirs() {
+        terminate_profile_processes(&dir);
+    }
+}
+
+/// Walk known cache directories looking for directories that contain
+/// tracking files written by a managed browser session (`browser-pid`,
+/// `bidi-port`, or `devtools-port`).
+///
+/// When `SHADOWDRIVER_CACHE_DIR` is set, only that directory is scanned.
+/// This lets `make test` point the cleanup at an isolated temp directory
+/// so the user's real cache is never touched by test runs.
+fn find_managed_profile_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(root) = std::env::var("SHADOWDRIVER_CACHE_DIR") {
+        walk_for_tracking_files(&PathBuf::from(root), 3, &mut dirs);
+        return dirs;
+    }
+    let home = std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    for root in [
+        home.join(".cache").join("shadowdriver"),
+        home.join(".cache").join("grab"),
+    ] {
+        walk_for_tracking_files(&root, 3, &mut dirs);
+    }
+    dirs
+}
+
+fn walk_for_tracking_files(root: &Path, max_depth: usize, out: &mut Vec<PathBuf>) {
+    if max_depth == 0 || !root.is_dir() {
+        return;
+    }
+    // If this directory contains a tracking file, it's a profile dir.
+    if root.join("browser-pid").exists()
+        || root.join("bidi-port").exists()
+        || root.join("devtools-port").exists()
+    {
+        out.push(root.to_path_buf());
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.filter_map(|e| e.ok()) {
+        let path = entry.path();
+        if path.is_dir() && !path.file_name().map_or(false, |n| n == "." || n == "..") {
+            walk_for_tracking_files(&path, max_depth - 1, out);
+        }
+    }
 }

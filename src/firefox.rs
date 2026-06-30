@@ -57,14 +57,14 @@ async fn try_connect_existing_firefox(
     bool,
 )> {
     let port = process::read_port_file(profile_dir)?;
-    if !process::port_owned_by_profile_process(port, profile_dir) {
+    if !process::browser_pid_alive(profile_dir) {
         return None;
     }
     let conn = BidiConnection::connect(port).await.ok()?;
-    let pids = process::profile_process_pids(profile_dir);
+    let alive = process::browser_pid_alive(profile_dir);
     tracing::info!(
-        "connected to existing Firefox on port {port} ({} process(es) using profile)",
-        pids.len()
+        "connected to existing Firefox on port {port} (browser {}alive)",
+        if alive { "" } else { "not " }
     );
     Some((Some(conn), None, port, false))
 }

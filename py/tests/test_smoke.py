@@ -139,16 +139,20 @@ class TestErrorPaths:
     destructuring is wrong (e.g. treating a struct variant as a tuple
     variant), these tests will either fail to build the .so entirely
     or produce garbled/missing exception messages.
+
+    All tests use temporary profile directories so the managed profile
+    cache is never touched.
     """
 
     @pytest.mark.asyncio
-    async def test_nonexistent_browser_binary_raises_backend_error(self):
+    async def test_nonexistent_browser_binary_raises_backend_error(self, tmp_path):
         """ensure_browser with a bad binary must raise BackendError with
         a descriptive message — not a TypeError or empty str."""
         with pytest.raises(shadowdriver.BackendError) as exc_info:
             await shadowdriver.ensure_browser(
                 browser="firefox",
                 binary=Path("/nonexistent/path/to/firefox"),
+                profile_dir=tmp_path / "profile",
             )
         msg = str(exc_info.value)
         # The message must be non-empty and descriptive. A missing or
@@ -159,12 +163,13 @@ class TestErrorPaths:
         )
 
     @pytest.mark.asyncio
-    async def test_nonexistent_chromium_binary_raises_backend_error(self):
+    async def test_nonexistent_chromium_binary_raises_backend_error(self, tmp_path):
         """Same as above but for chromium backend."""
         with pytest.raises(shadowdriver.BackendError) as exc_info:
             await shadowdriver.ensure_browser(
                 browser="chromium",
                 binary=Path("/nonexistent/path/to/chromium"),
+                profile_dir=tmp_path / "profile",
             )
         msg = str(exc_info.value)
         assert len(msg) > 0, "BackendError message must not be empty"
@@ -179,15 +184,19 @@ class TestErrorPaths:
 class TestBrowserSessionAsync:
     """End-to-end smoke test for browser_session context manager with
     an invalid binary — goes through the full ensure_browser_inner path
-    which exercises to_py_err for BackendError."""
+    which exercises to_py_err for BackendError.
+
+    Uses a temporary profile directory so the managed profile cache
+    is never touched."""
 
     @pytest.mark.asyncio
-    async def test_context_manager_backend_error(self):
+    async def test_context_manager_backend_error(self, tmp_path):
         """Using browser_session with a bad binary raises BackendError on
         __aenter__, with a meaningful message."""
         ctx = shadowdriver.browser_session(
             browser="firefox",
             binary=Path("/nonexistent/path/to/firefox"),
+            profile_dir=tmp_path / "profile",
         )
         with pytest.raises(shadowdriver.BackendError) as exc_info:
             async with ctx:
