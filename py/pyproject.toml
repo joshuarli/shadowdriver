@@ -1,0 +1,20 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "shadowdriver"
+version = "0.1.0"
+requires-python = ">=3.13"
+description = "Python bindings for shadowdriver browser automation"
+
+[tool.maturin]
+bindings = "pyo3"
+module-name = "shadowdriver"
+profile = "dist"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.0",
+]

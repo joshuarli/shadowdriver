@@ -1,0 +1,60 @@
+[package]
+name = "shadowdriver"
+version = "0.1.0"
+edition = "2024"
+description = "Reusable browser automation and crawler primitives"
+license = "MIT"
+
+[workspace]
+members = ["py"]
+resolver = "3"
+
+[dependencies]
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time", "io-util"] }
+fastwebsockets = { version = "0.9", features = ["upgrade", "unstable-split"] }
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+http-body-util = "0.1"
+url = "2"
+miniserde = "0.1"
+tracing = "0.1"
+rustc-hash = "2"
+base64 = "0.22"
+fastrand = "2"
+rustix = { version = "1", features = ["process"] }
+
+[workspace.lints.clippy]
+nursery = { level = "allow", priority = -2 }
+pedantic = { level = "allow", priority = -2 }
+complexity = { level = "deny", priority = -2 }
+correctness = { level = "deny", priority = -2 }
+perf = { level = "deny", priority = -2 }
+restriction = { level = "allow", priority = -2 }
+suspicious = { level = "deny", priority = -2 }
+cargo = { level = "deny", priority = -1 }
+cargo_common_metadata = { level = "allow", priority = 1 }
+style = { level = "deny", priority = -1 }
+blanket_clippy_restriction_lints = { level = "allow", priority = 0 }
+wildcard_imports = { level = "deny", priority = 0 }
+disallowed_types = { level = "deny", priority = 1 }
+single_call_fn = { level = "allow", priority = 1 }
+multiple_crate_versions = { level = "allow", priority = 1 }
+result_large_err = { level = "allow", priority = 1 }
+
+[lints]
+workspace = true
+
+[profile.dev]
+debug = 0
+strip = "debuginfo"
+
+[profile.release]
+lto = "thin"
+opt-level = 3
+panic = "abort"
+
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = true

@@ -1,0 +1,2351 @@
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use fastwebsockets::OpCode;
+use http_body_util::{BodyExt, Empty};
+use hyper::body::Bytes;
+use hyper::{Request, Uri};
+use hyper_util::client::legacy::Client;
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use miniserde::json;
+use rustc_hash::{FxHashMap, FxHashSet};
+use tokio::net::TcpStream;
+use tokio::sync::{Semaphore, oneshot};
+use url::Url;
+
+use crate::process;
+use crate::{BrowserCommonOptions, BrowserError, CollectedResponse, RenderResult};
+
+type WsRead = fastwebsockets::WebSocketRead<tokio::io::ReadHalf<TokioIo<hyper::upgrade::Upgraded>>>;
+type WsWrite =
+    fastwebsockets::WebSocketWrite<tokio::io::WriteHalf<TokioIo<hyper::upgrade::Upgraded>>>;
+
+/// Items sent through the write channel to the writer task.
+enum WriteItem {
+    Text(Vec<u8>),
+    Pong(Vec<u8>),
+    Close,
+}
+
+const MAX_CDP_BODY_BYTES: u64 = 512 * 1024 * 1024;
+const NETWORK_IDLE: Duration = Duration::from_millis(200);
+const NETWORK_IDLE_MAX_WAIT: Duration = Duration::from_secs(5);
+const NETWORK_REQUEST_MAX_AGE: Duration = Duration::from_secs(10);
+const MAX_TRACE_EVENTS: usize = 1000;
+
+#[derive(Debug, Clone)]
+pub struct Options {
+    pub common: BrowserCommonOptions,
+    pub binary: PathBuf,
+    pub profile_dir: PathBuf,
+    pub control_url: Option<String>,
+    pub stealth: bool,
+    pub debug_trace_dir: Option<PathBuf>,
+    pub user_agent: String,
+}
+
+pub struct Pool {
+    opts: Options,
+    sem: Arc<Semaphore>,
+    get_body_sem: Arc<Semaphore>,
+    state: tokio::sync::Mutex<BrowserState>,
+    active: AtomicUsize,
+    terminated: AtomicBool,
+}
+
+struct BrowserState {
+    conn: Option<CdpConnection>,
+    child: Option<Child>,
+    /// HTTP or ws control URL used to reconnect the WebSocket without
+    /// relaunching the browser process. For a managed browser this is
+    /// `http://127.0.0.1:{port}`; for `--control-url` it's the user-provided
+    /// URL.
+    control_url: String,
+    /// Whether this pool owns the browser process. true when we launched it
+    /// ourselves; false when connected to an existing browser (--control-url
+    /// or multi-process sharing). Only the owner terminates the process on
+    /// shutdown.
+    owns_browser: bool,
+}
+
+impl Pool {
+    pub async fn new(mut opts: Options) -> Result<Self, String> {
+        let state = if let Some(control_url) = &opts.control_url {
+            let browser_ws_url = resolve_browser_ws_url(control_url).await?;
+            let conn = CdpConnection::connect(&browser_ws_url).await?;
+            BrowserState {
+                conn: Some(conn),
+                child: None,
+                control_url: control_url.clone(),
+                owns_browser: false,
+            }
+        } else {
+            opts.profile_dir = managed_profile_dir(&opts.profile_dir)?;
+            // Try to connect to an already-running browser. Retry a few
+            // times to handle the race where another process is mid-launch
+            // and hasn't written the devtools-port file yet.
+            let mut state_opt = None;
+            for attempt in 0..4 {
+                if attempt > 0 {
+                    tokio::time::sleep(Duration::from_millis(800)).await;
+                }
+                if let Some(s) = try_connect_existing(&opts.profile_dir).await {
+                    state_opt = Some(s);
+                    break;
+                }
+            }
+            match state_opt {
+                Some(state) => state,
+                None => {
+                    // No existing browser found after retries. Clean up any
+                    // stale processes and launch our own.
+                    process::terminate_profile_processes(&opts.profile_dir);
+                    match launch_managed_browser(&opts).await {
+                        Ok(state) => state,
+                        Err(e) => {
+                            // Final fallback: another process may have
+                            // beaten us to it despite our checks.
+                            if let Some(state) = try_connect_existing(&opts.profile_dir).await {
+                                tracing::info!(
+                                    "connected to browser launched by another process after our launch attempt failed"
+                                );
+                                state
+                            } else {
+                                return Err(e);
+                            }
+                        }
+                    }
+                }
+            }
+        };
+
+        let pool = Pool {
+            sem: Arc::new(Semaphore::new(opts.common.workers)),
+            get_body_sem: Arc::new(Semaphore::new(opts.common.workers)),
+            state: tokio::sync::Mutex::new(state),
+            active: AtomicUsize::new(0),
+            terminated: AtomicBool::new(false),
+            opts,
+        };
+        pool.deny_downloads().await;
+        Ok(pool)
+    }
+
+    pub async fn render(&self, url: &str) -> Result<RenderResult, BrowserError> {
+        let timeout = self.opts.common.render_timeout;
+        match tokio::time::timeout(timeout, self.render_inner(url)).await {
+            Ok(result) => result,
+            Err(_) => Err(BrowserError::Timeout {
+                backend: "chromium",
+                timeout,
+            }),
+        }
+    }
+
+    async fn render_inner(&self, url: &str) -> Result<RenderResult, BrowserError> {
+        let _permit = self
+            .sem
+            .acquire()
+            .await
+            .map_err(|_| BrowserError::PoolClosed)?;
+        let _active = ActiveRenderGuard::new(&self.active, url);
+        let conn = self.connection().await?;
+
+        let target = conn
+            .command(
+                None,
+                "Target.createTarget",
+                obj(&[("url", str("about:blank"))]),
+            )
+            .await?;
+        let target_id = field_str(&target, "targetId")
+            .ok_or_else(|| BrowserError::Protocol {
+                backend: "chromium",
+                message: "Target.createTarget did not return targetId".into(),
+                code: None,
+            })?
+            .to_string();
+
+        // attach_and_render is in its own method so that ? inside it
+        // returns here without skipping Target.closeTarget below. This
+        // prevents tab leaks when attachToTarget fails.
+        let result = self.attach_and_render(&conn, &target_id, url).await;
+        let _ = conn
+            .command(
+                None,
+                "Target.closeTarget",
+                obj(&[("targetId", str(&target_id))]),
+            )
+            .await;
+        result
+    }
+
+    async fn attach_and_render(
+        &self,
+        conn: &CdpConnection,
+        target_id: &str,
+        url: &str,
+    ) -> Result<RenderResult, BrowserError> {
+        let attach = conn
+            .command(
+                None,
+                "Target.attachToTarget",
+                obj(&[("targetId", str(target_id)), ("flatten", boolv(true))]),
+            )
+            .await?;
+        let session_id = field_str(&attach, "sessionId")
+            .ok_or_else(|| BrowserError::Protocol {
+                backend: "chromium",
+                message: "Target.attachToTarget did not return sessionId".into(),
+                code: None,
+            })?
+            .to_string();
+        self.render_target(conn, &session_id, url).await
+    }
+
+    async fn render_target(
+        &self,
+        conn: &CdpConnection,
+        session_id: &str,
+        url: &str,
+    ) -> Result<RenderResult, BrowserError> {
+        let trace = DebugTrace::new(url, self.opts.debug_trace_dir.clone());
+        match self
+            .render_target_inner(conn, session_id, url, &trace)
+            .await
+        {
+            Ok(result) => Ok(result),
+            Err(err) => {
+                trace.write(&err.to_string());
+                Err(err)
+            }
+        }
+    }
+
+    async fn render_target_inner(
+        &self,
+        conn: &CdpConnection,
+        session_id: &str,
+        url: &str,
+        trace: &DebugTrace,
+    ) -> Result<RenderResult, BrowserError> {
+        // Fire independent domain-enabling commands in parallel to save
+        // several round-trip latencies per page. These have no ordering
+        // dependency on each other.
+        let setup = tokio::try_join!(
+            conn.command(Some(session_id), "Page.enable", obj(&[])),
+            conn.command(Some(session_id), "Runtime.enable", obj(&[])),
+            conn.command(Some(session_id), "Network.enable", obj(&[])),
+        );
+        setup.map_err(chromium_protocol_error)?;
+
+        // Auto-attach and metrics can race with the above without issue.
+        let auto_attach = conn.command(
+            Some(session_id),
+            "Target.setAutoAttach",
+            obj(&[
+                ("autoAttach", boolv(true)),
+                ("waitForDebuggerOnStart", boolv(false)),
+                ("flatten", boolv(true)),
+            ]),
+        );
+        // In headless mode, set the viewport height to 947 so there is a
+        // realistic ~133 px gap between innerHeight and outerHeight (1080 px).
+        // A viewport that equals the screen height is a headless tell —
+        // real browsers have window chrome (tab bar, address bar) that
+        // consumes vertical space.
+        let viewport_height: u64 = if self.opts.common.headless { 947 } else { 1080 };
+        let metrics = conn.command(
+            Some(session_id),
+            "Emulation.setDeviceMetricsOverride",
+            obj(&[
+                ("width", num(1920)),
+                ("height", num(viewport_height)),
+                ("deviceScaleFactor", num(1)),
+                ("mobile", boolv(false)),
+            ]),
+        );
+        // Explicitly set the User-Agent, Accept-Language, and platform so
+        // headless Chrome sends convincing desktop headers.  --headless=new
+        // mostly fixes the UA, but an explicit override is belt-and-suspenders
+        // and also lets us set Accept-Language and platform consistently.
+        let ua_override = conn.command(
+            Some(session_id),
+            "Network.setUserAgentOverride",
+            obj(&[
+                ("userAgent", str(&self.opts.user_agent)),
+                ("acceptLanguage", str("en-US,en;q=0.9")),
+                ("platform", str("MacIntel")),
+            ]),
+        );
+        // Headless Chrome defaults to UTC, which is a strong headless signal.
+        // Override to a realistic timezone for the spoofed platform.
+        let tz_override = conn.command(
+            Some(session_id),
+            "Emulation.setTimezoneOverride",
+            obj(&[("timezoneId", str("America/Los_Angeles"))]),
+        );
+        let stealth_setup = if self.opts.stealth {
+            Some(conn.command(
+                Some(session_id),
+                "Page.addScriptToEvaluateOnNewDocument",
+                obj(&[("source", str(chromium_stealth_js()))]),
+            ))
+        } else {
+            None
+        };
+        let (_, _, _, _) = tokio::try_join!(auto_attach, metrics, ua_override, tz_override)
+            .map_err(chromium_protocol_error)?;
+        if let Some(fut) = stealth_setup {
+            let _ = fut.await;
+        }
+
+        let sessions: Arc<Mutex<FxHashSet<String>>> = Arc::new(Mutex::new(FxHashSet::default()));
+        sessions.lock().unwrap().insert(session_id.to_string());
+        let responses: Arc<Mutex<FxHashMap<ResponseKey, ResponseMeta>>> =
+            Arc::new(Mutex::new(FxHashMap::default()));
+        let completed: Arc<Mutex<Vec<ResponseKey>>> = Arc::new(Mutex::new(Vec::new()));
+        let active: Arc<Mutex<FxHashMap<ResponseKey, ActiveRequest>>> =
+            Arc::new(Mutex::new(FxHashMap::default()));
+        let main_document: Arc<Mutex<Option<(String, String)>>> = Arc::new(Mutex::new(None));
+        let _target_handler = {
+            let handler_conn = conn.clone();
+            let sessions = Arc::clone(&sessions);
+            let trace = trace.clone();
+            let stealth = self.opts.stealth;
+            let user_agent = self.opts.user_agent.clone();
+            handler_conn
+                .clone()
+                .add_handler("Target.attachedToTarget", move |event| {
+                    if !tracked_session(&sessions, event.session_id.as_deref()) {
+                        return;
+                    }
+                    trace.record_target_attached(&event);
+                    let child_session = field_str(&event.params, "sessionId").unwrap_or("");
+                    if child_session.is_empty() {
+                        return;
+                    }
+                    let child_session = child_session.to_string();
+                    if !sessions.lock().unwrap().insert(child_session.clone()) {
+                        return;
+                    }
+                    let conn = handler_conn.clone();
+                    let user_agent = user_agent.clone();
+                    tokio::spawn(async move {
+                        let _ = conn
+                            .command(Some(&child_session), "Page.enable", obj(&[]))
+                            .await;
+                        let _ = conn
+                            .command(Some(&child_session), "Runtime.enable", obj(&[]))
+                            .await;
+                        let _ = conn
+                            .command(Some(&child_session), "Network.enable", obj(&[]))
+                            .await;
+                        // Network.setUserAgentOverride is scoped to the session.
+                        // Child sessions (iframes, workers) don't inherit the
+                        // override from their parent, so apply it here too.
+                        // Otherwise sub-document requests carry the raw headless
+                        // User-Agent and Accept-Language.
+                        let _ = conn
+                            .command(
+                                Some(&child_session),
+                                "Network.setUserAgentOverride",
+                                obj(&[
+                                    ("userAgent", str(&user_agent)),
+                                    ("acceptLanguage", str("en-US,en;q=0.9")),
+                                    ("platform", str("MacIntel")),
+                                ]),
+                            )
+                            .await;
+                        let _ = conn
+                            .command(
+                                Some(&child_session),
+                                "Target.setAutoAttach",
+                                obj(&[
+                                    ("autoAttach", boolv(true)),
+                                    ("waitForDebuggerOnStart", boolv(false)),
+                                    ("flatten", boolv(true)),
+                                ]),
+                            )
+                            .await;
+                        if stealth {
+                            let _ = conn
+                                .command(
+                                    Some(&child_session),
+                                    "Page.addScriptToEvaluateOnNewDocument",
+                                    obj(&[("source", str(chromium_stealth_js()))]),
+                                )
+                                .await;
+                        }
+                    });
+                })
+        };
+        let _request_handler = {
+            let active = Arc::clone(&active);
+            let sessions = Arc::clone(&sessions);
+            let trace = trace.clone();
+            conn.add_handler("Network.requestWillBeSent", move |event| {
+                if !tracked_session(&sessions, event.session_id.as_deref()) {
+                    return;
+                }
+                trace.record_network("Network.requestWillBeSent", &event);
+                let request_id = field_str(&event.params, "requestId").unwrap_or("");
+                let session_id = event.session_id.as_deref().unwrap_or("");
+                if request_id.is_empty() || session_id.is_empty() {
+                    return;
+                }
+                let resource_type = field_str(&event.params, "type").unwrap_or("").to_string();
+                if !is_network_idle_candidate(&resource_type) {
+                    return;
+                }
+                let request = get_field(&event.params, "request");
+                let url = field_str(request, "url").unwrap_or("").to_string();
+                active.lock().unwrap().insert(
+                    ResponseKey::new(session_id, request_id),
+                    ActiveRequest {
+                        url,
+                        resource_type,
+                        started: Instant::now(),
+                    },
+                );
+            })
+        };
+        let _response_handler = {
+            let responses = Arc::clone(&responses);
+            let main_document = Arc::clone(&main_document);
+            let sessions = Arc::clone(&sessions);
+            let trace = trace.clone();
+            conn.add_handler("Network.responseReceived", move |event| {
+                if !tracked_session(&sessions, event.session_id.as_deref()) {
+                    return;
+                }
+                trace.record_network("Network.responseReceived", &event);
+                let request_id = field_str(&event.params, "requestId").unwrap_or("");
+                let session_id = event.session_id.as_deref().unwrap_or("");
+                if request_id.is_empty() || session_id.is_empty() {
+                    return;
+                }
+                let response = get_field(&event.params, "response");
+                let response_url = field_str(response, "url").unwrap_or("").to_string();
+                let mime = field_str(response, "mimeType").unwrap_or("").to_string();
+                let resource_type = field_str(&event.params, "type").unwrap_or("").to_string();
+                responses.lock().unwrap().insert(
+                    ResponseKey::new(session_id, request_id),
+                    ResponseMeta {
+                        url: response_url.clone(),
+                        mime_type: mime.clone(),
+                        resource_type: resource_type.clone(),
+                        encoded_len: None,
+                    },
+                );
+                if resource_type == "Document" {
+                    let mut doc = main_document.lock().unwrap();
+                    if doc.is_none() {
+                        *doc = Some((response_url, mime));
+                    }
+                }
+            })
+        };
+        let _finished_handler = {
+            let completed = Arc::clone(&completed);
+            let responses = Arc::clone(&responses);
+            let active = Arc::clone(&active);
+            let sessions = Arc::clone(&sessions);
+            let trace = trace.clone();
+            conn.add_handler("Network.loadingFinished", move |event| {
+                if !tracked_session(&sessions, event.session_id.as_deref()) {
+                    return;
+                }
+                trace.record_network("Network.loadingFinished", &event);
+                let session_id = event.session_id.as_deref().unwrap_or("");
+                if let Some(request_id) = field_str(&event.params, "requestId") {
+                    let key = ResponseKey::new(session_id, request_id);
+                    active.lock().unwrap().remove(&key);
+                    if let Some(meta) = responses.lock().unwrap().get_mut(&key) {
+                        meta.encoded_len = get_field(&event.params, "encodedDataLength").as_u64();
+                    }
+                    completed.lock().unwrap().push(key);
+                }
+            })
+        };
+        let _failed_handler = {
+            let active = Arc::clone(&active);
+            let sessions = Arc::clone(&sessions);
+            let trace = trace.clone();
+            conn.add_handler("Network.loadingFailed", move |event| {
+                if !tracked_session(&sessions, event.session_id.as_deref()) {
+                    return;
+                }
+                trace.record_network("Network.loadingFailed", &event);
+                let session_id = event.session_id.as_deref().unwrap_or("");
+                if let Some(request_id) = field_str(&event.params, "requestId") {
+                    active
+                        .lock()
+                        .unwrap()
+                        .remove(&ResponseKey::new(session_id, request_id));
+                }
+            })
+        };
+
+        // Register a Page.loadEventFired handler before navigating. This
+        // event fires when window.onload completes — the same signal as
+        // readyState === "complete", but event-driven instead of polled.
+        // about:blank's load event fires during Page.enable (before this
+        // handler is registered), so the next loadEventFired is for our
+        // real navigation.
+        let (load_tx, load_rx) = tokio::sync::oneshot::channel::<()>();
+        let load_tx = Arc::new(Mutex::new(Some(load_tx)));
+        let _load_handler = conn.add_handler("Page.loadEventFired", move |_event| {
+            if let Some(tx) = load_tx.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+        });
+
+        conn.command(Some(session_id), "Page.navigate", obj(&[("url", str(url))]))
+            .await?;
+
+        // Wait for the load event. This replaces both the old readyState
+        // polling loop AND the fixed settle sleep. loadEventFired means all
+        // initial resources (images, CSS, fonts) are loaded — no sleep needed.
+        // Any post-load JS activity is caught by wait_for_network_idle below.
+        let ready_timeout = Duration::from_secs(
+            (self.opts.common.render_timeout.as_secs().saturating_sub(30)).max(10),
+        );
+        let _ = tokio::time::timeout(ready_timeout, load_rx).await;
+
+        if conn.is_dead() {
+            return Err(BrowserError::ConnectionDead {
+                backend: "chromium",
+                message: "CDP connection died during page load".into(),
+            });
+        }
+
+        if let Some((doc_url, content_type)) = main_document.lock().unwrap().clone()
+            && !is_html(&content_type)
+        {
+            return Err(BrowserError::NotHtml {
+                url: doc_url,
+                content_type,
+            });
+        }
+
+        // Force lazy-loaded content to appear instantly by tricking the page
+        // into thinking the viewport covers the entire scroll height, and
+        // synthetically firing all IntersectionObserver callbacks. This
+        // replaces the need for --scroll on most pages.
+        eval_await(conn, session_id, crate::force_lazy_load_js())
+            .await
+            .ok();
+
+        // Wait for the DOM to settle after load. Uses a MutationObserver to
+        // detect when JS frameworks have finished rendering — resolves as soon
+        // as the DOM has been stable for a short grace period, with a hard cap.
+        // Static pages resolve almost instantly; SPA pages get the time they
+        // need. This replaces the old fixed settle sleep.
+        wait_for_dom_settled(conn, session_id).await;
+
+        if self.opts.common.scroll {
+            eval_await(conn, session_id, auto_scroll_js()).await?;
+            wait_for_dom_settled(conn, session_id).await;
+        }
+
+        eval_await(conn, session_id, preload_assets_js()).await?;
+        wait_for_network_idle(conn, &active).await;
+
+        // DOM fixups that must run before HTML capture: save form values,
+        // capture video posters, simplify <picture> elements.
+        eval_await(conn, session_id, crate::pre_capture_fixups_js())
+            .await
+            .ok();
+
+        // Capture HTML + page info in a single CDP round-trip instead of two
+        // sequential eval_string calls.
+        let combined_json = eval_string(
+            conn,
+            session_id,
+            "JSON.stringify({html:document.documentElement.outerHTML,url:location.href,title:document.title,canvases:window._grabCanvases||[]})",
+        )
+        .await?;
+        let (html, final_url, title, canvas_data_uris) =
+            parse_combined_page_info(&combined_json, url);
+        let collected = self
+            .drain_bodies(conn, session_id, &responses, &completed, &active)
+            .await?;
+
+        Ok(RenderResult {
+            html,
+            final_url,
+            title,
+            collected_responses: collected,
+            canvas_data_uris,
+        })
+    }
+
+    async fn drain_bodies(
+        &self,
+        conn: &CdpConnection,
+        _session_id: &str,
+        responses: &Mutex<FxHashMap<ResponseKey, ResponseMeta>>,
+        completed: &Mutex<Vec<ResponseKey>>,
+        active: &Mutex<FxHashMap<ResponseKey, ActiveRequest>>,
+    ) -> Result<Vec<CollectedResponse>, BrowserError> {
+        let mut collected = Vec::new();
+        let mut seen = FxHashSet::default();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            if conn.is_dead() {
+                return Ok(collected);
+            }
+
+            let entries = {
+                let mut ids = completed.lock().unwrap();
+                let mut out = Vec::new();
+                let response_map = responses.lock().unwrap();
+                for request_id in ids.drain(..) {
+                    if !seen.insert(request_id.clone()) {
+                        continue;
+                    }
+                    if let Some(meta) = response_map.get(&request_id)
+                        && should_collect_body(meta)
+                    {
+                        out.push((request_id, meta.clone()));
+                    }
+                }
+                out
+            };
+
+            if !entries.is_empty() {
+                for (request_id, meta) in entries {
+                    let _permit = self
+                        .get_body_sem
+                        .acquire()
+                        .await
+                        .map_err(|_| BrowserError::PoolClosed)?;
+                    let params = obj(&[("requestId", str(&request_id.request_id))]);
+                    if let Ok(result) = conn
+                        .command(
+                            Some(&request_id.session_id),
+                            "Network.getResponseBody",
+                            params,
+                        )
+                        .await
+                        && let Some(body) = parse_response_body(&result)
+                    {
+                        collected.push(CollectedResponse {
+                            url: meta.url,
+                            body,
+                            content_type: meta.mime_type,
+                            source: "cdp",
+                        });
+                    }
+                }
+                continue;
+            }
+
+            // No new completions. If nothing is active, no more completions
+            // will arrive — we're done. This skips the old 2×500ms idle wait
+            // that added 1s of latency even to trivial pages with no assets.
+            let has_active = !active.lock().unwrap().is_empty();
+            if !has_active {
+                break;
+            }
+
+            if tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        Ok(collected)
+    }
+
+    async fn connection(&self) -> Result<CdpConnection, BrowserError> {
+        // Fast path: if the pool is tearing down, don't contend on the state
+        // lock — and don't reconnect/relaunch a browser we're shutting down.
+        // Without this, a page worker calling connection() after ^C tore the
+        // browser down would hit the reconnect-failure path and "restart
+        // Chromium", racing the shutdown.
+        if self.terminated.load(Ordering::SeqCst) {
+            return Err(BrowserError::PoolClosed);
+        }
+        let mut state = self.state.lock().await;
+        // terminate() sets this flag *before* acquiring the lock, so by the
+        // time we hold it the teardown has either run or is waiting on us.
+        // Re-check so we never hand out — or relaunch — a browser mid-shutdown.
+        if self.terminated.load(Ordering::SeqCst) {
+            return Err(BrowserError::PoolClosed);
+        }
+        if state.conn.is_none() || state.conn.as_ref().is_some_and(CdpConnection::is_dead) {
+            // Try to reconnect the WebSocket to the existing browser first.
+            // This is much faster than relaunching and preserves the browser
+            // process. Only fall back to a full relaunch if reconnection
+            // fails AND we own the browser (we launched it ourselves).
+            match self.try_reconnect(&mut state).await {
+                Ok(()) => {
+                    tracing::info!("CDP WebSocket reconnected to existing Chromium");
+                }
+                Err(e) => {
+                    // terminate() may have fired while we held the lock (e.g.
+                    // ^C during try_reconnect). Don't relaunch a browser we're
+                    // tearing down — that's how a Ctrl-C ended up "restarting
+                    // Chromium" instead of just shutting down.
+                    if self.terminated.load(Ordering::SeqCst) {
+                        return Err(BrowserError::PoolClosed);
+                    }
+                    if !state.owns_browser {
+                        tracing::warn!("shared Chromium is gone ({e}), looking for replacement");
+                    } else {
+                        tracing::warn!("CDP reconnection failed ({e}), restarting Chromium");
+                    }
+                    // Before launching, check if another process already
+                    // started a browser. This avoids the cascade where
+                    // every process kills the previous one's launch.
+                    if let Some(s) = try_connect_existing(&self.opts.profile_dir).await {
+                        *state = s;
+                    } else {
+                        *state = launch_managed_browser(&self.opts)
+                            .await
+                            .map_err(|message| BrowserError::BrowserCrashed {
+                                backend: "chromium",
+                                message,
+                            })?;
+                    }
+                }
+            }
+            if let Some(conn) = &state.conn {
+                deny_downloads(conn).await;
+            }
+        }
+        Ok(state.conn.as_ref().expect("connection initialized").clone())
+    }
+
+    /// Attempt to reconnect the WebSocket to the still-running browser
+    /// without relaunching the process. On success, orphaned tabs from the
+    /// previous session are cleaned up.
+    async fn try_reconnect(&self, state: &mut BrowserState) -> Result<(), String> {
+        // If the child process has exited, reconnection won't work.
+        if let Some(child) = &mut state.child
+            && let Ok(Some(_status)) = child.try_wait()
+        {
+            return Err("browser process has exited".into());
+        }
+
+        let control_url = state.control_url.clone();
+        let reconnect_timeout = Duration::from_secs(5);
+        let ws_url = tokio::time::timeout(reconnect_timeout, resolve_browser_ws_url(&control_url))
+            .await
+            .map_err(|_| format!("reconnect timed out after {reconnect_timeout:?}"))??;
+
+        let conn = CdpConnection::connect(&ws_url).await?;
+        // Don't clean up orphaned targets on reconnect — in a
+        // multi-process scenario those targets may belong to other
+        // grab processes sharing this browser. Orphaned targets from
+        // our own interrupted renders are cleaned up on the next
+        // fresh launch (launch_managed_browser).
+        state.conn = Some(conn);
+        Ok(())
+    }
+
+    async fn deny_downloads(&self) {
+        let state = self.state.lock().await;
+        if let Some(conn) = &state.conn {
+            deny_downloads(conn).await;
+        }
+    }
+
+    /// Sync cleanup used by Drop. Uses get_mut() to avoid locking since we
+    /// have &mut self. Only meaningful when terminate() hasn't already run.
+    pub fn close(&mut self) {
+        if self.terminated.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let state = self.state.get_mut();
+        state.conn.take();
+        if let Some(mut child) = state.child.take() {
+            process::kill_process_group(child.id());
+            let _ = child.wait();
+        }
+        if self.opts.control_url.is_none() && state.owns_browser {
+            process::terminate_profile_processes(&self.opts.profile_dir);
+            cleanup_chromium_profile(&self.opts.profile_dir);
+        }
+    }
+
+    /// Async teardown — the primary shutdown path called after all workers
+    /// are joined. Always acquires the state lock (using .await, not
+    /// try_lock) so the WebSocket reader task is reliably signalled via
+    /// write_tx drop. The blocking process cleanup runs on a blocking
+    /// thread so it doesn't stall the async runtime.
+    pub async fn terminate(&self) {
+        if self.terminated.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let (conn, child, owns_browser) = {
+            let mut state = self.state.lock().await;
+            (state.conn.take(), state.child.take(), state.owns_browser)
+        };
+        // Drop conn first; dropping conn's write_tx signals the reader task
+        // to send a close frame and exit.
+        drop(conn);
+        if let Some(mut child) = child {
+            let pid = child.id();
+            tokio::task::spawn_blocking(move || {
+                process::kill_process_group(pid);
+            })
+            .await
+            .ok();
+            let _ = child.wait();
+        }
+        if self.opts.control_url.is_none() && owns_browser {
+            let profile_dir = self.opts.profile_dir.clone();
+            tokio::task::spawn_blocking(move || {
+                process::terminate_profile_processes(&profile_dir);
+                cleanup_chromium_profile(&profile_dir);
+            })
+            .await
+            .ok();
+        }
+    }
+}
+
+impl Drop for Pool {
+    fn drop(&mut self) {
+        // close() checks the terminated flag, so if terminate().await
+        // already ran this is a cheap no-op.
+        self.close();
+    }
+}
+
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct ResponseKey {
+    session_id: String,
+    request_id: String,
+}
+
+impl ResponseKey {
+    fn new(session_id: &str, request_id: &str) -> Self {
+        ResponseKey {
+            session_id: session_id.to_string(),
+            request_id: request_id.to_string(),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct ResponseMeta {
+    url: String,
+    mime_type: String,
+    resource_type: String,
+    encoded_len: Option<u64>,
+}
+
+struct ActiveRequest {
+    url: String,
+    resource_type: String,
+    started: Instant,
+}
+
+fn tracked_session(sessions: &Mutex<FxHashSet<String>>, session_id: Option<&str>) -> bool {
+    session_id.is_some_and(|session_id| sessions.lock().unwrap().contains(session_id))
+}
+
+fn is_network_idle_candidate(resource_type: &str) -> bool {
+    matches!(
+        resource_type,
+        "Document" | "Stylesheet" | "Image" | "Font" | "Media"
+    )
+}
+
+async fn wait_for_network_idle(
+    conn: &CdpConnection,
+    active: &Mutex<FxHashMap<ResponseKey, ActiveRequest>>,
+) {
+    let deadline = Instant::now() + NETWORK_IDLE_MAX_WAIT;
+    let mut idle_since = None;
+    loop {
+        if conn.is_dead() {
+            return;
+        }
+        let now = Instant::now();
+        let active_count = {
+            let mut active = active.lock().unwrap();
+            active.retain(|_, request| {
+                let fresh = now.duration_since(request.started) <= NETWORK_REQUEST_MAX_AGE;
+                if !fresh {
+                    tracing::debug!(
+                        url = %request.url,
+                        resource_type = %request.resource_type,
+                        "dropping stale Chromium network-idle request"
+                    );
+                }
+                fresh
+            });
+            active.len()
+        };
+
+        if active_count == 0 {
+            match idle_since {
+                Some(since) if now.duration_since(since) >= NETWORK_IDLE => break,
+                Some(_) => {}
+                None => idle_since = Some(now),
+            }
+        } else {
+            idle_since = None;
+        }
+
+        if now >= deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn should_collect_body(meta: &ResponseMeta) -> bool {
+    if meta
+        .encoded_len
+        .is_some_and(|encoded_len| encoded_len > MAX_CDP_BODY_BYTES)
+    {
+        return false;
+    }
+
+    match meta.resource_type.as_str() {
+        "Document" | "Script" | "XHR" | "WebSocket" | "EventSource" | "Ping" => {
+            return false;
+        }
+        // "Fetch" is deliberately not excluded — preload_assets_js() uses
+        // fetch() to warm srcset/images, and those come through as Fetch type.
+        _ => {}
+    }
+
+    let mime = meta
+        .mime_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if mime.is_empty() {
+        return true;
+    }
+    mime.starts_with("image/")
+        || mime.starts_with("font/")
+        || mime.starts_with("audio/")
+        || mime.starts_with("video/")
+        || mime == "text/css"
+        || mime == "application/font-woff"
+        || mime == "application/font-woff2"
+        || mime == "application/octet-stream"
+}
+
+async fn deny_downloads(conn: &CdpConnection) {
+    let _ = conn
+        .command(
+            None,
+            "Browser.setDownloadBehavior",
+            obj(&[("behavior", str("deny"))]),
+        )
+        .await;
+}
+
+/// Close all "page" type targets left open by a previous dead session.
+/// Called after reconnecting the WebSocket to the same browser process.
+/// The browser-level target and service workers are left alone.
+async fn cleanup_orphaned_targets(conn: &CdpConnection) {
+    let result = match conn.command(None, "Target.getTargets", obj(&[])).await {
+        Ok(result) => result,
+        Err(e) => {
+            tracing::debug!("Target.getTargets failed during cleanup: {e}");
+            return;
+        }
+    };
+
+    let targets = match get_field(&result, "targetInfos") {
+        json::Value::Array(t) => t,
+        _ => return,
+    };
+
+    let mut closed = 0u32;
+    for target in targets {
+        let target_type = field_str(target, "type").unwrap_or("");
+        if target_type != "page" {
+            continue;
+        }
+        if let Some(target_id) = field_str(target, "targetId") {
+            let _ = conn
+                .command(
+                    None,
+                    "Target.closeTarget",
+                    obj(&[("targetId", str(target_id))]),
+                )
+                .await;
+            closed += 1;
+        }
+    }
+    if closed > 0 {
+        tracing::info!("cleaned up {closed} orphaned Chromium tab(s) after reconnect");
+    }
+}
+
+#[derive(Clone)]
+struct DebugTrace {
+    dir: Option<PathBuf>,
+    url: String,
+    started: Instant,
+    events: Arc<Mutex<json::Array>>,
+}
+
+impl DebugTrace {
+    fn new(url: &str, dir: Option<PathBuf>) -> Self {
+        DebugTrace {
+            dir,
+            url: url.to_string(),
+            started: Instant::now(),
+            events: Arc::new(Mutex::new(json::Array::new())),
+        }
+    }
+
+    fn record_network(&self, method: &str, event: &CdpEvent) {
+        if self.dir.is_none() {
+            return;
+        }
+
+        let mut extra = json::Object::new();
+        if let Some(request_id) = field_str(&event.params, "requestId") {
+            extra.insert("requestId".into(), str(request_id));
+        }
+        if let Some(resource_type) = field_str(&event.params, "type") {
+            extra.insert("resourceType".into(), str(resource_type));
+        }
+        if let Some(error_text) = field_str(&event.params, "errorText") {
+            extra.insert("errorText".into(), str(error_text));
+        }
+
+        let request = get_field(&event.params, "request");
+        if let Some(url) = field_str(request, "url") {
+            extra.insert("url".into(), str(url));
+        }
+
+        let response = get_field(&event.params, "response");
+        if let Some(url) = field_str(response, "url") {
+            extra.insert("url".into(), str(url));
+        }
+        if let Some(mime) = field_str(response, "mimeType") {
+            extra.insert("mimeType".into(), str(mime));
+        }
+        if let Some(status) = get_field(response, "status").as_u64() {
+            extra.insert("status".into(), num(status));
+        }
+
+        self.record(method, event.session_id.as_deref(), extra);
+    }
+
+    fn record_target_attached(&self, event: &CdpEvent) {
+        if self.dir.is_none() {
+            return;
+        }
+
+        let mut extra = json::Object::new();
+        if let Some(session_id) = field_str(&event.params, "sessionId") {
+            extra.insert("childSessionId".into(), str(session_id));
+        }
+        let target = get_field(&event.params, "targetInfo");
+        if let Some(target_type) = field_str(target, "type") {
+            extra.insert("targetType".into(), str(target_type));
+        }
+        if let Some(url) = field_str(target, "url") {
+            extra.insert("url".into(), str(url));
+        }
+        self.record(
+            "Target.attachedToTarget",
+            event.session_id.as_deref(),
+            extra,
+        );
+    }
+
+    fn record(&self, method: &str, session_id: Option<&str>, extra: json::Object) {
+        let mut events = self.events.lock().unwrap();
+        if events.len() >= MAX_TRACE_EVENTS {
+            return;
+        }
+
+        let mut entry = json::Object::new();
+        entry.insert(
+            "tsMs".into(),
+            num(self
+                .started
+                .elapsed()
+                .as_millis()
+                .try_into()
+                .unwrap_or(u64::MAX)),
+        );
+        entry.insert("method".into(), str(method));
+        if let Some(session_id) = session_id {
+            entry.insert("sessionId".into(), str(session_id));
+        }
+        for (key, value) in extra {
+            entry.insert(key, value);
+        }
+        events.push(json::Value::Object(entry));
+    }
+
+    fn write(&self, error: &str) {
+        let Some(dir) = &self.dir else {
+            return;
+        };
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            tracing::warn!("failed to create Chromium debug trace dir: {e}");
+            return;
+        }
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_millis())
+            .unwrap_or_default();
+        let path = dir.join(format!("chromium-{stamp}-{}.json", std::process::id()));
+        let events = self.events.lock().unwrap().clone();
+        let mut root = json::Object::new();
+        root.insert("backend".into(), str("chromium"));
+        root.insert("url".into(), str(&self.url));
+        root.insert("error".into(), str(error));
+        root.insert(
+            "elapsedMs".into(),
+            num(self
+                .started
+                .elapsed()
+                .as_millis()
+                .try_into()
+                .unwrap_or(u64::MAX)),
+        );
+        root.insert("events".into(), json::Value::Array(events));
+        let text = json::to_string(&json::Value::Object(root));
+        if let Err(e) = std::fs::write(&path, text) {
+            tracing::warn!(
+                "failed to write Chromium debug trace {}: {e}",
+                path.display()
+            );
+        } else {
+            tracing::warn!("wrote Chromium debug trace {}", path.display());
+        }
+    }
+}
+
+/// Try to connect to an already-running Chromium using the saved devtools port.
+/// Returns None when no browser is running, the port file is stale, or the CDP
+/// handshake fails. On success the caller gets a BrowserState with owns_browser
+/// set to false — the browser process is not ours to terminate.
+async fn try_connect_existing(profile_dir: &Path) -> Option<BrowserState> {
+    let port = read_devtools_port(profile_dir)?;
+    if !process::port_owned_by_profile_process(port, profile_dir) {
+        return None;
+    }
+    let control_url = format!("http://127.0.0.1:{port}");
+    let ws_url = resolve_browser_ws_url(&control_url).await.ok()?;
+    let conn = CdpConnection::connect(&ws_url).await.ok()?;
+    // Don't clean up orphaned targets — they belong to other grab
+    // processes sharing this browser. Only clean up when reconnecting
+    // after our own connection dropped (try_reconnect).
+    let pids = process::profile_process_pids(profile_dir);
+    tracing::info!(
+        "connected to existing Chromium on port {port} ({} process(es) using profile)",
+        pids.len()
+    );
+    Some(BrowserState {
+        conn: Some(conn),
+        child: None,
+        control_url,
+        owns_browser: false,
+    })
+}
+
+async fn launch_managed_browser(opts: &Options) -> Result<BrowserState, String> {
+    // Move the blocking process termination off the async runtime so the
+    // caller (connection()) doesn't hold the state lock across a multi-
+    // second std::thread::sleep.
+    let profile_dir = opts.profile_dir.clone();
+    tokio::task::spawn_blocking(move || {
+        process::terminate_profile_processes(&profile_dir);
+    })
+    .await
+    .map_err(|e| format!("terminate existing browser: {e}"))?;
+    let mut last_error = None;
+    for _ in 0..2 {
+        cleanup_chromium_profile(&opts.profile_dir);
+        let port = process::free_port()?;
+        let mut child = launch_chromium(
+            &opts.binary,
+            &opts.profile_dir,
+            port,
+            opts.common.headless,
+            opts.common.http_only,
+        )?;
+        let browser_ws_url =
+            match poll_devtools(port, &opts.profile_dir, Duration::from_secs(15)).await {
+                Ok(url) => url,
+                Err(e) => {
+                    last_error = Some(e);
+                    let pid = child.id();
+                    tokio::task::spawn_blocking(move || {
+                        process::kill_process_group(pid);
+                    })
+                    .await
+                    .ok();
+                    let _ = child.wait();
+                    let pd = opts.profile_dir.clone();
+                    tokio::task::spawn_blocking(move || {
+                        process::terminate_profile_processes(&pd);
+                    })
+                    .await
+                    .ok();
+                    continue;
+                }
+            };
+        if !process::port_owned_by_profile_process(port, &opts.profile_dir) {
+            last_error = Some(format!(
+                "Chromium DevTools port {port} is not owned by profile {}",
+                opts.profile_dir.display()
+            ));
+            let pid = child.id();
+            tokio::task::spawn_blocking(move || {
+                process::kill_process_group(pid);
+            })
+            .await
+            .ok();
+            let _ = child.wait();
+            let pd = opts.profile_dir.clone();
+            tokio::task::spawn_blocking(move || {
+                process::terminate_profile_processes(&pd);
+            })
+            .await
+            .ok();
+            continue;
+        }
+        let conn = match CdpConnection::connect(&browser_ws_url).await {
+            Ok(conn) => conn,
+            Err(e) => {
+                last_error = Some(e);
+                let pid = child.id();
+                tokio::task::spawn_blocking(move || {
+                    process::kill_process_group(pid);
+                })
+                .await
+                .ok();
+                let _ = child.wait();
+                let pd = opts.profile_dir.clone();
+                tokio::task::spawn_blocking(move || {
+                    process::terminate_profile_processes(&pd);
+                })
+                .await
+                .ok();
+                continue;
+            }
+        };
+        save_devtools_port(&opts.profile_dir, port);
+        process::save_browser_pid(&opts.profile_dir, child.id());
+        // Clean up any orphaned targets from a previous crashed session.
+        // Safe to close all page targets here — we just launched a fresh
+        // browser and no other grab processes are connected yet.
+        cleanup_orphaned_targets(&conn).await;
+        return Ok(BrowserState {
+            conn: Some(conn),
+            child: Some(child),
+            control_url: format!("http://127.0.0.1:{port}"),
+            owns_browser: true,
+        });
+    }
+    Err(last_error.unwrap_or_else(|| "failed to launch Chromium".into()))
+}
+
+pub(crate) fn launch_chromium(
+    binary: &Path,
+    profile_dir: &Path,
+    port: u16,
+    headless: bool,
+    http_only: bool,
+) -> Result<Child, String> {
+    std::fs::create_dir_all(profile_dir).map_err(|e| format!("create profile dir: {e}"))?;
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(profile_dir.join("chromium.log"))
+        .map_err(|e| format!("open log: {e}"))?;
+
+    let args = chromium_args(profile_dir, port, headless, http_only);
+
+    Command::new(binary)
+        .process_group(0)
+        .args(&args)
+        .stdout(Stdio::from(
+            log.try_clone().map_err(|e| format!("clone log: {e}"))?,
+        ))
+        .stderr(Stdio::from(log))
+        .stdin(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("spawn Chromium: {e} (tried {})", binary.display()))
+}
+
+fn chromium_args(profile_dir: &Path, port: u16, headless: bool, http_only: bool) -> Vec<String> {
+    let mut args = Vec::new();
+    if headless {
+        args.push("--headless=new".to_string());
+        args.push("--disable-gpu".to_string());
+        args.push("--window-size=1680,1050".to_string());
+    } else {
+        args.push("--start-maximized".to_string());
+    }
+    // When http_only is set, disable Chromium's HTTPS-Upgrades feature
+    // (enabled by default since Chrome 94) so the browser does not
+    // auto-upgrade HTTP navigations to HTTPS.
+    let disable_features = if http_only {
+        "Translate,DialMediaRouteProvider,MediaRouter,OptimizationHints,GlobalMediaControls,PaintHolding,AvoidUnnecessaryBeforeUnloadCheckSync,HttpsUpgrades"
+    } else {
+        "Translate,DialMediaRouteProvider,MediaRouter,OptimizationHints,GlobalMediaControls,PaintHolding,AvoidUnnecessaryBeforeUnloadCheckSync"
+    };
+    args.extend([
+        format!("--remote-debugging-port={port}"),
+        format!("--user-data-dir={}", profile_dir.display()),
+        "--disable-blink-features=AutomationControlled".to_string(),
+        "--no-first-run".to_string(),
+        "--no-default-browser-check".to_string(),
+        "--use-mock-keychain".to_string(),
+        format!("--disable-features={disable_features}"),
+        // Allow mixed content on HTTPS pages.
+        "--allow-running-insecure-content".to_string(),
+        // Stability: prevent "page unresponsive" and form-resubmit dialogs.
+        "--disable-hang-monitor".to_string(),
+        "--disable-prompt-on-repost".to_string(),
+        // Performance: don't throttle background tabs or background renderers.
+        "--disable-background-timer-throttling".to_string(),
+        "--disable-renderer-backgrounding".to_string(),
+        // Suppress infobars ("Chrome is being controlled…" etc.).
+        "--disable-infobars".to_string(),
+        // Suppress background network traffic and extensions.
+        "--disable-field-trial-config".to_string(),
+        "--disable-background-networking".to_string(),
+        "--disable-client-side-phishing-detection".to_string(),
+        "--disable-component-extensions-with-background-pages".to_string(),
+        "--disable-component-update".to_string(),
+        "--disable-default-apps".to_string(),
+        "--disable-extensions".to_string(),
+        "--disable-breakpad".to_string(),
+        "--disable-sync".to_string(),
+        // Prevent WebRTC from leaking the real IP address when behind a proxy.
+        "--force-webrtc-ip-handling-policy=default_public_interface_only".to_string(),
+        "about:blank".to_string(),
+    ]);
+    args
+}
+
+pub(crate) async fn poll_devtools(
+    port: u16,
+    profile_dir: &Path,
+    timeout: Duration,
+) -> Result<String, String> {
+    let control_url = format!("http://127.0.0.1:{port}");
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        match resolve_browser_ws_url(&control_url).await {
+            Ok(url) => return Ok(url),
+            Err(e) => {
+                if tokio::time::Instant::now() > deadline {
+                    if let Some(actual_port) = read_devtools_port_from_log(profile_dir)
+                        && actual_port != port
+                    {
+                        return Err(format!(
+                            "Chromium started DevTools on unexpected port {actual_port}; requested {port}"
+                        ));
+                    }
+                    return Err(format!(
+                        "timed out waiting for Chromium DevTools on port {port}: {e}"
+                    ));
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+    }
+}
+
+pub(crate) fn cleanup_chromium_profile(profile_dir: &Path) {
+    for file in &[
+        "SingletonLock",
+        "SingletonSocket",
+        "SingletonCookie",
+        "DevToolsActivePort",
+        "devtools-port",
+    ] {
+        let path = profile_dir.join(file);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&path);
+    }
+}
+
+fn managed_profile_dir(root: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(root).map_err(|e| format!("create Chromium profile root: {e}"))?;
+    // Use a stable name so cookies (e.g. cf_clearance from a prior
+    // --headful session) persist across runs.
+    Ok(root.join("profile"))
+}
+
+pub(crate) fn save_devtools_port(profile_dir: &Path, port: u16) {
+    let _ = std::fs::write(profile_dir.join("devtools-port"), port.to_string());
+}
+
+pub(crate) fn read_devtools_port(profile_dir: &Path) -> Option<u16> {
+    std::fs::read_to_string(profile_dir.join("devtools-port"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+fn read_devtools_port_from_log(profile_dir: &Path) -> Option<u16> {
+    let text = std::fs::read_to_string(profile_dir.join("chromium.log")).ok()?;
+    for line in text.lines().rev() {
+        if let Some((_, rest)) = line.split_once("DevTools listening on ws://") {
+            let (_, after_host) = rest.rsplit_once(':')?;
+            let port = after_host.split('/').next()?.parse().ok()?;
+            return Some(port);
+        }
+    }
+    None
+}
+
+pub(crate) async fn resolve_browser_ws_url(control_url: &str) -> Result<String, String> {
+    if control_url.starts_with("ws://") || control_url.starts_with("wss://") {
+        return Ok(control_url.to_string());
+    }
+
+    let base = Url::parse(control_url).map_err(|e| format!("invalid control URL: {e}"))?;
+    if base.scheme() != "http" {
+        return Err("Chromium control URL must be ws://, wss://, or http://".into());
+    }
+    let version_url = base
+        .join("/json/version")
+        .map_err(|e| format!("build /json/version URL: {e}"))?;
+    let uri: Uri = version_url
+        .as_str()
+        .parse()
+        .map_err(|e| format!("parse /json/version URI: {e}"))?;
+    let client = Client::builder(TokioExecutor::new()).build_http::<Empty<Bytes>>();
+    let response = client
+        .request(
+            Request::builder()
+                .method("GET")
+                .uri(uri)
+                .body(Empty::<Bytes>::new())
+                .map_err(|e| format!("build /json/version request: {e}"))?,
+        )
+        .await
+        .map_err(|e| format!("GET /json/version: {e}"))?;
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .map_err(|e| format!("read /json/version: {e}"))?
+        .to_bytes();
+    let text = std::str::from_utf8(&bytes).map_err(|e| format!("utf8 /json/version: {e}"))?;
+    parse_browser_ws_url(text)
+}
+
+fn parse_browser_ws_url(text: &str) -> Result<String, String> {
+    let value: json::Value =
+        json::from_str(text).map_err(|_| "parse /json/version JSON".to_string())?;
+    field_str(&value, "webSocketDebuggerUrl")
+        .map(str::to_string)
+        .ok_or_else(|| "/json/version missing webSocketDebuggerUrl".into())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CdpErrorKind {
+    Protocol,
+    ConnectionDead,
+    ChannelClosed,
+    CommandTimeout,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CdpError {
+    pub(crate) kind: CdpErrorKind,
+    pub(crate) message: String,
+    pub(crate) code: Option<i64>,
+}
+
+impl std::fmt::Display for CdpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(code) = self.code {
+            write!(f, "CDP error {code}: {}", self.message)
+        } else {
+            write!(f, "CDP error: {}", self.message)
+        }
+    }
+}
+
+impl std::error::Error for CdpError {}
+
+impl From<CdpError> for BrowserError {
+    fn from(value: CdpError) -> Self {
+        match value.kind {
+            CdpErrorKind::Protocol => BrowserError::Protocol {
+                backend: "chromium",
+                message: value.message,
+                code: value.code,
+            },
+            CdpErrorKind::ConnectionDead
+            | CdpErrorKind::ChannelClosed
+            | CdpErrorKind::CommandTimeout => BrowserError::ConnectionDead {
+                backend: "chromium",
+                message: value.message,
+            },
+        }
+    }
+}
+
+fn chromium_protocol_error(error: CdpError) -> BrowserError {
+    error.into()
+}
+
+#[derive(Clone)]
+pub(crate) struct CdpConnection {
+    inner: Arc<CdpInner>,
+    write_tx: tokio::sync::mpsc::UnboundedSender<WriteItem>,
+}
+
+struct CdpInner {
+    next_id: AtomicU64,
+    next_handler_id: AtomicU64,
+    pending: Mutex<FxHashMap<u64, Pending>>,
+    handlers: Mutex<FxHashMap<String, Vec<RegisteredHandler>>>,
+    dead: AtomicBool,
+}
+
+struct Pending {
+    tx: oneshot::Sender<Result<json::Value, CdpError>>,
+}
+
+struct RegisteredHandler {
+    id: u64,
+    handler: Box<dyn Fn(CdpEvent) + Send + Sync>,
+}
+
+#[derive(Clone)]
+pub(crate) struct CdpEvent {
+    pub(crate) session_id: Option<String>,
+    pub(crate) params: json::Value,
+}
+
+pub(crate) struct HandlerGuard {
+    inner: Arc<CdpInner>,
+    method: String,
+    id: u64,
+}
+
+impl Drop for HandlerGuard {
+    fn drop(&mut self) {
+        let mut handlers = self.inner.handlers.lock().unwrap();
+        if let Some(method_handlers) = handlers.get_mut(&self.method) {
+            method_handlers.retain(|handler| handler.id != self.id);
+            if method_handlers.is_empty() {
+                handlers.remove(&self.method);
+            }
+        }
+    }
+}
+
+impl CdpConnection {
+    pub(crate) async fn connect(ws_url: &str) -> Result<Self, String> {
+        let (read_ws, mut write_ws) = connect_ws(ws_url).await?;
+        write_ws.set_writev(true);
+        let inner = Arc::new(CdpInner {
+            next_id: AtomicU64::new(1),
+            next_handler_id: AtomicU64::new(1),
+            pending: Mutex::new(FxHashMap::default()),
+            handlers: Mutex::new(FxHashMap::default()),
+            dead: AtomicBool::new(false),
+        });
+        let (write_tx, write_rx) = tokio::sync::mpsc::unbounded_channel::<WriteItem>();
+        // Separate reader and writer tasks. The reader task calls read_frame
+        // in a loop — it is NEVER cancelled, which prevents the buffer-state
+        // corruption that occurs when tokio::select! drops read_frame mid-frame
+        // (payload bytes misinterpreted as the next frame header → "Reserved
+        // bits are not zero"). The writer task owns the write half and
+        // processes Text/Pong/Close items independently.
+        tokio::spawn(reader_loop(read_ws, write_tx.clone(), Arc::clone(&inner)));
+        tokio::spawn(writer_loop(write_ws, write_rx));
+        Ok(CdpConnection { inner, write_tx })
+    }
+
+    pub(crate) async fn command(
+        &self,
+        session_id: Option<&str>,
+        method: &str,
+        params: json::Value,
+    ) -> Result<json::Value, CdpError> {
+        if self.inner.dead.load(Ordering::Acquire) {
+            return Err(CdpError {
+                kind: CdpErrorKind::ConnectionDead,
+                message: "CDP connection is dead".into(),
+                code: None,
+            });
+        }
+
+        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
+        let msg = build_command(id, session_id, method, &params);
+        let (tx, rx) = oneshot::channel();
+        self.inner
+            .pending
+            .lock()
+            .unwrap()
+            .insert(id, Pending { tx });
+        self.write_tx
+            .send(WriteItem::Text(msg))
+            .map_err(|e| CdpError {
+                kind: CdpErrorKind::ChannelClosed,
+                message: format!("write channel closed: {e}"),
+                code: None,
+            })?;
+
+        match tokio::time::timeout(Duration::from_secs(60), rx).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err(CdpError {
+                kind: CdpErrorKind::ChannelClosed,
+                message: "response channel dropped".into(),
+                code: None,
+            }),
+            Err(_) => {
+                self.inner.pending.lock().unwrap().remove(&id);
+                Err(CdpError {
+                    kind: CdpErrorKind::CommandTimeout,
+                    message: "command timed out (60s)".into(),
+                    code: None,
+                })
+            }
+        }
+    }
+
+    pub(crate) fn add_handler<F>(&self, method: &str, handler: F) -> HandlerGuard
+    where
+        F: Fn(CdpEvent) + Send + Sync + 'static,
+    {
+        let id = self.inner.next_handler_id.fetch_add(1, Ordering::Relaxed);
+        self.inner
+            .handlers
+            .lock()
+            .unwrap()
+            .entry(method.to_string())
+            .or_default()
+            .push(RegisteredHandler {
+                id,
+                handler: Box::new(handler),
+            });
+        HandlerGuard {
+            inner: Arc::clone(&self.inner),
+            method: method.to_string(),
+            id,
+        }
+    }
+
+    pub(crate) fn is_dead(&self) -> bool {
+        self.inner.dead.load(Ordering::Acquire)
+    }
+}
+
+async fn connect_ws(ws_url: &str) -> Result<(WsRead, WsWrite), String> {
+    let parsed = Url::parse(ws_url).map_err(|e| format!("invalid WebSocket URL: {e}"))?;
+    if parsed.scheme() != "ws" {
+        return Err("only ws:// Chromium DevTools URLs are supported".into());
+    }
+    let host = parsed
+        .host_str()
+        .ok_or("WebSocket URL missing host")?
+        .to_string();
+    let port = parsed
+        .port_or_known_default()
+        .ok_or("WebSocket URL missing port")?;
+    let stream = TcpStream::connect((host.as_str(), port))
+        .await
+        .map_err(|e| format!("tcp connect: {e}"))?;
+
+    use fastwebsockets::handshake;
+    use hyper::header::{CONNECTION, UPGRADE};
+
+    let path = if let Some(query) = parsed.query() {
+        format!("{}?{query}", parsed.path())
+    } else {
+        parsed.path().to_string()
+    };
+    let req = Request::builder()
+        .method("GET")
+        .uri(path)
+        .header("Host", format!("{host}:{port}"))
+        .header(UPGRADE, "websocket")
+        .header(CONNECTION, "upgrade")
+        .header("Sec-WebSocket-Key", handshake::generate_key())
+        .header("Sec-WebSocket-Version", "13")
+        .body(Empty::<Bytes>::new())
+        .map_err(|e| format!("build upgrade request: {e}"))?;
+
+    struct Executor;
+    impl<F> hyper::rt::Executor<F> for Executor
+    where
+        F: std::future::Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        fn execute(&self, fut: F) {
+            tokio::task::spawn(fut);
+        }
+    }
+
+    let (mut ws, _) = handshake::client(&Executor, req, stream)
+        .await
+        .map_err(|e| format!("websocket handshake: {e}"))?;
+    // Disable auto-pong/auto-close on the read half so read_frame is purely
+    // read-only. Control frames (Ping/Close) are handled manually in
+    // reader_loop and forwarded to the writer task via the write channel.
+    ws.set_auto_close(false);
+    ws.set_auto_pong(false);
+    ws.set_max_message_size(512 * 1024 * 1024);
+    // Split into separate read and write halves so the reader task can
+    // loop on read_frame without tokio::select! ever cancelling it mid-frame.
+    // fastwebsockets' ReadHalf buffer is NOT cancellation-safe: if read_frame
+    // is dropped after advance(2)+get_u16() but before the payload is fully
+    // read, leftover payload bytes are misinterpreted as the next frame
+    // header, producing "Reserved bits are not zero" errors.
+    let (read_ws, write_ws) = ws.split(tokio::io::split);
+    Ok((read_ws, write_ws))
+}
+
+/// Reader task: owns the read half, loops on read_frame without ever
+/// cancelling it. Text frames are dispatched to handlers; Ping/Close are
+/// forwarded to the writer task via the write channel.
+async fn reader_loop(
+    mut read_ws: WsRead,
+    write_tx: tokio::sync::mpsc::UnboundedSender<WriteItem>,
+    inner: Arc<CdpInner>,
+) {
+    let result: Result<(), String> = async {
+        let mut noop =
+            |_: fastwebsockets::Frame<'_>| std::future::ready(Ok::<(), std::io::Error>(()));
+        loop {
+            match read_ws.read_frame(&mut noop).await {
+                Ok(frame) => match frame.opcode {
+                    OpCode::Text => {
+                        let text = std::str::from_utf8(&frame.payload)
+                            .map_err(|e| format!("utf8: {e}"))?;
+                        handle_message(text, &inner);
+                    }
+                    OpCode::Ping => {
+                        let payload = frame.payload.to_vec();
+                        let _ = write_tx.send(WriteItem::Pong(payload));
+                    }
+                    OpCode::Close => {
+                        let _ = write_tx.send(WriteItem::Close);
+                        return Ok(());
+                    }
+                    _ => {}
+                },
+                Err(e) => {
+                    let err_str = e.to_string();
+                    // EOF without a Close frame is a clean shutdown when the
+                    // writer task has already sent a Close (e.g. on
+                    // CdpConnection drop or pool termination).
+                    if err_str.contains("Unexpected EOF") {
+                        return Ok(());
+                    }
+                    return Err(format!("ws read: {e}"));
+                }
+            }
+        }
+    }
+    .await;
+
+    inner.dead.store(true, Ordering::Release);
+    fail_pending(
+        &inner,
+        match &result {
+            Ok(()) => "CDP reader closed".to_string(),
+            Err(e) => format!("CDP reader exited: {e}"),
+        },
+    );
+    if let Err(e) = result {
+        tracing::warn!("CDP reader loop exited: {e}");
+    }
+}
+
+/// Writer task: owns the write half, drains the write channel and writes
+/// frames. Exits when the channel is closed (all CdpConnection clones
+// dropped) or a Close item is received.
+async fn writer_loop(
+    mut write_ws: WsWrite,
+    mut write_rx: tokio::sync::mpsc::UnboundedReceiver<WriteItem>,
+) {
+    while let Some(item) = write_rx.recv().await {
+        let frame = match item {
+            WriteItem::Text(data) => fastwebsockets::Frame::text(data.into()),
+            WriteItem::Pong(data) => fastwebsockets::Frame::pong(data.into()),
+            WriteItem::Close => {
+                let _ = write_ws
+                    .write_frame(fastwebsockets::Frame::close_raw(vec![].into()))
+                    .await;
+                return;
+            }
+        };
+        if let Err(e) = write_ws.write_frame(frame).await {
+            tracing::debug!("CDP writer loop exited: ws write: {e}");
+            return;
+        }
+    }
+    let _ = write_ws
+        .write_frame(fastwebsockets::Frame::close_raw(vec![].into()))
+        .await;
+}
+
+fn fail_pending(inner: &CdpInner, message: String) {
+    let pending = {
+        let mut pending = inner.pending.lock().unwrap();
+        std::mem::take(&mut *pending)
+    };
+    for (_, pending) in pending {
+        let _ = pending.tx.send(Err(CdpError {
+            kind: CdpErrorKind::ConnectionDead,
+            message: message.clone(),
+            code: None,
+        }));
+    }
+}
+
+fn handle_message(text: &str, inner: &CdpInner) {
+    let value: json::Value = match json::from_str(text) {
+        Ok(value) => value,
+        Err(_) => {
+            tracing::warn!("CDP: failed to parse message: {text}");
+            return;
+        }
+    };
+
+    if let json::Value::Object(obj) = &value {
+        if let Some(id) = obj.get("id").and_then(value_u64) {
+            let mut pending = inner.pending.lock().unwrap();
+            if let Some(pending) = pending.remove(&id) {
+                if let Some(error) = obj.get("error") {
+                    let message = field_str(error, "message").unwrap_or("unknown").to_string();
+                    let code = get_field(error, "code").as_i64();
+                    let _ = pending.tx.send(Err(CdpError {
+                        kind: CdpErrorKind::Protocol,
+                        message,
+                        code,
+                    }));
+                } else {
+                    let result = obj.get("result").cloned().unwrap_or(json::Value::Null);
+                    let _ = pending.tx.send(Ok(result));
+                }
+            }
+            return;
+        }
+
+        if let Some(method) = obj.get("method").and_then(val_str) {
+            let params = obj.get("params").cloned().unwrap_or(json::Value::Null);
+            let session_id = obj.get("sessionId").and_then(val_str).map(str::to_string);
+            let handlers = inner.handlers.lock().unwrap();
+            if let Some(method_handlers) = handlers.get(method) {
+                for handler in method_handlers {
+                    (handler.handler)(CdpEvent {
+                        session_id: session_id.clone(),
+                        params: params.clone(),
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn build_command(id: u64, session_id: Option<&str>, method: &str, params: &json::Value) -> Vec<u8> {
+    let mut msg = json::Object::new();
+    msg.insert("id".into(), json::Value::Number(json::Number::U64(id)));
+    msg.insert("method".into(), str(method));
+    msg.insert("params".into(), params.clone());
+    if let Some(session_id) = session_id {
+        msg.insert("sessionId".into(), str(session_id));
+    }
+    json::to_string(&json::Value::Object(msg)).into_bytes()
+}
+
+async fn eval_await(
+    conn: &CdpConnection,
+    session_id: &str,
+    expression: &str,
+) -> Result<(), CdpError> {
+    conn.command(
+        Some(session_id),
+        "Runtime.evaluate",
+        obj(&[
+            ("expression", str(expression)),
+            ("awaitPromise", boolv(true)),
+            ("returnByValue", boolv(true)),
+        ]),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Wait for the DOM to stop mutating. Injects a MutationObserver that resolves
+/// a promise when no DOM mutations have occurred for `STABILITY` ms, with a
+/// hard cap of `MAX` ms. Inspired by SingleFile's lazy-load settle strategy:
+/// event-driven instead of a fixed sleep, so static pages resolve almost
+/// instantly while JS-heavy pages get the time they need.
+async fn wait_for_dom_settled(conn: &CdpConnection, session_id: &str) {
+    let expression = dom_settle_js(500, 5000);
+    let _ = eval_await(conn, session_id, &expression).await;
+}
+
+fn dom_settle_js(stability_ms: u64, max_ms: u64) -> String {
+    format!(
+        include_str!("../js/dom_settle.js"),
+        STABILITY = stability_ms,
+        MAX = max_ms,
+    )
+}
+
+async fn eval_string(
+    conn: &CdpConnection,
+    session_id: &str,
+    expression: &str,
+) -> Result<String, CdpError> {
+    let result = conn
+        .command(
+            Some(session_id),
+            "Runtime.evaluate",
+            obj(&[
+                ("expression", str(expression)),
+                ("awaitPromise", boolv(false)),
+                ("returnByValue", boolv(true)),
+            ]),
+        )
+        .await?;
+    Ok(val_str(get_field(get_field(&result, "result"), "value"))
+        .unwrap_or("")
+        .to_string())
+}
+
+fn parse_combined_page_info(
+    json_str: &str,
+    fallback_url: &str,
+) -> (String, String, String, Vec<String>) {
+    if let Ok(info) = json::from_str::<json::Value>(json_str) {
+        let html = field_str(&info, "html").unwrap_or("").to_string();
+        let url = field_str(&info, "url").unwrap_or(fallback_url).to_string();
+        let title = field_str(&info, "title").unwrap_or("").to_string();
+        let canvases = match &info {
+            json::Value::Object(obj) => match obj.get("canvases") {
+                Some(json::Value::Array(arr)) => arr
+                    .iter()
+                    .filter_map(|v| match v {
+                        json::Value::String(s) => Some(s.clone()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        (html, url, title, canvases)
+    } else {
+        (
+            String::new(),
+            fallback_url.to_string(),
+            String::new(),
+            Vec::new(),
+        )
+    }
+}
+
+fn parse_response_body(result: &json::Value) -> Option<Vec<u8>> {
+    use base64::Engine;
+
+    let value = field_str(result, "body")?;
+    if get_field(result, "base64Encoded").as_bool() {
+        base64::engine::general_purpose::STANDARD.decode(value).ok()
+    } else {
+        Some(value.as_bytes().to_vec())
+    }
+}
+
+fn is_html(content_type: &str) -> bool {
+    let mt = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    mt.is_empty() || mt == "text/html" || mt == "application/xhtml+xml"
+}
+
+fn chromium_stealth_js() -> &'static str {
+    include_str!("../js/chromium/stealth.js")
+}
+
+fn auto_scroll_js() -> &'static str {
+    include_str!("../js/chromium/scroll.js")
+}
+
+fn preload_assets_js() -> &'static str {
+    include_str!("../js/preload.js")
+}
+
+fn str(s: &str) -> json::Value {
+    json::Value::String(s.to_string())
+}
+
+fn num(n: u64) -> json::Value {
+    json::Value::Number(json::Number::U64(n))
+}
+
+fn boolv(v: bool) -> json::Value {
+    json::Value::Bool(v)
+}
+
+fn obj(pairs: &[(&str, json::Value)]) -> json::Value {
+    let mut m = json::Object::new();
+    for (k, v) in pairs {
+        m.insert(k.to_string(), v.clone());
+    }
+    json::Value::Object(m)
+}
+
+fn get_field<'a>(v: &'a json::Value, key: &str) -> &'a json::Value {
+    match v {
+        json::Value::Object(obj) => obj.get(key).unwrap_or(&json::Value::Null),
+        _ => &json::Value::Null,
+    }
+}
+
+fn field_str<'a>(v: &'a json::Value, key: &str) -> Option<&'a str> {
+    match v {
+        json::Value::Object(obj) => obj.get(key).and_then(val_str),
+        _ => None,
+    }
+}
+
+fn val_str(v: &json::Value) -> Option<&str> {
+    match v {
+        json::Value::String(s) => Some(s),
+        _ => None,
+    }
+}
+
+fn value_u64(v: &json::Value) -> Option<u64> {
+    match v {
+        json::Value::Number(json::Number::U64(n)) => Some(*n),
+        _ => None,
+    }
+}
+
+trait JsonValueExt {
+    fn as_bool(&self) -> bool;
+    fn as_i64(&self) -> Option<i64>;
+    fn as_u64(&self) -> Option<u64>;
+}
+
+impl JsonValueExt for json::Value {
+    fn as_bool(&self) -> bool {
+        matches!(self, json::Value::Bool(true))
+    }
+
+    fn as_i64(&self) -> Option<i64> {
+        match self {
+            json::Value::Number(json::Number::I64(n)) => Some(*n),
+            json::Value::Number(json::Number::U64(n)) => i64::try_from(*n).ok(),
+            json::Value::Number(json::Number::F64(n)) => Some(*n as i64),
+            _ => None,
+        }
+    }
+
+    fn as_u64(&self) -> Option<u64> {
+        match self {
+            json::Value::Number(json::Number::U64(n)) => Some(*n),
+            json::Value::Number(json::Number::I64(n)) => u64::try_from(*n).ok(),
+            json::Value::Number(json::Number::F64(n)) if *n >= 0.0 => Some(*n as u64),
+            _ => None,
+        }
+    }
+}
+
+struct ActiveRenderGuard<'a> {
+    active: &'a AtomicUsize,
+    url: String,
+    started: Instant,
+}
+
+impl<'a> ActiveRenderGuard<'a> {
+    fn new(active: &'a AtomicUsize, url: &str) -> Self {
+        let now_active = active.fetch_add(1, Ordering::Relaxed) + 1;
+        tracing::debug!(url, active = now_active, "chromium render start");
+        ActiveRenderGuard {
+            active,
+            url: url.to_string(),
+            started: Instant::now(),
+        }
+    }
+}
+
+impl Drop for ActiveRenderGuard<'_> {
+    fn drop(&mut self) {
+        let now_active = self.active.fetch_sub(1, Ordering::Relaxed) - 1;
+        tracing::debug!(
+            url = %self.url,
+            active = now_active,
+            elapsed_ms = self.started.elapsed().as_millis(),
+            "chromium render finish"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_build_command_includes_session() {
+        let params = obj(&[("url", str("https://example.com"))]);
+        let msg =
+            String::from_utf8(build_command(7, Some("s1"), "Page.navigate", &params)).unwrap();
+        assert!(msg.contains("\"id\":7"));
+        assert!(msg.contains("\"method\":\"Page.navigate\""));
+        assert!(msg.contains("\"sessionId\":\"s1\""));
+    }
+
+    #[test]
+    fn test_handle_message_routes_events_by_method_and_session() {
+        let inner = Arc::new(CdpInner {
+            next_id: AtomicU64::new(1),
+            next_handler_id: AtomicU64::new(1),
+            pending: Mutex::new(FxHashMap::default()),
+            handlers: Mutex::new(FxHashMap::default()),
+            dead: AtomicBool::new(false),
+        });
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        inner
+            .handlers
+            .lock()
+            .unwrap()
+            .entry("Network.responseReceived".into())
+            .or_default()
+            .push(RegisteredHandler {
+                id: 1,
+                handler: {
+                    let seen = Arc::clone(&seen);
+                    Box::new(move |event| {
+                        seen.lock()
+                            .unwrap()
+                            .push(event.session_id.unwrap_or_default());
+                    })
+                },
+            });
+
+        handle_message(
+            r#"{"method":"Network.responseReceived","sessionId":"s1","params":{"requestId":"r1"}}"#,
+            &inner,
+        );
+        handle_message(
+            r#"{"method":"Page.loadEventFired","sessionId":"s2","params":{}}"#,
+            &inner,
+        );
+        assert_eq!(seen.lock().unwrap().as_slice(), ["s1"]);
+    }
+
+    #[test]
+    fn test_handle_message_matches_command_response() {
+        let inner = Arc::new(CdpInner {
+            next_id: AtomicU64::new(1),
+            next_handler_id: AtomicU64::new(1),
+            pending: Mutex::new(FxHashMap::default()),
+            handlers: Mutex::new(FxHashMap::default()),
+            dead: AtomicBool::new(false),
+        });
+        let (tx, mut rx) = oneshot::channel();
+        inner.pending.lock().unwrap().insert(9, Pending { tx });
+        handle_message(r#"{"id":9,"result":{"sessionId":"abc"}}"#, &inner);
+        let result = rx.try_recv().unwrap().unwrap();
+        assert_eq!(field_str(&result, "sessionId"), Some("abc"));
+    }
+
+    #[test]
+    fn test_parse_browser_ws_url() {
+        let ws = parse_browser_ws_url(
+            r#"{"Browser":"Chrome","webSocketDebuggerUrl":"ws://127.0.0.1:9222/devtools/browser/abc"}"#,
+        )
+        .unwrap();
+        assert_eq!(ws, "ws://127.0.0.1:9222/devtools/browser/abc");
+    }
+
+    #[test]
+    fn test_chromium_args_keep_sandbox() {
+        let args = chromium_args(Path::new("/tmp/profile"), 9222, true, false);
+        assert!(args.contains(&"--headless=new".to_string()));
+        assert!(args.contains(&"--remote-debugging-port=9222".to_string()));
+        assert!(args.contains(&"--user-data-dir=/tmp/profile".to_string()));
+        assert!(args.contains(&"--use-mock-keychain".to_string()));
+        assert!(!args.iter().any(|arg| arg == "--no-sandbox"));
+    }
+
+    #[test]
+    fn test_parse_response_body_base64() {
+        let result = obj(&[("body", str("aGVsbG8=")), ("base64Encoded", boolv(true))]);
+        assert_eq!(parse_response_body(&result).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn test_should_collect_body_filters_documents_scripts_and_large_bodies() {
+        let image = ResponseMeta {
+            url: "https://example.com/a.png".into(),
+            mime_type: "image/png".into(),
+            resource_type: "Image".into(),
+            encoded_len: Some(1024),
+        };
+        assert!(should_collect_body(&image));
+
+        let document = ResponseMeta {
+            resource_type: "Document".into(),
+            ..image.clone()
+        };
+        assert!(!should_collect_body(&document));
+
+        let script = ResponseMeta {
+            resource_type: "Script".into(),
+            mime_type: "application/javascript".into(),
+            ..image.clone()
+        };
+        assert!(!should_collect_body(&script));
+
+        let huge = ResponseMeta {
+            encoded_len: Some(MAX_CDP_BODY_BYTES + 1),
+            ..image
+        };
+        assert!(!should_collect_body(&huge));
+    }
+
+    #[test]
+    fn test_is_html_content_type() {
+        assert!(is_html("text/html; charset=utf-8"));
+        assert!(is_html("application/xhtml+xml"));
+        assert!(!is_html("application/pdf"));
+    }
+
+    #[test]
+    fn test_stealth_js_includes_canvas_noise_defense() {
+        let js = chromium_stealth_js();
+        // Canvas noise: the _noiseCanvas helper must be present.
+        assert!(
+            js.contains("_noiseCanvas"),
+            "stealth JS must contain canvas noise helper"
+        );
+        // toDataURL override: the noise must be applied before every
+        // toDataURL call so Cloudflare's canvas fingerprinting hash breaks.
+        assert!(
+            js.contains("HTMLCanvasElement.prototype.toDataURL"),
+            "stealth JS must override toDataURL for canvas noise"
+        );
+        // Small-canvas guard: noise only applies to canvases ≤ 60 000 px².
+        // This threshold keeps real content canvases (charts, games, maps)
+        // untouched.
+        assert!(
+            js.contains("60000"),
+            "stealth JS must guard canvas noise with pixel-count threshold"
+        );
+        // LSB flip: the actual perturbation that breaks fingerprint hashes.
+        assert!(
+            js.contains("^= 1"),
+            "stealth JS must flip pixel LSB for canvas noise"
+        );
+        // getImageData: required to read back pixel data before noising.
+        assert!(
+            js.contains("getImageData"),
+            "stealth JS must read canvas pixels via getImageData"
+        );
+        // putImageData: required to write noised pixels back.
+        assert!(
+            js.contains("putImageData"),
+            "stealth JS must write noised pixels via putImageData"
+        );
+        // willReadFrequently: needed to avoid GPU readback stalls.
+        assert!(
+            js.contains("willReadFrequently"),
+            "stealth JS must use willReadFrequently hint for canvas noise"
+        );
+    }
+
+    #[test]
+    fn test_user_agent_is_threaded_through_options() {
+        let opts = Options {
+            common: BrowserCommonOptions {
+                headless: true,
+                workers: 1,
+                settle: Duration::from_secs(1),
+                render_timeout: Duration::from_secs(30),
+                scroll: false,
+                http_only: false,
+            },
+            binary: PathBuf::from("chromium"),
+            profile_dir: PathBuf::from("/tmp/p"),
+            control_url: None,
+            stealth: true,
+            debug_trace_dir: None,
+            user_agent: "test-ua/1.0".to_string(),
+        };
+        assert_eq!(opts.user_agent, "test-ua/1.0");
+        // Verify the field survives clone — it's used inside render_target_inner
+        // after the Options is moved into the Pool.
+        let cloned = opts.clone();
+        assert_eq!(cloned.user_agent, "test-ua/1.0");
+    }
+
+    #[test]
+    fn test_ua_override_command_has_required_keys() {
+        // Build the Network.setUserAgentOverride params the same way
+        // render_target_inner does and verify the JSON contains all
+        // required fields. This prevents accidental field renames or
+        // removal that would silently stop the override from working.
+        let params = obj(&[
+            ("userAgent", str("test-ua/1.0")),
+            ("acceptLanguage", str("en-US,en;q=0.9")),
+            ("platform", str("MacIntel")),
+        ]);
+        let msg = String::from_utf8(build_command(
+            1,
+            Some("s1"),
+            "Network.setUserAgentOverride",
+            &params,
+        ))
+        .unwrap();
+        assert!(
+            msg.contains("\"method\":\"Network.setUserAgentOverride\""),
+            "UA override command must use Network.setUserAgentOverride method"
+        );
+        assert!(
+            msg.contains("\"userAgent\""),
+            "UA override must include userAgent field"
+        );
+        assert!(
+            msg.contains("\"acceptLanguage\""),
+            "UA override must include acceptLanguage field"
+        );
+        assert!(
+            msg.contains("\"platform\""),
+            "UA override must include platform field"
+        );
+        assert!(
+            msg.contains("test-ua/1.0"),
+            "UA override must carry the user-provided UA string"
+        );
+        assert!(
+            msg.contains("en-US,en;q=0.9"),
+            "UA override must set Accept-Language to en-US"
+        );
+        assert!(
+            msg.contains("MacIntel"),
+            "UA override must set platform to MacIntel"
+        );
+    }
+}
