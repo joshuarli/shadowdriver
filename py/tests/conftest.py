@@ -13,10 +13,13 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
 
-def _managed_profile_dirs():
+
+def _managed_profile_dirs() -> list[Path]:
     import os as _os
-    dirs = []
+
+    dirs: list[Path] = []
     env = _os.environ.get("SHADOWDRIVER_CACHE_DIR")
     if env:
         _walk(Path(env), depth=3, out=dirs)
@@ -30,14 +33,10 @@ def _managed_profile_dirs():
     return dirs
 
 
-def _walk(root, depth, out):
+def _walk(root: Path, depth: int, out: list[Path]) -> None:
     if depth <= 0 or not root.is_dir():
         return
-    if (
-        (root / "browser-pid").exists()
-        or (root / "bidi-port").exists()
-        or (root / "devtools-port").exists()
-    ):
+    if (root / "browser-pid").exists() or (root / "bidi-port").exists() or (root / "devtools-port").exists():
         out.append(root)
         return
     try:
@@ -48,7 +47,7 @@ def _walk(root, depth, out):
         pass
 
 
-def _pid_alive(pid):
+def _pid_alive(pid: int) -> bool:
     """Check whether a PID is still alive (signal 0 probe)."""
     try:
         os.kill(pid, 0)
@@ -59,18 +58,18 @@ def _pid_alive(pid):
         return True  # assume alive on unexpected error
 
 
-def _kill_process_group(leader_pid):
+def _kill_process_group(leader_pid: int) -> None:
     try:
-        subprocess.run(["/bin/kill", "-TERM", "--", "-{}".format(leader_pid)], timeout=2)
+        subprocess.run(["/bin/kill", "-TERM", "--", f"-{leader_pid}"], timeout=2)
     except Exception:
         pass
     try:
-        subprocess.run(["/bin/kill", "-KILL", "--", "-{}".format(leader_pid)], timeout=2)
+        subprocess.run(["/bin/kill", "-KILL", "--", f"-{leader_pid}"], timeout=2)
     except Exception:
         pass
 
 
-def _kill_profile_stragglers(profile_dir):
+def _kill_profile_stragglers(profile_dir: Path) -> None:
     """Kill any processes whose command line references profile_dir."""
     data_dir = str(profile_dir.resolve())
     try:
@@ -95,10 +94,10 @@ def _kill_profile_stragglers(profile_dir):
         pass
 
 
-def _terminate_profile(profile_dir):
+def _terminate_profile(profile_dir: Path) -> None:
     """Kill the browser for this profile, mirroring Rust terminate_profile_processes."""
     pid_file = profile_dir / "browser-pid"
-    pid = None
+    pid: int | None = None
     try:
         pid = int(pid_file.read_text().strip())
     except Exception:
@@ -119,6 +118,6 @@ def _terminate_profile(profile_dir):
     (profile_dir / "devtools-port").unlink(missing_ok=True)
 
 
-def pytest_sessionfinish(session, exitstatus):
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     for d in _managed_profile_dirs():
         _terminate_profile(d)
