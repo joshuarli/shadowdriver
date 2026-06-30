@@ -446,6 +446,7 @@ impl CrawlerSession {
             false,
         )
         .map_err(|message| CrawlerError::backend(BackendErrorKind::Process, message))?;
+        process::save_browser_pid(&opts.profile_dir, child.id());
         let browser_ws_url =
             crate::chromium::poll_devtools(port, &opts.profile_dir, Duration::from_secs(15))
                 .await
@@ -465,7 +466,6 @@ impl CrawlerSession {
                 CrawlerError::protocol(ProtocolErrorKind::ConnectionDead, message)
             })?;
         crate::chromium::save_devtools_port(&opts.profile_dir, port);
-        process::save_browser_pid(&opts.profile_dir, child.id());
         Ok(connect_chromium(
             conn,
             &opts.profile_dir,

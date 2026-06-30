@@ -1181,6 +1181,7 @@ async fn launch_managed_browser(opts: &Options) -> Result<BrowserState, String> 
             opts.common.headless,
             opts.common.http_only,
         )?;
+        process::save_browser_pid(&opts.profile_dir, child.id());
         let browser_ws_url =
             match poll_devtools(port, &opts.profile_dir, Duration::from_secs(15)).await {
                 Ok(url) => url,
@@ -1243,7 +1244,6 @@ async fn launch_managed_browser(opts: &Options) -> Result<BrowserState, String> 
             }
         };
         save_devtools_port(&opts.profile_dir, port);
-        process::save_browser_pid(&opts.profile_dir, child.id());
         // Clean up any orphaned targets from a previous crashed session.
         // Safe to close all page targets here — we just launched a fresh
         // browser and no other grab processes are connected yet.
@@ -1375,6 +1375,7 @@ pub(crate) fn cleanup_chromium_profile(profile_dir: &Path) {
         "SingletonCookie",
         "DevToolsActivePort",
         "devtools-port",
+        "browser-pid",
     ] {
         let path = profile_dir.join(file);
         let _ = std::fs::remove_file(&path);

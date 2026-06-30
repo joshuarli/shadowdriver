@@ -715,6 +715,7 @@ fn kill_profile(profile_dir: PathBuf, browser: BrowserBackend) {
             let _ = std::fs::remove_file(&path);
         }
     }
+    let _ = std::fs::remove_file(profile_dir.join("browser-pid"));
     match browser {
         BrowserBackend::Firefox => {
             let _ = std::fs::remove_file(profile_dir.join("bidi-port"));
