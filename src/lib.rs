@@ -256,3 +256,4 @@ pub fn force_lazy_load_js() -> &'static str {
 pub fn pre_capture_fixups_js() -> &'static str {
     include_str!("../js/pre_capture.js")
 }
+

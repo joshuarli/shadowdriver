@@ -308,7 +308,7 @@ impl CrawlerSession {
             match connect_firefox(port, &opts.profile_dir, None, opts.persistent).await {
                 Ok(session) => return Ok(session),
                 Err(CrawlerError::Protocol(err))
-                    if process::profile_process_pids(&opts.profile_dir).is_empty() =>
+                    if !process::browser_pid_alive(&opts.profile_dir) =>
                 {
                     process::clear_bidi_port(&opts.profile_dir);
                     tracing::debug!("stale Firefox BiDi port ignored: {}", err.message);
@@ -335,7 +335,7 @@ impl CrawlerSession {
         if opts.persistent {
             process::cleanup_stale_locks(&opts.profile_dir);
             process::cleanup_caches(&opts.profile_dir);
-            if !process::profile_process_pids(&opts.profile_dir).is_empty() {
+            if process::browser_pid_alive(&opts.profile_dir) {
                 return Err(CrawlerError::backend(
                     BackendErrorKind::Process,
                     format!(
@@ -387,7 +387,7 @@ impl CrawlerSession {
             && let Some(port) = crate::chromium::read_devtools_port(&opts.profile_dir)
         {
             let control_url = format!("http://127.0.0.1:{port}");
-            if process::port_owned_by_profile_process(port, &opts.profile_dir) {
+            if process::browser_pid_alive(&opts.profile_dir) {
                 match crate::chromium::resolve_browser_ws_url(&control_url).await {
                     Ok(browser_ws_url) => {
                         let conn =
@@ -423,7 +423,7 @@ impl CrawlerSession {
 
         if opts.persistent {
             crate::chromium::cleanup_chromium_profile(&opts.profile_dir);
-            if !process::profile_process_pids(&opts.profile_dir).is_empty() {
+            if process::browser_pid_alive(&opts.profile_dir) {
                 return Err(CrawlerError::backend(
                     BackendErrorKind::Process,
                     format!(
@@ -450,7 +450,7 @@ impl CrawlerSession {
             crate::chromium::poll_devtools(port, &opts.profile_dir, Duration::from_secs(15))
                 .await
                 .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
-        if !process::port_owned_by_profile_process(port, &opts.profile_dir) {
+        if !process::browser_pid_alive(&opts.profile_dir) {
             return Err(CrawlerError::backend(
                 BackendErrorKind::Process,
                 format!(

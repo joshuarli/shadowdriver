@@ -1138,7 +1138,7 @@ impl DebugTrace {
 /// set to false — the browser process is not ours to terminate.
 async fn try_connect_existing(profile_dir: &Path) -> Option<BrowserState> {
     let port = read_devtools_port(profile_dir)?;
-    if !process::port_owned_by_profile_process(port, profile_dir) {
+    if !process::browser_pid_alive(profile_dir) {
         return None;
     }
     let control_url = format!("http://127.0.0.1:{port}");
@@ -1147,10 +1147,10 @@ async fn try_connect_existing(profile_dir: &Path) -> Option<BrowserState> {
     // Don't clean up orphaned targets — they belong to other grab
     // processes sharing this browser. Only clean up when reconnecting
     // after our own connection dropped (try_reconnect).
-    let pids = process::profile_process_pids(profile_dir);
+    let alive = process::browser_pid_alive(profile_dir);
     tracing::info!(
-        "connected to existing Chromium on port {port} ({} process(es) using profile)",
-        pids.len()
+        "connected to existing Chromium on port {port} (browser {}alive)",
+        if alive { "" } else { "not " }
     );
     Some(BrowserState {
         conn: Some(conn),
@@ -1202,7 +1202,7 @@ async fn launch_managed_browser(opts: &Options) -> Result<BrowserState, String> 
                     continue;
                 }
             };
-        if !process::port_owned_by_profile_process(port, &opts.profile_dir) {
+        if !process::browser_pid_alive(&opts.profile_dir) {
             last_error = Some(format!(
                 "Chromium DevTools port {port} is not owned by profile {}",
                 opts.profile_dir.display()
