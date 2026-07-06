@@ -1318,6 +1318,9 @@ pub(crate) fn launch_chromium(
     extensions: &[PathBuf],
 ) -> Result<Child, String> {
     std::fs::create_dir_all(profile_dir).map_err(|e| format!("create profile dir: {e}"))?;
+    if !extensions.is_empty() {
+        set_developer_mode_pref(profile_dir);
+    }
     let log = std::fs::OpenOptions::new()
         .create(true)
         .write(true)
@@ -1428,6 +1431,39 @@ pub(crate) async fn poll_devtools(
             }
         }
     }
+}
+
+fn set_developer_mode_pref(profile_dir: &Path) {
+    use std::io::Write;
+
+    let prefs_path = profile_dir.join("Preferences");
+    let mut prefs: json::Object = if prefs_path.exists() {
+        match std::fs::read_to_string(&prefs_path) {
+            Ok(text) => match json::from_str(&text) {
+                Ok(json::Value::Object(obj)) => obj,
+                _ => json::Object::new(),
+            },
+            Err(_) => json::Object::new(),
+        }
+    } else {
+        json::Object::new()
+    };
+
+    let extensions = prefs
+        .entry("extensions".into())
+        .or_insert_with(|| json::Value::Object(json::Object::new()));
+    if let json::Value::Object(ext_obj) = extensions {
+        let ui = ext_obj
+            .entry("ui".into())
+            .or_insert_with(|| json::Value::Object(json::Object::new()));
+        if let json::Value::Object(ui_obj) = ui {
+            ui_obj.insert("developer_mode".into(), json::Value::Bool(true));
+        }
+    }
+
+    let json_bytes = json::to_string(&json::Value::Object(prefs));
+    let _ = std::fs::File::create(&prefs_path)
+        .and_then(|mut file| file.write_all(json_bytes.as_bytes()));
 }
 
 pub(crate) fn cleanup_chromium_profile(profile_dir: &Path) {
