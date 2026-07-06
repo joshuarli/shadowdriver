@@ -73,6 +73,7 @@ pub struct ChromiumSessionOptions {
     pub binary: PathBuf,
     pub profile_dir: PathBuf,
     pub control_url: Option<String>,
+    pub extensions: Vec<PathBuf>,
     pub headless: bool,
     pub persistent: bool,
     pub stealth: bool,
@@ -86,6 +87,7 @@ impl ChromiumSessionOptions {
             binary,
             profile_dir,
             control_url: None,
+            extensions: Vec::new(),
             headless: true,
             persistent: true,
             stealth: true,
@@ -399,13 +401,24 @@ impl CrawlerSession {
                                         message,
                                     )
                                 })?;
-                        return Ok(connect_chromium(
-                            conn,
-                            &opts.profile_dir,
-                            None,
-                            opts.persistent,
-                            None,
-                        ));
+                        // An existing persistent browser may have been
+                        // launched before extensions were requested. Reusing
+                        // it would silently skip uBlock, so require an
+                        // extension target before accepting the connection.
+                        if !opts.extensions.is_empty()
+                            && !chromium_has_extension_target(&conn).await.unwrap_or(false)
+                        {
+                            process::terminate_profile_processes(&opts.profile_dir);
+                            crate::chromium::cleanup_chromium_profile(&opts.profile_dir);
+                        } else {
+                            return Ok(connect_chromium(
+                                conn,
+                                &opts.profile_dir,
+                                None,
+                                opts.persistent,
+                                None,
+                            ));
+                        }
                     }
                     Err(message) => {
                         tracing::debug!("stale Chromium DevTools port ignored: {message}")
@@ -444,6 +457,7 @@ impl CrawlerSession {
             port,
             opts.headless,
             false,
+            &opts.extensions,
         )
         .map_err(|message| CrawlerError::backend(BackendErrorKind::Process, message))?;
         process::save_browser_pid(&opts.profile_dir, child.id());
@@ -597,9 +611,12 @@ impl CrawlerSession {
                     if !inner.persistent {
                         let _ = std::fs::remove_dir_all(&inner.profile_dir);
                     }
-                } else if inner.control_url.is_none() {
-                    crate::chromium::cleanup_chromium_profile(&inner.profile_dir);
                 }
+                // For close(false) on a persistent session, leave the
+                // devtools-port/browser-pid rendezvous files in place. The
+                // browser is intentionally still running, and the next
+                // ensure_chromium call needs those files to reconnect to the
+                // warm profile instead of launching a fresh browser.
             }
         }
     }
@@ -1322,6 +1339,13 @@ async fn try_attach_initial_target(conn: &CdpConnection) -> Option<(String, Stri
         return Some((target_id, session_id));
     }
     None
+}
+
+async fn chromium_has_extension_target(
+    conn: &CdpConnection,
+) -> Result<bool, crate::chromium::CdpError> {
+    let result = conn.command(None, "Target.getTargets", obj(&[])).await?;
+    Ok(format!("{result:?}").contains("chrome-extension://"))
 }
 
 impl SessionInner {

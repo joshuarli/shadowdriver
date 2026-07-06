@@ -59,6 +59,7 @@ browser, tab = await shadowdriver.ensure_browser(
     headless=True,
     persistent=True,
     stealth=True,
+    extensions=None,           # optional list of unpacked extension dirs
 )
 ```
 
@@ -219,6 +220,67 @@ await tab.block_requests(patterns)
 Pattern fields (`protocol`, `hostname`, `port`, `pathname`, `search`) are all
 optional — omitted fields match anything.
 
+## Extensions (uBlock Origin)
+
+Chromium supports loading unpacked extensions for ad blocking and content
+filtering. shadowdriver can automatically download, verify, and cache
+[uBlock Origin](https://github.com/gorhill/uBlock) for you.
+
+```python
+import shadowdriver
+
+# Downloads uBlock Origin 1.72.0, verifies its SHA-256, unzips to a
+# versioned cache directory, and returns the path. Subsequent calls reuse the
+# cached directory without re-downloading.
+ublock_dir = await shadowdriver.ensure_ublock_origin()
+
+browser, tab = await shadowdriver.ensure_browser(
+    browser="chromium",
+    extensions=[ublock_dir],
+    persistent=True,
+)
+```
+
+When extensions are provided, Chromium is launched with `--load-extension`
+instead of `--disable-extensions`. On reconnection to a persistent profile,
+shadowdriver verifies that an extension target is present before accepting
+the connection, preventing silent extension-free reuse.
+
+### Version and cache
+
+```python
+print(shadowdriver.UBLOCK_ORIGIN_VERSION)  # "1.72.0"
+```
+
+The cache key is namespaced by version, so bumping `UBLOCK_ORIGIN_VERSION`
+triggers a fresh download. Cache lives under `~/.cache/shadowdriver/extensions/`
+(or `$SHADOWDRIVER_CACHE_DIR` if set).
+
+### Error handling
+
+```python
+from shadowdriver import UblockError
+
+try:
+    ublock_dir = await shadowdriver.ensure_ublock_origin()
+except UblockError as exc:
+    print(f"uBlock setup failed: {exc}")
+```
+
+### Manual extension paths
+
+You can also pass any unpacked Chrome extension directory directly:
+
+```python
+browser, tab = await shadowdriver.ensure_browser(
+    browser="chromium",
+    extensions=[Path("/path/to/extension")],
+)
+```
+
+Extensions are Chromium-only. Passing `extensions` with `browser="firefox"`
+raises `ValueError`.
+
 ## Human-like interaction
 
 ```python
@@ -260,6 +322,7 @@ Three exception types are raised from the library:
 | `shadowdriver.ProtocolError` | Invalid BiDi/CDP command, connection dead, decode error |
 | `shadowdriver.BackendError` | Browser binary not found, process failed to start, filesystem error |
 | `shadowdriver.BrowserInUseError` | Profile already locked by another session |
+| `shadowdriver.UblockError` | uBlock Origin download failed, checksum mismatch, cache error |
 
 All inherit from `Exception`.
 

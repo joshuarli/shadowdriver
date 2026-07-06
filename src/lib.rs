@@ -4,12 +4,14 @@ pub mod crawler;
 pub mod firefox;
 pub mod prefs;
 pub mod process;
+pub mod ublock;
 
 pub use crawler::{
     BackendError, BackendErrorKind, BlockPattern, BrowserInUseError, ChromiumSessionOptions,
     CrawlerError, CrawlerEventHandlerGuard, CrawlerSession, CrawlerTab, FirefoxSessionOptions,
     ProtocolError, ProtocolErrorKind, SegmentCapture, TabOptions,
 };
+pub use ublock::{UBLOCK_ORIGIN_VERSION, UblockError, ensure_ublock_origin};
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -53,6 +55,7 @@ pub struct ChromiumBackendOptions {
     pub binary: PathBuf,
     pub profile_dir: PathBuf,
     pub control_url: Option<String>,
+    pub extensions: Vec<PathBuf>,
     pub stealth: bool,
     pub debug_trace_dir: Option<PathBuf>,
     pub user_agent: String,
@@ -219,6 +222,7 @@ impl Pool {
                     binary: backend.binary,
                     profile_dir: backend.profile_dir,
                     control_url: backend.control_url,
+                    extensions: backend.extensions,
                     stealth: backend.stealth,
                     debug_trace_dir: backend.debug_trace_dir,
                     user_agent: backend.user_agent,
