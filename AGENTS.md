@@ -15,7 +15,8 @@ intermediate Selenium or WebDriver server.
 │   ├── crawler.rs      generic crawler API (sessions, tabs, network, commands)
 │   ├── firefox.rs      Firefox backend (BiDi, launch, profile, render pool)
 │   ├── prefs.rs        Firefox profile preferences (user.js)
-│   └── process.rs      browser process lifecycle (launch, poll, kill, cleanup)
+│   ├── process.rs      browser process lifecycle (launch, poll, kill, cleanup)
+│   └── ublock.rs       uBlock Origin extension download, verification, and unpacking
 ├── js/                 browser-side JS (stealth, scroll, lazy-load, DOM settle)
 ├── py/                 Python bindings (PyO3 + maturin)
 │   ├── Cargo.toml      workspace member, lints inherit from root
@@ -71,6 +72,27 @@ CrawlerError
 `ProtocolError` and `BackendError` carry structured `kind` enums
 (`ProtocolErrorKind`, `BackendErrorKind`) so callers can match on specific
 failure modes without string-parsing.
+
+### Extensions (uBlock Origin)
+
+`ChromiumSessionOptions` accepts an `extensions: Vec<PathBuf>` field. Each
+path must point to an unpacked Chrome extension directory (containing
+`manifest.json`).
+
+When extensions are present, Chromium is launched with `--load-extension`
+instead of `--disable-extensions`. The connection layer verifies that a
+`chrome-extension://` target appears before accepting a persistent browser,
+preventing silent reuse of an extension-free browser that was launched before
+extensions were requested.
+
+**`ensure_ublock_origin()`** downloads uBlock Origin 1.72.0 from GitHub,
+verifies its SHA-256 checksum, unzips it into a versioned cache directory
+(`~/.cache/shadowdriver/extensions/ublock-origin/1.72.0/chromium/`), and
+returns the path. Subsequent calls reuse the cached directory. The cache key
+is namespaced by version so bumping `UBLOCK_ORIGIN_VERSION` triggers a fresh
+download.
+
+`SHADOWDRIVER_CACHE_DIR` overrides the cache root (same as profile caches).
 
 ## Build
 
@@ -145,5 +167,6 @@ processes, even if a prior session left processes behind.
 | `src/lib.rs` | Public API, `BrowserError`, JS `include_str!` entry points, `DEFAULT_*` paths, `managed_profile_dirs()`. |
 | `src/prefs.rs` | Firefox `user.js` preferences as a const array. |
 | `src/process.rs` | Process launch, port discovery, PID tracking, process-group termination, profile cache/lock cleanup. |
+| `src/ublock.rs` | Downloads and caches uBlock Origin for Chromium. SHA-256 verification, unzip, versioned cache dir. |
 | `py/src/lib.rs` | PyO3 wrappers: `Browser`, `Tab`, `BrowserSessionContext`, all free functions, error mapping (`to_py_err`). |
 | `js/` | Browser-side scripts: stealth overrides, forced lazy-load, asset preloading, DOM settle, pre-capture fixups. |

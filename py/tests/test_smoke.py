@@ -21,6 +21,7 @@ class TestModule:
         "ProtocolError",
         "BrowserInUseError",
         "BackendError",
+        "UblockError",
         # Classes
         "Browser",
         "Tab",
@@ -28,6 +29,8 @@ class TestModule:
         # Free functions
         "ensure_browser",
         "browser_session",
+        "ensure_ublock_origin",
+        "UBLOCK_ORIGIN_VERSION",
         "navigate",
         "fetch_bytes",
         "human_click",
@@ -69,6 +72,11 @@ class TestExceptions:
     def test_backend_error(self) -> None:
         assert issubclass(shadowdriver.BackendError, Exception)
         exc = shadowdriver.BackendError("test message")
+        assert str(exc) == "test message"
+
+    def test_ublock_error(self) -> None:
+        assert issubclass(shadowdriver.UblockError, Exception)
+        exc = shadowdriver.UblockError("test message")
         assert str(exc) == "test message"
 
 

@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use ::shadowdriver::{
     BlockPattern, ChromiumSessionOptions, CrawlerError, CrawlerSession, CrawlerTab,
-    FirefoxSessionOptions, TabOptions,
+    FirefoxSessionOptions, TabOptions, UBLOCK_ORIGIN_VERSION,
+    ensure_ublock_origin as ensure_ublock_origin_impl,
 };
 use miniserde::json;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
@@ -19,6 +20,7 @@ pyo3::create_exception!(
     pyo3::exceptions::PyException
 );
 pyo3::create_exception!(shadowdriver, BackendError, pyo3::exceptions::PyException);
+pyo3::create_exception!(shadowdriver, UblockError, pyo3::exceptions::PyException);
 
 #[pyclass(name = "Browser", skip_from_py_object)]
 #[derive(Clone)]
@@ -47,6 +49,7 @@ struct PyOptions {
     persistent: bool,
     stealth: bool,
     terminate: bool,
+    extensions: Vec<PathBuf>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -296,7 +299,7 @@ impl PyBrowserSessionContext {
 }
 
 #[pyfunction]
-#[pyo3(signature = (*, browser="firefox".to_string(), binary=None, profile_dir=None, headless=true, persistent=true, stealth=true))]
+#[pyo3(signature = (*, browser="chromium".to_string(), binary=None, profile_dir=None, headless=true, persistent=true, stealth=true, extensions=None))]
 fn ensure_browser<'py>(
     py: Python<'py>,
     browser: String,
@@ -305,6 +308,7 @@ fn ensure_browser<'py>(
     headless: bool,
     persistent: bool,
     stealth: bool,
+    extensions: Option<Vec<PathBuf>>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let options = options(
         &browser,
@@ -314,6 +318,7 @@ fn ensure_browser<'py>(
         persistent,
         stealth,
         true,
+        extensions,
     )?;
     pyo3_async_runtimes::tokio::future_into_py(py, async move {
         let (browser, tab) = ensure_browser_inner(options).await?;
@@ -326,7 +331,7 @@ fn ensure_browser<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (*, browser="firefox".to_string(), binary=None, profile_dir=None, headless=true, persistent=true, stealth=true, terminate=true))]
+#[pyo3(signature = (*, browser="chromium".to_string(), binary=None, profile_dir=None, headless=true, persistent=true, stealth=true, terminate=true, extensions=None))]
 fn browser_session(
     browser: String,
     binary: Option<PathBuf>,
@@ -335,6 +340,7 @@ fn browser_session(
     persistent: bool,
     stealth: bool,
     terminate: bool,
+    extensions: Option<Vec<PathBuf>>,
 ) -> PyResult<PyBrowserSessionContext> {
     Ok(PyBrowserSessionContext {
         options: options(
@@ -345,6 +351,7 @@ fn browser_session(
             persistent,
             stealth,
             terminate,
+            extensions,
         )?,
         state: Arc::new(Mutex::new(None)),
     })
@@ -415,6 +422,16 @@ fn sleep<'py>(py: Python<'py>, ms: f64) -> PyResult<Bound<'py, PyAny>> {
 }
 
 #[pyfunction]
+fn ensure_ublock_origin<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    pyo3_async_runtimes::tokio::future_into_py(py, async move {
+        let path = ensure_ublock_origin_impl()
+            .await
+            .map_err(|e| UblockError::new_err(e.to_string()))?;
+        Ok(path)
+    })
+}
+
+#[pyfunction]
 fn default_firefox_binary<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
     pyo3_async_runtimes::tokio::future_into_py(py, async {
         Ok(PathBuf::from(::shadowdriver::DEFAULT_FIREFOX_BINARY))
@@ -429,21 +446,21 @@ fn default_chromium_binary<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> 
 }
 
 #[pyfunction]
-#[pyo3(signature = (browser="firefox".to_string()))]
+#[pyo3(signature = (browser="chromium".to_string()))]
 fn default_browser_binary<'py>(py: Python<'py>, browser: String) -> PyResult<Bound<'py, PyAny>> {
     let backend = parse_backend(&browser)?;
     pyo3_async_runtimes::tokio::future_into_py(py, async move { Ok(default_binary(backend)) })
 }
 
 #[pyfunction]
-#[pyo3(signature = (browser="firefox".to_string()))]
+#[pyo3(signature = (browser="chromium".to_string()))]
 fn default_profile_dir<'py>(py: Python<'py>, browser: String) -> PyResult<Bound<'py, PyAny>> {
     let backend = parse_backend(&browser)?;
     pyo3_async_runtimes::tokio::future_into_py(py, async move { Ok(managed_profile_dir(backend)) })
 }
 
 #[pyfunction]
-#[pyo3(signature = (profile_dir=None, browser="firefox".to_string()))]
+#[pyo3(signature = (profile_dir=None, browser="chromium".to_string()))]
 fn profile_process_commands<'py>(
     py: Python<'py>,
     profile_dir: Option<PathBuf>,
@@ -461,7 +478,7 @@ fn profile_process_commands<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (lines=40, profile_dir=None, browser="firefox".to_string()))]
+#[pyo3(signature = (lines=40, profile_dir=None, browser="chromium".to_string()))]
 fn firefox_log_tail<'py>(
     py: Python<'py>,
     lines: usize,
@@ -482,7 +499,7 @@ fn firefox_log_tail<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (lines=40, profile_dir=None, browser="firefox".to_string()))]
+#[pyo3(signature = (lines=40, profile_dir=None, browser="chromium".to_string()))]
 fn browser_log_tail<'py>(
     py: Python<'py>,
     lines: usize,
@@ -493,7 +510,7 @@ fn browser_log_tail<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (profile_dir=None, browser="firefox".to_string()))]
+#[pyo3(signature = (profile_dir=None, browser="chromium".to_string()))]
 fn kill<'py>(
     py: Python<'py>,
     profile_dir: Option<PathBuf>,
@@ -517,11 +534,14 @@ fn shadowdriver(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ProtocolError", py.get_type::<ProtocolError>())?;
     m.add("BrowserInUseError", py.get_type::<BrowserInUseError>())?;
     m.add("BackendError", py.get_type::<BackendError>())?;
+    m.add("UblockError", py.get_type::<UblockError>())?;
+    m.add("UBLOCK_ORIGIN_VERSION", UBLOCK_ORIGIN_VERSION)?;
     m.add_class::<PyBrowser>()?;
     m.add_class::<PyTab>()?;
     m.add_class::<PyBrowserSessionContext>()?;
     m.add_function(wrap_pyfunction!(ensure_browser, m)?)?;
     m.add_function(wrap_pyfunction!(browser_session, m)?)?;
+    m.add_function(wrap_pyfunction!(ensure_ublock_origin, m)?)?;
     m.add_function(wrap_pyfunction!(navigate, m)?)?;
     m.add_function(wrap_pyfunction!(fetch_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(human_click, m)?)?;
@@ -555,6 +575,7 @@ async fn ensure_browser_inner(options: PyOptions) -> PyResult<(CrawlerSession, C
             opts.headless = options.headless;
             opts.persistent = options.persistent;
             opts.stealth = options.stealth;
+            opts.extensions = options.extensions.clone();
             CrawlerSession::ensure_chromium(opts)
                 .await
                 .map_err(to_py_err)?
@@ -585,8 +606,14 @@ fn options(
     persistent: bool,
     stealth: bool,
     terminate: bool,
+    extensions: Option<Vec<PathBuf>>,
 ) -> PyResult<PyOptions> {
     let browser = parse_backend(browser)?;
+    if !extensions.as_ref().map_or(true, |e| e.is_empty()) && browser == BrowserBackend::Firefox {
+        return Err(PyValueError::new_err(
+            "extensions are only supported with Chromium",
+        ));
+    }
     Ok(PyOptions {
         browser,
         binary: binary.unwrap_or_else(|| default_binary(browser)),
@@ -595,6 +622,7 @@ fn options(
         persistent,
         stealth,
         terminate,
+        extensions: extensions.unwrap_or_default(),
     })
 }
 

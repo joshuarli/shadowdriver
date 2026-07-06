@@ -6,6 +6,7 @@ __version__: str
 class ProtocolError(Exception): ...
 class BrowserInUseError(Exception): ...
 class BackendError(Exception): ...
+class UblockError(Exception): ...
 
 class Browser:
     @property
@@ -56,22 +57,24 @@ class BrowserSessionContext:
 
 def ensure_browser(
     *,
-    browser: str = "firefox",
+    browser: str = "chromium",
     binary: str | Path | None = None,
     profile_dir: str | Path | None = None,
     headless: bool = True,
     persistent: bool = True,
     stealth: bool = True,
+    extensions: list[str | Path] | None = None,
 ) -> Awaitable[tuple[Browser, Tab]]: ...
 def browser_session(
     *,
-    browser: str = "firefox",
+    browser: str = "chromium",
     binary: str | Path | None = None,
     profile_dir: str | Path | None = None,
     headless: bool = True,
     persistent: bool = True,
     stealth: bool = True,
     terminate: bool = True,
+    extensions: list[str | Path] | None = None,
 ) -> BrowserSessionContext: ...
 def navigate(tab: Tab, url: str, timeout: float | None = None) -> Awaitable[None]: ...
 def fetch_bytes(tab: Tab, url: str) -> Awaitable[bytes]: ...
@@ -85,26 +88,29 @@ def sleep(ms: float) -> Awaitable[None]: ...
 def default_firefox_binary() -> Awaitable[Path]: ...
 def default_chromium_binary() -> Awaitable[Path]: ...
 def default_browser_binary(
-    browser: str = "firefox",
+    browser: str = "chromium",
 ) -> Awaitable[Path]: ...
 def default_profile_dir(
-    browser: str = "firefox",
+    browser: str = "chromium",
 ) -> Awaitable[Path]: ...
 def profile_process_commands(
     profile_dir: str | Path | None = None,
-    browser: str = "firefox",
+    browser: str = "chromium",
 ) -> Awaitable[list[str]]: ...
 def firefox_log_tail(
     lines: int = 40,
     profile_dir: str | Path | None = None,
-    browser: str = "firefox",
+    browser: str = "chromium",
 ) -> Awaitable[str]: ...
 def browser_log_tail(
     lines: int = 40,
     profile_dir: str | Path | None = None,
-    browser: str = "firefox",
+    browser: str = "chromium",
 ) -> Awaitable[str]: ...
 def kill(
     profile_dir: str | Path | None = None,
-    browser: str = "firefox",
+    browser: str = "chromium",
 ) -> Awaitable[None]: ...
+def ensure_ublock_origin() -> Awaitable[Path]: ...
+
+UBLOCK_ORIGIN_VERSION: str

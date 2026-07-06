@@ -43,6 +43,7 @@ pub struct Options {
     pub binary: PathBuf,
     pub profile_dir: PathBuf,
     pub control_url: Option<String>,
+    pub extensions: Vec<PathBuf>,
     pub stealth: bool,
     pub debug_trace_dir: Option<PathBuf>,
     pub user_agent: String,
@@ -93,7 +94,9 @@ impl Pool {
                 if attempt > 0 {
                     tokio::time::sleep(Duration::from_millis(800)).await;
                 }
-                if let Some(s) = try_connect_existing(&opts.profile_dir).await {
+                if let Some(s) =
+                    try_connect_existing(&opts.profile_dir, !opts.extensions.is_empty()).await
+                {
                     state_opt = Some(s);
                     break;
                 }
@@ -109,7 +112,10 @@ impl Pool {
                         Err(e) => {
                             // Final fallback: another process may have
                             // beaten us to it despite our checks.
-                            if let Some(state) = try_connect_existing(&opts.profile_dir).await {
+                            if let Some(state) =
+                                try_connect_existing(&opts.profile_dir, !opts.extensions.is_empty())
+                                    .await
+                            {
                                 tracing::info!(
                                     "connected to browser launched by another process after our launch attempt failed"
                                 );
@@ -731,7 +737,12 @@ impl Pool {
                     // Before launching, check if another process already
                     // started a browser. This avoids the cascade where
                     // every process kills the previous one's launch.
-                    if let Some(s) = try_connect_existing(&self.opts.profile_dir).await {
+                    if let Some(s) = try_connect_existing(
+                        &self.opts.profile_dir,
+                        !self.opts.extensions.is_empty(),
+                    )
+                    .await
+                    {
                         *state = s;
                     } else {
                         *state = launch_managed_browser(&self.opts)
@@ -1164,7 +1175,10 @@ impl DebugTrace {
 /// Returns None when no browser is running, the port file is stale, or the CDP
 /// handshake fails. On success the caller gets a BrowserState with owns_browser
 /// set to false — the browser process is not ours to terminate.
-async fn try_connect_existing(profile_dir: &Path) -> Option<BrowserState> {
+async fn try_connect_existing(
+    profile_dir: &Path,
+    require_extensions: bool,
+) -> Option<BrowserState> {
     let port = read_devtools_port(profile_dir)?;
     if !process::browser_pid_alive(profile_dir) {
         return None;
@@ -1172,6 +1186,9 @@ async fn try_connect_existing(profile_dir: &Path) -> Option<BrowserState> {
     let control_url = format!("http://127.0.0.1:{port}");
     let ws_url = resolve_browser_ws_url(&control_url).await.ok()?;
     let conn = CdpConnection::connect(&ws_url).await.ok()?;
+    if require_extensions && !chromium_has_extension_target(&conn).await.ok()? {
+        return None;
+    }
     // Don't clean up orphaned targets — they belong to other grab
     // processes sharing this browser. Only clean up when reconnecting
     // after our own connection dropped (try_reconnect).
@@ -1186,6 +1203,11 @@ async fn try_connect_existing(profile_dir: &Path) -> Option<BrowserState> {
         control_url,
         owns_browser: false,
     })
+}
+
+async fn chromium_has_extension_target(conn: &CdpConnection) -> Result<bool, CdpError> {
+    let result = conn.command(None, "Target.getTargets", obj(&[])).await?;
+    Ok(format!("{result:?}").contains("chrome-extension://"))
 }
 
 async fn launch_managed_browser(opts: &Options) -> Result<BrowserState, String> {
@@ -1208,6 +1230,7 @@ async fn launch_managed_browser(opts: &Options) -> Result<BrowserState, String> 
             port,
             opts.common.headless,
             opts.common.http_only,
+            &opts.extensions,
         )?;
         process::save_browser_pid(&opts.profile_dir, child.id());
         let browser_ws_url =
@@ -1292,6 +1315,7 @@ pub(crate) fn launch_chromium(
     port: u16,
     headless: bool,
     http_only: bool,
+    extensions: &[PathBuf],
 ) -> Result<Child, String> {
     std::fs::create_dir_all(profile_dir).map_err(|e| format!("create profile dir: {e}"))?;
     let log = std::fs::OpenOptions::new()
@@ -1301,7 +1325,7 @@ pub(crate) fn launch_chromium(
         .open(profile_dir.join("chromium.log"))
         .map_err(|e| format!("open log: {e}"))?;
 
-    let args = chromium_args(profile_dir, port, headless, http_only);
+    let args = chromium_args(profile_dir, port, headless, http_only, extensions);
 
     Command::new(binary)
         .process_group(0)
@@ -1315,7 +1339,13 @@ pub(crate) fn launch_chromium(
         .map_err(|e| format!("spawn Chromium: {e} (tried {})", binary.display()))
 }
 
-fn chromium_args(profile_dir: &Path, port: u16, headless: bool, http_only: bool) -> Vec<String> {
+fn chromium_args(
+    profile_dir: &Path,
+    port: u16,
+    headless: bool,
+    http_only: bool,
+    extensions: &[PathBuf],
+) -> Vec<String> {
     let mut args = Vec::new();
     if headless {
         args.push("--headless=new".to_string());
@@ -1347,18 +1377,27 @@ fn chromium_args(profile_dir: &Path, port: u16, headless: bool, http_only: bool)
         "--disable-renderer-backgrounding".to_string(),
         "--disable-infobars".to_string(),
         "--disable-field-trial-config".to_string(),
-        "--disable-background-networking".to_string(),
         "--disable-client-side-phishing-detection".to_string(),
-        "--disable-component-extensions-with-background-pages".to_string(),
-        "--disable-component-update".to_string(),
         "--disable-default-apps".to_string(),
-        "--disable-extensions".to_string(),
         "--disable-breakpad".to_string(),
         "--disable-sync".to_string(),
         "--force-webrtc-ip-handling-policy=default_public_interface_only".to_string(),
         "--disable-dev-shm-usage".to_string(),
         "about:blank".to_string(),
     ]);
+    if extensions.is_empty() {
+        args.push("--disable-background-networking".to_string());
+        args.push("--disable-component-extensions-with-background-pages".to_string());
+        args.push("--disable-component-update".to_string());
+        args.push("--disable-extensions".to_string());
+    } else {
+        let extension_arg = extensions
+            .iter()
+            .map(|path| path.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join(",");
+        args.push(format!("--load-extension={extension_arg}"));
+    }
     args
 }
 
@@ -2206,12 +2245,32 @@ mod tests {
 
     #[test]
     fn test_chromium_args_keep_sandbox() {
-        let args = chromium_args(Path::new("/tmp/profile"), 9222, true, false);
+        let args = chromium_args(Path::new("/tmp/profile"), 9222, true, false, &[]);
         assert!(args.contains(&"--headless=new".to_string()));
         assert!(args.contains(&"--remote-debugging-port=9222".to_string()));
         assert!(args.contains(&"--user-data-dir=/tmp/profile".to_string()));
         assert!(args.contains(&"--use-mock-keychain".to_string()));
+        assert!(args.contains(&"--disable-extensions".to_string()));
         assert!(!args.iter().any(|arg| arg == "--no-sandbox"));
+    }
+
+    #[test]
+    fn test_chromium_args_load_extensions_when_configured() {
+        let extensions = vec![PathBuf::from("/tmp/ext-a"), PathBuf::from("/tmp/ext-b")];
+        let args = chromium_args(Path::new("/tmp/profile"), 9222, true, false, &extensions);
+        assert!(!args.iter().any(|arg| arg == "--disable-extensions"));
+        assert!(
+            !args
+                .iter()
+                .any(|arg| arg == "--disable-background-networking")
+        );
+        assert!(
+            !args
+                .iter()
+                .any(|arg| arg == "--disable-component-extensions-with-background-pages")
+        );
+        assert!(!args.iter().any(|arg| arg == "--disable-component-update"));
+        assert!(args.contains(&"--load-extension=/tmp/ext-a,/tmp/ext-b".to_string()));
     }
 
     #[test]
@@ -2314,6 +2373,7 @@ mod tests {
             binary: PathBuf::from("chromium"),
             profile_dir: PathBuf::from("/tmp/p"),
             control_url: None,
+            extensions: Vec::new(),
             stealth: true,
             debug_trace_dir: None,
             user_agent: "test-ua/1.0".to_string(),
