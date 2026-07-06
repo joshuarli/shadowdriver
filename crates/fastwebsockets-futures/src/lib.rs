@@ -28,7 +28,6 @@ mod mask;
 use bytes::Buf;
 
 use bytes::BytesMut;
-#[cfg(feature = "unstable-split")]
 use std::future::Future;
 
 use futures::io::AsyncRead;
@@ -38,8 +37,6 @@ use futures::io::AsyncWriteExt;
 
 pub use crate::close::CloseCode;
 pub use crate::error::WebSocketError;
-pub use crate::fragment::FragmentCollector;
-#[cfg(feature = "unstable-split")]
 pub use crate::fragment::FragmentCollectorRead;
 pub use crate::frame::Frame;
 pub use crate::frame::OpCode;
@@ -71,19 +68,16 @@ pub(crate) struct ReadHalf {
     buffer: BytesMut,
 }
 
-#[cfg(feature = "unstable-split")]
 pub struct WebSocketRead<S> {
     stream: S,
     read_half: ReadHalf,
 }
 
-#[cfg(feature = "unstable-split")]
 pub struct WebSocketWrite<S> {
     stream: S,
     write_half: WriteHalf,
 }
 
-#[cfg(feature = "unstable-split")]
 /// Create a split `WebSocketRead`/`WebSocketWrite` pair from a stream that has already completed the WebSocket handshake.
 pub fn after_handshake_split<R, W>(
     read: R,
@@ -106,7 +100,6 @@ where
     )
 }
 
-#[cfg(feature = "unstable-split")]
 impl<'f, S> WebSocketRead<S> {
     /// Consumes the `WebSocketRead` and returns the underlying stream.
     #[inline]
@@ -169,7 +162,6 @@ impl<'f, S> WebSocketRead<S> {
     }
 }
 
-#[cfg(feature = "unstable-split")]
 impl<'f, S> WebSocketWrite<S> {
     /// Sets whether to use vectored writes. This option does not guarantee that vectored writes will be always used.
     ///
@@ -214,157 +206,6 @@ where
     S: AsyncWrite + Unpin,
 {
     stream.flush().await.map_err(WebSocketError::IoError)
-}
-
-/// WebSocket protocol implementation over an async stream.
-pub struct WebSocket<S> {
-    stream: S,
-    write_half: WriteHalf,
-    read_half: ReadHalf,
-}
-
-impl<'f, S> WebSocket<S> {
-    /// Creates a new `WebSocket` from a stream that has already completed the WebSocket handshake.
-    pub fn after_handshake(stream: S, role: Role) -> Self
-    where
-        S: AsyncRead + AsyncWrite + Unpin,
-    {
-        Self {
-            stream,
-            write_half: WriteHalf::after_handshake(role),
-            read_half: ReadHalf::after_handshake(role),
-        }
-    }
-
-    /// Split a [`WebSocket`] into a [`WebSocketRead`] and [`WebSocketWrite`] half. Note that the split version does not
-    /// handle fragmented packets and you may wish to create a [`FragmentCollectorRead`] over top of the read half that
-    /// is returned.
-    #[cfg(feature = "unstable-split")]
-    pub fn split<R, W>(
-        self,
-        split_fn: impl Fn(S) -> (R, W),
-    ) -> (WebSocketRead<R>, WebSocketWrite<W>)
-    where
-        S: AsyncRead + AsyncWrite + Unpin,
-        R: AsyncRead + Unpin,
-        W: AsyncWrite + Unpin,
-    {
-        let (stream, read, write) = self.into_parts_internal();
-        let (r, w) = split_fn(stream);
-        (
-            WebSocketRead {
-                stream: r,
-                read_half: read,
-            },
-            WebSocketWrite {
-                stream: w,
-                write_half: write,
-            },
-        )
-    }
-
-    /// Consumes the `WebSocket` and returns the underlying stream.
-    #[inline]
-    pub fn into_inner(self) -> S {
-        self.stream
-    }
-
-    /// Consumes the `WebSocket` and returns the underlying stream.
-    #[inline]
-    pub(crate) fn into_parts_internal(self) -> (S, ReadHalf, WriteHalf) {
-        (self.stream, self.read_half, self.write_half)
-    }
-
-    /// Sets whether to use vectored writes. This option does not guarantee that vectored writes will be always used.
-    ///
-    /// Default: `true`
-    pub fn set_writev(&mut self, vectored: bool) {
-        self.write_half.vectored = vectored;
-    }
-
-    pub fn set_writev_threshold(&mut self, threshold: usize) {
-        self.read_half.writev_threshold = threshold;
-        self.write_half.writev_threshold = threshold;
-    }
-
-    /// Sets whether to automatically close the connection when a close frame is received. When set to `false`, the application will have to manually send close frames.
-    ///
-    /// Default: `true`
-    pub fn set_auto_close(&mut self, auto_close: bool) {
-        self.read_half.auto_close = auto_close;
-    }
-
-    /// Sets whether to automatically send a pong frame when a ping frame is received.
-    ///
-    /// Default: `true`
-    pub fn set_auto_pong(&mut self, auto_pong: bool) {
-        self.read_half.auto_pong = auto_pong;
-    }
-
-    /// Sets the maximum message size in bytes. If a message is received that is larger than this, the connection will be closed.
-    ///
-    /// Default: 64 MiB
-    pub fn set_max_message_size(&mut self, max_message_size: usize) {
-        self.read_half.max_message_size = max_message_size;
-    }
-
-    /// Sets whether to automatically apply the mask to the frame payload.
-    ///
-    /// Default: `true`
-    pub fn set_auto_apply_mask(&mut self, auto_apply_mask: bool) {
-        self.read_half.auto_apply_mask = auto_apply_mask;
-        self.write_half.auto_apply_mask = auto_apply_mask;
-    }
-
-    pub fn is_closed(&self) -> bool {
-        self.write_half.closed
-    }
-
-    /// Writes a frame to the stream.
-    pub async fn write_frame(&mut self, frame: Frame<'f>) -> Result<(), WebSocketError>
-    where
-        S: AsyncRead + AsyncWrite + Unpin,
-    {
-        self.write_half.write_frame(&mut self.stream, frame).await?;
-        Ok(())
-    }
-
-    /// Flushes the data from the underlying stream.
-    ///
-    /// if the underlying stream is buffered (i.e: TlsStream<TcpStream>), it is needed to call flush
-    /// to be sure that the written frame are correctly pushed down to the bottom stream/channel.
-    pub async fn flush(&mut self) -> Result<(), WebSocketError>
-    where
-        S: AsyncWrite + Unpin,
-    {
-        flush(&mut self.stream).await
-    }
-
-    /// Reads a frame from the stream.
-    ///
-    /// This method will unmask the frame payload. For fragmented frames, use `FragmentCollector::read_frame`.
-    ///
-    /// Text frames payload is guaranteed to be valid UTF-8.
-    pub async fn read_frame(&mut self) -> Result<Frame<'f>, WebSocketError>
-    where
-        S: AsyncRead + AsyncWrite + Unpin,
-    {
-        loop {
-            let (res, obligated_send) = self.read_half.read_frame_inner(&mut self.stream).await;
-            let is_closed = self.write_half.closed;
-            if let Some(frame) = obligated_send {
-                if !is_closed {
-                    self.write_half.write_frame(&mut self.stream, frame).await?;
-                }
-            }
-            if let Some(frame) = res? {
-                if is_closed && frame.opcode != OpCode::Close {
-                    return Err(WebSocketError::ConnectionClosed);
-                }
-                break Ok(frame);
-            }
-        }
-    }
 }
 
 const MAX_HEADER_SIZE: usize = 14;
@@ -428,13 +269,7 @@ impl ReadHalf {
                             frame.payload[0..2].try_into().unwrap(),
                         ));
 
-                        #[cfg(feature = "simd")]
                         if simdutf8::basic::from_utf8(&frame.payload[2..]).is_err() {
-                            return (Err(WebSocketError::InvalidUTF8), None);
-                        };
-
-                        #[cfg(not(feature = "simd"))]
-                        if std::str::from_utf8(&frame.payload[2..]).is_err() {
                             return (Err(WebSocketError::InvalidUTF8), None);
                         };
 
@@ -590,60 +425,4 @@ impl WriteHalf {
 
         Ok(())
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::pin::Pin;
-    use std::task::{Context, Poll};
-
-    #[allow(dead_code)]
-    struct TestStream;
-
-    impl AsyncRead for TestStream {
-        fn poll_read(
-            self: Pin<&mut Self>,
-            _cx: &mut Context<'_>,
-            _buf: &mut [u8],
-        ) -> Poll<std::io::Result<usize>> {
-            Poll::Ready(Ok(0))
-        }
-    }
-
-    impl AsyncWrite for TestStream {
-        fn poll_write(
-            self: Pin<&mut Self>,
-            _cx: &mut Context<'_>,
-            _buf: &[u8],
-        ) -> Poll<std::io::Result<usize>> {
-            Poll::Ready(Ok(0))
-        }
-
-        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-            Poll::Ready(Ok(()))
-        }
-
-        fn poll_close(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-            Poll::Ready(Ok(()))
-        }
-    }
-
-    const _: () = {
-        const fn assert_unsync<S>() {
-            trait AmbiguousIfImpl<A> {
-                fn some_item() {}
-            }
-
-            impl<T: ?Sized> AmbiguousIfImpl<()> for T {}
-
-            #[allow(dead_code)]
-            struct Invalid;
-
-            impl<T: ?Sized + Sync> AmbiguousIfImpl<Invalid> for T {}
-
-            let _ = <S as AmbiguousIfImpl<_>>::some_item;
-        }
-        assert_unsync::<WebSocket<TestStream>>();
-    };
 }
