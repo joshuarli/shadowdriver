@@ -5,24 +5,18 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use fastwebsockets::OpCode;
-use http_body_util::{BodyExt, Empty};
-use hyper::body::Bytes;
-use hyper::{Request, Uri};
-use hyper_util::client::legacy::Client;
-use hyper_util::rt::{TokioExecutor, TokioIo};
+use crate::rt;
+use crate::rt::sync::{Semaphore, oneshot};
+use fastwebsockets_futures::{self as fws, OpCode, Role};
 use miniserde::json;
 use rustc_hash::{FxHashMap, FxHashSet};
-use tokio::net::TcpStream;
-use tokio::sync::{Semaphore, oneshot};
 use url::Url;
 
 use crate::process;
 use crate::{BrowserCommonOptions, BrowserError, CollectedResponse, RenderResult};
 
-type WsRead = fastwebsockets::WebSocketRead<tokio::io::ReadHalf<TokioIo<hyper::upgrade::Upgraded>>>;
-type WsWrite =
-    fastwebsockets::WebSocketWrite<tokio::io::WriteHalf<TokioIo<hyper::upgrade::Upgraded>>>;
+type WsRead = fastwebsockets_futures::WebSocketRead<crate::rt::net::TcpStream>;
+type WsWrite = fastwebsockets_futures::WebSocketWrite<crate::rt::net::TcpStream>;
 
 /// Items sent through the write channel to the writer task.
 enum WriteItem {
@@ -53,7 +47,7 @@ pub struct Pool {
     opts: Options,
     sem: Arc<Semaphore>,
     get_body_sem: Arc<Semaphore>,
-    state: tokio::sync::Mutex<BrowserState>,
+    state: crate::rt::sync::AsyncMutex<BrowserState>,
     active: AtomicUsize,
     terminated: AtomicBool,
 }
@@ -92,7 +86,7 @@ impl Pool {
             let mut state_opt = None;
             for attempt in 0..4 {
                 if attempt > 0 {
-                    tokio::time::sleep(Duration::from_millis(800)).await;
+                    rt::sleep(Duration::from_millis(800)).await;
                 }
                 if let Some(s) =
                     try_connect_existing(&opts.profile_dir, !opts.extensions.is_empty()).await
@@ -132,7 +126,7 @@ impl Pool {
         let pool = Pool {
             sem: Arc::new(Semaphore::new(opts.common.workers)),
             get_body_sem: Arc::new(Semaphore::new(opts.common.workers)),
-            state: tokio::sync::Mutex::new(state),
+            state: crate::rt::sync::AsyncMutex::new(state),
             active: AtomicUsize::new(0),
             terminated: AtomicBool::new(false),
             opts,
@@ -143,7 +137,7 @@ impl Pool {
 
     pub async fn render(&self, url: &str) -> Result<RenderResult, BrowserError> {
         let timeout = self.opts.common.render_timeout;
-        match tokio::time::timeout(timeout, self.render_inner(url)).await {
+        match rt::timeout(timeout, self.render_inner(url)).await {
             Ok(result) => result,
             Err(_) => Err(BrowserError::Timeout {
                 backend: "chromium",
@@ -242,11 +236,12 @@ impl Pool {
         // Fire independent domain-enabling commands in parallel to save
         // several round-trip latencies per page. These have no ordering
         // dependency on each other.
-        let setup = tokio::try_join!(
+        let setup = rt::try_join3(
             conn.command(Some(session_id), "Page.enable", obj(&[])),
             conn.command(Some(session_id), "Runtime.enable", obj(&[])),
             conn.command(Some(session_id), "Network.enable", obj(&[])),
-        );
+        )
+        .await;
         setup.map_err(chromium_protocol_error)?;
 
         // Auto-attach and metrics can race with the above without issue.
@@ -304,7 +299,8 @@ impl Pool {
         } else {
             None
         };
-        let (_, _, _, _) = tokio::try_join!(auto_attach, metrics, ua_override, tz_override)
+        let (_, _, _, _) = rt::try_join4(auto_attach, metrics, ua_override, tz_override)
+            .await
             .map_err(chromium_protocol_error)?;
         if let Some(fut) = stealth_setup {
             let _ = fut.await;
@@ -341,7 +337,7 @@ impl Pool {
                     }
                     let conn = handler_conn.clone();
                     let user_agent = user_agent.clone();
-                    tokio::spawn(async move {
+                    rt::spawn(async move {
                         let _ = conn
                             .command(Some(&child_session), "Page.enable", obj(&[]))
                             .await;
@@ -504,7 +500,7 @@ impl Pool {
         // about:blank's load event fires during Page.enable (before this
         // handler is registered), so the next loadEventFired is for our
         // real navigation.
-        let (load_tx, load_rx) = tokio::sync::oneshot::channel::<()>();
+        let (load_tx, load_rx) = crate::rt::sync::oneshot::channel::<()>();
         let load_tx = Arc::new(Mutex::new(Some(load_tx)));
         let _load_handler = conn.add_handler("Page.loadEventFired", move |_event| {
             if let Some(tx) = load_tx.lock().unwrap().take() {
@@ -522,7 +518,7 @@ impl Pool {
         let ready_timeout = Duration::from_secs(
             (self.opts.common.render_timeout.as_secs().saturating_sub(30)).max(10),
         );
-        let _ = tokio::time::timeout(ready_timeout, load_rx).await;
+        let _ = rt::timeout(ready_timeout, load_rx).await;
 
         if conn.is_dead() {
             return Err(BrowserError::ConnectionDead {
@@ -629,7 +625,7 @@ impl Pool {
     ) -> Result<Vec<CollectedResponse>, BrowserError> {
         let mut collected = Vec::new();
         let mut seen = FxHashSet::default();
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let deadline = rt::Instant::now() + Duration::from_secs(10);
         loop {
             if conn.is_dead() {
                 return Ok(collected);
@@ -688,10 +684,10 @@ impl Pool {
                 break;
             }
 
-            if tokio::time::Instant::now() >= deadline {
+            if rt::Instant::now() >= deadline {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            rt::sleep(Duration::from_millis(200)).await;
         }
         Ok(collected)
     }
@@ -774,7 +770,7 @@ impl Pool {
 
         let control_url = state.control_url.clone();
         let reconnect_timeout = Duration::from_secs(5);
-        let ws_url = tokio::time::timeout(reconnect_timeout, resolve_browser_ws_url(&control_url))
+        let ws_url = rt::timeout(reconnect_timeout, resolve_browser_ws_url(&control_url))
             .await
             .map_err(|_| format!("reconnect timed out after {reconnect_timeout:?}"))??;
 
@@ -831,7 +827,7 @@ impl Pool {
         drop(conn);
         if let Some(mut child) = child {
             let pid = child.id();
-            tokio::task::spawn_blocking(move || {
+            rt::spawn_blocking(move || {
                 process::kill_process_group(pid);
             })
             .await
@@ -840,7 +836,7 @@ impl Pool {
         }
         if self.opts.control_url.is_none() && owns_browser {
             let profile_dir = self.opts.profile_dir.clone();
-            tokio::task::spawn_blocking(move || {
+            rt::spawn_blocking(move || {
                 process::terminate_profile_processes(&profile_dir);
                 cleanup_chromium_profile(&profile_dir);
             })
@@ -938,7 +934,7 @@ async fn wait_for_network_idle(
         if now >= deadline {
             break;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        rt::sleep(Duration::from_millis(100)).await;
     }
 }
 
@@ -1215,7 +1211,7 @@ async fn launch_managed_browser(opts: &Options) -> Result<BrowserState, String> 
     // caller (connection()) doesn't hold the state lock across a multi-
     // second std::thread::sleep.
     let profile_dir = opts.profile_dir.clone();
-    tokio::task::spawn_blocking(move || {
+    rt::spawn_blocking(move || {
         process::terminate_profile_processes(&profile_dir);
     })
     .await
@@ -1239,14 +1235,14 @@ async fn launch_managed_browser(opts: &Options) -> Result<BrowserState, String> 
                 Err(e) => {
                     last_error = Some(e);
                     let pid = child.id();
-                    tokio::task::spawn_blocking(move || {
+                    rt::spawn_blocking(move || {
                         process::kill_process_group(pid);
                     })
                     .await
                     .ok();
                     let _ = child.wait();
                     let pd = opts.profile_dir.clone();
-                    tokio::task::spawn_blocking(move || {
+                    rt::spawn_blocking(move || {
                         process::terminate_profile_processes(&pd);
                     })
                     .await
@@ -1260,14 +1256,14 @@ async fn launch_managed_browser(opts: &Options) -> Result<BrowserState, String> 
                 opts.profile_dir.display()
             ));
             let pid = child.id();
-            tokio::task::spawn_blocking(move || {
+            rt::spawn_blocking(move || {
                 process::kill_process_group(pid);
             })
             .await
             .ok();
             let _ = child.wait();
             let pd = opts.profile_dir.clone();
-            tokio::task::spawn_blocking(move || {
+            rt::spawn_blocking(move || {
                 process::terminate_profile_processes(&pd);
             })
             .await
@@ -1279,14 +1275,14 @@ async fn launch_managed_browser(opts: &Options) -> Result<BrowserState, String> 
             Err(e) => {
                 last_error = Some(e);
                 let pid = child.id();
-                tokio::task::spawn_blocking(move || {
+                rt::spawn_blocking(move || {
                     process::kill_process_group(pid);
                 })
                 .await
                 .ok();
                 let _ = child.wait();
                 let pd = opts.profile_dir.clone();
-                tokio::task::spawn_blocking(move || {
+                rt::spawn_blocking(move || {
                     process::terminate_profile_processes(&pd);
                 })
                 .await
@@ -1410,12 +1406,12 @@ pub(crate) async fn poll_devtools(
     timeout: Duration,
 ) -> Result<String, String> {
     let control_url = format!("http://127.0.0.1:{port}");
-    let deadline = tokio::time::Instant::now() + timeout;
+    let deadline = rt::Instant::now() + timeout;
     loop {
         match resolve_browser_ws_url(&control_url).await {
             Ok(url) => return Ok(url),
             Err(e) => {
-                if tokio::time::Instant::now() > deadline {
+                if rt::Instant::now() > deadline {
                     if let Some(actual_port) = read_devtools_port_from_log(profile_dir)
                         && actual_port != port
                     {
@@ -1427,7 +1423,7 @@ pub(crate) async fn poll_devtools(
                         "timed out waiting for Chromium DevTools on port {port}: {e}"
                     ));
                 }
-                tokio::time::sleep(Duration::from_millis(200)).await;
+                rt::sleep(Duration::from_millis(200)).await;
             }
         }
     }
@@ -1521,31 +1517,36 @@ pub(crate) async fn resolve_browser_ws_url(control_url: &str) -> Result<String, 
     if base.scheme() != "http" {
         return Err("Chromium control URL must be ws://, wss://, or http://".into());
     }
-    let version_url = base
-        .join("/json/version")
-        .map_err(|e| format!("build /json/version URL: {e}"))?;
-    let uri: Uri = version_url
-        .as_str()
-        .parse()
-        .map_err(|e| format!("parse /json/version URI: {e}"))?;
-    let client = Client::builder(TokioExecutor::new()).build_http::<Empty<Bytes>>();
-    let response = client
-        .request(
-            Request::builder()
-                .method("GET")
-                .uri(uri)
-                .body(Empty::<Bytes>::new())
-                .map_err(|e| format!("build /json/version request: {e}"))?,
+
+    let host = base.host_str().ok_or("missing host")?;
+    let port = base.port_or_known_default().ok_or("missing port")?;
+    let addr = format!("{host}:{port}");
+
+    use std::io::{Read, Write};
+    let mut stream =
+        std::net::TcpStream::connect(&addr).map_err(|e| format!("tcp connect: {e}"))?;
+
+    stream
+        .write_all(
+            format!(
+                "GET /json/version HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n"
+            )
+            .as_bytes(),
         )
-        .await
-        .map_err(|e| format!("GET /json/version: {e}"))?;
-    let bytes = response
-        .into_body()
-        .collect()
-        .await
-        .map_err(|e| format!("read /json/version: {e}"))?
-        .to_bytes();
-    let text = std::str::from_utf8(&bytes).map_err(|e| format!("utf8 /json/version: {e}"))?;
+        .map_err(|e| format!("write /json/version request: {e}"))?;
+
+    let mut response = Vec::new();
+    stream
+        .read_to_end(&mut response)
+        .map_err(|e| format!("read /json/version: {e}"))?;
+
+    let body = if let Some(pos) = response.windows(4).position(|w| w == b"\r\n\r\n") {
+        &response[pos + 4..]
+    } else {
+        &response
+    };
+
+    let text = std::str::from_utf8(body).map_err(|e| format!("utf8 /json/version: {e}"))?;
     parse_browser_ws_url(text)
 }
 
@@ -1609,7 +1610,7 @@ fn chromium_protocol_error(error: CdpError) -> BrowserError {
 #[derive(Clone)]
 pub(crate) struct CdpConnection {
     inner: Arc<CdpInner>,
-    write_tx: tokio::sync::mpsc::UnboundedSender<WriteItem>,
+    write_tx: crate::rt::sync::mpsc::UnboundedSender<WriteItem>,
 }
 
 struct CdpInner {
@@ -1664,15 +1665,15 @@ impl CdpConnection {
             handlers: Mutex::new(FxHashMap::default()),
             dead: AtomicBool::new(false),
         });
-        let (write_tx, write_rx) = tokio::sync::mpsc::unbounded_channel::<WriteItem>();
+        let (write_tx, write_rx) = crate::rt::sync::mpsc::unbounded_channel::<WriteItem>();
         // Separate reader and writer tasks. The reader task calls read_frame
         // in a loop — it is NEVER cancelled, which prevents the buffer-state
-        // corruption that occurs when tokio::select! drops read_frame mid-frame
+        // corruption that occurs when select! drops read_frame mid-frame
         // (payload bytes misinterpreted as the next frame header → "Reserved
         // bits are not zero"). The writer task owns the write half and
         // processes Text/Pong/Close items independently.
-        tokio::spawn(reader_loop(read_ws, write_tx.clone(), Arc::clone(&inner)));
-        tokio::spawn(writer_loop(write_ws, write_rx));
+        rt::spawn(reader_loop(read_ws, write_tx.clone(), Arc::clone(&inner)));
+        rt::spawn(writer_loop(write_ws, write_rx));
         Ok(CdpConnection { inner, write_tx })
     }
 
@@ -1706,7 +1707,7 @@ impl CdpConnection {
                 code: None,
             })?;
 
-        match tokio::time::timeout(Duration::from_secs(60), rx).await {
+        match rt::timeout(Duration::from_secs(60), rx).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(CdpError {
                 kind: CdpErrorKind::ChannelClosed,
@@ -1751,7 +1752,32 @@ impl CdpConnection {
     }
 }
 
+fn generate_websocket_key() -> String {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let r: [u8; 16] = [
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+    ];
+    STANDARD.encode(r)
+}
+
 async fn connect_ws(ws_url: &str) -> Result<(WsRead, WsWrite), String> {
+    use std::io::{Read, Write};
+
     let parsed = Url::parse(ws_url).map_err(|e| format!("invalid WebSocket URL: {e}"))?;
     if parsed.scheme() != "ws" {
         return Err("only ws:// Chromium DevTools URLs are supported".into());
@@ -1763,56 +1789,65 @@ async fn connect_ws(ws_url: &str) -> Result<(WsRead, WsWrite), String> {
     let port = parsed
         .port_or_known_default()
         .ok_or("WebSocket URL missing port")?;
-    let stream = TcpStream::connect((host.as_str(), port))
-        .await
-        .map_err(|e| format!("tcp connect: {e}"))?;
-
-    use fastwebsockets::handshake;
-    use hyper::header::{CONNECTION, UPGRADE};
+    let addr = format!("{host}:{port}");
 
     let path = if let Some(query) = parsed.query() {
         format!("{}?{query}", parsed.path())
     } else {
         parsed.path().to_string()
     };
-    let req = Request::builder()
-        .method("GET")
-        .uri(path)
-        .header("Host", format!("{host}:{port}"))
-        .header(UPGRADE, "websocket")
-        .header(CONNECTION, "upgrade")
-        .header("Sec-WebSocket-Key", handshake::generate_key())
-        .header("Sec-WebSocket-Version", "13")
-        .body(Empty::<Bytes>::new())
-        .map_err(|e| format!("build upgrade request: {e}"))?;
 
-    struct Executor;
-    impl<F> hyper::rt::Executor<F> for Executor
-    where
-        F: std::future::Future + Send + 'static,
-        F::Output: Send + 'static,
-    {
-        fn execute(&self, fut: F) {
-            tokio::task::spawn(fut);
+    let mut stream =
+        std::net::TcpStream::connect(&addr).map_err(|e| format!("tcp connect: {e}"))?;
+
+    let key = generate_websocket_key();
+    let req = format!(
+        "GET {path} HTTP/1.1\r\n\
+         Host: {host}:{port}\r\n\
+         Upgrade: websocket\r\n\
+         Connection: upgrade\r\n\
+         Sec-WebSocket-Key: {key}\r\n\
+         Sec-WebSocket-Version: 13\r\n\
+         \r\n"
+    );
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| format!("write upgrade request: {e}"))?;
+
+    let mut response = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = stream
+            .read(&mut buf)
+            .map_err(|e| format!("read upgrade response: {e}"))?;
+        if n == 0 {
+            return Err("connection closed during upgrade".into());
+        }
+        response.extend_from_slice(&buf[..n]);
+        if response.windows(4).any(|w| w == b"\r\n\r\n") {
+            break;
         }
     }
+    if !response.starts_with(b"HTTP/1.1 101") && !response.starts_with(b"HTTP/1.0 101") {
+        let body = String::from_utf8_lossy(&response);
+        return Err(format!("WebSocket upgrade failed: {body}"));
+    }
 
-    let (mut ws, _) = handshake::client(&Executor, req, stream)
-        .await
-        .map_err(|e| format!("websocket handshake: {e}"))?;
-    // Disable auto-pong/auto-close on the read half so read_frame is purely
-    // read-only. Control frames (Ping/Close) are handled manually in
-    // reader_loop and forwarded to the writer task via the write channel.
-    ws.set_auto_close(false);
-    ws.set_auto_pong(false);
-    ws.set_max_message_size(512 * 1024 * 1024);
-    // Split into separate read and write halves so the reader task can
-    // loop on read_frame without tokio::select! ever cancelling it mid-frame.
-    // fastwebsockets' ReadHalf buffer is NOT cancellation-safe: if read_frame
-    // is dropped after advance(2)+get_u16() but before the payload is fully
-    // read, leftover payload bytes are misinterpreted as the next frame
-    // header, producing "Reserved bits are not zero" errors.
-    let (read_ws, write_ws) = ws.split(tokio::io::split);
+    let read_conn = stream
+        .try_clone()
+        .map_err(|e| format!("clone stream: {e}"))?;
+    let write_conn = stream
+        .try_clone()
+        .map_err(|e| format!("clone stream: {e}"))?;
+    let read_stream = crate::rt::net::TcpStream::from_std(read_conn);
+    let write_stream = crate::rt::net::TcpStream::from_std(write_conn);
+
+    let (mut read_ws, write_ws) =
+        fastwebsockets_futures::after_handshake_split(read_stream, write_stream, Role::Client);
+    read_ws.set_auto_close(false);
+    read_ws.set_auto_pong(false);
+    read_ws.set_max_message_size(512 * 1024 * 1024);
+
     Ok((read_ws, write_ws))
 }
 
@@ -1821,12 +1856,11 @@ async fn connect_ws(ws_url: &str) -> Result<(WsRead, WsWrite), String> {
 /// forwarded to the writer task via the write channel.
 async fn reader_loop(
     mut read_ws: WsRead,
-    write_tx: tokio::sync::mpsc::UnboundedSender<WriteItem>,
+    write_tx: crate::rt::sync::mpsc::UnboundedSender<WriteItem>,
     inner: Arc<CdpInner>,
 ) {
     let result: Result<(), String> = async {
-        let mut noop =
-            |_: fastwebsockets::Frame<'_>| std::future::ready(Ok::<(), std::io::Error>(()));
+        let mut noop = |_: fws::Frame<'_>| std::future::ready(Ok::<(), std::io::Error>(()));
         loop {
             match read_ws.read_frame(&mut noop).await {
                 Ok(frame) => match frame.opcode {
@@ -1878,15 +1912,15 @@ async fn reader_loop(
 // dropped) or a Close item is received.
 async fn writer_loop(
     mut write_ws: WsWrite,
-    mut write_rx: tokio::sync::mpsc::UnboundedReceiver<WriteItem>,
+    mut write_rx: crate::rt::sync::mpsc::UnboundedReceiver<WriteItem>,
 ) {
     while let Some(item) = write_rx.recv().await {
         let frame = match item {
-            WriteItem::Text(data) => fastwebsockets::Frame::text(data.into()),
-            WriteItem::Pong(data) => fastwebsockets::Frame::pong(data.into()),
+            WriteItem::Text(data) => fws::Frame::text(data.into()),
+            WriteItem::Pong(data) => fws::Frame::pong(data.into()),
             WriteItem::Close => {
                 let _ = write_ws
-                    .write_frame(fastwebsockets::Frame::close_raw(vec![].into()))
+                    .write_frame(fws::Frame::close_raw(vec![].into()))
                     .await;
                 return;
             }
@@ -1897,7 +1931,7 @@ async fn writer_loop(
         }
     }
     let _ = write_ws
-        .write_frame(fastwebsockets::Frame::close_raw(vec![].into()))
+        .write_frame(fws::Frame::close_raw(vec![].into()))
         .await;
 }
 
@@ -2263,10 +2297,10 @@ mod tests {
             handlers: Mutex::new(FxHashMap::default()),
             dead: AtomicBool::new(false),
         });
-        let (tx, mut rx) = oneshot::channel();
+        let (tx, rx) = oneshot::channel();
         inner.pending.lock().unwrap().insert(9, Pending { tx });
         handle_message(r#"{"id":9,"result":{"sessionId":"abc"}}"#, &inner);
-        let result = rx.try_recv().unwrap().unwrap();
+        let result = futures::executor::block_on(rx).unwrap().unwrap();
         assert_eq!(field_str(&result, "sessionId"), Some("abc"));
     }
 

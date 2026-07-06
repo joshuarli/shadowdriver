@@ -6,10 +6,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use rustc_hash::FxHashSet;
 
 use miniserde::json;
-use tokio::sync::{Mutex, Semaphore};
 
 use crate::bidi::BidiConnection;
 use crate::process;
+use crate::rt::sync::{AsyncMutex, Semaphore};
 use crate::{BrowserCommonOptions, BrowserError, CollectedResponse, RenderResult};
 
 const MAX_TRACE_EVENTS: usize = 1000;
@@ -28,7 +28,7 @@ pub struct Pool {
     _opts: Options,
     sem: Arc<Semaphore>,
     get_data_sem: Arc<Semaphore>,
-    state: Mutex<BrowserState>,
+    state: AsyncMutex<BrowserState>,
     active: AtomicUsize,
     profile_dir: PathBuf,
     terminated: AtomicBool,
@@ -100,7 +100,7 @@ impl Pool {
         Ok(Pool {
             sem: Arc::new(Semaphore::new(opts.common.workers)),
             get_data_sem: Arc::new(Semaphore::new(opts.common.workers)),
-            state: Mutex::new(BrowserState {
+            state: AsyncMutex::new(BrowserState {
                 conn,
                 child,
                 port,
@@ -131,7 +131,7 @@ impl Pool {
         let context = val_str(get_field(&create_result, "context")).to_string();
 
         let render_timeout = self._opts.common.render_timeout;
-        let result = tokio::time::timeout(render_timeout, async {
+        let result = crate::rt::timeout(render_timeout, async {
         // Set viewport. In headless mode use 947 px height so there is a
         // realistic gap between innerHeight and outerHeight. A viewport that
         // equals the screen height is a headless tell — real browsers have
@@ -251,7 +251,7 @@ impl Pool {
             let ready_timeout = Duration::from_secs(
                 (render_timeout.as_secs().saturating_sub(30)).max(10),
             );
-            let ready_deadline = tokio::time::Instant::now() + ready_timeout;
+            let ready_deadline = crate::rt::Instant::now() + ready_timeout;
             loop {
                 let eval = obj(&[
                     ("expression", str("document.readyState")),
@@ -264,10 +264,10 @@ impl Pool {
                         break;
                     }
                 }
-                if tokio::time::Instant::now() >= ready_deadline {
+                if crate::rt::Instant::now() >= ready_deadline {
                     break;
                 }
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                crate::rt::sleep(Duration::from_millis(50)).await;
             }
         }
 
@@ -371,18 +371,18 @@ impl Pool {
         let mut collected = Vec::new();
         let mut seen: FxHashSet<String> = FxHashSet::default();
         let mut idle_drains = 0u32;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let deadline = crate::rt::Instant::now() + Duration::from_secs(10);
         loop {
             let entries: Vec<(String, String, String)> = {
                 let mut v = completed.lock().unwrap();
                 std::mem::take(&mut *v)
             };
             if entries.is_empty() {
-                if tokio::time::Instant::now() >= deadline || idle_drains >= 2 {
+                if crate::rt::Instant::now() >= deadline || idle_drains >= 2 {
                     break;
                 }
                 idle_drains += 1;
-                tokio::time::sleep(Duration::from_millis(500)).await;
+                crate::rt::sleep(Duration::from_millis(500)).await;
                 continue;
             }
             idle_drains = 0;
@@ -497,13 +497,13 @@ impl Pool {
         // Move the blocking process termination off the async runtime so we
         // don't hold the state lock across a multi-second std::thread::sleep.
         let profile_dir = self.profile_dir.clone();
-        tokio::task::spawn_blocking(move || {
+        crate::rt::spawn_blocking(move || {
             process::terminate_profile_processes(&profile_dir);
         })
         .await
-        .map_err(|e| BrowserError::Backend {
+        .map_err(|_| BrowserError::Backend {
             backend: "firefox",
-            message: format!("terminate processes: {e}"),
+            message: "terminate processes: spawn_blocking panicked".into(),
         })?;
 
         let port = process::free_port().map_err(|message| BrowserError::Backend {
@@ -580,7 +580,7 @@ impl Pool {
         drop(conn);
         if let Some(mut child) = child {
             let pid = child.id();
-            tokio::task::spawn_blocking(move || {
+            crate::rt::spawn_blocking(move || {
                 process::kill_process_group(pid);
             })
             .await
@@ -589,7 +589,7 @@ impl Pool {
         }
         if owns_browser {
             let profile_dir = self.profile_dir.clone();
-            tokio::task::spawn_blocking(move || {
+            crate::rt::spawn_blocking(move || {
                 process::terminate_profile_processes(&profile_dir);
             })
             .await

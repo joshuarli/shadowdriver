@@ -6,15 +6,12 @@ description = "Reusable browser automation and crawler primitives"
 license = "MIT"
 
 [workspace]
-members = ["py"]
+members = ["py", "crates/fastwebsockets-futures"]
 resolver = "3"
 
 [dependencies]
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time", "io-util"] }
-fastwebsockets = { version = "0.9", features = ["upgrade", "unstable-split"] }
-hyper = { version = "1", features = ["client", "http1"] }
-hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
-http-body-util = "0.1"
+futures = { version = "0.3", features = ["executor"] }
+fastwebsockets-futures = { path = "crates/fastwebsockets-futures", features = ["unstable-split"] }
 url = "2"
 miniserde = "0.1"
 tracing = "0.1"

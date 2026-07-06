@@ -1,0 +1,22 @@
+[package]
+name = "fastwebsockets-futures"
+description = "A fast RFC6455 WebSocket implementation (adapted for futures::io)"
+version = "0.10.0"
+license = "Apache-2.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+futures = { version = "0.3" }
+simdutf8 = { version = "0.1.5", optional = true }
+utf-8 = "0.7.5"
+rand = "0.9.3"
+thiserror = "1.0.40"
+bytes = "1.5.0"
+
+[features]
+default = ["simd"]
+simd = ["simdutf8"]
+unstable-split = []
