@@ -664,8 +664,7 @@ impl CrawlerTab {
             ("url", strv(url)),
             ("wait", strv(wait)),
         ]);
-        match tokio::time::timeout(timeout, self.command("browsingContext.navigate", params)).await
-        {
+        match crate::rt::timeout(timeout, self.command("browsingContext.navigate", params)).await {
             Ok(result) => result.map(|_| ()),
             Err(_) => Ok(()),
         }
@@ -675,13 +674,13 @@ impl CrawlerTab {
         if let SessionInner::Chromium(inner) = self.session.inner.as_ref() {
             return wait_for_chromium_ready(&inner.conn, &self.context, timeout).await;
         }
-        let deadline = tokio::time::Instant::now() + timeout;
-        while tokio::time::Instant::now() < deadline {
+        let deadline = crate::rt::Instant::now() + timeout;
+        while crate::rt::Instant::now() < deadline {
             if matches!(self.evaluate("document.readyState").await?, json::Value::String(state) if state == "complete")
             {
                 return Ok(());
             }
-            tokio::time::sleep(Duration::from_millis(300)).await;
+            crate::rt::sleep(Duration::from_millis(300)).await;
         }
         Ok(())
     }
@@ -853,7 +852,7 @@ impl CrawlerTab {
                 if request_id.is_empty() {
                     return;
                 }
-                tokio::spawn(async move {
+                crate::rt::spawn(async move {
                     let _ = conn
                         .command(
                             event.session_id.as_deref(),
@@ -1423,13 +1422,13 @@ async fn wait_for_chromium_ready(
     context: &str,
     timeout: Duration,
 ) -> Result<(), CrawlerError> {
-    let deadline = tokio::time::Instant::now() + timeout;
-    while tokio::time::Instant::now() < deadline {
+    let deadline = crate::rt::Instant::now() + timeout;
+    while crate::rt::Instant::now() < deadline {
         if matches!(chromium_evaluate(conn, context, "document.readyState").await?, json::Value::String(state) if state == "complete")
         {
             return Ok(());
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        crate::rt::sleep(Duration::from_millis(100)).await;
     }
     Ok(())
 }
@@ -1570,7 +1569,7 @@ where
         match f().await {
             Ok(value) => return Ok(value),
             Err(CrawlerError::Protocol(err)) if is_null_context_error(&err.message) => {
-                tokio::time::sleep(SETUP_RETRY_DELAY).await;
+                crate::rt::sleep(SETUP_RETRY_DELAY).await;
             }
             Err(err) => return Err(err),
         }

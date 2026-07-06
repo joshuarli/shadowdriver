@@ -123,10 +123,10 @@ pub fn launch_firefox(
 
 /// Poll the BiDi endpoint until it responds or deadline is exceeded.
 pub async fn poll_bidi(port: u16, timeout: Duration) -> Result<(), String> {
-    let deadline = tokio::time::Instant::now() + timeout;
+    let deadline = crate::rt::Instant::now() + timeout;
 
     loop {
-        if tokio::time::Instant::now() > deadline {
+        if crate::rt::Instant::now() > deadline {
             return Err(format!(
                 "timed out waiting for BiDi endpoint on port {port} after {:?}",
                 timeout
@@ -143,7 +143,7 @@ pub async fn poll_bidi(port: u16, timeout: Duration) -> Result<(), String> {
             }
         }
 
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        crate::rt::sleep(Duration::from_millis(200)).await;
     }
 }
 

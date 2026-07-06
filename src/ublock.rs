@@ -67,7 +67,7 @@ pub async fn ensure_ublock_origin() -> Result<PathBuf, UblockError> {
 }
 
 pub async fn ensure_ublock_origin_in(cache_dir: PathBuf) -> Result<PathBuf, UblockError> {
-    tokio::task::spawn_blocking(move || ensure_ublock_origin_in_blocking(&cache_dir))
+    crate::rt::spawn_blocking(move || ensure_ublock_origin_in_blocking(&cache_dir))
         .await
         .map_err(|err| UblockError::Io(std::io::Error::other(err)))?
 }
@@ -255,31 +255,35 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn existing_unpacked_extension_is_reused_without_download() {
-        let root = temp_dir("shadowdriver-ublock-cache");
-        let extension_dir = ublock_origin_dir(&root);
-        std::fs::create_dir_all(&extension_dir).unwrap();
-        std::fs::write(extension_dir.join("manifest.json"), "{}").unwrap();
+    #[test]
+    fn existing_unpacked_extension_is_reused_without_download() {
+        futures::executor::block_on(async {
+            let root = temp_dir("shadowdriver-ublock-cache");
+            let extension_dir = ublock_origin_dir(&root);
+            std::fs::create_dir_all(&extension_dir).unwrap();
+            std::fs::write(extension_dir.join("manifest.json"), "{}").unwrap();
 
-        assert_eq!(
-            ensure_ublock_origin_in(root.clone()).await.unwrap(),
-            extension_dir
-        );
-        std::fs::remove_dir_all(root).ok();
+            assert_eq!(
+                ensure_ublock_origin_in(root.clone()).await.unwrap(),
+                extension_dir
+            );
+            std::fs::remove_dir_all(root).ok();
+        });
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires public internet access to download uBlock Origin"]
-    async fn downloads_verifies_and_reuses_ublock_origin() {
-        let root = temp_dir("shadowdriver-ublock-download");
-        let extension_dir = ensure_ublock_origin_in(root.clone()).await.unwrap();
-        assert!(extension_dir.join("manifest.json").is_file());
-        assert_eq!(
-            ensure_ublock_origin_in(root.clone()).await.unwrap(),
-            extension_dir
-        );
-        std::fs::remove_dir_all(root).ok();
+    fn downloads_verifies_and_reuses_ublock_origin() {
+        futures::executor::block_on(async {
+            let root = temp_dir("shadowdriver-ublock-download");
+            let extension_dir = ensure_ublock_origin_in(root.clone()).await.unwrap();
+            assert!(extension_dir.join("manifest.json").is_file());
+            assert_eq!(
+                ensure_ublock_origin_in(root.clone()).await.unwrap(),
+                extension_dir
+            );
+            std::fs::remove_dir_all(root).ok();
+        });
     }
 
     fn temp_dir(prefix: &str) -> PathBuf {

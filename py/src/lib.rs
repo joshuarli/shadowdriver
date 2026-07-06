@@ -11,7 +11,7 @@ use ::shadowdriver::{
 use miniserde::json;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyTuple};
+use pyo3::types::PyBytes;
 
 pyo3::create_exception!(shadowdriver, ProtocolError, pyo3::exceptions::PyException);
 pyo3::create_exception!(
@@ -66,52 +66,47 @@ impl PyBrowser {
     }
 
     #[pyo3(signature = (preload_script=None, apply_stealth=None))]
-    fn new_tab<'py>(
+    async fn new_tab(
         &self,
-        py: Python<'py>,
         preload_script: Option<String>,
         apply_stealth: Option<bool>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let session = self.inner.clone();
+    ) -> PyResult<PyTab> {
         let apply_stealth = apply_stealth.unwrap_or(true);
-        pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            let tab = session
-                .new_tab(TabOptions {
-                    preload_script,
-                    apply_stealth,
-                    ..TabOptions::default()
-                })
-                .await
-                .map_err(to_py_err)?;
-            Python::attach(|py| Py::new(py, py_tab(tab)))
-        })
+        let tab = self
+            .inner
+            .new_tab(TabOptions {
+                preload_script,
+                apply_stealth,
+                ..TabOptions::default()
+            })
+            .await
+            .map_err(to_py_err)?;
+        Ok(py_tab(tab))
     }
 
     #[pyo3(signature = (method, params=None, timeout=30.0))]
-    fn command<'py>(
+    async fn command(
         &self,
-        py: Python<'py>,
         method: String,
-        params: Option<Bound<'py, PyAny>>,
+        params: Option<Py<PyAny>>,
         timeout: f64,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    ) -> PyResult<Py<PyAny>> {
         let _ = timeout;
         let session = self.inner.clone();
-        let params = py_to_json_or_empty(py, params.as_ref())?;
-        pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            let result = session.command(&method, params).await.map_err(to_py_err)?;
-            Python::attach(|py| json_to_py(py, &result))
-        })
+        let params = match &params {
+            Some(p) => with_gil(|py| py_to_json(py, &p.bind(py)))?,
+            None => json::Value::Object(json::Object::new()),
+        };
+        let result = session.command(&method, params).await.map_err(to_py_err)?;
+        with_gil(|py| json_to_py(py, &result))
     }
 
     #[pyo3(signature = (terminate=None))]
-    fn close<'py>(&self, py: Python<'py>, terminate: Option<bool>) -> PyResult<Bound<'py, PyAny>> {
-        let session = self.inner.clone();
+    async fn close(&self, terminate: Option<bool>) -> PyResult<()> {
         let terminate = terminate.unwrap_or(false);
-        pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            session.close(terminate).await;
-            Ok(())
-        })
+        let session = self.inner.clone();
+        session.close(terminate).await;
+        Ok(())
     }
 }
 
@@ -123,87 +118,63 @@ impl PyTab {
     }
 
     #[pyo3(signature = (method, params=None, timeout=30.0))]
-    fn command<'py>(
+    async fn command(
         &self,
-        py: Python<'py>,
         method: String,
-        params: Option<Bound<'py, PyAny>>,
+        params: Option<Py<PyAny>>,
         timeout: f64,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    ) -> PyResult<Py<PyAny>> {
         let _ = timeout;
         let tab = self.inner.clone();
-        let params = py_to_json_or_empty(py, params.as_ref())?;
-        pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            let result = tab.command(&method, params).await.map_err(to_py_err)?;
-            Python::attach(|py| json_to_py(py, &result))
-        })
+        let params = match &params {
+            Some(p) => with_gil(|py| py_to_json(py, &p.bind(py)))?,
+            None => json::Value::Object(json::Object::new()),
+        };
+        let result = tab.command(&method, params).await.map_err(to_py_err)?;
+        with_gil(|py| json_to_py(py, &result))
     }
 
     #[pyo3(signature = (url, wait="none".to_string(), timeout=15.0))]
-    fn navigate<'py>(
-        &self,
-        py: Python<'py>,
-        url: String,
-        wait: String,
-        timeout: f64,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    async fn navigate(&self, url: String, wait: String, timeout: f64) -> PyResult<()> {
         let tab = self.inner.clone();
         let timeout = Duration::from_secs_f64(timeout.max(0.0));
-        pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            tab.navigate(&url, &wait, timeout).await.map_err(to_py_err)
-        })
+        tab.navigate(&url, &wait, timeout).await.map_err(to_py_err)
     }
 
     #[pyo3(signature = (timeout=20.0))]
-    fn wait_ready<'py>(
-        &self,
-        py: Python<'py>,
-        timeout: Option<f64>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    async fn wait_ready(&self, timeout: Option<f64>) -> PyResult<()> {
         let tab = self.inner.clone();
         let timeout = Duration::from_secs_f64(timeout.unwrap_or(20.0).max(0.0));
-        pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            tab.wait_ready(timeout).await.map_err(to_py_err)
-        })
+        tab.wait_ready(timeout).await.map_err(to_py_err)
     }
 
-    fn evaluate<'py>(&self, py: Python<'py>, js: String) -> PyResult<Bound<'py, PyAny>> {
+    async fn evaluate(&self, js: String) -> PyResult<Py<PyAny>> {
         let tab = self.inner.clone();
-        pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            let result = tab.evaluate(&js).await.map_err(to_py_err)?;
-            Python::attach(|py| json_to_py(py, &result))
-        })
+        let result = tab.evaluate(&js).await.map_err(to_py_err)?;
+        with_gil(|py| json_to_py(py, &result))
     }
 
-    fn activate<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    async fn activate(&self) -> PyResult<()> {
         let tab = self.inner.clone();
-        pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            tab.activate().await.map_err(to_py_err)
-        })
+        tab.activate().await.map_err(to_py_err)
     }
 
-    fn close<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    async fn close(&self) -> PyResult<()> {
         let tab = self.inner.clone();
         self.handlers.lock().unwrap().clear();
-        pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            tab.close().await.map_err(to_py_err)
-        })
+        tab.close().await.map_err(to_py_err)
     }
 
-    fn fetch_bytes<'py>(&self, py: Python<'py>, url: String) -> PyResult<Bound<'py, PyAny>> {
+    async fn fetch_bytes(&self, url: String) -> PyResult<Py<PyBytes>> {
         let tab = self.inner.clone();
-        pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            let body = tab.fetch_bytes(&url).await.map_err(to_py_err)?;
-            Python::attach(|py| Ok(pyo3::types::PyBytes::new(py, &body).into_any().unbind()))
-        })
+        let body = tab.fetch_bytes(&url).await.map_err(to_py_err)?;
+        with_gil(|py| Ok(PyBytes::new(py, &body).unbind()))
     }
 
-    fn get_cookies<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    async fn get_cookies(&self) -> PyResult<Py<PyAny>> {
         let tab = self.inner.clone();
-        pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            let result = tab.get_cookies().await.map_err(to_py_err)?;
-            Python::attach(|py| json_to_py(py, &result))
-        })
+        let result = tab.get_cookies().await.map_err(to_py_err)?;
+        with_gil(|py| json_to_py(py, &result))
     }
 
     fn add_handler(&self, py: Python<'_>, method: String, callback: Py<PyAny>) -> PyResult<()> {
@@ -235,73 +206,51 @@ impl PyTab {
         self.handlers.lock().unwrap().clear();
     }
 
-    fn block_requests<'py>(
-        &self,
-        py: Python<'py>,
-        patterns: Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    async fn block_requests(&self, patterns: Py<PyAny>) -> PyResult<()> {
         let tab = self.inner.clone();
-        let patterns = parse_block_patterns(&patterns)?;
-        pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            tab.block_requests(patterns).await.map_err(to_py_err)
-        })
+        let patterns = with_gil(|py| parse_block_patterns(&patterns.bind(py)))?;
+        tab.block_requests(patterns).await.map_err(to_py_err)
     }
 
-    fn human_click<'py>(&self, py: Python<'py>, x: f64, y: f64) -> PyResult<Bound<'py, PyAny>> {
+    async fn human_click(&self, x: f64, y: f64) -> PyResult<()> {
         let tab = self.inner.clone();
-        pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            tab.human_click(x, y).await.map_err(to_py_err)
-        })
+        tab.human_click(x, y).await.map_err(to_py_err)
     }
 
-    fn human_scroll<'py>(&self, py: Python<'py>, target_y: f64) -> PyResult<Bound<'py, PyAny>> {
+    async fn human_scroll(&self, target_y: f64) -> PyResult<()> {
         let tab = self.inner.clone();
-        pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            tab.human_scroll(target_y).await.map_err(to_py_err)
-        })
+        tab.human_scroll(target_y).await.map_err(to_py_err)
     }
 }
 
 #[pymethods]
 impl PyBrowserSessionContext {
-    fn __aenter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    async fn __aenter__(&self) -> PyResult<(PyBrowser, PyTab)> {
         let options = self.options.clone();
-        let state = Arc::clone(&self.state);
-        pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            let (browser, tab) = ensure_browser_inner(options).await?;
-            *state.lock().unwrap() = Some((browser.clone(), tab.clone()));
-            Python::attach(|py| {
-                let browser = Py::new(py, PyBrowser { inner: browser })?;
-                let tab = Py::new(py, py_tab(tab))?;
-                Ok(PyTuple::new(py, [browser.into_any(), tab.into_any()])?.unbind())
-            })
-        })
+        let (browser, tab) = ensure_browser_inner(options).await?;
+        *self.state.lock().unwrap() = Some((browser.clone(), tab.clone()));
+        Ok((PyBrowser { inner: browser }, py_tab(tab)))
     }
 
-    fn __aexit__<'py>(
+    async fn __aexit__(
         &self,
-        py: Python<'py>,
-        _exc_type: Bound<'py, PyAny>,
-        _exc: Bound<'py, PyAny>,
-        _tb: Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let state = Arc::clone(&self.state);
+        _exc_type: Py<PyAny>,
+        _exc: Py<PyAny>,
+        _tb: Py<PyAny>,
+    ) -> PyResult<bool> {
         let terminate = self.options.terminate;
-        pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            let pair = state.lock().unwrap().take();
-            if let Some((browser, tab)) = pair {
-                let _ = tab.close().await;
-                browser.close(terminate).await;
-            }
-            Ok(false)
-        })
+        let pair = self.state.lock().unwrap().take();
+        if let Some((browser, tab)) = pair {
+            let _ = tab.close().await;
+            browser.close(terminate).await;
+        }
+        Ok(false)
     }
 }
 
 #[pyfunction]
 #[pyo3(signature = (*, browser="chromium".to_string(), binary=None, profile_dir=None, headless=true, persistent=true, stealth=true, extensions=None))]
-fn ensure_browser<'py>(
-    py: Python<'py>,
+async fn ensure_browser(
     browser: String,
     binary: Option<PathBuf>,
     profile_dir: Option<PathBuf>,
@@ -309,7 +258,7 @@ fn ensure_browser<'py>(
     persistent: bool,
     stealth: bool,
     extensions: Option<Vec<PathBuf>>,
-) -> PyResult<Bound<'py, PyAny>> {
+) -> PyResult<(PyBrowser, PyTab)> {
     let options = options(
         &browser,
         binary,
@@ -320,14 +269,8 @@ fn ensure_browser<'py>(
         true,
         extensions,
     )?;
-    pyo3_async_runtimes::tokio::future_into_py(py, async move {
-        let (browser, tab) = ensure_browser_inner(options).await?;
-        Python::attach(|py| {
-            let browser = Py::new(py, PyBrowser { inner: browser })?;
-            let tab = Py::new(py, py_tab(tab))?;
-            Ok(PyTuple::new(py, [browser.into_any(), tab.into_any()])?.unbind())
-        })
-    })
+    let (browser, tab) = ensure_browser_inner(options).await?;
+    Ok((PyBrowser { inner: browser }, py_tab(tab)))
 }
 
 #[pyfunction]
@@ -359,182 +302,134 @@ fn browser_session(
 
 #[pyfunction]
 #[pyo3(signature = (tab, url, timeout=None))]
-fn navigate<'py>(
-    py: Python<'py>,
-    tab: PyRef<'py, PyTab>,
-    url: String,
-    timeout: Option<f64>,
-) -> PyResult<Bound<'py, PyAny>> {
-    tab.navigate(py, url, "none".to_string(), timeout.unwrap_or(15.0))
+async fn navigate(tab: Py<PyTab>, url: String, timeout: Option<f64>) -> PyResult<()> {
+    let inner = with_gil(|py| tab.borrow(py).inner.clone());
+    let timeout = Duration::from_secs_f64(timeout.unwrap_or(15.0).max(0.0));
+    inner
+        .navigate(&url, "none", timeout)
+        .await
+        .map_err(to_py_err)
 }
 
 #[pyfunction]
-fn fetch_bytes<'py>(
-    py: Python<'py>,
-    tab: PyRef<'py, PyTab>,
-    url: String,
-) -> PyResult<Bound<'py, PyAny>> {
-    tab.fetch_bytes(py, url)
+async fn fetch_bytes(tab: Py<PyTab>, url: String) -> PyResult<Py<PyBytes>> {
+    let inner = with_gil(|py| tab.borrow(py).inner.clone());
+    let body = inner.fetch_bytes(&url).await.map_err(to_py_err)?;
+    with_gil(|py| Ok(PyBytes::new(py, &body).unbind()))
 }
 
 #[pyfunction]
-fn human_click<'py>(
-    py: Python<'py>,
-    tab: PyRef<'py, PyTab>,
-    x: f64,
-    y: f64,
-) -> PyResult<Bound<'py, PyAny>> {
-    tab.human_click(py, x, y)
+async fn human_click(tab: Py<PyTab>, x: f64, y: f64) -> PyResult<()> {
+    let inner = with_gil(|py| tab.borrow(py).inner.clone());
+    inner.human_click(x, y).await.map_err(to_py_err)
 }
 
 #[pyfunction]
-fn human_scroll<'py>(
-    py: Python<'py>,
-    tab: PyRef<'py, PyTab>,
-    target_y: f64,
-) -> PyResult<Bound<'py, PyAny>> {
-    tab.human_scroll(py, target_y)
+async fn human_scroll(tab: Py<PyTab>, target_y: f64) -> PyResult<()> {
+    let inner = with_gil(|py| tab.borrow(py).inner.clone());
+    inner.human_scroll(target_y).await.map_err(to_py_err)
 }
 
 #[pyfunction]
 #[pyo3(signature = (min_s=None, max_s=None))]
-fn think<'py>(
-    py: Python<'py>,
-    min_s: Option<f64>,
-    max_s: Option<f64>,
-) -> PyResult<Bound<'py, PyAny>> {
+async fn think(min_s: Option<f64>, max_s: Option<f64>) -> PyResult<()> {
     let min_s = min_s.unwrap_or(1.5).max(0.0);
     let max_s = max_s.unwrap_or(5.0).max(min_s);
-    pyo3_async_runtimes::tokio::future_into_py(py, async move {
-        let secs = min_s + (max_s - min_s) * fastrand::f64();
-        tokio::time::sleep(Duration::from_secs_f64(secs)).await;
-        Ok(())
-    })
+    let secs = min_s + (max_s - min_s) * fastrand::f64();
+    thread_sleep(Duration::from_secs_f64(secs)).await;
+    Ok(())
 }
 
 #[pyfunction]
-fn sleep<'py>(py: Python<'py>, ms: f64) -> PyResult<Bound<'py, PyAny>> {
+async fn sleep(ms: f64) -> PyResult<()> {
     let duration = Duration::from_secs_f64((ms / 1000.0).max(0.0));
-    pyo3_async_runtimes::tokio::future_into_py(py, async move {
-        tokio::time::sleep(duration).await;
+    thread_sleep(duration).await;
+    Ok(())
+}
+
+#[pyfunction]
+async fn ensure_ublock_origin() -> PyResult<PathBuf> {
+    ensure_ublock_origin_impl()
+        .await
+        .map_err(|e| UblockError::new_err(e.to_string()))
+}
+
+#[pyfunction]
+fn default_firefox_binary() -> PathBuf {
+    PathBuf::from(::shadowdriver::DEFAULT_FIREFOX_BINARY)
+}
+
+#[pyfunction]
+fn default_chromium_binary() -> PathBuf {
+    PathBuf::from(::shadowdriver::DEFAULT_CHROMIUM_BINARY)
+}
+
+#[pyfunction]
+#[pyo3(signature = (browser="chromium".to_string()))]
+fn default_browser_binary(browser: String) -> PyResult<PathBuf> {
+    let backend = parse_backend(&browser)?;
+    Ok(default_binary(backend))
+}
+
+#[pyfunction]
+#[pyo3(signature = (browser="chromium".to_string()))]
+fn default_profile_dir(browser: String) -> PyResult<PathBuf> {
+    let backend = parse_backend(&browser)?;
+    Ok(managed_profile_dir(backend))
+}
+
+#[pyfunction]
+#[pyo3(signature = (profile_dir=None, browser="chromium".to_string()))]
+async fn profile_process_commands(
+    profile_dir: Option<PathBuf>,
+    browser: String,
+) -> PyResult<Vec<String>> {
+    let backend = parse_backend(&browser)?;
+    let profile_dir = profile_dir.unwrap_or_else(|| managed_profile_dir(backend));
+    spawn_blocking(move || profile_process_commands_for(&profile_dir)).await
+}
+
+#[pyfunction]
+#[pyo3(signature = (lines=40, profile_dir=None, browser="chromium".to_string()))]
+async fn firefox_log_tail(
+    lines: usize,
+    profile_dir: Option<PathBuf>,
+    browser: String,
+) -> PyResult<String> {
+    let backend = parse_backend(&browser)?;
+    let profile_dir = profile_dir.unwrap_or_else(|| managed_profile_dir(backend));
+    spawn_blocking(move || browser_log_tail_for(lines, profile_dir, backend)).await
+}
+
+#[pyfunction]
+#[pyo3(signature = (lines=40, profile_dir=None, browser="chromium".to_string()))]
+async fn browser_log_tail(
+    lines: usize,
+    profile_dir: Option<PathBuf>,
+    browser: String,
+) -> PyResult<String> {
+    firefox_log_tail(lines, profile_dir, browser).await
+}
+
+#[pyfunction]
+#[pyo3(signature = (profile_dir=None, browser="chromium".to_string()))]
+async fn kill(profile_dir: Option<PathBuf>, browser: String) -> PyResult<()> {
+    let backend = parse_backend(&browser)?;
+    let profile_dir = profile_dir.unwrap_or_else(|| managed_profile_dir(backend));
+    spawn_blocking(move || {
+        kill_profile(profile_dir, backend);
         Ok(())
     })
-}
-
-#[pyfunction]
-fn ensure_ublock_origin<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-    pyo3_async_runtimes::tokio::future_into_py(py, async move {
-        let path = ensure_ublock_origin_impl()
-            .await
-            .map_err(|e| UblockError::new_err(e.to_string()))?;
-        Ok(path)
-    })
-}
-
-#[pyfunction]
-fn default_firefox_binary<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-    pyo3_async_runtimes::tokio::future_into_py(py, async {
-        Ok(PathBuf::from(::shadowdriver::DEFAULT_FIREFOX_BINARY))
-    })
-}
-
-#[pyfunction]
-fn default_chromium_binary<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-    pyo3_async_runtimes::tokio::future_into_py(py, async {
-        Ok(PathBuf::from(::shadowdriver::DEFAULT_CHROMIUM_BINARY))
-    })
-}
-
-#[pyfunction]
-#[pyo3(signature = (browser="chromium".to_string()))]
-fn default_browser_binary<'py>(py: Python<'py>, browser: String) -> PyResult<Bound<'py, PyAny>> {
-    let backend = parse_backend(&browser)?;
-    pyo3_async_runtimes::tokio::future_into_py(py, async move { Ok(default_binary(backend)) })
-}
-
-#[pyfunction]
-#[pyo3(signature = (browser="chromium".to_string()))]
-fn default_profile_dir<'py>(py: Python<'py>, browser: String) -> PyResult<Bound<'py, PyAny>> {
-    let backend = parse_backend(&browser)?;
-    pyo3_async_runtimes::tokio::future_into_py(py, async move { Ok(managed_profile_dir(backend)) })
-}
-
-#[pyfunction]
-#[pyo3(signature = (profile_dir=None, browser="chromium".to_string()))]
-fn profile_process_commands<'py>(
-    py: Python<'py>,
-    profile_dir: Option<PathBuf>,
-    browser: String,
-) -> PyResult<Bound<'py, PyAny>> {
-    let backend = parse_backend(&browser)?;
-    pyo3_async_runtimes::tokio::future_into_py(py, async move {
-        spawn_blocking(move || {
-            profile_process_commands_for(
-                &profile_dir.unwrap_or_else(|| managed_profile_dir(backend)),
-            )
-        })
-        .await
-    })
-}
-
-#[pyfunction]
-#[pyo3(signature = (lines=40, profile_dir=None, browser="chromium".to_string()))]
-fn firefox_log_tail<'py>(
-    py: Python<'py>,
-    lines: usize,
-    profile_dir: Option<PathBuf>,
-    browser: String,
-) -> PyResult<Bound<'py, PyAny>> {
-    let backend = parse_backend(&browser)?;
-    pyo3_async_runtimes::tokio::future_into_py(py, async move {
-        spawn_blocking(move || {
-            browser_log_tail_for(
-                lines,
-                profile_dir.unwrap_or_else(|| managed_profile_dir(backend)),
-                backend,
-            )
-        })
-        .await
-    })
-}
-
-#[pyfunction]
-#[pyo3(signature = (lines=40, profile_dir=None, browser="chromium".to_string()))]
-fn browser_log_tail<'py>(
-    py: Python<'py>,
-    lines: usize,
-    profile_dir: Option<PathBuf>,
-    browser: String,
-) -> PyResult<Bound<'py, PyAny>> {
-    firefox_log_tail(py, lines, profile_dir, browser)
-}
-
-#[pyfunction]
-#[pyo3(signature = (profile_dir=None, browser="chromium".to_string()))]
-fn kill<'py>(
-    py: Python<'py>,
-    profile_dir: Option<PathBuf>,
-    browser: String,
-) -> PyResult<Bound<'py, PyAny>> {
-    let backend = parse_backend(&browser)?;
-    pyo3_async_runtimes::tokio::future_into_py(py, async move {
-        spawn_blocking(move || {
-            kill_profile(
-                profile_dir.unwrap_or_else(|| managed_profile_dir(backend)),
-                backend,
-            )
-        })
-        .await
-    })
+    .await?
 }
 
 #[pymodule]
-fn shadowdriver(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn shadowdriver(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
-    m.add("ProtocolError", py.get_type::<ProtocolError>())?;
-    m.add("BrowserInUseError", py.get_type::<BrowserInUseError>())?;
-    m.add("BackendError", py.get_type::<BackendError>())?;
-    m.add("UblockError", py.get_type::<UblockError>())?;
+    m.add("ProtocolError", _py.get_type::<ProtocolError>())?;
+    m.add("BrowserInUseError", _py.get_type::<BrowserInUseError>())?;
+    m.add("BackendError", _py.get_type::<BackendError>())?;
+    m.add("UblockError", _py.get_type::<UblockError>())?;
     m.add("UBLOCK_ORIGIN_VERSION", UBLOCK_ORIGIN_VERSION)?;
     m.add_class::<PyBrowser>()?;
     m.add_class::<PyTab>()?;
@@ -557,6 +452,28 @@ fn shadowdriver(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(browser_log_tail, m)?)?;
     m.add_function(wrap_pyfunction!(kill, m)?)?;
     Ok(())
+}
+
+async fn thread_sleep(duration: Duration) {
+    let (tx, rx) = futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        std::thread::sleep(duration);
+        let _ = tx.send(());
+    });
+    let _ = rx.await;
+}
+
+async fn spawn_blocking<F, T>(f: F) -> PyResult<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    let (tx, rx) = futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.await
+        .map_err(|_| PyRuntimeError::new_err("background task failed"))
 }
 
 async fn ensure_browser_inner(options: PyOptions) -> PyResult<(CrawlerSession, CrawlerTab)> {
@@ -675,15 +592,6 @@ fn managed_profile_dir(browser: BrowserBackend) -> PathBuf {
         .join(name)
 }
 
-async fn spawn_blocking<T>(task: impl FnOnce() -> T + Send + 'static) -> PyResult<T>
-where
-    T: Send + 'static,
-{
-    tokio::task::spawn_blocking(task)
-        .await
-        .map_err(|err| PyRuntimeError::new_err(format!("background task failed: {err}")))
-}
-
 fn profile_process_commands_for(profile_dir: &Path) -> Vec<String> {
     let data_dir = profile_dir.to_string_lossy();
     let Ok(output) = Command::new("ps")
@@ -768,11 +676,8 @@ fn clip_log_line(line: &str) -> String {
     }
 }
 
-fn py_to_json_or_empty(py: Python<'_>, value: Option<&Bound<'_, PyAny>>) -> PyResult<json::Value> {
-    match value {
-        Some(value) if !value.is_none() => py_to_json(py, value),
-        _ => Ok(json::Value::Object(json::Object::new())),
-    }
+fn with_gil<T>(f: impl for<'py> FnOnce(Python<'py>) -> T) -> T {
+    Python::try_attach(f).expect("GIL must be held when called from Python event loop")
 }
 
 fn py_to_json(py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<json::Value> {
@@ -791,7 +696,7 @@ fn parse_block_patterns(patterns: &Bound<'_, PyAny>) -> PyResult<Vec<BlockPatter
     let mut out = Vec::new();
     for item in patterns.try_iter()? {
         let item = item?;
-        let dict = item.cast::<PyDict>()?;
+        let dict = item.cast::<pyo3::types::PyDict>()?;
         out.push(BlockPattern {
             protocol: dict
                 .get_item("protocol")?

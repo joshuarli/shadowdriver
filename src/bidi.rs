@@ -1,23 +1,21 @@
 // WebDriver BiDi protocol over WebSocket.
 
-use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use fastwebsockets::OpCode;
-use hyper_util::rt::TokioIo;
+use crate::rt;
+use crate::rt::net::TcpStream;
+use crate::rt::sync::oneshot;
+use fastwebsockets_futures::{self as fws, OpCode, Role};
 use rustc_hash::FxHashMap;
-use tokio::net::TcpStream;
-use tokio::sync::oneshot;
 
 pub use miniserde::json;
 
 pub type BidiResponse = json::Value;
 
-type WsRead = fastwebsockets::WebSocketRead<tokio::io::ReadHalf<TokioIo<hyper::upgrade::Upgraded>>>;
-type WsWrite =
-    fastwebsockets::WebSocketWrite<tokio::io::WriteHalf<TokioIo<hyper::upgrade::Upgraded>>>;
+type WsRead = fws::WebSocketRead<TcpStream>;
+type WsWrite = fws::WebSocketWrite<TcpStream>;
 
 /// Items sent through the write channel to the writer task.
 enum WriteItem {
@@ -77,7 +75,7 @@ struct Inner {
 #[derive(Clone)]
 pub struct BidiConnection {
     inner: Arc<Inner>,
-    write_tx: tokio::sync::mpsc::UnboundedSender<WriteItem>,
+    write_tx: rt::sync::mpsc::UnboundedSender<WriteItem>,
 }
 
 impl BidiConnection {
@@ -98,53 +96,60 @@ impl BidiConnection {
 
     /// connect_ws does the WebSocket handshake without starting a BiDi session.
     pub async fn connect_ws(port: u16) -> Result<Self, String> {
-        let url = format!("http://127.0.0.1:{port}/session");
-        let stream = TcpStream::connect(format!("127.0.0.1:{port}"))
-            .await
-            .map_err(|e| format!("tcp connect: {e}"))?;
+        use std::io::{Read, Write};
 
-        use fastwebsockets::handshake;
-        use http_body_util::Empty;
-        use hyper::Request;
-        use hyper::body::Bytes;
-        use hyper::header::{CONNECTION, UPGRADE};
+        let addr = format!("127.0.0.1:{port}");
+        let mut stream =
+            std::net::TcpStream::connect(&addr).map_err(|e| format!("tcp connect: {e}"))?;
 
-        let req = Request::builder()
-            .method("GET")
-            .uri(&url)
-            .header("Host", format!("127.0.0.1:{port}"))
-            .header(UPGRADE, "websocket")
-            .header(CONNECTION, "upgrade")
-            .header("Sec-WebSocket-Key", handshake::generate_key())
-            .header("Sec-WebSocket-Version", "13")
-            .body(Empty::<Bytes>::new())
-            .map_err(|e| format!("build upgrade request: {e}"))?;
+        let key = generate_websocket_key();
+        let req = format!(
+            "GET /session HTTP/1.1\r\n\
+             Host: 127.0.0.1:{port}\r\n\
+             Upgrade: websocket\r\n\
+             Connection: upgrade\r\n\
+             Sec-WebSocket-Key: {key}\r\n\
+             Sec-WebSocket-Version: 13\r\n\
+             \r\n"
+        );
+        stream
+            .write_all(req.as_bytes())
+            .map_err(|e| format!("write upgrade request: {e}"))?;
 
-        struct TokioExecutor;
-        impl<F> hyper::rt::Executor<F> for TokioExecutor
-        where
-            F: Future + Send + 'static,
-            F::Output: Send + 'static,
-        {
-            fn execute(&self, fut: F) {
-                tokio::task::spawn(fut);
+        let mut response = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = stream
+                .read(&mut buf)
+                .map_err(|e| format!("read upgrade response: {e}"))?;
+            if n == 0 {
+                return Err("connection closed during upgrade".into());
+            }
+            response.extend_from_slice(&buf[..n]);
+            if response.windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
             }
         }
 
-        let (mut ws, _resp) = handshake::client(&TokioExecutor, req, stream)
-            .await
-            .map_err(|e| format!("websocket handshake: {e}"))?;
+        if !is_http_101(&response) {
+            let body = String::from_utf8_lossy(&response);
+            return Err(format!("WebSocket upgrade failed: {body}"));
+        }
 
-        // Disable auto-pong/auto-close on the read half so read_frame is
-        // purely read-only. Control frames are handled manually in
-        // reader_loop and forwarded to the writer task.
-        ws.set_auto_close(false);
-        ws.set_auto_pong(false);
-        ws.set_max_message_size(512 * 1024 * 1024);
-        // Split into separate read and write halves so the reader task
-        // never cancels read_frame mid-frame. See chromium.rs for the full
-        // rationale on buffer-state corruption.
-        let (read_ws, mut write_ws) = ws.split(tokio::io::split);
+        let read_conn = stream
+            .try_clone()
+            .map_err(|e| format!("clone stream: {e}"))?;
+        let write_conn = stream
+            .try_clone()
+            .map_err(|e| format!("clone stream: {e}"))?;
+        let read_stream = TcpStream::from_std(read_conn);
+        let write_stream = TcpStream::from_std(write_conn);
+
+        let (mut read_ws, mut write_ws) =
+            fws::after_handshake_split(read_stream, write_stream, Role::Client);
+        read_ws.set_auto_close(false);
+        read_ws.set_auto_pong(false);
+        read_ws.set_max_message_size(512 * 1024 * 1024);
         write_ws.set_writev(true);
 
         let inner = Arc::new(Inner {
@@ -155,9 +160,9 @@ impl BidiConnection {
             dead: AtomicBool::new(false),
         });
 
-        let (write_tx, write_rx) = tokio::sync::mpsc::unbounded_channel::<WriteItem>();
-        tokio::spawn(reader_loop(read_ws, write_tx.clone(), Arc::clone(&inner)));
-        tokio::spawn(writer_loop(write_ws, write_rx));
+        let (write_tx, write_rx) = rt::sync::mpsc::unbounded_channel::<WriteItem>();
+        rt::spawn(reader_loop(read_ws, write_tx.clone(), Arc::clone(&inner)));
+        rt::spawn(writer_loop(write_ws, write_rx));
 
         Ok(BidiConnection { inner, write_tx })
     }
@@ -197,7 +202,7 @@ impl BidiConnection {
         // now, the oneshot will never fire. A generous timeout prevents
         // hanging forever.
         let timeout = Duration::from_secs(60);
-        match tokio::time::timeout(timeout, rx).await {
+        match rt::timeout(timeout, rx).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(BidiError {
                 kind: BidiErrorKind::ChannelClosed,
@@ -266,12 +271,11 @@ fn build_command(id: u64, method: &str, params: &json::Value) -> Vec<u8> {
 /// forwarded to the writer task via the write channel.
 async fn reader_loop(
     mut read_ws: WsRead,
-    write_tx: tokio::sync::mpsc::UnboundedSender<WriteItem>,
+    write_tx: rt::sync::mpsc::UnboundedSender<WriteItem>,
     inner: Arc<Inner>,
 ) {
     let result: Result<(), String> = (async {
-        let mut noop =
-            |_: fastwebsockets::Frame<'_>| std::future::ready(Ok::<(), std::io::Error>(()));
+        let mut noop = |_: fws::Frame<'_>| std::future::ready(Ok::<(), std::io::Error>(()));
         loop {
             match read_ws.read_frame(&mut noop).await {
                 Ok(frame) => match frame.opcode {
@@ -321,15 +325,15 @@ async fn reader_loop(
 /// frames. Exits when the channel is closed or a Close item is received.
 async fn writer_loop(
     mut write_ws: WsWrite,
-    mut write_rx: tokio::sync::mpsc::UnboundedReceiver<WriteItem>,
+    mut write_rx: rt::sync::mpsc::UnboundedReceiver<WriteItem>,
 ) {
     while let Some(item) = write_rx.recv().await {
         let frame = match item {
-            WriteItem::Text(data) => fastwebsockets::Frame::text(data.into()),
-            WriteItem::Pong(data) => fastwebsockets::Frame::pong(data.into()),
+            WriteItem::Text(data) => fws::Frame::text(data.into()),
+            WriteItem::Pong(data) => fws::Frame::pong(data.into()),
             WriteItem::Close => {
                 let _ = write_ws
-                    .write_frame(fastwebsockets::Frame::close_raw(vec![].into()))
+                    .write_frame(fws::Frame::close_raw(vec![].into()))
                     .await;
                 return;
             }
@@ -340,7 +344,7 @@ async fn writer_loop(
         }
     }
     let _ = write_ws
-        .write_frame(fastwebsockets::Frame::close_raw(vec![].into()))
+        .write_frame(fws::Frame::close_raw(vec![].into()))
         .await;
 }
 
@@ -416,6 +420,33 @@ fn val_str(v: &json::Value) -> Option<&str> {
     }
 }
 
+fn generate_websocket_key() -> String {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let r: [u8; 16] = [
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+        fastrand::u8(..),
+    ];
+    STANDARD.encode(r)
+}
+
+fn is_http_101(response: &[u8]) -> bool {
+    response.starts_with(b"HTTP/1.1 101") || response.starts_with(b"HTTP/1.0 101")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,7 +475,7 @@ mod tests {
             handlers: Mutex::new(FxHashMap::default()),
             dead: AtomicBool::new(false),
         });
-        let (write_tx, _write_rx) = tokio::sync::mpsc::unbounded_channel::<WriteItem>();
+        let (write_tx, _write_rx) = rt::sync::mpsc::unbounded_channel::<WriteItem>();
         let conn = BidiConnection {
             inner: Arc::clone(&inner),
             write_tx,
@@ -482,14 +513,14 @@ mod tests {
             handlers: Mutex::new(FxHashMap::default()),
             dead: AtomicBool::new(false),
         };
-        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        let (tx, mut rx) = rt::sync::oneshot::channel();
         inner.pending.lock().unwrap().insert(42, Pending { tx });
 
         fail_pending(&inner, "reader exited".into());
 
         assert!(inner.pending.lock().unwrap().is_empty());
         match rx.try_recv() {
-            Ok(Err(e)) => assert_eq!(e.message, "reader exited"),
+            Ok(Some(Err(e))) => assert_eq!(e.message, "reader exited"),
             other => panic!("expected pending command error, got {other:?}"),
         }
     }
