@@ -235,18 +235,14 @@ impl<'f> Frame<'f> {
 
     /// Checks if the frame payload is valid UTF-8.
     pub fn is_utf8(&self) -> bool {
-        #[cfg(feature = "simd")]
-        return simdutf8::basic::from_utf8(&self.payload).is_ok();
-
-        #[cfg(not(feature = "simd"))]
-        return std::str::from_utf8(&self.payload).is_ok();
+        simdutf8::basic::from_utf8(&self.payload).is_ok()
     }
 
     pub fn mask(&mut self) {
         if let Some(mask) = self.mask {
             crate::mask::unmask(self.payload.to_mut(), mask);
         } else {
-            let mask: [u8; 4] = rand::random();
+            let mask: [u8; 4] = fastrand::u32(..).to_ne_bytes();
             crate::mask::unmask(self.payload.to_mut(), mask);
             self.mask = Some(mask);
         }

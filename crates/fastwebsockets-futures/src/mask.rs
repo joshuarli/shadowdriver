@@ -88,7 +88,7 @@ mod tests {
     fn length_variation_unmask_2() {
         for len in &[0, 2, 3, 8, 16, 18, 31, 32, 40] {
             let mut payload = vec![0u8; *len];
-            let mask = rand::random::<[u8; 4]>();
+            let mask = fastrand::u32(..).to_ne_bytes();
             unmask(&mut payload, mask);
 
             let expected = (0..*len).map(|i| mask[i & 3]).collect::<Vec<_>>();
@@ -101,7 +101,7 @@ mod tests {
         let data: Vec<u8> = (0..128).map(|i| i as u8).collect();
         for len in &[0, 1, 2, 3, 8, 16, 18, 31, 32, 40, 64, 127, 128] {
             let mut payload = data[..*len].to_vec();
-            let mask: [u8; 4] = rand::random();
+            let mask: [u8; 4] = fastrand::u32(..).to_ne_bytes();
             unmask(&mut payload, mask);
             if *len > 0 {
                 assert_ne!(

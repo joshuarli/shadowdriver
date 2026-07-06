@@ -11,7 +11,7 @@ resolver = "3"
 
 [dependencies]
 futures = { version = "0.3", features = ["executor"] }
-fastwebsockets-futures = { path = "crates/fastwebsockets-futures", features = ["unstable-split"] }
+fastwebsockets-futures = { path = "crates/fastwebsockets-futures" }
 url = "2"
 miniserde = "0.1"
 tracing = "0.1"
