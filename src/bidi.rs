@@ -96,52 +96,15 @@ impl BidiConnection {
 
     /// connect_ws does the WebSocket handshake without starting a BiDi session.
     pub async fn connect_ws(port: u16) -> Result<Self, String> {
-        use std::io::{Read, Write};
-
-        let addr = format!("127.0.0.1:{port}");
-        let mut stream =
-            std::net::TcpStream::connect(&addr).map_err(|e| format!("tcp connect: {e}"))?;
-
-        let key = generate_websocket_key();
-        let req = format!(
-            "GET /session HTTP/1.1\r\n\
-             Host: 127.0.0.1:{port}\r\n\
-             Upgrade: websocket\r\n\
-             Connection: upgrade\r\n\
-             Sec-WebSocket-Key: {key}\r\n\
-             Sec-WebSocket-Version: 13\r\n\
-             \r\n"
-        );
-        stream
-            .write_all(req.as_bytes())
-            .map_err(|e| format!("write upgrade request: {e}"))?;
-
-        let mut response = Vec::new();
-        let mut buf = [0u8; 4096];
-        loop {
-            let n = stream
-                .read(&mut buf)
-                .map_err(|e| format!("read upgrade response: {e}"))?;
-            if n == 0 {
-                return Err("connection closed during upgrade".into());
-            }
-            response.extend_from_slice(&buf[..n]);
-            if response.windows(4).any(|w| w == b"\r\n\r\n") {
-                break;
-            }
-        }
-
-        if !is_http_101(&response) {
-            let body = String::from_utf8_lossy(&response);
-            return Err(format!("WebSocket upgrade failed: {body}"));
-        }
-
-        let read_conn = stream
-            .try_clone()
-            .map_err(|e| format!("clone stream: {e}"))?;
-        let write_conn = stream
-            .try_clone()
-            .map_err(|e| format!("clone stream: {e}"))?;
+        // The WebSocket upgrade is connect + write_all + read-until-headers
+        // on a synchronous TCP socket; if the BiDi endpoint accepts the
+        // connection but never replies, the read loop parks the executor
+        // thread forever (see HANDOFF.md Issue #3). Push the blocking
+        // handshake onto a helper thread and finish the cheap
+        // `after_handshake_split` back on the executor.
+        let (read_conn, write_conn) = rt::spawn_blocking(move || connect_ws_blocking(port))
+            .await
+            .map_err(|_| "connect_ws: spawn_blocking panicked".to_string())??;
         let read_stream = TcpStream::from_std(read_conn);
         let write_stream = TcpStream::from_std(write_conn);
 
@@ -445,6 +408,67 @@ fn generate_websocket_key() -> String {
 
 fn is_http_101(response: &[u8]) -> bool {
     response.starts_with(b"HTTP/1.1 101") || response.starts_with(b"HTTP/1.0 101")
+}
+
+/// Blocking WebSocket upgrade handshake. Returns two clones of the upgraded
+/// TCP socket (one for the read loop, one for the write loop). Bounded by
+/// `WS_HANDSHAKE_TIMEOUT` so a non-replying BiDi endpoint fails instead of
+/// parking forever. See HANDOFF.md Issue #3.
+fn connect_ws_blocking(port: u16) -> Result<(std::net::TcpStream, std::net::TcpStream), String> {
+    use std::io::{Read, Write};
+    const WS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+    let addr = format!("127.0.0.1:{port}");
+    let mut stream =
+        std::net::TcpStream::connect(&addr).map_err(|e| format!("tcp connect: {e}"))?;
+    stream
+        .set_read_timeout(Some(WS_HANDSHAKE_TIMEOUT))
+        .map_err(|e| format!("set read timeout: {e}"))?;
+    stream
+        .set_write_timeout(Some(WS_HANDSHAKE_TIMEOUT))
+        .map_err(|e| format!("set write timeout: {e}"))?;
+
+    let key = generate_websocket_key();
+    let req = format!(
+        "GET /session HTTP/1.1\r\n\
+         Host: 127.0.0.1:{port}\r\n\
+         Upgrade: websocket\r\n\
+         Connection: upgrade\r\n\
+         Sec-WebSocket-Key: {key}\r\n\
+         Sec-WebSocket-Version: 13\r\n\
+         \r\n"
+    );
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| format!("write upgrade request: {e}"))?;
+
+    let mut response = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = stream
+            .read(&mut buf)
+            .map_err(|e| format!("read upgrade response: {e}"))?;
+        if n == 0 {
+            return Err("connection closed during upgrade".into());
+        }
+        response.extend_from_slice(&buf[..n]);
+        if response.windows(4).any(|w| w == b"\r\n\r\n") {
+            break;
+        }
+    }
+
+    if !is_http_101(&response) {
+        let body = String::from_utf8_lossy(&response);
+        return Err(format!("WebSocket upgrade failed: {body}"));
+    }
+
+    let read_conn = stream
+        .try_clone()
+        .map_err(|e| format!("clone stream: {e}"))?;
+    let write_conn = stream
+        .try_clone()
+        .map_err(|e| format!("clone stream: {e}"))?;
+    Ok((read_conn, write_conn))
 }
 
 #[cfg(test)]

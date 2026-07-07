@@ -358,3 +358,31 @@ pub async fn try_join4<T1, T2, T3, T4, E>(
     let (r1, r2, r3, r4) = futures::join!(f1, f2, f3, f4);
     Ok((r1?, r2?, r3?, r4?))
 }
+
+#[cfg(test)]
+mod block_on_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// Probe for the "unpark unreliable on macOS" hypothesis from HANDOFF.md.
+    /// `rt::sleep` posts on a `oneshot` from a fresh thread; the receiver is
+    /// driven by `futures::executor::block_on`'s `ThreadNotify`, which wakes
+    /// via `thread::unpark`. If unpark were unreliable here this test would
+    /// stall past the 2s bound.
+    ///
+    /// Empirically on macOS this completes in ~200ms, so unparking is NOT the
+    /// root cause of the chromium_persistence hang. Kept as a regression
+    /// sentinel so any future regression in this path surfaces loudly.
+    #[test]
+    fn futures_block_on_wakes_rt_sleep_on_macos() {
+        let start = Instant::now();
+        futures::executor::block_on(async {
+            sleep(Duration::from_millis(200)).await;
+        });
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "futures block_on failed to wake rt::sleep: {elapsed:?}",
+        );
+    }
+}
