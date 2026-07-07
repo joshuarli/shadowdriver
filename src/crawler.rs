@@ -9,6 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::bidi::{BidiConnection, BidiErrorKind, EventHandler, EventHandlerGuard};
 use crate::chromium::{CdpConnection, CdpError, CdpErrorKind, CdpEvent, HandlerGuard};
 use crate::process;
+use crate::rt;
 
 const DEFAULT_WIDTH: u64 = 1920;
 const DEFAULT_HEIGHT: u64 = 1080;
@@ -451,14 +452,23 @@ impl CrawlerSession {
 
         let port = process::free_port()
             .map_err(|message| CrawlerError::backend(BackendErrorKind::Process, message))?;
-        let child = crate::chromium::launch_chromium(
-            &opts.binary,
-            &opts.profile_dir,
-            port,
-            opts.headless,
-            false,
-            &opts.extensions,
-        )
+        let binary = opts.binary.clone();
+        let profile_dir = opts.profile_dir.clone();
+        let extensions = opts.extensions.clone();
+        let child = rt::spawn_blocking(move || {
+            crate::chromium::launch_chromium(
+                &binary,
+                &profile_dir,
+                port,
+                opts.headless,
+                false,
+                &extensions,
+            )
+        })
+        .await
+        .map_err(|e| {
+            CrawlerError::backend(BackendErrorKind::Process, format!("spawn Chromium: {e}"))
+        })?
         .map_err(|message| CrawlerError::backend(BackendErrorKind::Process, message))?;
         process::save_browser_pid(&opts.profile_dir, child.id());
         let browser_ws_url =

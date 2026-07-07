@@ -131,6 +131,66 @@ during development.
 This ensures `cargo test` and `pytest` never leak dangling Chromium or Firefox
 processes, even if a prior session left processes behind.
 
+## Debugging hung browser processes
+
+Stalls typically manifest as a test or `block_on` caller that never
+returns. The runtime is single-threaded per `block_on` entry point
+(`futures::executor::block_on` parks one OS thread; `rt::spawn`/
+`spawn_blocking` run on their own threads), so a stall almost always
+means a future parked in the kernel on the executor thread — every
+other ready future is then starved. Find that parked frame first.
+
+Do not reach for `lldb`/`dtrace` by default — `lldb` attach and `dtrace`
+require SIP disabled on this host and will fail. Use `sample`, which
+works on any process you own.
+
+Workflow:
+
+```bash
+# 1. Launch the hanging test in the background, capturing logs.
+nohup cargo test --test chromium_persistence -- --ignored --nocapture \
+  > /tmp/chrom_persist_test.log 2>&1 &
+echo "launcher pid: $!"
+
+# 2. Give it time to reach the hung state (Chromium launch ~5-8s).
+sleep 8
+
+# 3. Locate the test binary's pid (not cargo's, not Chromium's).
+TESTPID=$(pgrep -f 'target/debug/deps/chromium_persistence' | head -1)
+echo "test pid: $TESTPID"
+
+# 4. Sample all threads for 5s. -mayDie keeps sample from erroring if
+#    the process exits mid-sample. Output is human-readable text.
+sample $TESTPID 5 -mayDie -file /tmp/chrom_persist_sample.txt
+
+# 5. Filter for the interesting frames. Demangled Rust symbols show
+#    up as `_R…` prefixes; the human-readable path components
+#    (e.g. `12shadowdriver8chromium13poll_devtools`) are searchable.
+rg -n 'shadowdriver|recvfrom|park|semaphore_timedwait|__ps' \
+  /tmp/chrom_persist_sample.txt | head -60
+
+# 6. Clean up the hung test and any Chromium it spawned.
+kill $TESTPID
+pkill -f chromium_persistence
+pkill -f 'Ungoogled-Chromium.*shadowdriver-'
+```
+
+Interpretation notes:
+
+- A frame in `__recvfrom` / `read` / `__psynch_cvwait` on the test's
+  main thread is the actual blockage. Walk up the symbol stack to find
+  the shadowdriver function that issued the blocking call — that's the
+  bug site. (See `HANDOFF.md` for the canonical example:
+  `resolve_browser_ws_url` doing synchronous `read_to_end` on the
+  executor thread.)
+- `semaphore_timedwait_trap` on `run_tests_console`'s helper thread is
+  normal — that's libtest waiting for the test to finish, not the bug.
+- `rt::sleep` uses a background thread + `oneshot`; if the executor
+  never wakes it, the stall is *upstream* (the executor thread is
+  parked in the kernel on something else), not in `rt::sleep` itself.
+  Validate with `cargo test --lib block_on_tests` before chasing unpark
+  hypotheses.
+
 ## Conventions
 
 - **Prefer serial investigation over explore agents.** Do not spawn explore/research subagents to look through this codebase. Read files directly, inline in the conversation. The overhead of agent dispatch and context duplication outweighs any parallelism benefit when files are a few keystrokes away. Regular coding subagents (for independent implementation tasks) are fine.

@@ -1220,14 +1220,23 @@ async fn launch_managed_browser(opts: &Options) -> Result<BrowserState, String> 
     for _ in 0..2 {
         cleanup_chromium_profile(&opts.profile_dir);
         let port = process::free_port()?;
-        let mut child = launch_chromium(
-            &opts.binary,
-            &opts.profile_dir,
-            port,
-            opts.common.headless,
-            opts.common.http_only,
-            &opts.extensions,
-        )?;
+        let binary = opts.binary.clone();
+        let profile_dir = opts.profile_dir.clone();
+        let extensions = opts.extensions.clone();
+        let headless = opts.common.headless;
+        let http_only = opts.common.http_only;
+        let mut child = rt::spawn_blocking(move || {
+            launch_chromium(
+                &binary,
+                &profile_dir,
+                port,
+                headless,
+                http_only,
+                &extensions,
+            )
+        })
+        .await
+        .map_err(|e| format!("spawn Chromium: {e}"))??;
         process::save_browser_pid(&opts.profile_dir, child.id());
         let browser_ws_url =
             match poll_devtools(port, &opts.profile_dir, Duration::from_secs(15)).await {
@@ -1513,6 +1522,18 @@ pub(crate) async fn resolve_browser_ws_url(control_url: &str) -> Result<String, 
         return Ok(control_url.to_string());
     }
 
+    // The HTTP /json/version handshake is blocking I/O (connect + write_all
+    // + read_to_end) and Chromium may accept the socket without ever
+    // replying. Running it on the executor thread parks `block_on` in
+    // __recvfrom and starves every other future (see HANDOFF.md Issue #3).
+    // Push the entire handshake onto a helper thread.
+    let control_url = control_url.to_string();
+    rt::spawn_blocking(move || resolve_browser_ws_url_blocking(&control_url))
+        .await
+        .map_err(|_| "resolve_browser_ws_url: spawn_blocking panicked".to_string())?
+}
+
+fn resolve_browser_ws_url_blocking(control_url: &str) -> Result<String, String> {
     let base = Url::parse(control_url).map_err(|e| format!("invalid control URL: {e}"))?;
     if base.scheme() != "http" {
         return Err("Chromium control URL must be ws://, wss://, or http://".into());
@@ -1522,9 +1543,20 @@ pub(crate) async fn resolve_browser_ws_url(control_url: &str) -> Result<String, 
     let port = base.port_or_known_default().ok_or("missing port")?;
     let addr = format!("{host}:{port}");
 
-    use std::io::{Read, Write};
+    // Bound the handshake. Chromium will be killed by the caller if it
+    // doesn't come up, but this prevents read_to_end from parking forever
+    // if the socket connects but the browser never replies.
+    const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+    use std::io::Write;
     let mut stream =
         std::net::TcpStream::connect(&addr).map_err(|e| format!("tcp connect: {e}"))?;
+    stream
+        .set_read_timeout(Some(HANDSHAKE_TIMEOUT))
+        .map_err(|e| format!("set read timeout: {e}"))?;
+    stream
+        .set_write_timeout(Some(HANDSHAKE_TIMEOUT))
+        .map_err(|e| format!("set write timeout: {e}"))?;
 
     stream
         .write_all(
@@ -1535,19 +1567,71 @@ pub(crate) async fn resolve_browser_ws_url(control_url: &str) -> Result<String, 
         )
         .map_err(|e| format!("write /json/version request: {e}"))?;
 
-    let mut response = Vec::new();
-    stream
-        .read_to_end(&mut response)
-        .map_err(|e| format!("read /json/version: {e}"))?;
+    // DevTools replies with Content-Length but does not close the socket
+    // (it ignores `Connection: close`), so read_to_end would block forever.
+    // Read headers, parse Content-Length, then read exactly that many body
+    // bytes.
+    let body = read_http_body(&mut stream).map_err(|e| format!("read /json/version: {e}"))?;
 
-    let body = if let Some(pos) = response.windows(4).position(|w| w == b"\r\n\r\n") {
-        &response[pos + 4..]
-    } else {
-        &response
+    let text = std::str::from_utf8(&body).map_err(|e| format!("utf8 /json/version: {e}"))?;
+    parse_browser_ws_url(text)
+}
+
+/// Read an HTTP/1.1 response body from a synchronous stream, honoring
+/// `Content-Length` and falling back to read-until-EOF. Used by the
+/// DevTools `/json/version` handshake. The socket must have a read
+/// timeout set, otherwise a server that neither sends `Content-Length`
+/// nor closes the connection can park this forever.
+fn read_http_body(stream: &mut std::net::TcpStream) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let header_end = loop {
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos;
+        }
+        let n = stream.read(&mut chunk)?;
+        if n == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "connection closed before end of HTTP headers",
+            ));
+        }
+        buf.extend_from_slice(&chunk[..n]);
     };
 
-    let text = std::str::from_utf8(body).map_err(|e| format!("utf8 /json/version: {e}"))?;
-    parse_browser_ws_url(text)
+    let headers = &buf[..header_end];
+    let body_start = header_end + 4;
+    let content_length = parse_content_length(headers).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "HTTP response missing Content-Length",
+        )
+    })?;
+    let mut body = buf[body_start..].to_vec();
+    while (body.len() as u64) < content_length {
+        let n = stream.read(&mut chunk)?;
+        if n == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "connection closed before Content-Length bytes received",
+            ));
+        }
+        body.extend_from_slice(&chunk[..(n.min(content_length as usize - body.len()))]);
+    }
+    Ok(body)
+}
+
+fn parse_content_length(headers: &[u8]) -> Option<u64> {
+    let headers_str = std::str::from_utf8(headers).ok()?;
+    for line in headers_str.split("\r\n") {
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            return value.trim().parse().ok();
+        }
+    }
+    None
 }
 
 fn parse_browser_ws_url(text: &str) -> Result<String, String> {
@@ -1776,7 +1860,37 @@ fn generate_websocket_key() -> String {
 }
 
 async fn connect_ws(ws_url: &str) -> Result<(WsRead, WsWrite), String> {
+    // The WebSocket upgrade is connect + write_all + read-until-headers on
+    // a synchronous TCP socket; if DevTools accepts the connection but
+    // never replies, the read loop parks the executor thread forever (see
+    // HANDOFF.md Issue #3). Push the entire blocking handshake onto a
+    // helper thread, then do the cheap `after_handshake_split` back on
+    // the executor.
+    let ws_url = ws_url.to_string();
+    let (read_conn, write_conn) = rt::spawn_blocking(move || connect_ws_blocking(&ws_url))
+        .await
+        .map_err(|_| "connect_ws: spawn_blocking panicked".to_string())??;
+
+    let read_stream = crate::rt::net::TcpStream::from_std(read_conn);
+    let write_stream = crate::rt::net::TcpStream::from_std(write_conn);
+
+    let (mut read_ws, write_ws) =
+        fastwebsockets_futures::after_handshake_split(read_stream, write_stream, Role::Client);
+    read_ws.set_auto_close(false);
+    read_ws.set_auto_pong(false);
+    read_ws.set_max_message_size(512 * 1024 * 1024);
+
+    Ok((read_ws, write_ws))
+}
+
+/// Blocking WebSocket upgrade handshake. Returns two clones of the
+/// upgraded TCP socket (one for the read loop, one for the write loop).
+/// Bounded by `WS_HANDSHAKE_TIMEOUT` so a non-replying DevTools endpoint
+/// fails instead of parking forever.
+fn connect_ws_blocking(ws_url: &str) -> Result<(std::net::TcpStream, std::net::TcpStream), String> {
     use std::io::{Read, Write};
+
+    const WS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
     let parsed = Url::parse(ws_url).map_err(|e| format!("invalid WebSocket URL: {e}"))?;
     if parsed.scheme() != "ws" {
@@ -1799,6 +1913,12 @@ async fn connect_ws(ws_url: &str) -> Result<(WsRead, WsWrite), String> {
 
     let mut stream =
         std::net::TcpStream::connect(&addr).map_err(|e| format!("tcp connect: {e}"))?;
+    stream
+        .set_read_timeout(Some(WS_HANDSHAKE_TIMEOUT))
+        .map_err(|e| format!("set read timeout: {e}"))?;
+    stream
+        .set_write_timeout(Some(WS_HANDSHAKE_TIMEOUT))
+        .map_err(|e| format!("set write timeout: {e}"))?;
 
     let key = generate_websocket_key();
     let req = format!(
@@ -1839,16 +1959,7 @@ async fn connect_ws(ws_url: &str) -> Result<(WsRead, WsWrite), String> {
     let write_conn = stream
         .try_clone()
         .map_err(|e| format!("clone stream: {e}"))?;
-    let read_stream = crate::rt::net::TcpStream::from_std(read_conn);
-    let write_stream = crate::rt::net::TcpStream::from_std(write_conn);
-
-    let (mut read_ws, write_ws) =
-        fastwebsockets_futures::after_handshake_split(read_stream, write_stream, Role::Client);
-    read_ws.set_auto_close(false);
-    read_ws.set_auto_pong(false);
-    read_ws.set_max_message_size(512 * 1024 * 1024);
-
-    Ok((read_ws, write_ws))
+    Ok((read_conn, write_conn))
 }
 
 /// Reader task: owns the read half, loops on read_frame without ever
