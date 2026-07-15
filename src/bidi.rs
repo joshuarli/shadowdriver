@@ -462,6 +462,16 @@ fn connect_ws_blocking(port: u16) -> Result<(std::net::TcpStream, std::net::TcpS
         return Err(format!("WebSocket upgrade failed: {body}"));
     }
 
+    // The handshake timeout must not leak into the long-lived async WebSocket
+    // connection. Otherwise an idle BiDi socket returns EAGAIN after 10s and
+    // the reader falsely treats the healthy browser as disconnected.
+    stream
+        .set_read_timeout(None)
+        .map_err(|e| format!("clear read timeout: {e}"))?;
+    stream
+        .set_write_timeout(None)
+        .map_err(|e| format!("clear write timeout: {e}"))?;
+
     let read_conn = stream
         .try_clone()
         .map_err(|e| format!("clone stream: {e}"))?;
