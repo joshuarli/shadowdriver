@@ -165,6 +165,7 @@ pub mod sync {
         }
     }
 
+    #[derive(Debug)]
     pub struct AcquireError(());
 
     impl AcquireError {
@@ -224,6 +225,10 @@ pub mod sync {
             pub async fn recv(&mut self) -> Option<T> {
                 use futures::StreamExt;
                 self.0.next().await
+            }
+
+            pub fn blocking_recv(&mut self) -> Option<T> {
+                futures::executor::block_on(self.recv())
             }
         }
 
