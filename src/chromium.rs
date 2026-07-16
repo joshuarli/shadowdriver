@@ -13,7 +13,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use url::Url;
 
 use crate::process;
-use crate::{BrowserCommonOptions, BrowserError, CollectedResponse, RenderResult};
+use crate::{
+    BrowserCommonOptions, BrowserError, CollectedResponse, RenderResult, ResponseHeader,
+    ResponseMetadata,
+};
 
 type WsRead = fastwebsockets_futures::WebSocketRead<crate::rt::net::TcpStream>;
 type WsWrite = fastwebsockets_futures::WebSocketWrite<crate::rt::net::TcpStream>;
@@ -313,7 +316,8 @@ impl Pool {
         let completed: Arc<Mutex<Vec<ResponseKey>>> = Arc::new(Mutex::new(Vec::new()));
         let active: Arc<Mutex<FxHashMap<ResponseKey, ActiveRequest>>> =
             Arc::new(Mutex::new(FxHashMap::default()));
-        let main_document: Arc<Mutex<Option<(String, String, u16)>>> = Arc::new(Mutex::new(None));
+        let main_document: Arc<Mutex<Option<(String, String, ResponseMetadata)>>> =
+            Arc::new(Mutex::new(None));
         let _target_handler = {
             let handler_conn = conn.clone();
             let sessions = Arc::clone(&sessions);
@@ -442,13 +446,13 @@ impl Pool {
                         mime_type: mime.clone(),
                         resource_type: resource_type.clone(),
                         encoded_len: None,
+                        metadata: response_metadata(response),
                     },
                 );
                 if resource_type == "Document" {
                     let mut doc = main_document.lock().unwrap();
                     if doc.is_none() {
-                        let status = get_field(response, "status").as_u64().unwrap_or(0) as u16;
-                        *doc = Some((response_url, mime, status));
+                        *doc = Some((response_url, mime, response_metadata(response)));
                     }
                 }
             })
@@ -527,7 +531,7 @@ impl Pool {
             });
         }
 
-        if let Some((doc_url, content_type, _http_status)) = main_document.lock().unwrap().clone()
+        if let Some((doc_url, content_type, _metadata)) = main_document.lock().unwrap().clone()
             && !is_html(&content_type)
         {
             return Err(BrowserError::NotHtml {
@@ -538,12 +542,12 @@ impl Pool {
 
         // If the server responded with a transient HTTP error, surface it so
         // the cloner retries with backoff instead of permanently failing.
-        if let Some((doc_url, _content_type, http_status)) = main_document.lock().unwrap().clone()
-            && (matches!(http_status, 408 | 425 | 429) || http_status >= 500)
+        if let Some((doc_url, _content_type, metadata)) = main_document.lock().unwrap().clone()
+            && (matches!(metadata.status, 408 | 425 | 429) || metadata.status >= 500)
         {
             return Err(BrowserError::HttpStatus {
                 url: doc_url,
-                status: http_status,
+                status: metadata.status,
             });
         }
 
@@ -611,6 +615,12 @@ impl Pool {
             final_url,
             title,
             collected_responses: collected,
+            document_metadata: main_document
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|(_, _, metadata)| metadata.clone())
+                .unwrap_or_default(),
             canvas_data_uris,
         })
     }
@@ -670,6 +680,7 @@ impl Pool {
                             body,
                             content_type: meta.mime_type,
                             source: "cdp",
+                            metadata: meta.metadata,
                         });
                     }
                 }
@@ -875,6 +886,7 @@ struct ResponseMeta {
     mime_type: String,
     resource_type: String,
     encoded_len: Option<u64>,
+    metadata: ResponseMetadata,
 }
 
 struct ActiveRequest {
@@ -2282,6 +2294,30 @@ fn field_str<'a>(v: &'a json::Value, key: &str) -> Option<&'a str> {
     }
 }
 
+fn response_metadata(response: &json::Value) -> ResponseMetadata {
+    ResponseMetadata {
+        status: get_field(response, "status")
+            .as_u64()
+            .and_then(|status| u16::try_from(status).ok())
+            .unwrap_or(200),
+        headers: response_headers(get_field(response, "headers")),
+    }
+}
+
+fn response_headers(headers: &json::Value) -> Vec<ResponseHeader> {
+    let json::Value::Object(map) = headers else {
+        return Vec::new();
+    };
+    map.iter()
+        .filter_map(|(name, value)| {
+            Some(ResponseHeader {
+                name: name.clone(),
+                value: val_str(value)?.to_string(),
+            })
+        })
+        .collect()
+}
+
 fn val_str(v: &json::Value) -> Option<&str> {
     match v {
         json::Value::String(s) => Some(s),
@@ -2477,6 +2513,7 @@ mod tests {
             mime_type: "image/png".into(),
             resource_type: "Image".into(),
             encoded_len: Some(1024),
+            metadata: ResponseMetadata::default(),
         };
         assert!(should_collect_body(&image));
 
