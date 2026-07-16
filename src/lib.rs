@@ -64,11 +64,42 @@ pub struct ChromiumBackendOptions {
 }
 
 #[derive(Debug, Clone)]
+pub struct ResponseHeader {
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ResponseMetadata {
+    pub status: u16,
+    pub headers: Vec<ResponseHeader>,
+}
+
+impl ResponseMetadata {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|header| header.name.eq_ignore_ascii_case(name))
+            .map(|header| header.value.as_str())
+    }
+}
+
+impl Default for ResponseMetadata {
+    fn default() -> Self {
+        ResponseMetadata {
+            status: 200,
+            headers: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct CollectedResponse {
     pub url: String,
     pub body: Vec<u8>,
     pub content_type: String,
     pub source: &'static str,
+    pub metadata: ResponseMetadata,
 }
 
 #[derive(Debug, Clone)]
@@ -77,6 +108,7 @@ pub struct RenderResult {
     pub final_url: String,
     pub title: String,
     pub collected_responses: Vec<CollectedResponse>,
+    pub document_metadata: ResponseMetadata,
     /// Data URIs from canvas elements (indexed by data-grab-canvas attribute).
     pub canvas_data_uris: Vec<String>,
 }

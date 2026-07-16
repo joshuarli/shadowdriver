@@ -10,7 +10,10 @@ use miniserde::json;
 use crate::bidi::BidiConnection;
 use crate::process;
 use crate::rt::sync::{AsyncMutex, Semaphore};
-use crate::{BrowserCommonOptions, BrowserError, CollectedResponse, RenderResult};
+use crate::{
+    BrowserCommonOptions, BrowserError, CollectedResponse, RenderResult, ResponseHeader,
+    ResponseMetadata,
+};
 
 const MAX_TRACE_EVENTS: usize = 1000;
 
@@ -173,10 +176,13 @@ impl Pool {
 
         // Track completed responses from network.responseCompleted events.
         // We store (request_id, url, mime_type) for each completed response.
-        let completed: Arc<sync::Mutex<Vec<(String, String, String)>>> =
+        let completed: Arc<sync::Mutex<Vec<(String, String, String, ResponseMetadata)>>> =
             Arc::new(sync::Mutex::new(Vec::new()));
+        let document_metadata: Arc<sync::Mutex<Option<ResponseMetadata>>> =
+            Arc::new(sync::Mutex::new(None));
         let _response_completed_handler = {
             let completed2 = Arc::clone(&completed);
+            let document_metadata = Arc::clone(&document_metadata);
             let context2 = context.clone();
             let trace = trace.clone();
             conn.add_handler(
@@ -191,10 +197,17 @@ impl Pool {
                     let resp = get_field(&params, "response");
                     let url = val_str(get_field(resp, "url")).to_string();
                     let mime = val_str(get_field(resp, "mimeType")).to_string();
+                    let metadata = response_metadata(resp);
                     trace.record_response_completed(&params);
+                    if mime.starts_with("text/html") {
+                        let mut document = document_metadata.lock().unwrap();
+                        if document.is_none() {
+                            *document = Some(metadata.clone());
+                        }
+                    }
                     if !req_id.is_empty() {
                         let mut v = completed2.lock().unwrap();
-                        v.push((req_id, url, mime));
+                        v.push((req_id, url, mime, metadata));
                     }
                 }),
             )
@@ -373,7 +386,7 @@ impl Pool {
         let mut idle_drains = 0u32;
         let deadline = crate::rt::Instant::now() + Duration::from_secs(10);
         loop {
-            let entries: Vec<(String, String, String)> = {
+            let entries: Vec<(String, String, String, ResponseMetadata)> = {
                 let mut v = completed.lock().unwrap();
                 std::mem::take(&mut *v)
             };
@@ -386,7 +399,7 @@ impl Pool {
                 continue;
             }
             idle_drains = 0;
-            for (req_id, url, mime_type) in entries {
+            for (req_id, url, mime_type, metadata) in entries {
                 if !seen.insert(req_id.clone()) {
                     continue;
                 }
@@ -418,6 +431,7 @@ impl Pool {
                         body,
                         content_type: mime_type,
                         source: "bidi",
+                        metadata,
                     });
                 }
             }
@@ -428,6 +442,11 @@ impl Pool {
             final_url,
             title,
             collected_responses: collected,
+            document_metadata: document_metadata
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_default(),
             canvas_data_uris,
         })
         }).await;
@@ -797,6 +816,48 @@ fn field_str<'a>(v: &'a json::Value, key: &str) -> Option<&'a str> {
             _ => None,
         },
         _ => None,
+    }
+}
+
+fn response_metadata(response: &json::Value) -> ResponseMetadata {
+    ResponseMetadata {
+        status: value_as_u64(get_field(response, "status"))
+            .and_then(|status| u16::try_from(status).ok())
+            .unwrap_or(200),
+        headers: response_headers(get_field(response, "headers")),
+    }
+}
+
+fn response_headers(headers: &json::Value) -> Vec<ResponseHeader> {
+    match headers {
+        json::Value::Array(items) => items
+            .iter()
+            .filter_map(|item| {
+                let name = field_str(item, "name")?.to_string();
+                let value = get_field(item, "value");
+                let value = field_str(value, "value")
+                    .or(match value {
+                        json::Value::String(s) => Some(s.as_str()),
+                        _ => None,
+                    })?
+                    .to_string();
+                Some(ResponseHeader { name, value })
+            })
+            .collect(),
+        json::Value::Object(map) => map
+            .iter()
+            .filter_map(|(name, value)| {
+                let value = match value {
+                    json::Value::String(s) => s.clone(),
+                    _ => return None,
+                };
+                Some(ResponseHeader {
+                    name: name.clone(),
+                    value,
+                })
+            })
+            .collect(),
+        _ => Vec::new(),
     }
 }
 
