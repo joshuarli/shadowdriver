@@ -8,7 +8,7 @@ use shadowdriver::{ChromiumSessionOptions, CrawlerSession, DEFAULT_CHROMIUM_BINA
 #[test]
 #[ignore = "requires SHADOWDRIVER_UBLOCK_DIR and public internet access"]
 fn ublock_origin_loads_and_affects_adblock_tester() -> Result<(), Box<dyn std::error::Error>> {
-    smol::block_on(async {
+    async_io::block_on(async {
         let ublock_dir = std::env::var_os("SHADOWDRIVER_UBLOCK_DIR")
             .map(PathBuf::from)
             .ok_or("set SHADOWDRIVER_UBLOCK_DIR to an unpacked uBlock Origin Chromium directory")?;

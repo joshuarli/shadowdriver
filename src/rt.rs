@@ -17,8 +17,15 @@ fn global_ex() -> &'static async_executor::Executor<'static> {
         for n in 1..=num_threads {
             thread::Builder::new()
                 .name(format!("grab-{n}"))
-                .spawn(|| loop {
-                    catch_unwind(|| async_io::block_on(global_ex().run(futures_lite::future::pending::<()>()))).ok();
+                .spawn(|| {
+                    loop {
+                        catch_unwind(|| {
+                            async_io::block_on(
+                                global_ex().run(futures_lite::future::pending::<()>()),
+                            )
+                        })
+                        .ok();
+                    }
                 })
                 .expect("cannot spawn executor thread");
         }
