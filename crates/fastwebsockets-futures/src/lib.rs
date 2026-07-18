@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! _fastwebsockets-futures_ is a vendored adaptation of fastwebsockets that uses
-//! `futures::io` traits instead of `tokio::io`.
+//! `futures-lite::io` traits instead of `tokio::io`.
 //!
 //! It provides a minimal, fast WebSocket frame parser and server implementation.
 //!
@@ -30,10 +30,10 @@ use bytes::Buf;
 use bytes::BytesMut;
 use std::future::Future;
 
-use futures::io::AsyncRead;
-use futures::io::AsyncReadExt;
-use futures::io::AsyncWrite;
-use futures::io::AsyncWriteExt;
+use futures_lite::io::AsyncRead;
+use futures_lite::io::AsyncReadExt;
+use futures_lite::io::AsyncWrite;
+use futures_lite::io::AsyncWriteExt;
 
 pub use crate::close::CloseCode;
 pub use crate::error::WebSocketError;

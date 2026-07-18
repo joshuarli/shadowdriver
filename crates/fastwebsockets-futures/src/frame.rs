@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use futures::io::AsyncWriteExt;
+use futures_lite::io::AsyncWriteExt;
 
 use bytes::BytesMut;
 use core::ops::Deref;

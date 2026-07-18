@@ -19,7 +19,7 @@ use crate::frame::Frame;
 use crate::OpCode;
 use crate::ReadHalf;
 use crate::WebSocketRead;
-use futures::io::AsyncRead;
+use futures_lite::io::AsyncRead;
 
 pub enum Fragment {
     Text(Vec<u8>, Vec<u8>, usize),

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use futures::executor::block_on;
+use futures_lite::future::block_on;
 
 use crate::crawler::{CrawlerError, CrawlerSession, CrawlerTab, TabOptions};
 use crate::ublock::UblockError;

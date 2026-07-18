@@ -257,7 +257,7 @@ mod tests {
 
     #[test]
     fn existing_unpacked_extension_is_reused_without_download() {
-        futures::executor::block_on(async {
+        futures_lite::future::block_on(async {
             let root = temp_dir("shadowdriver-ublock-cache");
             let extension_dir = ublock_origin_dir(&root);
             std::fs::create_dir_all(&extension_dir).unwrap();
@@ -274,7 +274,7 @@ mod tests {
     #[test]
     #[ignore = "requires public internet access to download uBlock Origin"]
     fn downloads_verifies_and_reuses_ublock_origin() {
-        futures::executor::block_on(async {
+        futures_lite::future::block_on(async {
             let root = temp_dir("shadowdriver-ublock-download");
             let extension_dir = ensure_ublock_origin_in(root.clone()).await.unwrap();
             assert!(extension_dir.join("manifest.json").is_file());
