@@ -301,10 +301,16 @@ impl Pool {
             let state = self.state.lock().await;
             state.conn.clone().ok_or(BrowserError::PoolClosed)?
         };
-        let targets = conn.command(None, "Target.getTargets", obj(&[])).await?;
-        if let Some(target_id) = initial_blank_target_id(&targets) {
-            let tab = self.attach_target(&conn, target_id).await?;
-            self.tabs.lock().await.put(tab);
+        for attempt in 0..10 {
+            let targets = conn.command(None, "Target.getTargets", obj(&[])).await?;
+            if let Some(target_id) = initial_blank_target_id(&targets) {
+                let tab = self.attach_target(&conn, target_id).await?;
+                self.tabs.lock().await.put(tab);
+                return Ok(());
+            }
+            if attempt < 9 {
+                rt::sleep(Duration::from_millis(50)).await;
+            }
         }
         Ok(())
     }
@@ -871,8 +877,8 @@ impl Pool {
     }
 
     /// Attempt to reconnect the WebSocket to the still-running browser
-    /// without relaunching the process. On success, orphaned tabs from the
-    /// previous session are cleaned up.
+    /// without relaunching the process. Existing page targets are left
+    /// alone because a shared browser may contain another grab process's tabs.
     async fn try_reconnect(&self, state: &mut BrowserState) -> Result<(), String> {
         // If the child process has exited, reconnection won't work.
         if let Some(child) = &mut state.child
@@ -888,11 +894,6 @@ impl Pool {
             .map_err(|_| format!("reconnect timed out after {reconnect_timeout:?}"))??;
 
         let conn = CdpConnection::connect(&ws_url).await?;
-        // Don't clean up orphaned targets on reconnect — in a
-        // multi-process scenario those targets may belong to other
-        // grab processes sharing this browser. Orphaned targets from
-        // our own interrupted renders are cleaned up on the next
-        // fresh launch (launch_managed_browser).
         state.conn = Some(conn);
         Ok(())
     }
@@ -1287,9 +1288,6 @@ async fn try_connect_existing(
     if require_extensions && !chromium_has_extension_target(&conn).await.ok()? {
         return None;
     }
-    // Don't clean up orphaned targets — they belong to other grab
-    // processes sharing this browser. Only clean up when reconnecting
-    // after our own connection dropped (try_reconnect).
     let alive = process::browser_pid_alive(profile_dir);
     tracing::info!(
         "connected to existing Chromium on port {port} (browser {}alive)",
@@ -1969,8 +1967,10 @@ async fn connect_ws(ws_url: &str) -> Result<(WsRead, WsWrite), String> {
         .await
         .map_err(|_| "connect_ws: spawn_blocking panicked".to_string())??;
 
-    let read_stream = crate::rt::net::TcpStream::from_std(read_conn);
-    let write_stream = crate::rt::net::TcpStream::from_std(write_conn);
+    let read_stream = crate::rt::net::TcpStream::from_std(read_conn)
+        .map_err(|error| format!("connect_ws: async read stream: {error}"))?;
+    let write_stream = crate::rt::net::TcpStream::from_std(write_conn)
+        .map_err(|error| format!("connect_ws: async write stream: {error}"))?;
 
     let (mut read_ws, write_ws) =
         fastwebsockets_futures::after_handshake_split(read_stream, write_stream, Role::Client);
