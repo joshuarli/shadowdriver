@@ -704,9 +704,12 @@ impl Pool {
         .await?;
         let (html, final_url, title, canvas_data_uris) =
             parse_combined_page_info(&combined_json, url);
-        let collected = self
-            .drain_bodies(conn, session_id, &responses, &completed, &active)
-            .await?;
+        let collected = if self.opts.common.collect_assets {
+            self.drain_bodies(conn, session_id, &responses, &completed, &active)
+                .await?
+        } else {
+            Vec::new()
+        };
 
         Ok(RenderResult {
             html,
@@ -2732,6 +2735,7 @@ mod tests {
                 render_timeout: Duration::from_secs(30),
                 scroll: false,
                 http_only: false,
+                collect_assets: true,
             },
             binary: PathBuf::from("chromium"),
             profile_dir: PathBuf::from("/tmp/p"),
