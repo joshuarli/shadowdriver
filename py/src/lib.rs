@@ -455,12 +455,7 @@ fn shadowdriver(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 async fn thread_sleep(duration: Duration) {
-    let (tx, rx) = futures::channel::oneshot::channel();
-    std::thread::spawn(move || {
-        std::thread::sleep(duration);
-        let _ = tx.send(());
-    });
-    let _ = rx.await;
+    ::shadowdriver::rt::sleep(duration).await;
 }
 
 async fn spawn_blocking<F, T>(f: F) -> PyResult<T>
@@ -468,11 +463,8 @@ where
     F: FnOnce() -> T + Send + 'static,
     T: Send + 'static,
 {
-    let (tx, rx) = futures::channel::oneshot::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(f());
-    });
-    rx.await
+    ::shadowdriver::rt::spawn_blocking(f)
+        .await
         .map_err(|_| PyRuntimeError::new_err("background task failed"))
 }
 

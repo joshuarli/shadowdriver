@@ -105,8 +105,10 @@ impl BidiConnection {
         let (read_conn, write_conn) = rt::spawn_blocking(move || connect_ws_blocking(port))
             .await
             .map_err(|_| "connect_ws: spawn_blocking panicked".to_string())??;
-        let read_stream = TcpStream::from_std(read_conn);
-        let write_stream = TcpStream::from_std(write_conn);
+        let read_stream = TcpStream::from_std(read_conn)
+            .map_err(|error| format!("connect_ws: async read stream: {error}"))?;
+        let write_stream = TcpStream::from_std(write_conn)
+            .map_err(|error| format!("connect_ws: async write stream: {error}"))?;
 
         let (mut read_ws, mut write_ws) =
             fws::after_handshake_split(read_stream, write_stream, Role::Client);
