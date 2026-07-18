@@ -224,23 +224,27 @@ impl Pool {
         ]);
         let _ = conn.command("session.subscribe", sub).await;
 
-        // Start collecting response bodies for this context.
-        // Firefox 143+ requires maxEncodedDataSize (max bytes to collect per body)
-        // and dataTypes (array of "request" | "response" | "both").
-        let mut data_types = json::Array::new();
-        data_types.push(str("response"));
-        let collector = obj(&[
-            ("context", str(&context)),
-            ("dataTypes", json::Value::Array(data_types)),
-            // Firefox 200 MB total pool — must be strictly less.
-            ("maxEncodedDataSize", num(199_999_999)),
-        ]);
-        let collector_id = match conn.command("network.addDataCollector", collector).await {
-            Ok(ref result) => field_str(result, "collector").map(|s| s.to_string()),
-            Err(ref e) => {
-                tracing::warn!("network.addDataCollector failed: {e}");
-                None
+        let collector_id = if self._opts.common.collect_assets {
+            // Start collecting response bodies for this context.
+            // Firefox 143+ requires maxEncodedDataSize (max bytes to collect per body)
+            // and dataTypes (array of "request" | "response" | "both").
+            let mut data_types = json::Array::new();
+            data_types.push(str("response"));
+            let collector = obj(&[
+                ("context", str(&context)),
+                ("dataTypes", json::Value::Array(data_types)),
+                // Firefox 200 MB total pool — must be strictly less.
+                ("maxEncodedDataSize", num(199_999_999)),
+            ]);
+            match conn.command("network.addDataCollector", collector).await {
+                Ok(ref result) => field_str(result, "collector").map(|s| s.to_string()),
+                Err(ref e) => {
+                    tracing::warn!("network.addDataCollector failed: {e}");
+                    None
+                }
             }
+        } else {
+            None
         };
 
         // Discard any responseCompleted events from before the collector was
@@ -399,6 +403,9 @@ impl Pool {
             idle_drains = 0;
             for (req_id, url, mime_type, metadata) in entries {
                 if !seen.insert(req_id.clone()) {
+                    continue;
+                }
+                if !self._opts.common.collect_assets {
                     continue;
                 }
                 let params = if let Some(ref cid) = collector_id {

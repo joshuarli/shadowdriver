@@ -29,6 +29,9 @@ pub struct BrowserCommonOptions {
     pub render_timeout: Duration,
     pub scroll: bool,
     pub http_only: bool,
+    /// Whether renderers should transfer captured response bodies over the
+    /// browser protocol. Network metadata is still collected for rendering.
+    pub collect_assets: bool,
 }
 
 #[derive(Debug, Clone)]
