@@ -7,7 +7,7 @@ use shadowdriver::{ChromiumSessionOptions, CrawlerSession, DEFAULT_CHROMIUM_BINA
 #[ignore = "requires local Chromium"]
 fn persistent_chromium_close_preserves_reconnect_metadata() -> Result<(), Box<dyn std::error::Error>>
 {
-    smol::block_on(async {
+    async_io::block_on(async {
         let profile_dir = temp_profile_dir("shadowdriver-chromium-persistence");
         std::fs::create_dir_all(&profile_dir)?;
 
