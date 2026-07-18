@@ -4,6 +4,28 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+fn global_ex() -> &'static async_executor::Executor<'static> {
+    use std::panic::catch_unwind;
+    use std::thread;
+
+    static GLOBAL: async_lock::OnceCell<async_executor::Executor<'_>> = async_lock::OnceCell::new();
+    GLOBAL.get_or_init_blocking(|| {
+        let num_threads = std::env::var("GRAB_THREADS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1);
+        for n in 1..=num_threads {
+            thread::Builder::new()
+                .name(format!("grab-{n}"))
+                .spawn(|| loop {
+                    catch_unwind(|| async_io::block_on(global_ex().run(futures_lite::future::pending::<()>()))).ok();
+                })
+                .expect("cannot spawn executor thread");
+        }
+        async_executor::Executor::new()
+    })
+}
+
 // ── TcpStream ────────────────────────────────────────────────────────
 
 pub mod net {
@@ -12,7 +34,7 @@ pub mod net {
 
     use super::{Context, Pin, Poll, ToSocketAddrs};
 
-    pub struct TcpStream(smol::Async<StdTcpStream>);
+    pub struct TcpStream(async_io::Async<StdTcpStream>);
 
     impl TcpStream {
         #[allow(dead_code)]
@@ -22,12 +44,12 @@ pub mod net {
                 .next()
                 .ok_or_else(|| std::io::Error::other("no socket addresses"))?;
             Ok(TcpStream(
-                smol::Async::<std::net::TcpStream>::connect(addr).await?,
+                async_io::Async::<std::net::TcpStream>::connect(addr).await?,
             ))
         }
 
         pub fn from_std(stream: StdTcpStream) -> IoResult<Self> {
-            Ok(TcpStream(smol::Async::new(stream)?))
+            Ok(TcpStream(async_io::Async::new(stream)?))
         }
 
         #[allow(dead_code)]
@@ -294,7 +316,7 @@ pub mod sync {
 // ── Time ─────────────────────────────────────────────────────────────
 
 pub async fn sleep(duration: Duration) {
-    smol::Timer::after(duration).await;
+    async_io::Timer::after(duration).await;
 }
 
 pub async fn timeout<F, T>(duration: Duration, future: F) -> Result<T, TimeoutError>
@@ -320,7 +342,7 @@ where
     F::Output: Send + 'static,
 {
     JoinHandle {
-        task: Some(smol::spawn(future)),
+        task: Some(global_ex().spawn(future)),
     }
 }
 
@@ -338,7 +360,7 @@ where
 }
 
 pub struct JoinHandle<T> {
-    task: Option<smol::Task<T>>,
+    task: Option<async_executor::Task<T>>,
 }
 
 impl<T> Drop for JoinHandle<T> {
@@ -394,7 +416,7 @@ where
     F: Future<Output = T> + Send + 'static,
     T: Send + 'static,
 {
-    let tasks: Vec<_> = futures.into_iter().map(smol::spawn).collect();
+    let tasks: Vec<_> = futures.into_iter().map(|f| global_ex().spawn(f)).collect();
     let mut results = Vec::with_capacity(tasks.len());
     for task in tasks {
         results.push(task.await);
@@ -438,7 +460,7 @@ mod block_on_tests {
     #[test]
     fn smol_block_on_wakes_rt_sleep_on_macos() {
         let start = Instant::now();
-        smol::block_on(async {
+        async_io::block_on(async {
             sleep(Duration::from_millis(200)).await;
         });
         let elapsed = start.elapsed();
