@@ -295,11 +295,9 @@ impl Pool {
         ]);
         let _ = conn.command("script.evaluate", force_lazy).await;
 
-        // Settle: wait for the DOM to stop mutating instead of a fixed sleep.
-        // A MutationObserver resolves when no mutations have occurred for 500ms,
-        // with a 5s hard cap. Static pages resolve almost instantly; SPA pages
-        // get the time they need.
-        wait_for_dom_settled(&conn, &context).await;
+        // Settle: wait for the DOM to stop mutating when requested. A zero
+        // settle duration skips the browser-side MutationObserver entirely.
+        wait_for_dom_settled(&conn, &context, self._opts.common.settle).await;
 
         // Auto-scroll.
         if self._opts.common.scroll {
@@ -310,7 +308,7 @@ impl Pool {
                 ("awaitPromise", json::Value::Bool(true)),
             ]);
             conn.command("script.evaluate", eval).await?;
-            wait_for_dom_settled(&conn, &context).await;
+            wait_for_dom_settled(&conn, &context, self._opts.common.settle).await;
         }
 
         // Force the browser to fetch every image variant (srcset thumbnails,
@@ -762,14 +760,20 @@ fn managed_profile_dir(root: &Path) -> Result<PathBuf, String> {
 }
 
 /// Wait for the DOM to stop mutating. Injects a MutationObserver that resolves
-/// a promise when no DOM mutations have occurred for 500ms, with a 5s hard cap.
-/// Event-driven instead of a fixed sleep — static pages resolve almost
-/// instantly while JS-heavy pages get the time they need.
-async fn wait_for_dom_settled(conn: &BidiConnection, context: &str) {
+/// a promise when no DOM mutations have occurred for the requested duration,
+/// with a hard cap slightly beyond it. Event-driven instead of a fixed sleep —
+/// static pages resolve almost instantly while JS-heavy pages get the time they
+/// need.
+async fn wait_for_dom_settled(conn: &BidiConnection, context: &str, settle: Duration) {
+    if settle.is_zero() {
+        return;
+    }
+    let stability_ms = settle.as_millis().min(u128::from(u64::MAX)) as u64;
+    let max_ms = stability_ms.saturating_add(5000);
     let expression = format!(
         include_str!("../js/dom_settle.js"),
-        STABILITY = 500u64,
-        MAX = 5000u64,
+        STABILITY = stability_ms,
+        MAX = max_ms,
     );
     let eval = obj(&[
         ("expression", str(&expression)),

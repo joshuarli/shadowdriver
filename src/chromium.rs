@@ -40,6 +40,7 @@ pub struct Options {
     pub binary: PathBuf,
     pub profile_dir: PathBuf,
     pub control_url: Option<String>,
+    pub fresh_browser: bool,
     pub extensions: Vec<PathBuf>,
     pub stealth: bool,
     pub debug_trace_dir: Option<PathBuf>,
@@ -50,9 +51,34 @@ pub struct Pool {
     opts: Options,
     sem: Arc<Semaphore>,
     get_body_sem: Arc<Semaphore>,
+    tabs: crate::rt::sync::AsyncMutex<ReusableTabs>,
     state: crate::rt::sync::AsyncMutex<BrowserState>,
     active: AtomicUsize,
     terminated: AtomicBool,
+}
+
+struct ReusableTab {
+    target_id: String,
+    session_id: String,
+}
+
+#[derive(Default)]
+struct ReusableTabs {
+    items: Vec<ReusableTab>,
+}
+
+impl ReusableTabs {
+    fn take(&mut self) -> Option<ReusableTab> {
+        self.items.pop()
+    }
+
+    fn put(&mut self, tab: ReusableTab) {
+        self.items.push(tab);
+    }
+
+    fn into_vec(self) -> Vec<ReusableTab> {
+        self.items
+    }
 }
 
 struct BrowserState {
@@ -83,42 +109,48 @@ impl Pool {
             }
         } else {
             opts.profile_dir = managed_profile_dir(&opts.profile_dir)?;
-            // Try to connect to an already-running browser. Retry a few
-            // times to handle the race where another process is mid-launch
-            // and hasn't written the devtools-port file yet.
-            let mut state_opt = None;
-            for attempt in 0..4 {
-                if attempt > 0 {
-                    rt::sleep(Duration::from_millis(800)).await;
+            if opts.fresh_browser {
+                launch_managed_browser(&opts).await?
+            } else {
+                // Try to connect to an already-running browser. Retry a few
+                // times to handle the race where another process is mid-launch
+                // and hasn't written the devtools-port file yet.
+                let mut state_opt = None;
+                for attempt in 0..4 {
+                    if attempt > 0 {
+                        rt::sleep(Duration::from_millis(800)).await;
+                    }
+                    if let Some(s) =
+                        try_connect_existing(&opts.profile_dir, !opts.extensions.is_empty()).await
+                    {
+                        state_opt = Some(s);
+                        break;
+                    }
                 }
-                if let Some(s) =
-                    try_connect_existing(&opts.profile_dir, !opts.extensions.is_empty()).await
-                {
-                    state_opt = Some(s);
-                    break;
-                }
-            }
-            match state_opt {
-                Some(state) => state,
-                None => {
-                    // No existing browser found after retries. Clean up any
-                    // stale processes and launch our own.
-                    process::terminate_profile_processes(&opts.profile_dir);
-                    match launch_managed_browser(&opts).await {
-                        Ok(state) => state,
-                        Err(e) => {
-                            // Final fallback: another process may have
-                            // beaten us to it despite our checks.
-                            if let Some(state) =
-                                try_connect_existing(&opts.profile_dir, !opts.extensions.is_empty())
-                                    .await
-                            {
-                                tracing::info!(
-                                    "connected to browser launched by another process after our launch attempt failed"
-                                );
-                                state
-                            } else {
-                                return Err(e);
+                match state_opt {
+                    Some(state) => state,
+                    None => {
+                        // No existing browser found after retries. Clean up any
+                        // stale processes and launch our own.
+                        process::terminate_profile_processes(&opts.profile_dir);
+                        match launch_managed_browser(&opts).await {
+                            Ok(state) => state,
+                            Err(e) => {
+                                // Final fallback: another process may have
+                                // beaten us to it despite our checks.
+                                if let Some(state) = try_connect_existing(
+                                    &opts.profile_dir,
+                                    !opts.extensions.is_empty(),
+                                )
+                                .await
+                                {
+                                    tracing::info!(
+                                        "connected to browser launched by another process after our launch attempt failed"
+                                    );
+                                    state
+                                } else {
+                                    return Err(e);
+                                }
                             }
                         }
                     }
@@ -129,11 +161,21 @@ impl Pool {
         let pool = Pool {
             sem: Arc::new(Semaphore::new(opts.common.workers)),
             get_body_sem: Arc::new(Semaphore::new(opts.common.workers)),
+            tabs: crate::rt::sync::AsyncMutex::new(ReusableTabs::default()),
             state: crate::rt::sync::AsyncMutex::new(state),
             active: AtomicUsize::new(0),
             terminated: AtomicBool::new(false),
             opts,
         };
+        let owns_managed_browser = {
+            let state = pool.state.lock().await;
+            pool.opts.control_url.is_none() && state.owns_browser
+        };
+        if owns_managed_browser {
+            pool.adopt_initial_tab()
+                .await
+                .map_err(|error| error.to_string())?;
+        }
         pool.deny_downloads().await;
         Ok(pool)
     }
@@ -158,6 +200,27 @@ impl Pool {
         let _active = ActiveRenderGuard::new(&self.active, url);
         let conn = self.connection().await?;
 
+        let tab = self.acquire_tab(&conn).await?;
+        let result = self.render_target(&conn, &tab.session_id, url).await;
+        if !conn.is_dead() {
+            self.tabs.lock().await.put(tab);
+        } else {
+            let _ = conn
+                .command(
+                    None,
+                    "Target.closeTarget",
+                    obj(&[("targetId", str(&tab.target_id))]),
+                )
+                .await;
+        }
+        result
+    }
+
+    async fn acquire_tab(&self, conn: &CdpConnection) -> Result<ReusableTab, BrowserError> {
+        if let Some(tab) = self.tabs.lock().await.take() {
+            return Ok(tab);
+        }
+
         let target = conn
             .command(
                 None,
@@ -172,42 +235,146 @@ impl Pool {
                 code: None,
             })?
             .to_string();
-
-        // attach_and_render is in its own method so that ? inside it
-        // returns here without skipping Target.closeTarget below. This
-        // prevents tab leaks when attachToTarget fails.
-        let result = self.attach_and_render(&conn, &target_id, url).await;
-        let _ = conn
-            .command(
-                None,
-                "Target.closeTarget",
-                obj(&[("targetId", str(&target_id))]),
-            )
-            .await;
-        result
+        self.attach_target(conn, &target_id).await
     }
 
-    async fn attach_and_render(
+    async fn attach_target(
         &self,
         conn: &CdpConnection,
         target_id: &str,
-        url: &str,
-    ) -> Result<RenderResult, BrowserError> {
+    ) -> Result<ReusableTab, BrowserError> {
         let attach = conn
             .command(
                 None,
                 "Target.attachToTarget",
                 obj(&[("targetId", str(target_id)), ("flatten", boolv(true))]),
             )
-            .await?;
-        let session_id = field_str(&attach, "sessionId")
-            .ok_or_else(|| BrowserError::Protocol {
-                backend: "chromium",
-                message: "Target.attachToTarget did not return sessionId".into(),
-                code: None,
-            })?
-            .to_string();
-        self.render_target(conn, &session_id, url).await
+            .await;
+        let attach = match attach {
+            Ok(attach) => attach,
+            Err(error) => {
+                let _ = conn
+                    .command(
+                        None,
+                        "Target.closeTarget",
+                        obj(&[("targetId", str(target_id))]),
+                    )
+                    .await;
+                return Err(error.into());
+            }
+        };
+        let session_id = match field_str(&attach, "sessionId") {
+            Some(session_id) => session_id.to_string(),
+            None => {
+                let _ = conn
+                    .command(
+                        None,
+                        "Target.closeTarget",
+                        obj(&[("targetId", str(target_id))]),
+                    )
+                    .await;
+                return Err(BrowserError::Protocol {
+                    backend: "chromium",
+                    message: "Target.attachToTarget did not return sessionId".into(),
+                    code: None,
+                });
+            }
+        };
+        if let Err(error) = self.prepare_target(conn, &session_id).await {
+            let _ = conn
+                .command(
+                    None,
+                    "Target.closeTarget",
+                    obj(&[("targetId", str(target_id))]),
+                )
+                .await;
+            return Err(error);
+        }
+        Ok(ReusableTab {
+            target_id: target_id.to_string(),
+            session_id,
+        })
+    }
+
+    async fn adopt_initial_tab(&self) -> Result<(), BrowserError> {
+        let conn = {
+            let state = self.state.lock().await;
+            state.conn.clone().ok_or(BrowserError::PoolClosed)?
+        };
+        let targets = conn.command(None, "Target.getTargets", obj(&[])).await?;
+        if let Some(target_id) = initial_blank_target_id(&targets) {
+            let tab = self.attach_target(&conn, target_id).await?;
+            self.tabs.lock().await.put(tab);
+        }
+        Ok(())
+    }
+
+    async fn prepare_target(
+        &self,
+        conn: &CdpConnection,
+        session_id: &str,
+    ) -> Result<(), BrowserError> {
+        // Domain setup and browser impersonation are persistent for a tab, so
+        // do this once when the tab enters the reusable pool instead of once
+        // for every navigation.
+        let setup = rt::try_join3(
+            conn.command(Some(session_id), "Page.enable", obj(&[])),
+            conn.command(Some(session_id), "Runtime.enable", obj(&[])),
+            conn.command(Some(session_id), "Network.enable", obj(&[])),
+        )
+        .await;
+        setup.map_err(chromium_protocol_error)?;
+
+        let auto_attach = conn.command(
+            Some(session_id),
+            "Target.setAutoAttach",
+            obj(&[
+                ("autoAttach", boolv(true)),
+                ("waitForDebuggerOnStart", boolv(false)),
+                ("flatten", boolv(true)),
+            ]),
+        );
+        let viewport_height: u64 = if self.opts.common.headless { 947 } else { 1080 };
+        let metrics = conn.command(
+            Some(session_id),
+            "Emulation.setDeviceMetricsOverride",
+            obj(&[
+                ("width", num(1920)),
+                ("height", num(viewport_height)),
+                ("deviceScaleFactor", num(1)),
+                ("mobile", boolv(false)),
+            ]),
+        );
+        let ua_override = conn.command(
+            Some(session_id),
+            "Network.setUserAgentOverride",
+            obj(&[
+                ("userAgent", str(&self.opts.user_agent)),
+                ("acceptLanguage", str("en-US,en;q=0.9")),
+                ("platform", str("MacIntel")),
+            ]),
+        );
+        let tz_override = conn.command(
+            Some(session_id),
+            "Emulation.setTimezoneOverride",
+            obj(&[("timezoneId", str("America/Los_Angeles"))]),
+        );
+        let stealth_setup = if self.opts.stealth {
+            Some(conn.command(
+                Some(session_id),
+                "Page.addScriptToEvaluateOnNewDocument",
+                obj(&[("source", str(chromium_stealth_js()))]),
+            ))
+        } else {
+            None
+        };
+        let (_, _, _, _) = rt::try_join4(auto_attach, metrics, ua_override, tz_override)
+            .await
+            .map_err(chromium_protocol_error)?;
+        if let Some(fut) = stealth_setup {
+            fut.await.map_err(chromium_protocol_error)?;
+        }
+        Ok(())
     }
 
     async fn render_target(
@@ -236,79 +403,6 @@ impl Pool {
         url: &str,
         trace: &DebugTrace,
     ) -> Result<RenderResult, BrowserError> {
-        // Fire independent domain-enabling commands in parallel to save
-        // several round-trip latencies per page. These have no ordering
-        // dependency on each other.
-        let setup = rt::try_join3(
-            conn.command(Some(session_id), "Page.enable", obj(&[])),
-            conn.command(Some(session_id), "Runtime.enable", obj(&[])),
-            conn.command(Some(session_id), "Network.enable", obj(&[])),
-        )
-        .await;
-        setup.map_err(chromium_protocol_error)?;
-
-        // Auto-attach and metrics can race with the above without issue.
-        let auto_attach = conn.command(
-            Some(session_id),
-            "Target.setAutoAttach",
-            obj(&[
-                ("autoAttach", boolv(true)),
-                ("waitForDebuggerOnStart", boolv(false)),
-                ("flatten", boolv(true)),
-            ]),
-        );
-        // In headless mode, set the viewport height to 947 so there is a
-        // realistic ~133 px gap between innerHeight and outerHeight (1080 px).
-        // A viewport that equals the screen height is a headless tell —
-        // real browsers have window chrome (tab bar, address bar) that
-        // consumes vertical space.
-        let viewport_height: u64 = if self.opts.common.headless { 947 } else { 1080 };
-        let metrics = conn.command(
-            Some(session_id),
-            "Emulation.setDeviceMetricsOverride",
-            obj(&[
-                ("width", num(1920)),
-                ("height", num(viewport_height)),
-                ("deviceScaleFactor", num(1)),
-                ("mobile", boolv(false)),
-            ]),
-        );
-        // Explicitly set the User-Agent, Accept-Language, and platform so
-        // headless Chrome sends convincing desktop headers.  --headless=new
-        // mostly fixes the UA, but an explicit override is belt-and-suspenders
-        // and also lets us set Accept-Language and platform consistently.
-        let ua_override = conn.command(
-            Some(session_id),
-            "Network.setUserAgentOverride",
-            obj(&[
-                ("userAgent", str(&self.opts.user_agent)),
-                ("acceptLanguage", str("en-US,en;q=0.9")),
-                ("platform", str("MacIntel")),
-            ]),
-        );
-        // Headless Chrome defaults to UTC, which is a strong headless signal.
-        // Override to a realistic timezone for the spoofed platform.
-        let tz_override = conn.command(
-            Some(session_id),
-            "Emulation.setTimezoneOverride",
-            obj(&[("timezoneId", str("America/Los_Angeles"))]),
-        );
-        let stealth_setup = if self.opts.stealth {
-            Some(conn.command(
-                Some(session_id),
-                "Page.addScriptToEvaluateOnNewDocument",
-                obj(&[("source", str(chromium_stealth_js()))]),
-            ))
-        } else {
-            None
-        };
-        let (_, _, _, _) = rt::try_join4(auto_attach, metrics, ua_override, tz_override)
-            .await
-            .map_err(chromium_protocol_error)?;
-        if let Some(fut) = stealth_setup {
-            let _ = fut.await;
-        }
-
         let sessions: Arc<Mutex<FxHashSet<String>>> = Arc::new(Mutex::new(FxHashSet::default()));
         sessions.lock().unwrap().insert(session_id.to_string());
         let responses: Arc<Mutex<FxHashMap<ResponseKey, ResponseMeta>>> =
@@ -543,7 +637,7 @@ impl Pool {
         // If the server responded with a transient HTTP error, surface it so
         // the cloner retries with backoff instead of permanently failing.
         if let Some((doc_url, _content_type, metadata)) = main_document.lock().unwrap().clone()
-            && (matches!(metadata.status, 408 | 425 | 429) || metadata.status >= 500)
+            && (matches!(metadata.status, 404 | 408 | 410 | 425 | 429) || metadata.status >= 500)
         {
             return Err(BrowserError::HttpStatus {
                 url: doc_url,
@@ -575,16 +669,14 @@ impl Pool {
             .await
             .ok();
 
-        // Wait for the DOM to settle after load. Uses a MutationObserver to
-        // detect when JS frameworks have finished rendering — resolves as soon
-        // as the DOM has been stable for a short grace period, with a hard cap.
-        // Static pages resolve almost instantly; SPA pages get the time they
-        // need. This replaces the old fixed settle sleep.
-        wait_for_dom_settled(conn, session_id).await;
+        // Wait for the DOM to settle after load when requested. A zero settle
+        // duration is useful for static benchmark fixtures and skips the
+        // browser-side MutationObserver entirely.
+        wait_for_dom_settled(conn, session_id, self.opts.common.settle).await;
 
         if self.opts.common.scroll {
             eval_await(conn, session_id, auto_scroll_js()).await?;
-            wait_for_dom_settled(conn, session_id).await;
+            wait_for_dom_settled(conn, session_id, self.opts.common.settle).await;
         }
 
         eval_await(conn, session_id, preload_assets_js()).await?;
@@ -659,29 +751,38 @@ impl Pool {
             };
 
             if !entries.is_empty() {
-                for (request_id, meta) in entries {
-                    let _permit = self
-                        .get_body_sem
-                        .acquire()
-                        .await
-                        .map_err(|_| BrowserError::PoolClosed)?;
-                    let params = obj(&[("requestId", str(&request_id.request_id))]);
-                    if let Ok(result) = conn
-                        .command(
-                            Some(&request_id.session_id),
-                            "Network.getResponseBody",
-                            params,
-                        )
-                        .await
-                        && let Some(body) = parse_response_body(&result)
-                    {
-                        collected.push(CollectedResponse {
-                            url: meta.url,
-                            body,
-                            content_type: meta.mime_type,
-                            source: "cdp",
-                            metadata: meta.metadata,
-                        });
+                let bodies =
+                    futures::future::join_all(entries.into_iter().map(|(request_id, meta)| {
+                        let conn = conn.clone();
+                        let get_body_sem = Arc::clone(&self.get_body_sem);
+                        async move {
+                            let _permit = get_body_sem
+                                .acquire_owned()
+                                .await
+                                .map_err(|_| BrowserError::PoolClosed)?;
+                            let params = obj(&[("requestId", str(&request_id.request_id))]);
+                            let body = conn
+                                .command(
+                                    Some(&request_id.session_id),
+                                    "Network.getResponseBody",
+                                    params,
+                                )
+                                .await
+                                .ok()
+                                .and_then(|result| parse_response_body(&result));
+                            Ok::<_, BrowserError>(body.map(|body| CollectedResponse {
+                                url: meta.url,
+                                body,
+                                content_type: meta.mime_type,
+                                source: "cdp",
+                                metadata: meta.metadata,
+                            }))
+                        }
+                    }))
+                    .await;
+                for body in bodies {
+                    if let Some(body) = body? {
+                        collected.push(body);
                     }
                 }
                 continue;
@@ -764,6 +865,7 @@ impl Pool {
             if let Some(conn) = &state.conn {
                 deny_downloads(conn).await;
             }
+            self.tabs.lock().await.items.clear();
         }
         Ok(state.conn.as_ref().expect("connection initialized").clone())
     }
@@ -829,10 +931,25 @@ impl Pool {
         if self.terminated.swap(true, Ordering::SeqCst) {
             return;
         }
+        let tabs = {
+            let mut tabs = self.tabs.lock().await;
+            std::mem::take(&mut *tabs).into_vec()
+        };
         let (conn, child, owns_browser) = {
             let mut state = self.state.lock().await;
             (state.conn.take(), state.child.take(), state.owns_browser)
         };
+        if let Some(conn) = &conn {
+            for tab in tabs {
+                let _ = conn
+                    .command(
+                        None,
+                        "Target.closeTarget",
+                        obj(&[("targetId", str(&tab.target_id))]),
+                    )
+                    .await;
+            }
+        }
         // Drop conn first; dropping conn's write_tx signals the reader task
         // to send a close frame and exit.
         drop(conn);
@@ -997,43 +1114,16 @@ async fn deny_downloads(conn: &CdpConnection) {
         .await;
 }
 
-/// Close all "page" type targets left open by a previous dead session.
-/// Called after reconnecting the WebSocket to the same browser process.
-/// The browser-level target and service workers are left alone.
-async fn cleanup_orphaned_targets(conn: &CdpConnection) {
-    let result = match conn.command(None, "Target.getTargets", obj(&[])).await {
-        Ok(result) => result,
-        Err(e) => {
-            tracing::debug!("Target.getTargets failed during cleanup: {e}");
-            return;
-        }
+fn initial_blank_target_id(targets: &json::Value) -> Option<&str> {
+    let json::Value::Array(target_infos) = get_field(targets, "targetInfos") else {
+        return None;
     };
-
-    let targets = match get_field(&result, "targetInfos") {
-        json::Value::Array(t) => t,
-        _ => return,
-    };
-
-    let mut closed = 0u32;
-    for target in targets {
-        let target_type = field_str(target, "type").unwrap_or("");
-        if target_type != "page" {
-            continue;
-        }
-        if let Some(target_id) = field_str(target, "targetId") {
-            let _ = conn
-                .command(
-                    None,
-                    "Target.closeTarget",
-                    obj(&[("targetId", str(target_id))]),
-                )
-                .await;
-            closed += 1;
-        }
-    }
-    if closed > 0 {
-        tracing::info!("cleaned up {closed} orphaned Chromium tab(s) after reconnect");
-    }
+    target_infos.iter().find_map(|target| {
+        (field_str(target, "type") == Some("page")
+            && field_str(target, "url") == Some("about:blank"))
+        .then(|| field_str(target, "targetId"))
+        .flatten()
+    })
 }
 
 #[derive(Clone)]
@@ -1312,10 +1402,6 @@ async fn launch_managed_browser(opts: &Options) -> Result<BrowserState, String> 
             }
         };
         save_devtools_port(&opts.profile_dir, port);
-        // Clean up any orphaned targets from a previous crashed session.
-        // Safe to close all page targets here — we just launched a fresh
-        // browser and no other grab processes are connected yet.
-        cleanup_orphaned_targets(&conn).await;
         return Ok(BrowserState {
             conn: Some(conn),
             child: Some(child),
@@ -1389,7 +1475,7 @@ fn chromium_args(
         "--no-first-run".to_string(),
         "--no-default-browser-check".to_string(),
         "--use-mock-keychain".to_string(),
-        format!("--disable-features={disable_features}"),
+        format!("--disable-features={disable_features},ExtensionManifestV2Disabled"),
         "--allow-running-insecure-content".to_string(),
         "--disable-hang-monitor".to_string(),
         "--disable-prompt-on-repost".to_string(),
@@ -2157,12 +2243,17 @@ async fn eval_await(
 }
 
 /// Wait for the DOM to stop mutating. Injects a MutationObserver that resolves
-/// a promise when no DOM mutations have occurred for `STABILITY` ms, with a
-/// hard cap of `MAX` ms. Inspired by SingleFile's lazy-load settle strategy:
-/// event-driven instead of a fixed sleep, so static pages resolve almost
-/// instantly while JS-heavy pages get the time they need.
-async fn wait_for_dom_settled(conn: &CdpConnection, session_id: &str) {
-    let expression = dom_settle_js(500, 5000);
+/// a promise when no DOM mutations have occurred for the requested duration,
+/// with a hard cap slightly beyond it. Inspired by SingleFile's lazy-load
+/// settle strategy: event-driven instead of a fixed sleep, so static pages
+/// resolve almost instantly while JS-heavy pages get the time they need.
+async fn wait_for_dom_settled(conn: &CdpConnection, session_id: &str, settle: Duration) {
+    if settle.is_zero() {
+        return;
+    }
+    let stability_ms = settle.as_millis().min(u128::from(u64::MAX)) as u64;
+    let max_ms = stability_ms.saturating_add(5000);
+    let expression = dom_settle_js(stability_ms, max_ms);
     let _ = eval_await(conn, session_id, &expression).await;
 }
 
@@ -2471,6 +2562,51 @@ mod tests {
     }
 
     #[test]
+    fn test_reusable_tabs_round_trip() {
+        let first = ReusableTab {
+            target_id: "target-1".into(),
+            session_id: "session-1".into(),
+        };
+        let second = ReusableTab {
+            target_id: "target-2".into(),
+            session_id: "session-2".into(),
+        };
+        let mut tabs = ReusableTabs::default();
+        tabs.put(first);
+        tabs.put(second);
+
+        let taken = tabs.take().unwrap();
+        assert_eq!(taken.target_id, "target-2");
+        assert_eq!(taken.session_id, "session-2");
+        let taken = tabs.take().unwrap();
+        assert_eq!(taken.target_id, "target-1");
+        assert_eq!(taken.session_id, "session-1");
+        assert!(tabs.take().is_none());
+    }
+
+    #[test]
+    fn test_initial_blank_target_id_ignores_nonblank_pages() {
+        let mut target_infos = json::Array::new();
+        target_infos.push(obj(&[
+            ("targetId", str("active")),
+            ("type", str("page")),
+            ("url", str("http://example.com/")),
+        ]));
+        target_infos.push(obj(&[
+            ("targetId", str("blank")),
+            ("type", str("page")),
+            ("url", str("about:blank")),
+        ]));
+        target_infos.push(obj(&[
+            ("targetId", str("worker")),
+            ("type", str("service_worker")),
+            ("url", str("about:blank")),
+        ]));
+        let targets = obj(&[("targetInfos", json::Value::Array(target_infos))]);
+        assert_eq!(initial_blank_target_id(&targets), Some("blank"));
+    }
+
+    #[test]
     fn test_chromium_args_keep_sandbox() {
         let args = chromium_args(Path::new("/tmp/profile"), 9222, true, false, &[]);
         assert!(args.contains(&"--headless=new".to_string()));
@@ -2601,6 +2737,7 @@ mod tests {
             binary: PathBuf::from("chromium"),
             profile_dir: PathBuf::from("/tmp/p"),
             control_url: None,
+            fresh_browser: false,
             extensions: Vec::new(),
             stealth: true,
             debug_trace_dir: None,
