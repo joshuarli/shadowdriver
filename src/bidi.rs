@@ -549,7 +549,7 @@ mod tests {
             handlers: Mutex::new(FxHashMap::default()),
             dead: AtomicBool::new(false),
         };
-        let (tx, mut rx) = rt::sync::oneshot::channel();
+        let (tx, rx) = rt::sync::oneshot::channel();
         inner.pending.lock().unwrap().insert(42, Pending { tx });
 
         fail_pending(&inner, "reader exited".into());

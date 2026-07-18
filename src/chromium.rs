@@ -757,35 +757,34 @@ impl Pool {
             };
 
             if !entries.is_empty() {
-                let bodies =
-                    futures::future::join_all(entries.into_iter().map(|(request_id, meta)| {
-                        let conn = conn.clone();
-                        let get_body_sem = Arc::clone(&self.get_body_sem);
-                        async move {
-                            let _permit = get_body_sem
-                                .acquire_owned()
-                                .await
-                                .map_err(|_| BrowserError::PoolClosed)?;
-                            let params = obj(&[("requestId", str(&request_id.request_id))]);
-                            let body = conn
-                                .command(
-                                    Some(&request_id.session_id),
-                                    "Network.getResponseBody",
-                                    params,
-                                )
-                                .await
-                                .ok()
-                                .and_then(|result| parse_response_body(&result));
-                            Ok::<_, BrowserError>(body.map(|body| CollectedResponse {
-                                url: meta.url,
-                                body,
-                                content_type: meta.mime_type,
-                                source: "cdp",
-                                metadata: meta.metadata,
-                            }))
-                        }
-                    }))
-                    .await;
+                let bodies = rt::join_all(entries.into_iter().map(|(request_id, meta)| {
+                    let conn = conn.clone();
+                    let get_body_sem = Arc::clone(&self.get_body_sem);
+                    async move {
+                        let _permit = get_body_sem
+                            .acquire_owned()
+                            .await
+                            .map_err(|_| BrowserError::PoolClosed)?;
+                        let params = obj(&[("requestId", str(&request_id.request_id))]);
+                        let body = conn
+                            .command(
+                                Some(&request_id.session_id),
+                                "Network.getResponseBody",
+                                params,
+                            )
+                            .await
+                            .ok()
+                            .and_then(|result| parse_response_body(&result));
+                        Ok::<_, BrowserError>(body.map(|body| CollectedResponse {
+                            url: meta.url,
+                            body,
+                            content_type: meta.mime_type,
+                            source: "cdp",
+                            metadata: meta.metadata,
+                        }))
+                    }
+                }))
+                .await;
                 for body in bodies {
                     if let Some(body) = body? {
                         collected.push(body);
@@ -2548,7 +2547,7 @@ mod tests {
         let (tx, rx) = oneshot::channel();
         inner.pending.lock().unwrap().insert(9, Pending { tx });
         handle_message(r#"{"id":9,"result":{"sessionId":"abc"}}"#, &inner);
-        let result = futures::executor::block_on(rx).unwrap().unwrap();
+        let result = futures_lite::future::block_on(rx).unwrap().unwrap();
         assert_eq!(field_str(&result, "sessionId"), Some("abc"));
     }
 

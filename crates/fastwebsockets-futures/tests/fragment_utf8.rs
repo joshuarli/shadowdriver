@@ -1,5 +1,5 @@
 use fastwebsockets_futures::{self as fws, after_handshake_split, Frame, OpCode, Role};
-use futures::io::Cursor;
+use futures_lite::io::Cursor;
 
 fn raw_frame(fin: bool, opcode: OpCode, payload: &[u8]) -> Vec<u8> {
     let mut frame = Vec::new();
@@ -19,13 +19,13 @@ fn raw_frame(fin: bool, opcode: OpCode, payload: &[u8]) -> Vec<u8> {
     frame
 }
 
-fn noop_send(_: Frame<'_>) -> futures::future::Ready<Result<(), fws::WebSocketError>> {
-    futures::future::ready(Ok(()))
+fn noop_send(_: Frame<'_>) -> futures_lite::future::Ready<Result<(), fws::WebSocketError>> {
+    futures_lite::future::ready(Ok(()))
 }
 
 #[test]
 fn fragmented_text_with_partial_utf8() {
-    futures::executor::block_on(async {
+    futures_lite::future::block_on(async {
         let mut frame1_payload = b"Hello ".to_vec();
         frame1_payload.extend_from_slice(&[0xF0, 0x9F]);
         let frame1 = raw_frame(false, OpCode::Text, &frame1_payload);
@@ -37,7 +37,7 @@ fn fragmented_text_with_partial_utf8() {
         let combined_data: Vec<u8> = frame1.iter().chain(frame2.iter()).copied().collect();
         let (ws_read, _ws_write) = after_handshake_split(
             Cursor::new(combined_data),
-            futures::io::sink(),
+            futures_lite::io::sink(),
             Role::Server,
         );
         let mut ws = fws::FragmentCollectorRead::new(ws_read);
@@ -52,7 +52,7 @@ fn fragmented_text_with_partial_utf8() {
 
 #[test]
 fn raw_api_passes_partial_utf8_fragments() {
-    futures::executor::block_on(async {
+    futures_lite::future::block_on(async {
         let mut frame1_payload = b"Hello ".to_vec();
         frame1_payload.extend_from_slice(&[0xF0, 0x9F]);
         let frame1 = raw_frame(false, OpCode::Text, &frame1_payload);
@@ -64,7 +64,7 @@ fn raw_api_passes_partial_utf8_fragments() {
         let combined_data: Vec<u8> = frame1.iter().chain(frame2.iter()).copied().collect();
         let (mut ws_read, _ws_write) = after_handshake_split(
             Cursor::new(combined_data),
-            futures::io::sink(),
+            futures_lite::io::sink(),
             Role::Server,
         );
 
@@ -85,7 +85,7 @@ fn raw_api_passes_partial_utf8_fragments() {
 
 #[test]
 fn invalid_unfragmented_utf8_rejected() {
-    futures::executor::block_on(async {
+    futures_lite::future::block_on(async {
         let invalid_utf8 = vec![
             0xce, 0xba, 0xe1, 0xbd, 0xb9, 0xcf, 0x83, 0xce, 0xbc, 0xce, 0xb5, 0xed, 0xa0, 0x80,
             0x65, 0x64, 0x69, 0x74, 0x65, 0x64,
@@ -93,7 +93,7 @@ fn invalid_unfragmented_utf8_rejected() {
         let frame = raw_frame(true, OpCode::Text, &invalid_utf8);
 
         let (ws_read, _ws_write) =
-            after_handshake_split(Cursor::new(frame), futures::io::sink(), Role::Server);
+            after_handshake_split(Cursor::new(frame), futures_lite::io::sink(), Role::Server);
         let mut ws = fws::FragmentCollectorRead::new(ws_read);
 
         let result = ws.read_frame(&mut noop_send).await;

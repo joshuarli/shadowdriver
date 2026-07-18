@@ -1,6 +1,6 @@
 [package]
 name = "fastwebsockets-futures"
-description = "A fast RFC6455 WebSocket implementation (adapted for futures::io)"
+description = "A fast RFC6455 WebSocket implementation (adapted for futures-lite::io)"
 version = "0.10.0"
 license = "Apache-2.0"
 edition = "2021"
@@ -9,10 +9,8 @@ edition = "2021"
 workspace = true
 
 [dependencies]
-futures = { version = "0.3" }
+futures-lite = "2"
 simdutf8 = "0.1.5"
 thiserror = "1.0.40"
 bytes = "1.5.0"
 fastrand = "2"
-
-

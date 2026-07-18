@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use fastwebsockets_futures::{after_handshake_split, Frame, Role, WebSocketError};
-use futures::io::{AsyncRead, AsyncWrite};
+use futures_lite::io::{AsyncRead, AsyncWrite};
 
 struct MockStream {
     write_call_count: Arc<AtomicUsize>,
@@ -59,10 +59,10 @@ impl AsyncWrite for MockStream {
 #[test]
 fn double_close_sends_only_one_frame() {
     let (mock, write_count, bytes_written) = MockStream::new();
-    let (_read, mut write) = after_handshake_split(futures::io::empty(), mock, Role::Server);
+    let (_read, mut write) = after_handshake_split(futures_lite::io::empty(), mock, Role::Server);
     write.set_writev(false);
 
-    futures::executor::block_on(async {
+    futures_lite::future::block_on(async {
         write
             .write_frame(Frame::close(1000, b"goodbye"))
             .await
@@ -94,10 +94,10 @@ fn double_close_sends_only_one_frame() {
 #[test]
 fn is_closed_after_close_frame() {
     let (mock, _, _) = MockStream::new();
-    let (_read, mut write) = after_handshake_split(futures::io::empty(), mock, Role::Server);
+    let (_read, mut write) = after_handshake_split(futures_lite::io::empty(), mock, Role::Server);
     write.set_writev(false);
 
-    futures::executor::block_on(async {
+    futures_lite::future::block_on(async {
         assert!(!write.is_closed(), "Should not be closed initially");
         write.write_frame(Frame::close(1000, b"")).await.unwrap();
         assert!(
@@ -110,10 +110,10 @@ fn is_closed_after_close_frame() {
 #[test]
 fn non_close_frame_after_close_fails() {
     let (mock, _, _) = MockStream::new();
-    let (_read, mut write) = after_handshake_split(futures::io::empty(), mock, Role::Server);
+    let (_read, mut write) = after_handshake_split(futures_lite::io::empty(), mock, Role::Server);
     write.set_writev(false);
 
-    futures::executor::block_on(async {
+    futures_lite::future::block_on(async {
         write.write_frame(Frame::close(1000, b"")).await.unwrap();
 
         let result = write

@@ -1,7 +1,6 @@
 use std::future::Future;
 use std::net::ToSocketAddrs;
 use std::pin::Pin;
-use std::sync::Once;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -13,7 +12,7 @@ pub mod net {
 
     use super::{Context, Pin, Poll, ToSocketAddrs};
 
-    pub struct TcpStream(async_io::Async<StdTcpStream>);
+    pub struct TcpStream(smol::Async<StdTcpStream>);
 
     impl TcpStream {
         #[allow(dead_code)]
@@ -23,12 +22,12 @@ pub mod net {
                 .next()
                 .ok_or_else(|| std::io::Error::other("no socket addresses"))?;
             Ok(TcpStream(
-                async_io::Async::<std::net::TcpStream>::connect(addr).await?,
+                smol::Async::<std::net::TcpStream>::connect(addr).await?,
             ))
         }
 
         pub fn from_std(stream: StdTcpStream) -> IoResult<Self> {
-            Ok(TcpStream(async_io::Async::new(stream)?))
+            Ok(TcpStream(smol::Async::new(stream)?))
         }
 
         #[allow(dead_code)]
@@ -37,7 +36,7 @@ pub mod net {
         }
     }
 
-    impl futures::io::AsyncRead for TcpStream {
+    impl futures_lite::io::AsyncRead for TcpStream {
         fn poll_read(
             self: Pin<&mut Self>,
             cx: &mut Context<'_>,
@@ -47,7 +46,7 @@ pub mod net {
         }
     }
 
-    impl futures::io::AsyncWrite for TcpStream {
+    impl futures_lite::io::AsyncWrite for TcpStream {
         fn poll_write(
             self: Pin<&mut Self>,
             cx: &mut Context<'_>,
@@ -78,14 +77,14 @@ pub mod net {
 pub mod sync {
     use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
-    pub struct AsyncMutex<T>(futures::lock::Mutex<T>);
+    pub struct AsyncMutex<T>(async_lock::Mutex<T>);
 
     impl<T> AsyncMutex<T> {
         pub fn new(val: T) -> Self {
-            Self(futures::lock::Mutex::new(val))
+            Self(async_lock::Mutex::new(val))
         }
 
-        pub async fn lock(&self) -> futures::lock::MutexGuard<'_, T> {
+        pub async fn lock(&self) -> async_lock::MutexGuard<'_, T> {
             self.0.lock().await
         }
 
@@ -197,17 +196,15 @@ pub mod sync {
 
     pub mod mpsc {
         pub fn unbounded_channel<T>() -> (UnboundedSender<T>, UnboundedReceiver<T>) {
-            let (tx, rx) = futures::channel::mpsc::unbounded();
+            let (tx, rx) = async_channel::unbounded();
             (UnboundedSender(tx), UnboundedReceiver(rx))
         }
 
-        pub struct UnboundedSender<T>(futures::channel::mpsc::UnboundedSender<T>);
+        pub struct UnboundedSender<T>(async_channel::Sender<T>);
 
         impl<T> UnboundedSender<T> {
             pub fn send(&self, msg: T) -> Result<(), SendError<T>> {
-                self.0
-                    .unbounded_send(msg)
-                    .map_err(|e| SendError(e.into_inner()))
+                self.0.try_send(msg).map_err(|e| SendError(e.into_inner()))
             }
         }
 
@@ -217,16 +214,15 @@ pub mod sync {
             }
         }
 
-        pub struct UnboundedReceiver<T>(futures::channel::mpsc::UnboundedReceiver<T>);
+        pub struct UnboundedReceiver<T>(async_channel::Receiver<T>);
 
         impl<T> UnboundedReceiver<T> {
             pub async fn recv(&mut self) -> Option<T> {
-                use futures::StreamExt;
-                self.0.next().await
+                self.0.recv().await.ok()
             }
 
             pub fn blocking_recv(&mut self) -> Option<T> {
-                futures::executor::block_on(self.recv())
+                futures_lite::future::block_on(self.recv())
             }
         }
 
@@ -250,31 +246,66 @@ pub mod sync {
     // ── oneshot ───────────────────────────────────────────────────
 
     pub mod oneshot {
-        pub use futures::channel::oneshot::{Receiver, Sender, channel};
+        use std::future::Future;
+        use std::pin::Pin;
+        use std::task::{Context, Poll};
+
+        use futures_lite::Stream;
+
+        pub struct Sender<T>(async_channel::Sender<T>);
+        pub struct Receiver<T>(async_channel::Receiver<T>);
+
+        pub fn channel<T>() -> (Sender<T>, Receiver<T>) {
+            let (tx, rx) = async_channel::bounded(1);
+            (Sender(tx), Receiver(rx))
+        }
+
+        impl<T> Sender<T> {
+            pub fn send(self, value: T) -> Result<(), T> {
+                self.0.try_send(value).map_err(|error| error.into_inner())
+            }
+        }
+
+        impl<T> Future for Receiver<T> {
+            type Output = Result<T, ()>;
+
+            fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+                let this = unsafe { self.get_unchecked_mut() };
+                match unsafe { Pin::new_unchecked(&mut this.0) }.poll_next(cx) {
+                    Poll::Ready(Some(value)) => Poll::Ready(Ok(value)),
+                    Poll::Ready(None) => Poll::Ready(Err(())),
+                    Poll::Pending => Poll::Pending,
+                }
+            }
+        }
+
+        impl<T> Receiver<T> {
+            pub fn try_recv(&self) -> Result<Option<T>, ()> {
+                match self.0.try_recv() {
+                    Ok(value) => Ok(Some(value)),
+                    Err(async_channel::TryRecvError::Empty) => Ok(None),
+                    Err(async_channel::TryRecvError::Closed) => Err(()),
+                }
+            }
+        }
     }
 }
 
 // ── Time ─────────────────────────────────────────────────────────────
 
-pub fn sleep(duration: Duration) -> impl Future<Output = ()> {
-    start_executor();
-    async move {
-        async_io::Timer::after(duration).await;
-    }
+pub async fn sleep(duration: Duration) {
+    smol::Timer::after(duration).await;
 }
 
 pub async fn timeout<F, T>(duration: Duration, future: F) -> Result<T, TimeoutError>
 where
     F: Future<Output = T>,
 {
-    futures::pin_mut!(future);
-    let sleep = sleep(duration);
-    futures::pin_mut!(sleep);
-
-    match futures::future::select(future, sleep).await {
-        futures::future::Either::Left((result, _)) => Ok(result),
-        futures::future::Either::Right(_) => Err(TimeoutError(())),
-    }
+    futures_lite::future::race(async move { Ok(future.await) }, async move {
+        sleep(duration).await;
+        Err(TimeoutError(()))
+    })
+    .await
 }
 
 pub struct TimeoutError(());
@@ -283,29 +314,13 @@ pub use std::time::Instant;
 
 // ── Spawning ─────────────────────────────────────────────────────────
 
-const EXECUTOR_THREADS: usize = 4;
-static EXECUTOR: async_executor::Executor<'static> = async_executor::Executor::new();
-static EXECUTOR_STARTED: Once = Once::new();
-
-fn start_executor() {
-    EXECUTOR_STARTED.call_once(|| {
-        for index in 0..EXECUTOR_THREADS {
-            std::thread::Builder::new()
-                .name(format!("shadowdriver-executor-{index}"))
-                .spawn(|| async_io::block_on(EXECUTOR.run(std::future::pending::<()>())))
-                .expect("spawn shadowdriver executor thread");
-        }
-    });
-}
-
 pub fn spawn<F>(future: F) -> JoinHandle<F::Output>
 where
     F: Future + Send + 'static,
     F::Output: Send + 'static,
 {
-    start_executor();
     JoinHandle {
-        task: Some(EXECUTOR.spawn(future)),
+        task: Some(smol::spawn(future)),
     }
 }
 
@@ -323,7 +338,7 @@ where
 }
 
 pub struct JoinHandle<T> {
-    task: Option<async_executor::Task<T>>,
+    task: Option<smol::Task<T>>,
 }
 
 impl<T> Drop for JoinHandle<T> {
@@ -344,7 +359,7 @@ impl<T> Future for JoinHandle<T> {
         use std::task::Poll;
         let this = unsafe { self.get_unchecked_mut() };
         let task = this.task.as_mut().expect("join handle polled after drop");
-        Poll::Ready(Ok(futures::ready!(Pin::new(task).poll(cx))))
+        Poll::Ready(Ok(futures_lite::ready!(Pin::new(task).poll(cx))))
     }
 }
 
@@ -355,7 +370,7 @@ impl<T> Future for BlockingJoinHandle<T> {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = unsafe { self.get_unchecked_mut() };
-        match Pin::new(&mut this.0).poll(cx) {
+        match unsafe { Pin::new_unchecked(&mut this.0) }.poll(cx) {
             Poll::Ready(Ok(value)) => Poll::Ready(Ok(value)),
             Poll::Ready(Err(_)) => Poll::Ready(Err(JoinError(()))),
             Poll::Pending => Poll::Pending,
@@ -374,6 +389,19 @@ impl std::fmt::Display for JoinError {
 
 impl std::error::Error for JoinError {}
 
+pub async fn join_all<T, F>(futures: impl IntoIterator<Item = F>) -> Vec<T>
+where
+    F: Future<Output = T> + Send + 'static,
+    T: Send + 'static,
+{
+    let tasks: Vec<_> = futures.into_iter().map(smol::spawn).collect();
+    let mut results = Vec::with_capacity(tasks.len());
+    for task in tasks {
+        results.push(task.await);
+    }
+    results
+}
+
 // ── try_join helpers ──────────────────────────────────────────────
 
 pub async fn try_join3<T1, T2, T3, E>(
@@ -381,7 +409,7 @@ pub async fn try_join3<T1, T2, T3, E>(
     f2: impl Future<Output = Result<T2, E>>,
     f3: impl Future<Output = Result<T3, E>>,
 ) -> Result<(T1, T2, T3), E> {
-    let (r1, r2, r3) = futures::join!(f1, f2, f3);
+    let (r1, (r2, r3)) = futures_lite::future::zip(f1, futures_lite::future::zip(f2, f3)).await;
     Ok((r1?, r2?, r3?))
 }
 
@@ -391,7 +419,11 @@ pub async fn try_join4<T1, T2, T3, T4, E>(
     f3: impl Future<Output = Result<T3, E>>,
     f4: impl Future<Output = Result<T4, E>>,
 ) -> Result<(T1, T2, T3, T4), E> {
-    let (r1, r2, r3, r4) = futures::join!(f1, f2, f3, f4);
+    let (r1, (r2, (r3, r4))) = futures_lite::future::zip(
+        f1,
+        futures_lite::future::zip(f2, futures_lite::future::zip(f3, f4)),
+    )
+    .await;
     Ok((r1?, r2?, r3?, r4?))
 }
 
@@ -400,19 +432,19 @@ mod block_on_tests {
     use super::*;
     use std::time::{Duration, Instant};
 
-    /// Ensure an async-io timer wakes a future driven by the top-level
-    /// futures executor. This exercises the cross-executor wakeup path used
-    /// while browser tasks run on the bounded shadowdriver executor.
+    /// Ensure a smol timer wakes a future driven by the top-level
+    /// smol executor. This exercises the cross-executor wakeup path used
+    /// while browser tasks run on the shadowdriver executor.
     #[test]
-    fn futures_block_on_wakes_rt_sleep_on_macos() {
+    fn smol_block_on_wakes_rt_sleep_on_macos() {
         let start = Instant::now();
-        futures::executor::block_on(async {
+        smol::block_on(async {
             sleep(Duration::from_millis(200)).await;
         });
         let elapsed = start.elapsed();
         assert!(
             elapsed < Duration::from_secs(2),
-            "futures block_on failed to wake rt::sleep: {elapsed:?}",
+            "smol block_on failed to wake rt::sleep: {elapsed:?}",
         );
     }
 }
