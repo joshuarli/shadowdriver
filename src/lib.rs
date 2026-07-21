@@ -117,6 +117,36 @@ pub struct RenderResult {
     pub canvas_data_uris: Vec<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct ChromiumProcessStats {
+    pub process_type: String,
+    pub pid: u64,
+    pub memory_bytes: Option<u64>,
+    pub cpu_time_seconds: Option<f64>,
+    pub rss_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ChromiumTabStats {
+    pub target_id: String,
+    pub url: String,
+    pub heap_used_bytes: Option<u64>,
+    pub heap_total_bytes: Option<u64>,
+    pub documents: Option<u64>,
+    pub nodes: Option<u64>,
+    pub js_event_listeners: Option<u64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ChromiumStats {
+    pub target_count: usize,
+    pub page_target_count: usize,
+    pub worker_target_count: usize,
+    pub reusable_tab_count: usize,
+    pub processes: Vec<ChromiumProcessStats>,
+    pub tabs: Vec<ChromiumTabStats>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BrowserError {
     NotHtml {
@@ -281,6 +311,13 @@ impl Pool {
         match self {
             Pool::Firefox(pool) => pool.render(url).await,
             Pool::Chromium(pool) => pool.render(url).await,
+        }
+    }
+
+    pub async fn chromium_stats(&self) -> Result<Option<ChromiumStats>, BrowserError> {
+        match self {
+            Pool::Firefox(_) => Ok(None),
+            Pool::Chromium(pool) => pool.stats().await.map(Some),
         }
     }
 
