@@ -49,6 +49,17 @@ Both backends use one managed browser child process per session. A semaphore
 bounds concurrent tab renders. Tabs are created through the backend protocol
 and closed on drop.
 
+Chromium deliberately creates and closes a page target for every render. An
+earlier implementation reused targets to avoid `Target.createTarget` and
+`Target.closeTarget` overhead, but sustained navigation caused Chromium
+renderer memory to grow substantially even while the target count stayed flat.
+Per-render target teardown gives Chromium a reliable page and renderer
+lifecycle reset and has been more stable for long crawls.
+
+The Chromium stats API remains available for measuring this tradeoff. It
+reports target, process, RSS, JavaScript heap, and DOM metrics so a future
+reuse implementation can be evaluated against long-running crawl data.
+
 ### Connection model
 
 `BidiConnection` (and the equivalent CDP connection in `chromium.rs`) is

@@ -51,34 +51,16 @@ pub struct Pool {
     opts: Options,
     sem: Arc<Semaphore>,
     get_body_sem: Arc<Semaphore>,
-    tabs: crate::rt::sync::AsyncMutex<ReusableTabs>,
+    active_tabs: crate::rt::sync::AsyncMutex<Vec<TabHandle>>,
     state: crate::rt::sync::AsyncMutex<BrowserState>,
     active: AtomicUsize,
     terminated: AtomicBool,
 }
 
-struct ReusableTab {
+#[derive(Clone)]
+struct TabHandle {
     target_id: String,
     session_id: String,
-}
-
-#[derive(Default)]
-struct ReusableTabs {
-    items: Vec<ReusableTab>,
-}
-
-impl ReusableTabs {
-    fn take(&mut self) -> Option<ReusableTab> {
-        self.items.pop()
-    }
-
-    fn put(&mut self, tab: ReusableTab) {
-        self.items.push(tab);
-    }
-
-    fn into_vec(self) -> Vec<ReusableTab> {
-        self.items
-    }
 }
 
 struct BrowserState {
@@ -161,21 +143,12 @@ impl Pool {
         let pool = Pool {
             sem: Arc::new(Semaphore::new(opts.common.workers)),
             get_body_sem: Arc::new(Semaphore::new(opts.common.workers)),
-            tabs: crate::rt::sync::AsyncMutex::new(ReusableTabs::default()),
+            active_tabs: crate::rt::sync::AsyncMutex::new(Vec::new()),
             state: crate::rt::sync::AsyncMutex::new(state),
             active: AtomicUsize::new(0),
             terminated: AtomicBool::new(false),
             opts,
         };
-        let owns_managed_browser = {
-            let state = pool.state.lock().await;
-            pool.opts.control_url.is_none() && state.owns_browser
-        };
-        if owns_managed_browser {
-            pool.adopt_initial_tab()
-                .await
-                .map_err(|error| error.to_string())?;
-        }
         pool.deny_downloads().await;
         Ok(pool)
     }
@@ -213,19 +186,9 @@ impl Pool {
             }
         }
 
-        let reusable_tabs: Vec<ReusableTab> = self
-            .tabs
-            .lock()
-            .await
-            .items
-            .iter()
-            .map(|tab| ReusableTab {
-                target_id: tab.target_id.clone(),
-                session_id: tab.session_id.clone(),
-            })
-            .collect();
-        let mut tabs = Vec::with_capacity(reusable_tabs.len());
-        for tab in &reusable_tabs {
+        let active_tabs = self.active_tabs.lock().await.clone();
+        let mut tabs = Vec::with_capacity(active_tabs.len());
+        for tab in &active_tabs {
             let heap = conn
                 .command(Some(&tab.session_id), "Runtime.getHeapUsage", obj(&[]))
                 .await
@@ -271,7 +234,8 @@ impl Pool {
             target_count: target_infos.len(),
             page_target_count,
             worker_target_count,
-            reusable_tab_count: tabs.len(),
+            reusable_tab_count: 0,
+            active_tab_count: active_tabs.len(),
             processes: process_stats,
             tabs,
         })
@@ -286,27 +250,35 @@ impl Pool {
         let _active = ActiveRenderGuard::new(&self.active, url);
         let conn = self.connection().await?;
 
-        let tab = self.acquire_tab(&conn).await?;
+        let tab = self.create_tab(&conn).await?;
         let result = self.render_target(&conn, &tab.session_id, url).await;
-        if !conn.is_dead() {
-            self.tabs.lock().await.put(tab);
-        } else {
-            let _ = conn
+        if std::env::var_os("SHADOWDRIVER_PURGE_JAVASCRIPT_MEMORY").is_some() && !conn.is_dead() {
+            if let Err(error) = conn
                 .command(
-                    None,
-                    "Target.closeTarget",
-                    obj(&[("targetId", str(&tab.target_id))]),
+                    Some(&tab.session_id),
+                    "Memory.forciblyPurgeJavaScriptMemory",
+                    obj(&[]),
                 )
-                .await;
+                .await
+            {
+                tracing::warn!(%error, "Chromium JavaScript memory purge failed");
+            }
         }
+        self.active_tabs
+            .lock()
+            .await
+            .retain(|active| active.target_id != tab.target_id);
+        let _ = conn
+            .command(
+                None,
+                "Target.closeTarget",
+                obj(&[("targetId", str(&tab.target_id))]),
+            )
+            .await;
         result
     }
 
-    async fn acquire_tab(&self, conn: &CdpConnection) -> Result<ReusableTab, BrowserError> {
-        if let Some(tab) = self.tabs.lock().await.take() {
-            return Ok(tab);
-        }
-
+    async fn create_tab(&self, conn: &CdpConnection) -> Result<TabHandle, BrowserError> {
         let target = conn
             .command(
                 None,
@@ -321,14 +293,16 @@ impl Pool {
                 code: None,
             })?
             .to_string();
-        self.attach_target(conn, &target_id).await
+        let tab = self.attach_target(conn, &target_id).await?;
+        self.active_tabs.lock().await.push(tab.clone());
+        Ok(tab)
     }
 
     async fn attach_target(
         &self,
         conn: &CdpConnection,
         target_id: &str,
-    ) -> Result<ReusableTab, BrowserError> {
+    ) -> Result<TabHandle, BrowserError> {
         let attach = conn
             .command(
                 None,
@@ -376,29 +350,10 @@ impl Pool {
                 .await;
             return Err(error);
         }
-        Ok(ReusableTab {
+        Ok(TabHandle {
             target_id: target_id.to_string(),
             session_id,
         })
-    }
-
-    async fn adopt_initial_tab(&self) -> Result<(), BrowserError> {
-        let conn = {
-            let state = self.state.lock().await;
-            state.conn.clone().ok_or(BrowserError::PoolClosed)?
-        };
-        for attempt in 0..10 {
-            let targets = conn.command(None, "Target.getTargets", obj(&[])).await?;
-            if let Some(target_id) = initial_blank_target_id(&targets) {
-                let tab = self.attach_target(&conn, target_id).await?;
-                self.tabs.lock().await.put(tab);
-                return Ok(());
-            }
-            if attempt < 9 {
-                rt::sleep(Duration::from_millis(50)).await;
-            }
-        }
-        Ok(())
     }
 
     async fn prepare_target(
@@ -406,9 +361,8 @@ impl Pool {
         conn: &CdpConnection,
         session_id: &str,
     ) -> Result<(), BrowserError> {
-        // Domain setup and browser impersonation are persistent for a tab, so
-        // do this once when the tab enters the reusable pool instead of once
-        // for every navigation.
+        // Set up each fresh target before navigation so every render starts
+        // with the same protocol and browser-impersonation state.
         let setup = rt::try_join3(
             conn.command(Some(session_id), "Page.enable", obj(&[])),
             conn.command(Some(session_id), "Runtime.enable", obj(&[])),
@@ -959,7 +913,7 @@ impl Pool {
             if let Some(conn) = &state.conn {
                 deny_downloads(conn).await;
             }
-            self.tabs.lock().await.items.clear();
+            self.active_tabs.lock().await.clear();
         }
         Ok(state.conn.as_ref().expect("connection initialized").clone())
     }
@@ -1020,16 +974,16 @@ impl Pool {
         if self.terminated.swap(true, Ordering::SeqCst) {
             return;
         }
-        let tabs = {
-            let mut tabs = self.tabs.lock().await;
-            std::mem::take(&mut *tabs).into_vec()
+        let active_tabs = {
+            let mut active_tabs = self.active_tabs.lock().await;
+            std::mem::take(&mut *active_tabs)
         };
         let (conn, child, owns_browser) = {
             let mut state = self.state.lock().await;
             (state.conn.take(), state.child.take(), state.owns_browser)
         };
         if let Some(conn) = &conn {
-            for tab in tabs {
+            for tab in active_tabs {
                 let _ = conn
                     .command(
                         None,
@@ -1201,18 +1155,6 @@ async fn deny_downloads(conn: &CdpConnection) {
             obj(&[("behavior", str("deny"))]),
         )
         .await;
-}
-
-fn initial_blank_target_id(targets: &json::Value) -> Option<&str> {
-    let json::Value::Array(target_infos) = get_field(targets, "targetInfos") else {
-        return None;
-    };
-    target_infos.iter().find_map(|target| {
-        (field_str(target, "type") == Some("page")
-            && field_str(target, "url") == Some("about:blank"))
-        .then(|| field_str(target, "targetId"))
-        .flatten()
-    })
 }
 
 #[derive(Clone)]
@@ -2664,51 +2606,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ws, "ws://127.0.0.1:9222/devtools/browser/abc");
-    }
-
-    #[test]
-    fn test_reusable_tabs_round_trip() {
-        let first = ReusableTab {
-            target_id: "target-1".into(),
-            session_id: "session-1".into(),
-        };
-        let second = ReusableTab {
-            target_id: "target-2".into(),
-            session_id: "session-2".into(),
-        };
-        let mut tabs = ReusableTabs::default();
-        tabs.put(first);
-        tabs.put(second);
-
-        let taken = tabs.take().unwrap();
-        assert_eq!(taken.target_id, "target-2");
-        assert_eq!(taken.session_id, "session-2");
-        let taken = tabs.take().unwrap();
-        assert_eq!(taken.target_id, "target-1");
-        assert_eq!(taken.session_id, "session-1");
-        assert!(tabs.take().is_none());
-    }
-
-    #[test]
-    fn test_initial_blank_target_id_ignores_nonblank_pages() {
-        let mut target_infos = json::Array::new();
-        target_infos.push(obj(&[
-            ("targetId", str("active")),
-            ("type", str("page")),
-            ("url", str("http://example.com/")),
-        ]));
-        target_infos.push(obj(&[
-            ("targetId", str("blank")),
-            ("type", str("page")),
-            ("url", str("about:blank")),
-        ]));
-        target_infos.push(obj(&[
-            ("targetId", str("worker")),
-            ("type", str("service_worker")),
-            ("url", str("about:blank")),
-        ]));
-        let targets = obj(&[("targetInfos", json::Value::Array(target_infos))]);
-        assert_eq!(initial_blank_target_id(&targets), Some("blank"));
     }
 
     #[test]
