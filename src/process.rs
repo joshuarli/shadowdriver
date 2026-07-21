@@ -167,6 +167,57 @@ pub fn read_port_file(profile_dir: &Path) -> Option<u16> {
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn proc_listchildpids(pid: i32, buffer: *mut i32, buffersize: i32) -> i32;
+    fn proc_pidinfo(
+        pid: i32,
+        flavor: u32,
+        arg: u64,
+        buffer: *mut std::ffi::c_void,
+        buffersize: i32,
+    ) -> i32;
+}
+
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct ProcTaskInfo {
+    virtual_size: u64,
+    resident_size: u64,
+    total_user: u64,
+    total_system: u64,
+    threads_user: u64,
+    threads_system: u64,
+    policy: i32,
+    faults: i32,
+    pageins: i32,
+    cow_faults: i32,
+    messages_sent: i32,
+    messages_received: i32,
+    syscalls_mach: i32,
+    syscalls_unix: i32,
+    csw: i32,
+    threadnum: i32,
+    numrunning: i32,
+    priority: i32,
+}
+
+#[cfg(target_os = "macos")]
+const PROC_PIDTASKINFO: u32 = 4;
+
+/// Return the resident memory reported by macOS for a process.
+#[cfg(target_os = "macos")]
+pub fn process_rss_bytes(pid: u32) -> Option<u64> {
+    let pid = i32::try_from(pid).ok()?;
+    let mut info = std::mem::MaybeUninit::<ProcTaskInfo>::uninit();
+    let size = i32::try_from(std::mem::size_of::<ProcTaskInfo>()).ok()?;
+    let result = unsafe { proc_pidinfo(pid, PROC_PIDTASKINFO, 0, info.as_mut_ptr().cast(), size) };
+    if result != size {
+        return None;
+    }
+    Some(unsafe { info.assume_init() }.resident_size)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn process_rss_bytes(_pid: u32) -> Option<u64> {
+    None
 }
 
 /// Return every descendant PID of `root_pid` (children, grandchildren, …).
@@ -340,6 +391,14 @@ pub fn save_bidi_port(profile_dir: &Path, port: u16) -> Result<(), String> {
 pub fn kill_all_managed_browsers() {
     for dir in find_managed_profile_dirs() {
         terminate_profile_processes(&dir);
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    #[test]
+    fn process_rss_is_available_for_self() {
+        assert!(super::process_rss_bytes(std::process::id()).is_some());
     }
 }
 

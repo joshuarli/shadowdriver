@@ -14,8 +14,8 @@ use url::Url;
 
 use crate::process;
 use crate::{
-    BrowserCommonOptions, BrowserError, CollectedResponse, RenderResult, ResponseHeader,
-    ResponseMetadata,
+    BrowserCommonOptions, BrowserError, ChromiumProcessStats, ChromiumStats, ChromiumTabStats,
+    CollectedResponse, RenderResult, ResponseHeader, ResponseMetadata,
 };
 
 type WsRead = fastwebsockets_futures::WebSocketRead<crate::rt::net::TcpStream>;
@@ -189,6 +189,92 @@ impl Pool {
                 timeout,
             }),
         }
+    }
+
+    pub async fn stats(&self) -> Result<ChromiumStats, BrowserError> {
+        let conn = self.connection().await?;
+        let targets = conn
+            .command(None, "Target.getTargets", obj(&[]))
+            .await
+            .map_err(chromium_protocol_error)?;
+        let processes = conn
+            .command(None, "SystemInfo.getProcessInfo", obj(&[]))
+            .await
+            .map_err(chromium_protocol_error)?;
+
+        let target_infos = value_array(get_field(&targets, "targetInfos"));
+        let mut page_target_count = 0;
+        let mut worker_target_count = 0;
+        for target in target_infos {
+            match field_str(target, "type") {
+                Some("page") => page_target_count += 1,
+                Some("worker" | "service_worker" | "shared_worker") => worker_target_count += 1,
+                _ => {}
+            }
+        }
+
+        let reusable_tabs: Vec<ReusableTab> = self
+            .tabs
+            .lock()
+            .await
+            .items
+            .iter()
+            .map(|tab| ReusableTab {
+                target_id: tab.target_id.clone(),
+                session_id: tab.session_id.clone(),
+            })
+            .collect();
+        let mut tabs = Vec::with_capacity(reusable_tabs.len());
+        for tab in &reusable_tabs {
+            let heap = conn
+                .command(Some(&tab.session_id), "Runtime.getHeapUsage", obj(&[]))
+                .await
+                .map_err(chromium_protocol_error)?;
+            let dom = conn
+                .command(Some(&tab.session_id), "Memory.getDOMCounters", obj(&[]))
+                .await
+                .map_err(chromium_protocol_error)?;
+            let url = target_infos
+                .iter()
+                .find(|target| field_str(target, "targetId") == Some(tab.target_id.as_str()))
+                .and_then(|target| field_str(target, "url"))
+                .unwrap_or("")
+                .to_string();
+            tabs.push(ChromiumTabStats {
+                target_id: tab.target_id.clone(),
+                url,
+                heap_used_bytes: get_field(&heap, "usedSize").as_u64(),
+                heap_total_bytes: get_field(&heap, "totalSize").as_u64(),
+                documents: get_field(&dom, "documents").as_u64(),
+                nodes: get_field(&dom, "nodes").as_u64(),
+                js_event_listeners: get_field(&dom, "jsEventListeners").as_u64(),
+            });
+        }
+
+        let process_stats = value_array(get_field(&processes, "processInfo"))
+            .iter()
+            .map(|process| ChromiumProcessStats {
+                process_type: field_str(process, "type").unwrap_or("").to_string(),
+                pid: get_field(process, "id").as_u64().unwrap_or_default(),
+                memory_bytes: get_field(process, "memory").as_u64(),
+                cpu_time_seconds: get_field(process, "cpuTime").as_f64(),
+                rss_bytes: process::process_rss_bytes(
+                    get_field(process, "id")
+                        .as_u64()
+                        .and_then(|pid| u32::try_from(pid).ok())
+                        .unwrap_or_default(),
+                ),
+            })
+            .collect();
+
+        Ok(ChromiumStats {
+            target_count: target_infos.len(),
+            page_target_count,
+            worker_target_count,
+            reusable_tab_count: tabs.len(),
+            processes: process_stats,
+            tabs,
+        })
     }
 
     async fn render_inner(&self, url: &str) -> Result<RenderResult, BrowserError> {
@@ -2418,6 +2504,13 @@ fn val_str(v: &json::Value) -> Option<&str> {
     }
 }
 
+fn value_array(v: &json::Value) -> &[json::Value] {
+    match v {
+        json::Value::Array(values) => values,
+        _ => &[],
+    }
+}
+
 fn value_u64(v: &json::Value) -> Option<u64> {
     match v {
         json::Value::Number(json::Number::U64(n)) => Some(*n),
@@ -2429,6 +2522,7 @@ trait JsonValueExt {
     fn as_bool(&self) -> bool;
     fn as_i64(&self) -> Option<i64>;
     fn as_u64(&self) -> Option<u64>;
+    fn as_f64(&self) -> Option<f64>;
 }
 
 impl JsonValueExt for json::Value {
@@ -2450,6 +2544,15 @@ impl JsonValueExt for json::Value {
             json::Value::Number(json::Number::U64(n)) => Some(*n),
             json::Value::Number(json::Number::I64(n)) => u64::try_from(*n).ok(),
             json::Value::Number(json::Number::F64(n)) if *n >= 0.0 => Some(*n as u64),
+            _ => None,
+        }
+    }
+
+    fn as_f64(&self) -> Option<f64> {
+        match self {
+            json::Value::Number(json::Number::F64(n)) => Some(*n),
+            json::Value::Number(json::Number::I64(n)) => Some(*n as f64),
+            json::Value::Number(json::Number::U64(n)) => Some(*n as f64),
             _ => None,
         }
     }
