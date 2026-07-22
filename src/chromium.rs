@@ -100,6 +100,7 @@ struct TabHandle {
     target_id: String,
     session_id: String,
     conn: CdpConnection,
+    metrics: Arc<Mutex<Option<ChromiumTabStats>>>,
 }
 
 struct BrowserState {
@@ -246,34 +247,27 @@ impl Pool {
             }
         }
 
-        let active_tabs = lock_async_named(&self.active_tabs, "pool.active_tabs").await.clone();
+        let active_tabs = lock_async_named(&self.active_tabs, "pool.active_tabs")
+            .await
+            .clone();
         let mut tabs = Vec::with_capacity(active_tabs.len());
         for tab in &active_tabs {
-            let heap = tab
-                .conn
-                .command(Some(&tab.session_id), "Runtime.getHeapUsage", obj(&[]))
-                .await
-                .map_err(chromium_protocol_error)?;
-            let dom = tab
-                .conn
-                .command(Some(&tab.session_id), "Memory.getDOMCounters", obj(&[]))
-                .await
-                .map_err(chromium_protocol_error)?;
             let url = target_infos
                 .iter()
                 .find(|target| field_str(target, "targetId") == Some(tab.target_id.as_str()))
                 .and_then(|target| field_str(target, "url"))
                 .unwrap_or("")
                 .to_string();
-            tabs.push(ChromiumTabStats {
+            let metrics = lock_named(&tab.metrics, "tab.metrics").clone();
+            tabs.push(metrics.unwrap_or(ChromiumTabStats {
                 target_id: tab.target_id.clone(),
                 url,
-                heap_used_bytes: get_field(&heap, "usedSize").as_u64(),
-                heap_total_bytes: get_field(&heap, "totalSize").as_u64(),
-                documents: get_field(&dom, "documents").as_u64(),
-                nodes: get_field(&dom, "nodes").as_u64(),
-                js_event_listeners: get_field(&dom, "jsEventListeners").as_u64(),
-            });
+                heap_used_bytes: None,
+                heap_total_bytes: None,
+                documents: None,
+                nodes: None,
+                js_event_listeners: None,
+            }));
         }
 
         let process_stats = value_array(get_field(&processes, "processInfo"))
@@ -282,7 +276,13 @@ impl Pool {
                 process_type: field_str(process, "type").unwrap_or("").to_string(),
                 pid: get_field(process, "id").as_u64().unwrap_or_default(),
                 memory_bytes: get_field(process, "memory").as_u64(),
-                cpu_time_seconds: get_field(process, "cpuTime").as_f64(),
+                cpu_time_seconds: process::process_cpu_time_seconds(
+                    get_field(process, "id")
+                        .as_u64()
+                        .and_then(|pid| u32::try_from(pid).ok())
+                        .unwrap_or_default(),
+                )
+                .or_else(|| get_field(process, "cpuTime").as_f64()),
                 rss_bytes: process::process_rss_bytes(
                     get_field(process, "id")
                         .as_u64()
@@ -304,6 +304,11 @@ impl Pool {
     }
 
     async fn render_inner(&self, url: &str) -> Result<RenderResult, BrowserError> {
+        let jitter_ms = self.opts.common.tab_jitter.as_millis();
+        if jitter_ms > 0 {
+            rt::sleep(Duration::from_millis(fastrand::u64(..=jitter_ms as u64))).await;
+        }
+
         let _permit = self
             .sem
             .acquire()
@@ -320,6 +325,39 @@ impl Pool {
         );
         let tab_conn = &tab.conn;
         let result = self.render_target(tab_conn, &tab.session_id, url).await;
+        if !tab_conn.is_dead() {
+            let metrics = match tab_conn
+                .command(Some(&tab.session_id), "Runtime.getHeapUsage", obj(&[]))
+                .await
+            {
+                Ok(heap) => match tab_conn
+                    .command(Some(&tab.session_id), "Memory.getDOMCounters", obj(&[]))
+                    .await
+                {
+                    Ok(dom) => Some(ChromiumTabStats {
+                        target_id: tab.target_id.clone(),
+                        url: result
+                            .as_ref()
+                            .map(|capture| capture.final_url.clone())
+                            .unwrap_or_else(|_| url.to_string()),
+                        heap_used_bytes: get_field(&heap, "usedSize").as_u64(),
+                        heap_total_bytes: get_field(&heap, "totalSize").as_u64(),
+                        documents: get_field(&dom, "documents").as_u64(),
+                        nodes: get_field(&dom, "nodes").as_u64(),
+                        js_event_listeners: get_field(&dom, "jsEventListeners").as_u64(),
+                    }),
+                    Err(error) => {
+                        tracing::debug!(%error, "Chromium tab metrics unavailable");
+                        None
+                    }
+                },
+                Err(error) => {
+                    tracing::debug!(%error, "Chromium tab metrics unavailable");
+                    None
+                }
+            };
+            *lock_named(&tab.metrics, "tab.metrics") = metrics;
+        }
         if std::env::var_os("SHADOWDRIVER_PURGE_JAVASCRIPT_MEMORY").is_some() && !tab_conn.is_dead()
         {
             if let Err(error) = tab_conn
@@ -377,7 +415,9 @@ impl Pool {
                 }
             })?;
         let tab = self.attach_target(&tab_conn, &target_id).await?;
-        lock_async_named(&self.active_tabs, "pool.active_tabs").await.push(tab.clone());
+        lock_async_named(&self.active_tabs, "pool.active_tabs")
+            .await
+            .push(tab.clone());
         Ok(TabHandle {
             conn: tab_conn,
             ..tab
@@ -440,6 +480,7 @@ impl Pool {
             target_id: target_id.to_string(),
             session_id,
             conn: conn.clone(),
+            metrics: Arc::new(Mutex::new(None)),
         })
     }
 
@@ -540,7 +581,7 @@ impl Pool {
         lock_named(&sessions, "render.sessions").insert(session_id.to_string());
         let target_contexts = Arc::new(Mutex::new({
             let mut contexts = FxHashMap::default();
-                contexts.insert(
+            contexts.insert(
                 session_id.to_string(),
                 TargetContext {
                     target_id: String::new(),
@@ -585,9 +626,7 @@ impl Pool {
                         lock_named(&target_contexts, "render.target_contexts").insert(
                             child_session.clone(),
                             TargetContext {
-                                target_id: field_str(target, "targetId")
-                                    .unwrap_or("")
-                                    .to_string(),
+                                target_id: field_str(target, "targetId").unwrap_or("").to_string(),
                                 target_type: field_str(target, "type")
                                     .unwrap_or("unknown")
                                     .to_string(),
@@ -938,7 +977,8 @@ impl Pool {
             });
         }
 
-        if let Some((doc_url, content_type, _metadata)) = lock_named(&main_document, "render.main_document").clone()
+        if let Some((doc_url, content_type, _metadata)) =
+            lock_named(&main_document, "render.main_document").clone()
             && !is_html(&content_type)
         {
             return Err(BrowserError::NotHtml {
@@ -949,7 +989,8 @@ impl Pool {
 
         // If the server responded with a transient HTTP error, surface it so
         // the cloner retries with backoff instead of permanently failing.
-        if let Some((doc_url, _content_type, metadata)) = lock_named(&main_document, "render.main_document").clone()
+        if let Some((doc_url, _content_type, metadata)) =
+            lock_named(&main_document, "render.main_document").clone()
             && (matches!(metadata.status, 404 | 408 | 410 | 425 | 429) || metadata.status >= 500)
         {
             return Err(BrowserError::HttpStatus {
@@ -1023,8 +1064,8 @@ impl Pool {
             title,
             collected_responses: collected,
             document_metadata: lock_named(&main_document, "render.main_document")
-            .as_ref()
-            .map(|(_, _, metadata)| metadata.clone())
+                .as_ref()
+                .map(|(_, _, metadata)| metadata.clone())
                 .unwrap_or_default(),
             canvas_data_uris,
         })
@@ -1140,7 +1181,9 @@ impl Pool {
             self.emergency
                 .owns_browser
                 .store(state.owns_browser, Ordering::Release);
-            lock_async_named(&self.active_tabs, "pool.active_tabs").await.clear();
+            lock_async_named(&self.active_tabs, "pool.active_tabs")
+                .await
+                .clear();
         }
         Ok(state.conn.as_ref().expect("connection initialized").clone())
     }
@@ -1383,7 +1426,8 @@ struct TargetContext {
 }
 
 fn tracked_session(sessions: &Mutex<FxHashSet<String>>, session_id: Option<&str>) -> bool {
-    session_id.is_some_and(|session_id| lock_named(sessions, "render.sessions").contains(session_id))
+    session_id
+        .is_some_and(|session_id| lock_named(sessions, "render.sessions").contains(session_id))
 }
 
 fn is_network_idle_candidate(resource_type: &str) -> bool {
@@ -1400,9 +1444,7 @@ fn ignored_auxiliary_target(context: &TargetContext, prefixes: &[String]) -> boo
     let Ok(url) = Url::parse(&context.url) else {
         return false;
     };
-    prefixes
-        .iter()
-        .any(|prefix| url.path().starts_with(prefix))
+    prefixes.iter().any(|prefix| url.path().starts_with(prefix))
 }
 
 async fn wait_for_network_idle(
@@ -2250,8 +2292,7 @@ impl CdpConnection {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let msg = build_command(id, session_id, method, &params);
         let (tx, rx) = oneshot::channel();
-        lock_named(&self.inner.pending, "cdp.pending")
-            .insert(id, Pending { tx });
+        lock_named(&self.inner.pending, "cdp.pending").insert(id, Pending { tx });
         self.write_tx
             .send(WriteItem::Text(msg))
             .map_err(|e| CdpError {
@@ -2526,7 +2567,7 @@ async fn writer_loop(
 
 fn fail_pending(inner: &CdpInner, message: String) {
     let pending = {
-            let mut pending = lock_named(&inner.pending, "cdp.pending");
+        let mut pending = lock_named(&inner.pending, "cdp.pending");
         std::mem::take(&mut *pending)
     };
     for (_, pending) in pending {
@@ -3160,6 +3201,7 @@ mod tests {
                 http_only: false,
                 collect_assets: true,
                 ignored_target_url_prefixes: Vec::new(),
+                tab_jitter: Duration::ZERO,
             },
             binary: PathBuf::from("chromium"),
             profile_dir: PathBuf::from("/tmp/p"),

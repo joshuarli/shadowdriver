@@ -36,6 +36,7 @@ pub struct BrowserCommonOptions {
     /// The browser backend treats these as caller-provided policy, not as
     /// built-in crawl rules.
     pub ignored_target_url_prefixes: Vec<String>,
+    pub tab_jitter: Duration,
 }
 
 #[derive(Debug, Clone)]
