@@ -1,7 +1,7 @@
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -56,6 +56,12 @@ pub struct Pool {
     state: crate::rt::sync::AsyncMutex<BrowserState>,
     active: AtomicUsize,
     terminated: AtomicBool,
+    emergency: Arc<EmergencyTermination>,
+}
+
+struct EmergencyTermination {
+    pid: AtomicU32,
+    owns_browser: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -144,6 +150,12 @@ impl Pool {
             }
         };
 
+        let emergency_pid = state
+            .child
+            .as_ref()
+            .map(std::process::Child::id)
+            .unwrap_or_default();
+        let emergency_owns_browser = state.owns_browser;
         let pool = Pool {
             sem: Arc::new(Semaphore::new(opts.common.workers)),
             get_body_sem: Arc::new(Semaphore::new(opts.common.workers)),
@@ -151,6 +163,10 @@ impl Pool {
             state: crate::rt::sync::AsyncMutex::new(state),
             active: AtomicUsize::new(0),
             terminated: AtomicBool::new(false),
+            emergency: Arc::new(EmergencyTermination {
+                pid: AtomicU32::new(emergency_pid),
+                owns_browser: AtomicBool::new(emergency_owns_browser),
+            }),
             opts,
         };
         pool.deny_downloads().await;
@@ -165,6 +181,15 @@ impl Pool {
                 backend: "chromium",
                 timeout,
             }),
+        }
+    }
+
+    pub fn force_terminate(&self) {
+        if self.emergency.owns_browser.swap(false, Ordering::AcqRel) {
+            let pid = self.emergency.pid.load(Ordering::Acquire);
+            if pid != 0 {
+                process::kill_process_group(pid);
+            }
         }
     }
 
@@ -999,6 +1024,17 @@ impl Pool {
             if let Some(conn) = &state.conn {
                 deny_downloads(conn).await;
             }
+            self.emergency.pid.store(
+                state
+                    .child
+                    .as_ref()
+                    .map(std::process::Child::id)
+                    .unwrap_or_default(),
+                Ordering::Release,
+            );
+            self.emergency
+                .owns_browser
+                .store(state.owns_browser, Ordering::Release);
             self.active_tabs.lock().await.clear();
         }
         Ok(state.conn.as_ref().expect("connection initialized").clone())
