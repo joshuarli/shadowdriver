@@ -482,6 +482,17 @@ impl Pool {
     ) -> Result<RenderResult, BrowserError> {
         let sessions: Arc<Mutex<FxHashSet<String>>> = Arc::new(Mutex::new(FxHashSet::default()));
         sessions.lock().unwrap().insert(session_id.to_string());
+        let target_contexts = Arc::new(Mutex::new({
+            let mut contexts = FxHashMap::default();
+            contexts.insert(
+                session_id.to_string(),
+                TargetContext {
+                    target_type: "page".into(),
+                    url: url.to_string(),
+                },
+            );
+            contexts
+        }));
         let responses: Arc<Mutex<FxHashMap<ResponseKey, ResponseMeta>>> =
             Arc::new(Mutex::new(FxHashMap::default()));
         let active: Arc<Mutex<FxHashMap<ResponseKey, ActiveRequest>>> =
@@ -495,6 +506,7 @@ impl Pool {
             let trace = trace.clone();
             let stealth = self.opts.stealth;
             let user_agent = self.opts.user_agent.clone();
+            let target_contexts = Arc::clone(&target_contexts);
             handler_conn
                 .clone()
                 .add_handler("Target.attachedToTarget", move |event| {
@@ -509,6 +521,18 @@ impl Pool {
                     let child_session = child_session.to_string();
                     if !sessions.lock().unwrap().insert(child_session.clone()) {
                         return;
+                    }
+                    {
+                        let target = get_field(&event.params, "targetInfo");
+                        target_contexts.lock().unwrap().insert(
+                            child_session.clone(),
+                            TargetContext {
+                                target_type: field_str(target, "type")
+                                    .unwrap_or("unknown")
+                                    .to_string(),
+                                url: field_str(target, "url").unwrap_or("").to_string(),
+                            },
+                        );
                     }
                     let conn = handler_conn.clone();
                     let user_agent = user_agent.clone();
@@ -635,6 +659,7 @@ impl Pool {
             let body_capture = Arc::clone(&body_capture);
             let body_sem = Arc::clone(&self.get_body_sem);
             let body_conn = conn.clone();
+            let target_contexts = Arc::clone(&target_contexts);
             let trace = trace.clone();
             conn.add_handler("Network.loadingFinished", move |event| {
                 if !tracked_session(&sessions, event.session_id.as_deref()) {
@@ -658,6 +683,7 @@ impl Pool {
                         let body_capture = Arc::clone(&body_capture);
                         let body_sem = Arc::clone(&body_sem);
                         let conn = body_conn.clone();
+                        let target_contexts = Arc::clone(&target_contexts);
                         rt::spawn(async move {
                             let result = read_response_body(&conn, &body_sem, &key, &meta).await;
                             match result {
@@ -676,6 +702,19 @@ impl Pool {
                                         .fetch_add(1, Ordering::Relaxed);
                                     tracing::warn!(
                                         target: "cloner::cdp",
+                                        session_id = %key.session_id,
+                                        target_type = %target_contexts
+                                            .lock()
+                                            .unwrap()
+                                            .get(&key.session_id)
+                                            .map(|context| context.target_type.as_str())
+                                            .unwrap_or("unknown"),
+                                        target_url = %target_contexts
+                                            .lock()
+                                            .unwrap()
+                                            .get(&key.session_id)
+                                            .map(|context| context.url.as_str())
+                                            .unwrap_or(""),
                                         %url,
                                         %resource_type,
                                         %mime_type,
@@ -1169,6 +1208,11 @@ struct ActiveRequest {
     url: String,
     resource_type: String,
     started: Instant,
+}
+
+struct TargetContext {
+    target_type: String,
+    url: String,
 }
 
 fn tracked_session(sessions: &Mutex<FxHashSet<String>>, session_id: Option<&str>) -> bool {
