@@ -61,10 +61,12 @@ pub struct Pool {
 struct TabHandle {
     target_id: String,
     session_id: String,
+    conn: CdpConnection,
 }
 
 struct BrowserState {
     conn: Option<CdpConnection>,
+    browser_ws_url: String,
     child: Option<Child>,
     /// HTTP or ws control URL used to reconnect the WebSocket without
     /// relaunching the browser process. For a managed browser this is
@@ -85,6 +87,7 @@ impl Pool {
             let conn = CdpConnection::connect(&browser_ws_url).await?;
             BrowserState {
                 conn: Some(conn),
+                browser_ws_url,
                 child: None,
                 control_url: control_url.clone(),
                 owns_browser: false,
@@ -189,11 +192,13 @@ impl Pool {
         let active_tabs = self.active_tabs.lock().await.clone();
         let mut tabs = Vec::with_capacity(active_tabs.len());
         for tab in &active_tabs {
-            let heap = conn
+            let heap = tab
+                .conn
                 .command(Some(&tab.session_id), "Runtime.getHeapUsage", obj(&[]))
                 .await
                 .map_err(chromium_protocol_error)?;
-            let dom = conn
+            let dom = tab
+                .conn
                 .command(Some(&tab.session_id), "Memory.getDOMCounters", obj(&[]))
                 .await
                 .map_err(chromium_protocol_error)?;
@@ -251,9 +256,11 @@ impl Pool {
         let conn = self.connection().await?;
 
         let tab = self.create_tab(&conn).await?;
-        let result = self.render_target(&conn, &tab.session_id, url).await;
-        if std::env::var_os("SHADOWDRIVER_PURGE_JAVASCRIPT_MEMORY").is_some() && !conn.is_dead() {
-            if let Err(error) = conn
+        let tab_conn = &tab.conn;
+        let result = self.render_target(tab_conn, &tab.session_id, url).await;
+        if std::env::var_os("SHADOWDRIVER_PURGE_JAVASCRIPT_MEMORY").is_some() && !tab_conn.is_dead()
+        {
+            if let Err(error) = tab_conn
                 .command(
                     Some(&tab.session_id),
                     "Memory.forciblyPurgeJavaScriptMemory",
@@ -293,9 +300,36 @@ impl Pool {
                 code: None,
             })?
             .to_string();
-        let tab = self.attach_target(conn, &target_id).await?;
+        let browser_ws_url = {
+            let state = self.state.lock().await;
+            state.browser_ws_url.clone()
+        };
+        let cleanup_target_id = target_id.clone();
+        let tab_conn = CdpConnection::connect(&browser_ws_url)
+            .await
+            .map_err(|message| {
+                let cleanup = conn.clone();
+                rt::spawn(async move {
+                    let _ = cleanup
+                        .command(
+                            None,
+                            "Target.closeTarget",
+                            obj(&[("targetId", str(&cleanup_target_id))]),
+                        )
+                        .await;
+                });
+                BrowserError::Protocol {
+                    backend: "chromium",
+                    message: format!("connect dedicated tab CDP socket: {message}"),
+                    code: None,
+                }
+            })?;
+        let tab = self.attach_target(&tab_conn, &target_id).await?;
         self.active_tabs.lock().await.push(tab.clone());
-        Ok(tab)
+        Ok(TabHandle {
+            conn: tab_conn,
+            ..tab
+        })
     }
 
     async fn attach_target(
@@ -353,6 +387,7 @@ impl Pool {
         Ok(TabHandle {
             target_id: target_id.to_string(),
             session_id,
+            conn: conn.clone(),
         })
     }
 
@@ -776,6 +811,10 @@ impl Pool {
     ) -> Result<Vec<CollectedResponse>, BrowserError> {
         let mut collected = Vec::new();
         let mut seen = FxHashSet::default();
+        let mut completed_count = 0usize;
+        let mut eligible_count = 0usize;
+        let mut command_failures = 0usize;
+        let mut parse_failures = 0usize;
         let deadline = rt::Instant::now() + Duration::from_secs(10);
         loop {
             if conn.is_dead() {
@@ -790,9 +829,11 @@ impl Pool {
                     if !seen.insert(request_id.clone()) {
                         continue;
                     }
+                    completed_count += 1;
                     if let Some(meta) = response_map.get(&request_id)
                         && should_collect_body(meta)
                     {
+                        eligible_count += 1;
                         out.push((request_id, meta.clone()));
                     }
                 }
@@ -809,28 +850,77 @@ impl Pool {
                             .await
                             .map_err(|_| BrowserError::PoolClosed)?;
                         let params = obj(&[("requestId", str(&request_id.request_id))]);
-                        let body = conn
+                        let result = conn
                             .command(
                                 Some(&request_id.session_id),
                                 "Network.getResponseBody",
                                 params,
                             )
-                            .await
-                            .ok()
-                            .and_then(|result| parse_response_body(&result));
-                        Ok::<_, BrowserError>(body.map(|body| CollectedResponse {
-                            url: meta.url,
-                            body,
-                            content_type: meta.mime_type,
-                            source: "cdp",
-                            metadata: meta.metadata,
-                        }))
+                            .await;
+                        match result {
+                            Ok(result) => match parse_response_body(&result) {
+                                Some(body) => Ok::<BodyReadResult, BrowserError>(
+                                    BodyReadResult::Captured(CollectedResponse {
+                                        url: meta.url,
+                                        body,
+                                        content_type: meta.mime_type,
+                                        source: "cdp",
+                                        metadata: meta.metadata,
+                                    }),
+                                ),
+                                None => Ok::<BodyReadResult, BrowserError>(
+                                    BodyReadResult::ParseFailed {
+                                        url: meta.url,
+                                        resource_type: meta.resource_type,
+                                        mime_type: meta.mime_type,
+                                    },
+                                ),
+                            },
+                            Err(error) => {
+                                Ok::<BodyReadResult, BrowserError>(BodyReadResult::CommandFailed {
+                                    url: meta.url,
+                                    resource_type: meta.resource_type,
+                                    mime_type: meta.mime_type,
+                                    error: error.to_string(),
+                                })
+                            }
+                        }
                     }
                 }))
                 .await;
                 for body in bodies {
-                    if let Some(body) = body? {
-                        collected.push(body);
+                    match body? {
+                        BodyReadResult::Captured(body) => collected.push(body),
+                        BodyReadResult::CommandFailed {
+                            url,
+                            resource_type,
+                            mime_type,
+                            error,
+                        } => {
+                            command_failures += 1;
+                            tracing::warn!(
+                                target: "cloner::cdp",
+                                %url,
+                                %resource_type,
+                                %mime_type,
+                                %error,
+                                "CDP response body command failed"
+                            );
+                        }
+                        BodyReadResult::ParseFailed {
+                            url,
+                            resource_type,
+                            mime_type,
+                        } => {
+                            parse_failures += 1;
+                            tracing::warn!(
+                                target: "cloner::cdp",
+                                %url,
+                                %resource_type,
+                                %mime_type,
+                                "CDP response body could not be parsed"
+                            );
+                        }
                     }
                 }
                 continue;
@@ -849,6 +939,16 @@ impl Pool {
             }
             rt::sleep(Duration::from_millis(200)).await;
         }
+        tracing::info!(
+            target: "cloner::cdp",
+            completed = completed_count,
+            eligible = eligible_count,
+            attempted = eligible_count,
+            captured = collected.len(),
+            command_failures,
+            parse_failures,
+            "CDP response body drain summary"
+        );
         Ok(collected)
     }
 
@@ -937,6 +1037,7 @@ impl Pool {
 
         let conn = CdpConnection::connect(&ws_url).await?;
         state.conn = Some(conn);
+        state.browser_ws_url = ws_url;
         Ok(())
     }
 
@@ -1047,6 +1148,21 @@ struct ResponseMeta {
     resource_type: String,
     encoded_len: Option<u64>,
     metadata: ResponseMetadata,
+}
+
+enum BodyReadResult {
+    Captured(CollectedResponse),
+    CommandFailed {
+        url: String,
+        resource_type: String,
+        mime_type: String,
+        error: String,
+    },
+    ParseFailed {
+        url: String,
+        resource_type: String,
+        mime_type: String,
+    },
 }
 
 struct ActiveRequest {
@@ -1325,6 +1441,7 @@ async fn try_connect_existing(
     );
     Some(BrowserState {
         conn: Some(conn),
+        browser_ws_url: ws_url,
         child: None,
         control_url,
         owns_browser: false,
@@ -1432,6 +1549,7 @@ async fn launch_managed_browser(opts: &Options) -> Result<BrowserState, String> 
         save_devtools_port(&opts.profile_dir, port);
         return Ok(BrowserState {
             conn: Some(conn),
+            browser_ws_url,
             child: Some(child),
             control_url: format!("http://127.0.0.1:{port}"),
             owns_browser: true,
