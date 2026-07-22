@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::rt;
 use crate::rt::net::TcpStream;
 use crate::rt::sync::oneshot;
-use fastwebsockets_futures::{self as fws, OpCode, Role};
+use fastwebsockets::{self as fws, OpCode, Role};
 use rustc_hash::FxHashMap;
 
 pub use miniserde::json;
