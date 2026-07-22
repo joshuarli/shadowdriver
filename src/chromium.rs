@@ -488,9 +488,9 @@ impl Pool {
         sessions.lock().unwrap().insert(session_id.to_string());
         let responses: Arc<Mutex<FxHashMap<ResponseKey, ResponseMeta>>> =
             Arc::new(Mutex::new(FxHashMap::default()));
-        let completed: Arc<Mutex<Vec<ResponseKey>>> = Arc::new(Mutex::new(Vec::new()));
         let active: Arc<Mutex<FxHashMap<ResponseKey, ActiveRequest>>> =
             Arc::new(Mutex::new(FxHashMap::default()));
+        let body_capture = Arc::new(BodyCapture::default());
         let main_document: Arc<Mutex<Option<(String, String, ResponseMetadata)>>> =
             Arc::new(Mutex::new(None));
         let _target_handler = {
@@ -633,10 +633,12 @@ impl Pool {
             })
         };
         let _finished_handler = {
-            let completed = Arc::clone(&completed);
             let responses = Arc::clone(&responses);
             let active = Arc::clone(&active);
             let sessions = Arc::clone(&sessions);
+            let body_capture = Arc::clone(&body_capture);
+            let body_sem = Arc::clone(&self.get_body_sem);
+            let body_conn = conn.clone();
             let trace = trace.clone();
             conn.add_handler("Network.loadingFinished", move |event| {
                 if !tracked_session(&sessions, event.session_id.as_deref()) {
@@ -647,10 +649,75 @@ impl Pool {
                 if let Some(request_id) = field_str(&event.params, "requestId") {
                     let key = ResponseKey::new(session_id, request_id);
                     active.lock().unwrap().remove(&key);
+                    body_capture.completed.fetch_add(1, Ordering::Relaxed);
                     if let Some(meta) = responses.lock().unwrap().get_mut(&key) {
                         meta.encoded_len = get_field(&event.params, "encodedDataLength").as_u64();
                     }
-                    completed.lock().unwrap().push(key);
+                    let meta = responses.lock().unwrap().get(&key).cloned();
+                    if let Some(meta) = meta
+                        && should_collect_body(&meta)
+                    {
+                        body_capture.eligible.fetch_add(1, Ordering::Relaxed);
+                        body_capture.in_flight.fetch_add(1, Ordering::AcqRel);
+                        let body_capture = Arc::clone(&body_capture);
+                        let body_sem = Arc::clone(&body_sem);
+                        let conn = body_conn.clone();
+                        rt::spawn(async move {
+                            let result = read_response_body(&conn, &body_sem, &key, &meta).await;
+                            match result {
+                                Ok(BodyReadResult::Captured(body)) => {
+                                    body_capture.captured.fetch_add(1, Ordering::Relaxed);
+                                    body_capture.collected.lock().unwrap().push(body);
+                                }
+                                Ok(BodyReadResult::CommandFailed {
+                                    url,
+                                    resource_type,
+                                    mime_type,
+                                    error,
+                                }) => {
+                                    body_capture
+                                        .command_failures
+                                        .fetch_add(1, Ordering::Relaxed);
+                                    tracing::warn!(
+                                        target: "cloner::cdp",
+                                        %url,
+                                        %resource_type,
+                                        %mime_type,
+                                        %error,
+                                        "CDP response body command failed"
+                                    );
+                                }
+                                Ok(BodyReadResult::ParseFailed {
+                                    url,
+                                    resource_type,
+                                    mime_type,
+                                }) => {
+                                    body_capture.parse_failures.fetch_add(1, Ordering::Relaxed);
+                                    tracing::warn!(
+                                        target: "cloner::cdp",
+                                        %url,
+                                        %resource_type,
+                                        %mime_type,
+                                        "CDP response body could not be parsed"
+                                    );
+                                }
+                                Err(error) => {
+                                    body_capture
+                                        .command_failures
+                                        .fetch_add(1, Ordering::Relaxed);
+                                    tracing::warn!(
+                                        target: "cloner::cdp",
+                                        url = %meta.url,
+                                        resource_type = %meta.resource_type,
+                                        mime_type = %meta.mime_type,
+                                        %error,
+                                        "CDP response body read task failed"
+                                    );
+                                }
+                            }
+                            body_capture.in_flight.fetch_sub(1, Ordering::AcqRel);
+                        });
+                    }
                 }
             })
         };
@@ -780,8 +847,7 @@ impl Pool {
         let (html, final_url, title, canvas_data_uris) =
             parse_combined_page_info(&combined_json, url);
         let collected = if self.opts.common.collect_assets {
-            self.drain_bodies(conn, session_id, &responses, &completed, &active)
-                .await?
+            self.drain_bodies(conn, &active, &body_capture).await?
         } else {
             Vec::new()
         };
@@ -804,152 +870,37 @@ impl Pool {
     async fn drain_bodies(
         &self,
         conn: &CdpConnection,
-        _session_id: &str,
-        responses: &Mutex<FxHashMap<ResponseKey, ResponseMeta>>,
-        completed: &Mutex<Vec<ResponseKey>>,
         active: &Mutex<FxHashMap<ResponseKey, ActiveRequest>>,
+        body_capture: &Arc<BodyCapture>,
     ) -> Result<Vec<CollectedResponse>, BrowserError> {
-        let mut collected = Vec::new();
-        let mut seen = FxHashSet::default();
-        let mut completed_count = 0usize;
-        let mut eligible_count = 0usize;
-        let mut command_failures = 0usize;
-        let mut parse_failures = 0usize;
         let deadline = rt::Instant::now() + Duration::from_secs(10);
         loop {
             if conn.is_dead() {
-                return Ok(collected);
+                break;
             }
 
-            let entries = {
-                let mut ids = completed.lock().unwrap();
-                let mut out = Vec::new();
-                let response_map = responses.lock().unwrap();
-                for request_id in ids.drain(..) {
-                    if !seen.insert(request_id.clone()) {
-                        continue;
-                    }
-                    completed_count += 1;
-                    if let Some(meta) = response_map.get(&request_id)
-                        && should_collect_body(meta)
-                    {
-                        eligible_count += 1;
-                        out.push((request_id, meta.clone()));
-                    }
-                }
-                out
-            };
-
-            if !entries.is_empty() {
-                let bodies = rt::join_all(entries.into_iter().map(|(request_id, meta)| {
-                    let conn = conn.clone();
-                    let get_body_sem = Arc::clone(&self.get_body_sem);
-                    async move {
-                        let _permit = get_body_sem
-                            .acquire_owned()
-                            .await
-                            .map_err(|_| BrowserError::PoolClosed)?;
-                        let params = obj(&[("requestId", str(&request_id.request_id))]);
-                        let result = conn
-                            .command(
-                                Some(&request_id.session_id),
-                                "Network.getResponseBody",
-                                params,
-                            )
-                            .await;
-                        match result {
-                            Ok(result) => match parse_response_body(&result) {
-                                Some(body) => Ok::<BodyReadResult, BrowserError>(
-                                    BodyReadResult::Captured(CollectedResponse {
-                                        url: meta.url,
-                                        body,
-                                        content_type: meta.mime_type,
-                                        source: "cdp",
-                                        metadata: meta.metadata,
-                                    }),
-                                ),
-                                None => Ok::<BodyReadResult, BrowserError>(
-                                    BodyReadResult::ParseFailed {
-                                        url: meta.url,
-                                        resource_type: meta.resource_type,
-                                        mime_type: meta.mime_type,
-                                    },
-                                ),
-                            },
-                            Err(error) => {
-                                Ok::<BodyReadResult, BrowserError>(BodyReadResult::CommandFailed {
-                                    url: meta.url,
-                                    resource_type: meta.resource_type,
-                                    mime_type: meta.mime_type,
-                                    error: error.to_string(),
-                                })
-                            }
-                        }
-                    }
-                }))
-                .await;
-                for body in bodies {
-                    match body? {
-                        BodyReadResult::Captured(body) => collected.push(body),
-                        BodyReadResult::CommandFailed {
-                            url,
-                            resource_type,
-                            mime_type,
-                            error,
-                        } => {
-                            command_failures += 1;
-                            tracing::warn!(
-                                target: "cloner::cdp",
-                                %url,
-                                %resource_type,
-                                %mime_type,
-                                %error,
-                                "CDP response body command failed"
-                            );
-                        }
-                        BodyReadResult::ParseFailed {
-                            url,
-                            resource_type,
-                            mime_type,
-                        } => {
-                            parse_failures += 1;
-                            tracing::warn!(
-                                target: "cloner::cdp",
-                                %url,
-                                %resource_type,
-                                %mime_type,
-                                "CDP response body could not be parsed"
-                            );
-                        }
-                    }
-                }
-                continue;
-            }
-
-            // No new completions. If nothing is active, no more completions
-            // will arrive — we're done. This skips the old 2×500ms idle wait
-            // that added 1s of latency even to trivial pages with no assets.
             let has_active = !active.lock().unwrap().is_empty();
-            if !has_active {
+            let has_body_reads = body_capture.in_flight.load(Ordering::Acquire) != 0;
+            if !has_active && !has_body_reads {
                 break;
             }
 
             if rt::Instant::now() >= deadline {
                 break;
             }
-            rt::sleep(Duration::from_millis(200)).await;
+            rt::sleep(Duration::from_millis(50)).await;
         }
         tracing::info!(
             target: "cloner::cdp",
-            completed = completed_count,
-            eligible = eligible_count,
-            attempted = eligible_count,
-            captured = collected.len(),
-            command_failures,
-            parse_failures,
+            completed = body_capture.completed.load(Ordering::Relaxed),
+            eligible = body_capture.eligible.load(Ordering::Relaxed),
+            attempted = body_capture.eligible.load(Ordering::Relaxed),
+            captured = body_capture.captured.load(Ordering::Relaxed),
+            command_failures = body_capture.command_failures.load(Ordering::Relaxed),
+            parse_failures = body_capture.parse_failures.load(Ordering::Relaxed),
             "CDP response body drain summary"
         );
-        Ok(collected)
+        Ok(std::mem::take(&mut *body_capture.collected.lock().unwrap()))
     }
 
     async fn connection(&self) -> Result<CdpConnection, BrowserError> {
@@ -1163,6 +1114,59 @@ enum BodyReadResult {
         resource_type: String,
         mime_type: String,
     },
+}
+
+#[derive(Default)]
+struct BodyCapture {
+    collected: Mutex<Vec<CollectedResponse>>,
+    in_flight: AtomicUsize,
+    completed: AtomicUsize,
+    eligible: AtomicUsize,
+    captured: AtomicUsize,
+    command_failures: AtomicUsize,
+    parse_failures: AtomicUsize,
+}
+
+async fn read_response_body(
+    conn: &CdpConnection,
+    body_sem: &Arc<Semaphore>,
+    request_id: &ResponseKey,
+    meta: &ResponseMeta,
+) -> Result<BodyReadResult, BrowserError> {
+    let _permit = Arc::clone(body_sem)
+        .acquire_owned()
+        .await
+        .map_err(|_| BrowserError::PoolClosed)?;
+    let params = obj(&[("requestId", str(&request_id.request_id))]);
+    match conn
+        .command(
+            Some(&request_id.session_id),
+            "Network.getResponseBody",
+            params,
+        )
+        .await
+    {
+        Ok(result) => match parse_response_body(&result) {
+            Some(body) => Ok(BodyReadResult::Captured(CollectedResponse {
+                url: meta.url.clone(),
+                body,
+                content_type: meta.mime_type.clone(),
+                source: "cdp",
+                metadata: meta.metadata.clone(),
+            })),
+            None => Ok(BodyReadResult::ParseFailed {
+                url: meta.url.clone(),
+                resource_type: meta.resource_type.clone(),
+                mime_type: meta.mime_type.clone(),
+            }),
+        },
+        Err(error) => Ok(BodyReadResult::CommandFailed {
+            url: meta.url.clone(),
+            resource_type: meta.resource_type.clone(),
+            mime_type: meta.mime_type.clone(),
+            error: error.to_string(),
+        }),
+    }
 }
 
 struct ActiveRequest {
