@@ -32,6 +32,10 @@ pub struct BrowserCommonOptions {
     /// Whether renderers should transfer captured response bodies over the
     /// browser protocol. Network metadata is still collected for rendering.
     pub collect_assets: bool,
+    /// URL path prefixes whose iframe response bodies should not be drained.
+    /// The browser backend treats these as caller-provided policy, not as
+    /// built-in crawl rules.
+    pub ignored_target_url_prefixes: Vec<String>,
 }
 
 #[derive(Debug, Clone)]

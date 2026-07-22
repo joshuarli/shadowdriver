@@ -540,15 +540,17 @@ impl Pool {
         lock_named(&sessions, "render.sessions").insert(session_id.to_string());
         let target_contexts = Arc::new(Mutex::new({
             let mut contexts = FxHashMap::default();
-            contexts.insert(
+                contexts.insert(
                 session_id.to_string(),
                 TargetContext {
+                    target_id: String::new(),
                     target_type: "page".into(),
                     url: url.to_string(),
                 },
             );
             contexts
         }));
+        let ignored_target_url_prefixes = self.opts.common.ignored_target_url_prefixes.clone();
         let responses: Arc<Mutex<FxHashMap<ResponseKey, ResponseMeta>>> =
             Arc::new(Mutex::new(FxHashMap::default()));
         let active: Arc<Mutex<FxHashMap<ResponseKey, ActiveRequest>>> =
@@ -583,6 +585,9 @@ impl Pool {
                         lock_named(&target_contexts, "render.target_contexts").insert(
                             child_session.clone(),
                             TargetContext {
+                                target_id: field_str(target, "targetId")
+                                    .unwrap_or("")
+                                    .to_string(),
                                 target_type: field_str(target, "type")
                                     .unwrap_or("unknown")
                                     .to_string(),
@@ -641,6 +646,30 @@ impl Pool {
                     });
                 })
         };
+        let _target_info_handler = {
+            let target_contexts = Arc::clone(&target_contexts);
+            conn.add_handler("Target.targetInfoChanged", move |event| {
+                let target = get_field(&event.params, "targetInfo");
+                let target_id = field_str(target, "targetId").unwrap_or("");
+                if target_id.is_empty() {
+                    return;
+                }
+                let mut contexts = lock_named(&target_contexts, "render.target_contexts");
+                if let Some(context) = contexts
+                    .values_mut()
+                    .find(|context| context.target_id == target_id)
+                {
+                    if let Some(url) = field_str(target, "url") {
+                        if !url.is_empty() {
+                            context.url = url.to_string();
+                        }
+                    }
+                    if let Some(target_type) = field_str(target, "type") {
+                        context.target_type = target_type.to_string();
+                    }
+                }
+            })
+        };
         let _request_handler = {
             let active = Arc::clone(&active);
             let sessions = Arc::clone(&sessions);
@@ -667,6 +696,14 @@ impl Pool {
                         url,
                         resource_type,
                         started: Instant::now(),
+                        frame_id: field_str(&event.params, "frameId").map(str::to_string),
+                        loader_id: field_str(&event.params, "loaderId").map(str::to_string),
+                        document_url: field_str(&event.params, "documentURL").map(str::to_string),
+                        initiator: {
+                            let initiator = get_field(&event.params, "initiator");
+                            (!matches!(initiator, json::Value::Null))
+                                .then(|| json::to_string(initiator))
+                        },
                     },
                 );
             })
@@ -675,6 +712,7 @@ impl Pool {
             let responses = Arc::clone(&responses);
             let main_document = Arc::clone(&main_document);
             let sessions = Arc::clone(&sessions);
+            let active = Arc::clone(&active);
             let trace = trace.clone();
             conn.add_handler("Network.responseReceived", move |event| {
                 if !tracked_session(&sessions, event.session_id.as_deref()) {
@@ -690,6 +728,9 @@ impl Pool {
                 let response_url = field_str(response, "url").unwrap_or("").to_string();
                 let mime = field_str(response, "mimeType").unwrap_or("").to_string();
                 let resource_type = field_str(&event.params, "type").unwrap_or("").to_string();
+                let request = lock_named(&active, "render.active")
+                    .get(&ResponseKey::new(session_id, request_id))
+                    .cloned();
                 lock_named(&responses, "render.responses").insert(
                     ResponseKey::new(session_id, request_id),
                     ResponseMeta {
@@ -698,6 +739,17 @@ impl Pool {
                         resource_type: resource_type.clone(),
                         encoded_len: None,
                         metadata: response_metadata(response),
+                        frame_id: field_str(&event.params, "frameId")
+                            .map(str::to_string)
+                            .or_else(|| request.as_ref().and_then(|r| r.frame_id.clone())),
+                        loader_id: field_str(&event.params, "loaderId")
+                            .map(str::to_string)
+                            .or_else(|| request.as_ref().and_then(|r| r.loader_id.clone())),
+                        document_url: request.as_ref().and_then(|r| r.document_url.clone()),
+                        status: get_field(response, "status").as_u64(),
+                        from_disk_cache: field_bool(response, "fromDiskCache"),
+                        from_service_worker: field_bool(response, "fromServiceWorker"),
+                        initiator: request.as_ref().and_then(|r| r.initiator.clone()),
                     },
                 );
                 if resource_type == "Document" {
@@ -716,6 +768,7 @@ impl Pool {
             let body_sem = Arc::clone(&self.get_body_sem);
             let body_conn = conn.clone();
             let target_contexts = Arc::clone(&target_contexts);
+            let ignored_target_url_prefixes = ignored_target_url_prefixes.clone();
             let trace = trace.clone();
             conn.add_handler("Network.loadingFinished", move |event| {
                 if !tracked_session(&sessions, event.session_id.as_deref()) {
@@ -731,9 +784,13 @@ impl Pool {
                         meta.encoded_len = get_field(&event.params, "encodedDataLength").as_u64();
                     }
                     let meta = lock_named(&responses, "render.responses").get(&key).cloned();
-                    if let Some(meta) = meta
-                        && should_collect_body(&meta)
-                    {
+                    let collect_body = {
+                        let contexts = lock_named(&target_contexts, "render.target_contexts");
+                        !contexts.get(&key.session_id).is_some_and(|context| {
+                            ignored_auxiliary_target(context, &ignored_target_url_prefixes)
+                        })
+                    };
+                    if let Some(meta) = meta && collect_body && should_collect_body(&meta) {
                         body_capture.eligible.fetch_add(1, Ordering::Relaxed);
                         body_capture.in_flight.fetch_add(1, Ordering::AcqRel);
                         let body_capture = Arc::clone(&body_capture);
@@ -762,14 +819,34 @@ impl Pool {
                                     )
                                     .get(&key.session_id)
                                     .map(|context| {
-                                        (context.target_type.clone(), context.url.clone())
+                                        (
+                                            context.target_id.clone(),
+                                            context.target_type.clone(),
+                                            context.url.clone(),
+                                        )
                                     })
-                                    .unwrap_or_else(|| ("unknown".into(), String::new()));
+                                    .unwrap_or_else(|| {
+                                        ("unknown".into(), "unknown".into(), String::new())
+                                    });
+                                    let target_url = if target_context.2.is_empty() {
+                                        meta.document_url.as_deref().unwrap_or("")
+                                    } else {
+                                        &target_context.2
+                                    };
                                     tracing::warn!(
                                         target: "cloner::cdp",
                                         session_id = %key.session_id,
-                                        target_type = %target_context.0,
-                                        target_url = %target_context.1,
+                                        request_id = %key.request_id,
+                                        target_id = %target_context.0,
+                                        target_type = %target_context.1,
+                                        target_url = %target_url,
+                                        frame_id = meta.frame_id.as_deref().unwrap_or(""),
+                                        loader_id = meta.loader_id.as_deref().unwrap_or(""),
+                                        document_url = meta.document_url.as_deref().unwrap_or(""),
+                                        status = meta.status.unwrap_or_default(),
+                                        from_disk_cache = meta.from_disk_cache.unwrap_or(false),
+                                        from_service_worker = meta.from_service_worker.unwrap_or(false),
+                                        initiator = meta.initiator.as_deref().unwrap_or(""),
                                         %url,
                                         %resource_type,
                                         %mime_type,
@@ -1198,6 +1275,13 @@ struct ResponseMeta {
     resource_type: String,
     encoded_len: Option<u64>,
     metadata: ResponseMetadata,
+    frame_id: Option<String>,
+    loader_id: Option<String>,
+    document_url: Option<String>,
+    status: Option<u64>,
+    from_disk_cache: Option<bool>,
+    from_service_worker: Option<bool>,
+    initiator: Option<String>,
 }
 
 enum BodyReadResult {
@@ -1281,13 +1365,19 @@ async fn read_response_body(
     }
 }
 
+#[derive(Clone)]
 struct ActiveRequest {
     url: String,
     resource_type: String,
     started: Instant,
+    frame_id: Option<String>,
+    loader_id: Option<String>,
+    document_url: Option<String>,
+    initiator: Option<String>,
 }
 
 struct TargetContext {
+    target_id: String,
     target_type: String,
     url: String,
 }
@@ -1301,6 +1391,18 @@ fn is_network_idle_candidate(resource_type: &str) -> bool {
         resource_type,
         "Document" | "Stylesheet" | "Image" | "Font" | "Media"
     )
+}
+
+fn ignored_auxiliary_target(context: &TargetContext, prefixes: &[String]) -> bool {
+    if context.target_type != "iframe" {
+        return false;
+    }
+    let Ok(url) = Url::parse(&context.url) else {
+        return false;
+    };
+    prefixes
+        .iter()
+        .any(|prefix| url.path().starts_with(prefix))
 }
 
 async fn wait_for_network_idle(
@@ -2659,6 +2761,16 @@ fn field_str<'a>(v: &'a json::Value, key: &str) -> Option<&'a str> {
     }
 }
 
+fn field_bool(v: &json::Value, key: &str) -> Option<bool> {
+    match v {
+        json::Value::Object(obj) => obj.get(key).and_then(|value| match value {
+            json::Value::Bool(value) => Some(*value),
+            _ => None,
+        }),
+        _ => None,
+    }
+}
+
 fn response_metadata(response: &json::Value) -> ResponseMetadata {
     ResponseMetadata {
         status: get_field(response, "status")
@@ -2956,6 +3068,13 @@ mod tests {
             resource_type: "Image".into(),
             encoded_len: Some(1024),
             metadata: ResponseMetadata::default(),
+            frame_id: None,
+            loader_id: None,
+            document_url: None,
+            status: Some(200),
+            from_disk_cache: None,
+            from_service_worker: None,
+            initiator: None,
         };
         assert!(should_collect_body(&image));
 
@@ -3040,6 +3159,7 @@ mod tests {
                 scroll: false,
                 http_only: false,
                 collect_assets: true,
+                ignored_target_url_prefixes: Vec::new(),
             },
             binary: PathBuf::from("chromium"),
             profile_dir: PathBuf::from("/tmp/p"),
