@@ -23,7 +23,7 @@ tracing = "0.1"
 rustc-hash = "2"
 base64 = "0.22"
 fastrand = "2"
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["fs", "process"] }
 
 [workspace.lints.clippy]
 nursery = { level = "allow", priority = -2 }
