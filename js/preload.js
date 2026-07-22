@@ -1,4 +1,4 @@
-// Force-fetch lazy-load images, srcset variants, CSS url() references,
+// Force-fetch lazy-load images, the highest-resolution srcset candidate, CSS url() references,
 // and image links so they flow through the browser's network stack and
 // are captured by the network collector.
 (async () => {
@@ -12,12 +12,31 @@
         } catch (_) {}
     };
 
-    // srcset image variants
+    // Fetch only the highest-resolution srcset candidate. The crawler keeps
+    // one candidate in the rewritten HTML, so this also bounds browser work
+    // before the rewrite pass runs on the captured page.
     document.querySelectorAll('img[srcset], source[srcset]').forEach(el => {
-        (el.getAttribute('srcset') || '').split(',').forEach(e => {
-            const u = e.trim().split(/\s+/)[0];
-            if (u) add(u);
-        });
+        const value = el.getAttribute('srcset') || '';
+        const descriptor = /\s+(\d+(?:\.\d+)?)(w|x)(?=\s*(?:,|$))/g;
+        let start = 0, bestUrl = '', bestResolution = -1, match;
+        while ((match = descriptor.exec(value)) !== null) {
+            const candidate = value.slice(start, match.index + match[0].length).trim();
+            const url = candidate.split(/\s+/)[0];
+            const resolution = Number(match[1]);
+            if (url && resolution >= bestResolution) {
+                bestUrl = url;
+                bestResolution = resolution;
+            }
+            start = match.index + match[0].length;
+            while (value[start] === ' ' || value[start] === '\n' || value[start] === '\t') start++;
+            if (value[start] === ',') start++;
+            while (value[start] === ' ' || value[start] === '\n' || value[start] === '\t') start++;
+        }
+        if (bestUrl) add(bestUrl);
+        else {
+            const url = value.trim().split(/\s+/)[0];
+            if (url) add(url);
+        }
     });
 
     // <a> links to images (lightbox full-size)
