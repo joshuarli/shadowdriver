@@ -13,6 +13,9 @@ use std::time::Duration;
 
 use rustix::process::{Pid, Signal};
 
+#[cfg(unix)]
+use rustix::fs::{Dir, Mode, OFlags, open};
+
 use crate::prefs;
 
 pub const BROWSER_ARGS: &[&str] = &[
@@ -217,6 +220,30 @@ pub fn process_rss_bytes(pid: u32) -> Option<u64> {
 
 #[cfg(not(target_os = "macos"))]
 pub fn process_rss_bytes(_pid: u32) -> Option<u64> {
+    None
+}
+
+/// Count this process's open file descriptors without invoking an external
+/// process. `/dev/fd` is available on macOS and Linux.
+#[cfg(unix)]
+pub fn open_fd_count() -> Option<usize> {
+    let fd_dir = open(
+        rustix::cstr!("/dev/fd"),
+        OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .ok()?;
+    let mut dir = Dir::new(fd_dir).ok()?;
+    let mut count = 0;
+    while let Some(entry) = dir.read() {
+        entry.ok()?;
+        count += 1;
+    }
+    Some(count)
+}
+
+#[cfg(not(unix))]
+pub fn open_fd_count() -> Option<usize> {
     None
 }
 

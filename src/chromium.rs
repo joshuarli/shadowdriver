@@ -2,7 +2,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::rt;
@@ -20,6 +20,7 @@ use crate::{
 
 type WsRead = fastwebsockets_futures::WebSocketRead<crate::rt::net::TcpStream>;
 type WsWrite = fastwebsockets_futures::WebSocketWrite<crate::rt::net::TcpStream>;
+type CdpSender = crate::rt::sync::mpsc::UnboundedSender<WriteItem>;
 
 /// Items sent through the write channel to the writer task.
 enum WriteItem {
@@ -51,7 +52,7 @@ pub struct Pool {
     opts: Options,
     sem: Arc<Semaphore>,
     get_body_sem: Arc<Semaphore>,
-    active_tabs: crate::rt::sync::AsyncMutex<Vec<TabHandle>>,
+    active_tabs: Arc<crate::rt::sync::AsyncMutex<Vec<TabHandle>>>,
     state: crate::rt::sync::AsyncMutex<BrowserState>,
     active: AtomicUsize,
     terminated: AtomicBool,
@@ -146,7 +147,7 @@ impl Pool {
         let pool = Pool {
             sem: Arc::new(Semaphore::new(opts.common.workers)),
             get_body_sem: Arc::new(Semaphore::new(opts.common.workers)),
-            active_tabs: crate::rt::sync::AsyncMutex::new(Vec::new()),
+            active_tabs: Arc::new(crate::rt::sync::AsyncMutex::new(Vec::new())),
             state: crate::rt::sync::AsyncMutex::new(state),
             active: AtomicUsize::new(0),
             terminated: AtomicBool::new(false),
@@ -241,6 +242,7 @@ impl Pool {
             worker_target_count,
             reusable_tab_count: 0,
             active_tab_count: active_tabs.len(),
+            open_fd_count: process::open_fd_count(),
             processes: process_stats,
             tabs,
         })
@@ -256,6 +258,11 @@ impl Pool {
         let conn = self.connection().await?;
 
         let tab = self.create_tab(&conn).await?;
+        let cleanup = TabCleanupGuard::new(
+            Arc::clone(&self.active_tabs),
+            conn.clone(),
+            tab.target_id.clone(),
+        );
         let tab_conn = &tab.conn;
         let result = self.render_target(tab_conn, &tab.session_id, url).await;
         if std::env::var_os("SHADOWDRIVER_PURGE_JAVASCRIPT_MEMORY").is_some() && !tab_conn.is_dead()
@@ -271,17 +278,7 @@ impl Pool {
                 tracing::warn!(%error, "Chromium JavaScript memory purge failed");
             }
         }
-        self.active_tabs
-            .lock()
-            .await
-            .retain(|active| active.target_id != tab.target_id);
-        let _ = conn
-            .command(
-                None,
-                "Target.closeTarget",
-                obj(&[("targetId", str(&tab.target_id))]),
-            )
-            .await;
+        cleanup.cleanup().await;
         result
     }
 
@@ -890,7 +887,7 @@ impl Pool {
             }
             rt::sleep(Duration::from_millis(50)).await;
         }
-        tracing::info!(
+        tracing::debug!(
             target: "cloner::cdp",
             completed = body_capture.completed.load(Ordering::Relaxed),
             eligible = body_capture.eligible.load(Ordering::Relaxed),
@@ -1942,7 +1939,7 @@ fn chromium_protocol_error(error: CdpError) -> BrowserError {
 #[derive(Clone)]
 pub(crate) struct CdpConnection {
     inner: Arc<CdpInner>,
-    write_tx: crate::rt::sync::mpsc::UnboundedSender<WriteItem>,
+    write_tx: Arc<CdpSender>,
 }
 
 struct CdpInner {
@@ -1998,13 +1995,18 @@ impl CdpConnection {
             dead: AtomicBool::new(false),
         });
         let (write_tx, write_rx) = crate::rt::sync::mpsc::unbounded_channel::<WriteItem>();
+        let write_tx = Arc::new(write_tx);
         // Separate reader and writer tasks. The reader task calls read_frame
         // in a loop — it is NEVER cancelled, which prevents the buffer-state
         // corruption that occurs when select! drops read_frame mid-frame
         // (payload bytes misinterpreted as the next frame header → "Reserved
         // bits are not zero"). The writer task owns the write half and
         // processes Text/Pong/Close items independently.
-        rt::spawn(reader_loop(read_ws, write_tx.clone(), Arc::clone(&inner)));
+        rt::spawn(reader_loop(
+            read_ws,
+            Arc::downgrade(&write_tx),
+            Arc::clone(&inner),
+        ));
         rt::spawn(writer_loop(write_ws, write_rx));
         Ok(CdpConnection { inner, write_tx })
     }
@@ -2225,11 +2227,7 @@ fn connect_ws_blocking(ws_url: &str) -> Result<(std::net::TcpStream, std::net::T
 /// Reader task: owns the read half, loops on read_frame without ever
 /// cancelling it. Text frames are dispatched to handlers; Ping/Close are
 /// forwarded to the writer task via the write channel.
-async fn reader_loop(
-    mut read_ws: WsRead,
-    write_tx: crate::rt::sync::mpsc::UnboundedSender<WriteItem>,
-    inner: Arc<CdpInner>,
-) {
+async fn reader_loop(mut read_ws: WsRead, write_tx: Weak<CdpSender>, inner: Arc<CdpInner>) {
     let result: Result<(), String> = async {
         let mut noop = |_: fws::Frame<'_>| std::future::ready(Ok::<(), std::io::Error>(()));
         loop {
@@ -2242,10 +2240,14 @@ async fn reader_loop(
                     }
                     OpCode::Ping => {
                         let payload = frame.payload.to_vec();
-                        let _ = write_tx.send(WriteItem::Pong(payload));
+                        if let Some(write_tx) = write_tx.upgrade() {
+                            let _ = write_tx.send(WriteItem::Pong(payload));
+                        }
                     }
                     OpCode::Close => {
-                        let _ = write_tx.send(WriteItem::Close);
+                        if let Some(write_tx) = write_tx.upgrade() {
+                            let _ = write_tx.send(WriteItem::Close);
+                        }
                         return Ok(());
                     }
                     _ => {}
@@ -2626,6 +2628,68 @@ struct ActiveRenderGuard<'a> {
     active: &'a AtomicUsize,
     url: String,
     started: Instant,
+}
+
+struct TabCleanupGuard {
+    active_tabs: Arc<crate::rt::sync::AsyncMutex<Vec<TabHandle>>>,
+    browser_conn: CdpConnection,
+    target_id: String,
+    disarmed: bool,
+}
+
+impl TabCleanupGuard {
+    fn new(
+        active_tabs: Arc<crate::rt::sync::AsyncMutex<Vec<TabHandle>>>,
+        browser_conn: CdpConnection,
+        target_id: String,
+    ) -> Self {
+        Self {
+            active_tabs,
+            browser_conn,
+            target_id,
+            disarmed: false,
+        }
+    }
+
+    async fn cleanup(mut self) {
+        self.active_tabs
+            .lock()
+            .await
+            .retain(|active| active.target_id != self.target_id);
+        let _ = self
+            .browser_conn
+            .command(
+                None,
+                "Target.closeTarget",
+                obj(&[("targetId", str(&self.target_id))]),
+            )
+            .await;
+        self.disarmed = true;
+    }
+}
+
+impl Drop for TabCleanupGuard {
+    fn drop(&mut self) {
+        if self.disarmed {
+            return;
+        }
+        let active_tabs = Arc::clone(&self.active_tabs);
+        let browser_conn = self.browser_conn.clone();
+        let target_id = self.target_id.clone();
+        rt::spawn(async move {
+            active_tabs
+                .lock()
+                .await
+                .retain(|active| active.target_id != target_id);
+            let _ = browser_conn
+                .command(
+                    None,
+                    "Target.closeTarget",
+                    obj(&[("targetId", str(&target_id))]),
+                )
+                .await;
+        });
+    }
 }
 
 impl<'a> ActiveRenderGuard<'a> {

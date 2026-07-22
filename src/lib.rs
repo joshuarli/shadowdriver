@@ -144,6 +144,7 @@ pub struct ChromiumStats {
     pub worker_target_count: usize,
     pub reusable_tab_count: usize,
     pub active_tab_count: usize,
+    pub open_fd_count: Option<usize>,
     pub processes: Vec<ChromiumProcessStats>,
     pub tabs: Vec<ChromiumTabStats>,
 }
