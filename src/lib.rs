@@ -334,6 +334,13 @@ impl Pool {
             tracing::warn!("browser termination timed out; exiting without graceful cleanup");
         }
     }
+
+    pub fn force_terminate(&self) {
+        match self {
+            Pool::Firefox(_) => {}
+            Pool::Chromium(pool) => pool.force_terminate(),
+        }
+    }
 }
 
 pub fn force_lazy_load_js() -> &'static str {
