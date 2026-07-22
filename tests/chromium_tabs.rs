@@ -52,6 +52,8 @@ fn chromium_options(profile_dir: PathBuf) -> BrowserOptions {
             scroll: false,
             http_only: true,
             collect_assets: true,
+            ignored_target_url_prefixes: Vec::new(),
+            tab_jitter: Duration::ZERO,
         },
         backend: BackendOptions::Chromium(ChromiumBackendOptions {
             binary: PathBuf::from(DEFAULT_CHROMIUM_BINARY),

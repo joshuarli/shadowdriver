@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::rt;
 use crate::rt::sync::{Semaphore, oneshot};
-use fastwebsockets_futures::{self as fws, OpCode, Role};
+use fastwebsockets::{self as fws, OpCode, Role};
 use miniserde::json;
 use rustc_hash::{FxHashMap, FxHashSet};
 use url::Url;
@@ -18,8 +18,8 @@ use crate::{
     CollectedResponse, RenderResult, ResponseHeader, ResponseMetadata,
 };
 
-type WsRead = fastwebsockets_futures::WebSocketRead<crate::rt::net::TcpStream>;
-type WsWrite = fastwebsockets_futures::WebSocketWrite<crate::rt::net::TcpStream>;
+type WsRead = fastwebsockets::WebSocketRead<crate::rt::net::TcpStream>;
+type WsWrite = fastwebsockets::WebSocketWrite<crate::rt::net::TcpStream>;
 type CdpSender = crate::rt::sync::mpsc::UnboundedSender<WriteItem>;
 
 /// Items sent through the write channel to the writer task.
@@ -2384,7 +2384,7 @@ async fn connect_ws(ws_url: &str) -> Result<(WsRead, WsWrite), String> {
         .map_err(|error| format!("connect_ws: async write stream: {error}"))?;
 
     let (mut read_ws, write_ws) =
-        fastwebsockets_futures::after_handshake_split(read_stream, write_stream, Role::Client);
+        fastwebsockets::after_handshake_split(read_stream, write_stream, Role::Client);
     read_ws.set_auto_close(false);
     read_ws.set_auto_pong(false);
     read_ws.set_max_message_size(512 * 1024 * 1024);
