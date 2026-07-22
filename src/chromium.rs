@@ -1999,7 +1999,7 @@ struct Pending {
 
 struct RegisteredHandler {
     id: u64,
-    handler: Box<dyn Fn(CdpEvent) + Send + Sync>,
+    handler: Arc<dyn Fn(CdpEvent) + Send + Sync>,
 }
 
 #[derive(Clone)]
@@ -2115,7 +2115,7 @@ impl CdpConnection {
             .or_default()
             .push(RegisteredHandler {
                 id,
-                handler: Box::new(handler),
+                handler: Arc::new(handler),
             });
         HandlerGuard {
             inner: Arc::clone(&self.inner),
@@ -2397,14 +2397,23 @@ fn handle_message(text: &str, inner: &CdpInner) {
         if let Some(method) = obj.get("method").and_then(val_str) {
             let params = obj.get("params").cloned().unwrap_or(json::Value::Null);
             let session_id = obj.get("sessionId").and_then(val_str).map(str::to_string);
-            let handlers = inner.handlers.lock().unwrap();
-            if let Some(method_handlers) = handlers.get(method) {
-                for handler in method_handlers {
-                    (handler.handler)(CdpEvent {
-                        session_id: session_id.clone(),
-                        params: params.clone(),
-                    });
-                }
+            let method_handlers = inner
+                .handlers
+                .lock()
+                .unwrap()
+                .get(method)
+                .map(|handlers| {
+                    handlers
+                        .iter()
+                        .map(|handler| Arc::clone(&handler.handler))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            for handler in method_handlers {
+                handler(CdpEvent {
+                    session_id: session_id.clone(),
+                    params: params.clone(),
+                });
             }
         }
     }
@@ -2793,7 +2802,7 @@ mod tests {
                 id: 1,
                 handler: {
                     let seen = Arc::clone(&seen);
-                    Box::new(move |event| {
+                    Arc::new(move |event| {
                         seen.lock()
                             .unwrap()
                             .push(event.session_id.unwrap_or_default());

@@ -323,9 +323,15 @@ impl Pool {
     }
 
     pub async fn terminate(&self) {
-        match self {
-            Pool::Firefox(pool) => pool.terminate().await,
-            Pool::Chromium(pool) => pool.terminate().await,
+        let terminated = rt::timeout(Duration::from_secs(10), async {
+            match self {
+                Pool::Firefox(pool) => pool.terminate().await,
+                Pool::Chromium(pool) => pool.terminate().await,
+            }
+        })
+        .await;
+        if terminated.is_err() {
+            tracing::warn!("browser termination timed out; exiting without graceful cleanup");
         }
     }
 }

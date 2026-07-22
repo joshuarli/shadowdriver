@@ -10,10 +10,12 @@ fn global_ex() -> &'static async_executor::Executor<'static> {
 
     static GLOBAL: async_lock::OnceCell<async_executor::Executor<'_>> = async_lock::OnceCell::new();
     GLOBAL.get_or_init_blocking(|| {
+        // Keep a worker available for cancellation if another task blocks
+        // while unwinding a browser operation.
         let num_threads = std::env::var("GRAB_THREADS")
             .ok()
             .and_then(|s| s.parse().ok())
-            .unwrap_or(1);
+            .unwrap_or(2);
         for n in 1..=num_threads {
             thread::Builder::new()
                 .name(format!("grab-{n}"))
