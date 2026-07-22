@@ -240,7 +240,6 @@ impl Pool {
             target_count: target_infos.len(),
             page_target_count,
             worker_target_count,
-            reusable_tab_count: 0,
             active_tab_count: active_tabs.len(),
             open_fd_count: process::open_fd_count(),
             processes: process_stats,
