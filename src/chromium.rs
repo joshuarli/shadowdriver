@@ -2,7 +2,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::rt;
@@ -34,6 +34,37 @@ const NETWORK_IDLE: Duration = Duration::from_millis(200);
 const NETWORK_IDLE_MAX_WAIT: Duration = Duration::from_secs(5);
 const NETWORK_REQUEST_MAX_AGE: Duration = Duration::from_secs(10);
 const MAX_TRACE_EVENTS: usize = 1000;
+const LOCK_WARN_AFTER: Duration = Duration::from_millis(50);
+
+fn lock_named<'a, T>(mutex: &'a Mutex<T>, name: &str) -> MutexGuard<'a, T> {
+    let started = Instant::now();
+    let guard = match mutex.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::WouldBlock) => {
+            tracing::warn!(target: "shadowdriver::chromium::lock", lock = name, "synchronous mutex is contended");
+            mutex.lock().unwrap()
+        }
+        Err(std::sync::TryLockError::Poisoned(_)) => mutex.lock().unwrap(),
+    };
+    let waited = started.elapsed();
+    if waited >= LOCK_WARN_AFTER {
+        tracing::warn!(target: "shadowdriver::chromium::lock", lock = name, waited_ms = waited.as_millis(), "synchronous mutex acquisition was delayed");
+    }
+    guard
+}
+
+async fn lock_async_named<'a, T>(
+    mutex: &'a crate::rt::sync::AsyncMutex<T>,
+    name: &str,
+) -> async_lock::MutexGuard<'a, T> {
+    let started = Instant::now();
+    let guard = mutex.lock().await;
+    let waited = started.elapsed();
+    if waited >= LOCK_WARN_AFTER {
+        tracing::warn!(target: "shadowdriver::chromium::lock", lock = name, waited_ms = waited.as_millis(), "async mutex acquisition was delayed");
+    }
+    guard
+}
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -215,7 +246,7 @@ impl Pool {
             }
         }
 
-        let active_tabs = self.active_tabs.lock().await.clone();
+        let active_tabs = lock_async_named(&self.active_tabs, "pool.active_tabs").await.clone();
         let mut tabs = Vec::with_capacity(active_tabs.len());
         for tab in &active_tabs {
             let heap = tab
@@ -322,7 +353,7 @@ impl Pool {
             })?
             .to_string();
         let browser_ws_url = {
-            let state = self.state.lock().await;
+            let state = lock_async_named(&self.state, "pool.state").await;
             state.browser_ws_url.clone()
         };
         let cleanup_target_id = target_id.clone();
@@ -346,7 +377,7 @@ impl Pool {
                 }
             })?;
         let tab = self.attach_target(&tab_conn, &target_id).await?;
-        self.active_tabs.lock().await.push(tab.clone());
+        lock_async_named(&self.active_tabs, "pool.active_tabs").await.push(tab.clone());
         Ok(TabHandle {
             conn: tab_conn,
             ..tab
@@ -506,7 +537,7 @@ impl Pool {
         trace: &DebugTrace,
     ) -> Result<RenderResult, BrowserError> {
         let sessions: Arc<Mutex<FxHashSet<String>>> = Arc::new(Mutex::new(FxHashSet::default()));
-        sessions.lock().unwrap().insert(session_id.to_string());
+        lock_named(&sessions, "render.sessions").insert(session_id.to_string());
         let target_contexts = Arc::new(Mutex::new({
             let mut contexts = FxHashMap::default();
             contexts.insert(
@@ -544,12 +575,12 @@ impl Pool {
                         return;
                     }
                     let child_session = child_session.to_string();
-                    if !sessions.lock().unwrap().insert(child_session.clone()) {
+                    if !lock_named(&sessions, "render.sessions").insert(child_session.clone()) {
                         return;
                     }
                     {
                         let target = get_field(&event.params, "targetInfo");
-                        target_contexts.lock().unwrap().insert(
+                        lock_named(&target_contexts, "render.target_contexts").insert(
                             child_session.clone(),
                             TargetContext {
                                 target_type: field_str(target, "type")
@@ -630,7 +661,7 @@ impl Pool {
                 }
                 let request = get_field(&event.params, "request");
                 let url = field_str(request, "url").unwrap_or("").to_string();
-                active.lock().unwrap().insert(
+                lock_named(&active, "render.active").insert(
                     ResponseKey::new(session_id, request_id),
                     ActiveRequest {
                         url,
@@ -659,7 +690,7 @@ impl Pool {
                 let response_url = field_str(response, "url").unwrap_or("").to_string();
                 let mime = field_str(response, "mimeType").unwrap_or("").to_string();
                 let resource_type = field_str(&event.params, "type").unwrap_or("").to_string();
-                responses.lock().unwrap().insert(
+                lock_named(&responses, "render.responses").insert(
                     ResponseKey::new(session_id, request_id),
                     ResponseMeta {
                         url: response_url.clone(),
@@ -670,7 +701,7 @@ impl Pool {
                     },
                 );
                 if resource_type == "Document" {
-                    let mut doc = main_document.lock().unwrap();
+                    let mut doc = lock_named(&main_document, "render.main_document");
                     if doc.is_none() {
                         *doc = Some((response_url, mime, response_metadata(response)));
                     }
@@ -694,12 +725,12 @@ impl Pool {
                 let session_id = event.session_id.as_deref().unwrap_or("");
                 if let Some(request_id) = field_str(&event.params, "requestId") {
                     let key = ResponseKey::new(session_id, request_id);
-                    active.lock().unwrap().remove(&key);
+                    lock_named(&active, "render.active").remove(&key);
                     body_capture.completed.fetch_add(1, Ordering::Relaxed);
-                    if let Some(meta) = responses.lock().unwrap().get_mut(&key) {
+                    if let Some(meta) = lock_named(&responses, "render.responses").get_mut(&key) {
                         meta.encoded_len = get_field(&event.params, "encodedDataLength").as_u64();
                     }
-                    let meta = responses.lock().unwrap().get(&key).cloned();
+                    let meta = lock_named(&responses, "render.responses").get(&key).cloned();
                     if let Some(meta) = meta
                         && should_collect_body(&meta)
                     {
@@ -714,7 +745,7 @@ impl Pool {
                             match result {
                                 Ok(BodyReadResult::Captured(body)) => {
                                     body_capture.captured.fetch_add(1, Ordering::Relaxed);
-                                    body_capture.collected.lock().unwrap().push(body);
+                                    lock_async_named(&body_capture.collected, "render.collected").await.push(body);
                                 }
                                 Ok(BodyReadResult::CommandFailed {
                                     url,
@@ -725,21 +756,20 @@ impl Pool {
                                     body_capture
                                         .command_failures
                                         .fetch_add(1, Ordering::Relaxed);
+                                    let target_context = lock_named(
+                                        &target_contexts,
+                                        "render.target_contexts",
+                                    )
+                                    .get(&key.session_id)
+                                    .map(|context| {
+                                        (context.target_type.clone(), context.url.clone())
+                                    })
+                                    .unwrap_or_else(|| ("unknown".into(), String::new()));
                                     tracing::warn!(
                                         target: "cloner::cdp",
                                         session_id = %key.session_id,
-                                        target_type = %target_contexts
-                                            .lock()
-                                            .unwrap()
-                                            .get(&key.session_id)
-                                            .map(|context| context.target_type.as_str())
-                                            .unwrap_or("unknown"),
-                                        target_url = %target_contexts
-                                            .lock()
-                                            .unwrap()
-                                            .get(&key.session_id)
-                                            .map(|context| context.url.as_str())
-                                            .unwrap_or(""),
+                                        target_type = %target_context.0,
+                                        target_url = %target_context.1,
                                         %url,
                                         %resource_type,
                                         %mime_type,
@@ -792,9 +822,7 @@ impl Pool {
                 trace.record_network("Network.loadingFailed", &event);
                 let session_id = event.session_id.as_deref().unwrap_or("");
                 if let Some(request_id) = field_str(&event.params, "requestId") {
-                    active
-                        .lock()
-                        .unwrap()
+                    lock_named(&active, "render.active")
                         .remove(&ResponseKey::new(session_id, request_id));
                 }
             })
@@ -809,7 +837,7 @@ impl Pool {
         let (load_tx, load_rx) = crate::rt::sync::oneshot::channel::<()>();
         let load_tx = Arc::new(Mutex::new(Some(load_tx)));
         let _load_handler = conn.add_handler("Page.loadEventFired", move |_event| {
-            if let Some(tx) = load_tx.lock().unwrap().take() {
+            if let Some(tx) = lock_named(&load_tx, "render.load_event").take() {
                 let _ = tx.send(());
             }
         });
@@ -833,7 +861,7 @@ impl Pool {
             });
         }
 
-        if let Some((doc_url, content_type, _metadata)) = main_document.lock().unwrap().clone()
+        if let Some((doc_url, content_type, _metadata)) = lock_named(&main_document, "render.main_document").clone()
             && !is_html(&content_type)
         {
             return Err(BrowserError::NotHtml {
@@ -844,7 +872,7 @@ impl Pool {
 
         // If the server responded with a transient HTTP error, surface it so
         // the cloner retries with backoff instead of permanently failing.
-        if let Some((doc_url, _content_type, metadata)) = main_document.lock().unwrap().clone()
+        if let Some((doc_url, _content_type, metadata)) = lock_named(&main_document, "render.main_document").clone()
             && (matches!(metadata.status, 404 | 408 | 410 | 425 | 429) || metadata.status >= 500)
         {
             return Err(BrowserError::HttpStatus {
@@ -859,7 +887,7 @@ impl Pool {
         // JS evaluates fine — but the page content never arrived.
         // Mark the connection as dead so the pool restarts the browser
         // instead of handing a zombie connection to the next caller.
-        if main_document.lock().unwrap().is_none() && url != "about:blank" {
+        if lock_named(&main_document, "render.main_document").is_none() && url != "about:blank" {
             conn.inner.dead.store(true, Ordering::Release);
             return Err(BrowserError::ConnectionDead {
                 backend: "chromium",
@@ -917,11 +945,9 @@ impl Pool {
             final_url,
             title,
             collected_responses: collected,
-            document_metadata: main_document
-                .lock()
-                .unwrap()
-                .as_ref()
-                .map(|(_, _, metadata)| metadata.clone())
+            document_metadata: lock_named(&main_document, "render.main_document")
+            .as_ref()
+            .map(|(_, _, metadata)| metadata.clone())
                 .unwrap_or_default(),
             canvas_data_uris,
         })
@@ -939,7 +965,7 @@ impl Pool {
                 break;
             }
 
-            let has_active = !active.lock().unwrap().is_empty();
+            let has_active = !lock_named(active, "render.active").is_empty();
             let has_body_reads = body_capture.in_flight.load(Ordering::Acquire) != 0;
             if !has_active && !has_body_reads {
                 break;
@@ -960,7 +986,9 @@ impl Pool {
             parse_failures = body_capture.parse_failures.load(Ordering::Relaxed),
             "CDP response body drain summary"
         );
-        Ok(std::mem::take(&mut *body_capture.collected.lock().unwrap()))
+        Ok(std::mem::take(
+            &mut *lock_async_named(&body_capture.collected, "render.collected").await,
+        ))
     }
 
     async fn connection(&self) -> Result<CdpConnection, BrowserError> {
@@ -972,7 +1000,7 @@ impl Pool {
         if self.terminated.load(Ordering::SeqCst) {
             return Err(BrowserError::PoolClosed);
         }
-        let mut state = self.state.lock().await;
+        let mut state = lock_async_named(&self.state, "pool.state").await;
         // terminate() sets this flag *before* acquiring the lock, so by the
         // time we hold it the teardown has either run or is waiting on us.
         // Re-check so we never hand out — or relaunch — a browser mid-shutdown.
@@ -1035,7 +1063,7 @@ impl Pool {
             self.emergency
                 .owns_browser
                 .store(state.owns_browser, Ordering::Release);
-            self.active_tabs.lock().await.clear();
+            lock_async_named(&self.active_tabs, "pool.active_tabs").await.clear();
         }
         Ok(state.conn.as_ref().expect("connection initialized").clone())
     }
@@ -1064,7 +1092,7 @@ impl Pool {
     }
 
     async fn deny_downloads(&self) {
-        let state = self.state.lock().await;
+        let state = lock_async_named(&self.state, "pool.state").await;
         if let Some(conn) = &state.conn {
             deny_downloads(conn).await;
         }
@@ -1098,11 +1126,11 @@ impl Pool {
             return;
         }
         let active_tabs = {
-            let mut active_tabs = self.active_tabs.lock().await;
+            let mut active_tabs = lock_async_named(&self.active_tabs, "pool.active_tabs").await;
             std::mem::take(&mut *active_tabs)
         };
         let (conn, child, owns_browser) = {
-            let mut state = self.state.lock().await;
+            let mut state = lock_async_named(&self.state, "pool.state").await;
             (state.conn.take(), state.child.take(), state.owns_browser)
         };
         if let Some(conn) = &conn {
@@ -1187,15 +1215,28 @@ enum BodyReadResult {
     },
 }
 
-#[derive(Default)]
 struct BodyCapture {
-    collected: Mutex<Vec<CollectedResponse>>,
+    collected: crate::rt::sync::AsyncMutex<Vec<CollectedResponse>>,
     in_flight: AtomicUsize,
     completed: AtomicUsize,
     eligible: AtomicUsize,
     captured: AtomicUsize,
     command_failures: AtomicUsize,
     parse_failures: AtomicUsize,
+}
+
+impl Default for BodyCapture {
+    fn default() -> Self {
+        Self {
+            collected: crate::rt::sync::AsyncMutex::new(Vec::new()),
+            in_flight: AtomicUsize::new(0),
+            completed: AtomicUsize::new(0),
+            eligible: AtomicUsize::new(0),
+            captured: AtomicUsize::new(0),
+            command_failures: AtomicUsize::new(0),
+            parse_failures: AtomicUsize::new(0),
+        }
+    }
 }
 
 async fn read_response_body(
@@ -1252,7 +1293,7 @@ struct TargetContext {
 }
 
 fn tracked_session(sessions: &Mutex<FxHashSet<String>>, session_id: Option<&str>) -> bool {
-    session_id.is_some_and(|session_id| sessions.lock().unwrap().contains(session_id))
+    session_id.is_some_and(|session_id| lock_named(sessions, "render.sessions").contains(session_id))
 }
 
 fn is_network_idle_candidate(resource_type: &str) -> bool {
@@ -1274,7 +1315,7 @@ async fn wait_for_network_idle(
         }
         let now = Instant::now();
         let active_count = {
-            let mut active = active.lock().unwrap();
+            let mut active = lock_named(active, "render.active");
             active.retain(|_, request| {
                 let fresh = now.duration_since(request.started) <= NETWORK_REQUEST_MAX_AGE;
                 if !fresh {
@@ -1430,7 +1471,7 @@ impl DebugTrace {
     }
 
     fn record(&self, method: &str, session_id: Option<&str>, extra: json::Object) {
-        let mut events = self.events.lock().unwrap();
+        let mut events = lock_named(&self.events, "trace.events");
         if events.len() >= MAX_TRACE_EVENTS {
             return;
         }
@@ -1469,7 +1510,7 @@ impl DebugTrace {
             .map(|duration| duration.as_millis())
             .unwrap_or_default();
         let path = dir.join(format!("chromium-{stamp}-{}.json", std::process::id()));
-        let events = self.events.lock().unwrap().clone();
+        let events = lock_named(&self.events, "trace.events").clone();
         let mut root = json::Object::new();
         root.insert("backend".into(), str("chromium"));
         root.insert("url".into(), str(&self.url));
@@ -2052,7 +2093,7 @@ pub(crate) struct HandlerGuard {
 
 impl Drop for HandlerGuard {
     fn drop(&mut self) {
-        let mut handlers = self.inner.handlers.lock().unwrap();
+        let mut handlers = lock_named(&self.inner.handlers, "cdp.handlers");
         if let Some(method_handlers) = handlers.get_mut(&self.method) {
             method_handlers.retain(|handler| handler.id != self.id);
             if method_handlers.is_empty() {
@@ -2107,10 +2148,7 @@ impl CdpConnection {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let msg = build_command(id, session_id, method, &params);
         let (tx, rx) = oneshot::channel();
-        self.inner
-            .pending
-            .lock()
-            .unwrap()
+        lock_named(&self.inner.pending, "cdp.pending")
             .insert(id, Pending { tx });
         self.write_tx
             .send(WriteItem::Text(msg))
@@ -2128,7 +2166,7 @@ impl CdpConnection {
                 code: None,
             }),
             Err(_) => {
-                self.inner.pending.lock().unwrap().remove(&id);
+                lock_named(&self.inner.pending, "cdp.pending").remove(&id);
                 Err(CdpError {
                     kind: CdpErrorKind::CommandTimeout,
                     message: "command timed out (60s)".into(),
@@ -2143,10 +2181,7 @@ impl CdpConnection {
         F: Fn(CdpEvent) + Send + Sync + 'static,
     {
         let id = self.inner.next_handler_id.fetch_add(1, Ordering::Relaxed);
-        self.inner
-            .handlers
-            .lock()
-            .unwrap()
+        lock_named(&self.inner.handlers, "cdp.handlers")
             .entry(method.to_string())
             .or_default()
             .push(RegisteredHandler {
@@ -2389,7 +2424,7 @@ async fn writer_loop(
 
 fn fail_pending(inner: &CdpInner, message: String) {
     let pending = {
-        let mut pending = inner.pending.lock().unwrap();
+            let mut pending = lock_named(&inner.pending, "cdp.pending");
         std::mem::take(&mut *pending)
     };
     for (_, pending) in pending {
@@ -2412,7 +2447,7 @@ fn handle_message(text: &str, inner: &CdpInner) {
 
     if let json::Value::Object(obj) = &value {
         if let Some(id) = obj.get("id").and_then(value_u64) {
-            let mut pending = inner.pending.lock().unwrap();
+            let mut pending = lock_named(&inner.pending, "cdp.pending");
             if let Some(pending) = pending.remove(&id) {
                 if let Some(error) = obj.get("error") {
                     let message = field_str(error, "message").unwrap_or("unknown").to_string();
@@ -2433,10 +2468,7 @@ fn handle_message(text: &str, inner: &CdpInner) {
         if let Some(method) = obj.get("method").and_then(val_str) {
             let params = obj.get("params").cloned().unwrap_or(json::Value::Null);
             let session_id = obj.get("sessionId").and_then(val_str).map(str::to_string);
-            let method_handlers = inner
-                .handlers
-                .lock()
-                .unwrap()
+            let method_handlers = lock_named(&inner.handlers, "cdp.handlers")
                 .get(method)
                 .map(|handlers| {
                     handlers
@@ -2740,8 +2772,7 @@ impl TabCleanupGuard {
     }
 
     async fn cleanup(mut self) {
-        self.active_tabs
-            .lock()
+        lock_async_named(&self.active_tabs, "cleanup.active_tabs")
             .await
             .retain(|active| active.target_id != self.target_id);
         let _ = self
@@ -2765,8 +2796,7 @@ impl Drop for TabCleanupGuard {
         let browser_conn = self.browser_conn.clone();
         let target_id = self.target_id.clone();
         rt::spawn(async move {
-            active_tabs
-                .lock()
+            lock_async_named(&active_tabs, "cleanup.active_tabs")
                 .await
                 .retain(|active| active.target_id != target_id);
             let _ = browser_conn
