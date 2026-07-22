@@ -177,6 +177,16 @@ unsafe extern "C" {
         buffer: *mut std::ffi::c_void,
         buffersize: i32,
     ) -> i32;
+    fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut std::ffi::c_void) -> i32;
+}
+
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct RusageInfoV2 {
+    uuid: [u8; 16],
+    user_time: u64,
+    system_time: u64,
+    _rest: [u64; 16],
 }
 
 #[cfg(target_os = "macos")]
@@ -204,6 +214,27 @@ struct ProcTaskInfo {
 
 #[cfg(target_os = "macos")]
 const PROC_PIDTASKINFO: u32 = 4;
+
+#[cfg(target_os = "macos")]
+const RUSAGE_INFO_V2: i32 = 2;
+
+/// Return cumulative user and system CPU time reported by macOS for a process.
+#[cfg(target_os = "macos")]
+pub fn process_cpu_time_seconds(pid: u32) -> Option<f64> {
+    let pid = i32::try_from(pid).ok()?;
+    let mut info = std::mem::MaybeUninit::<RusageInfoV2>::uninit();
+    let result = unsafe { proc_pid_rusage(pid, RUSAGE_INFO_V2, info.as_mut_ptr().cast()) };
+    if result != 0 {
+        return None;
+    }
+    let info = unsafe { info.assume_init() };
+    Some((info.user_time + info.system_time) as f64 / 1_000_000_000.0)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn process_cpu_time_seconds(_pid: u32) -> Option<f64> {
+    None
+}
 
 /// Return the resident memory reported by macOS for a process.
 #[cfg(target_os = "macos")]
