@@ -1,30 +1,28 @@
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
-use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::time::Duration;
 
 use shadowdriver::{
     BackendOptions, BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions,
     DEFAULT_CHROMIUM_BINARY, Pool,
 };
 
+mod support;
+use support::chromium::{startup_environment_with_http_only, temp_profile_dir};
+use support::http::LocalHttpServer;
+
 #[test]
 #[ignore = "requires local Chromium"]
 fn concurrent_chromium_renders_use_independent_tabs() -> Result<(), Box<dyn std::error::Error>> {
     async_io::block_on(async {
         let profile_dir = temp_profile_dir("shadowdriver-chromium-tabs");
-        std::fs::create_dir_all(&profile_dir)?;
-        let (url, stop_server, server_thread) = start_fixture_server()?;
-        let pool = Arc::new(Pool::new(chromium_options(profile_dir)).await?);
+        let fixture_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tabs");
+        let server = LocalHttpServer::serve_dir(fixture_dir);
+        let pool = Arc::new(Pool::new(chromium_options(profile_dir).await?).await?);
 
         let results = shadowdriver::rt::join_all((0..4).map(|tab| {
             let pool = Arc::clone(&pool);
-            let url = format!("{url}?tab={tab}");
+            let url = format!("{}?tab={tab}", server.url("/"));
             async move { pool.render(&url).await }
         }))
         .await;
@@ -53,14 +51,14 @@ fn concurrent_chromium_renders_use_independent_tabs() -> Result<(), Box<dyn std:
         }
 
         pool.terminate().await;
-        stop_server.store(true, Ordering::Release);
-        let _ = server_thread.join();
         Ok(())
     })
 }
 
-fn chromium_options(profile_dir: PathBuf) -> BrowserOptions {
-    BrowserOptions {
+async fn chromium_options(profile_dir: PathBuf) -> Result<BrowserOptions, String> {
+    let startup_environment =
+        startup_environment_with_http_only(profile_dir.clone(), Vec::new(), false, true).await?;
+    Ok(BrowserOptions {
         common: BrowserCommonOptions {
             headless: true,
             workers: 4,
@@ -91,53 +89,7 @@ fn chromium_options(profile_dir: PathBuf) -> BrowserOptions {
             stealth: false,
             debug_trace_dir: None,
             user_agent: "shadowdriver-test/1.0".to_string(),
-            startup_environment: None,
+            startup_environment: Some(startup_environment),
         }),
-    }
-}
-
-fn start_fixture_server()
--> Result<(String, Arc<AtomicBool>, thread::JoinHandle<()>), Box<dyn std::error::Error>> {
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    listener.set_nonblocking(true)?;
-    let port = listener.local_addr()?.port();
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop_for_thread = Arc::clone(&stop);
-    let thread = thread::spawn(move || {
-        while !stop_for_thread.load(Ordering::Acquire) {
-            match listener.accept() {
-                Ok((stream, _)) => respond(stream),
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(5));
-                }
-                Err(_) => break,
-            }
-        }
-    });
-    Ok((format!("http://127.0.0.1:{port}/"), stop, thread))
-}
-
-fn respond(mut stream: TcpStream) {
-    let mut request = [0u8; 1024];
-    let _ = stream.read(&mut request);
-    let is_frame = request.starts_with(b"GET /frame");
-    let body = if is_frame {
-        "<!doctype html><title>frame fixture</title><p>shadowdriver frame fixture</p>".to_string()
-    } else {
-        "<!doctype html><title>tab fixture</title><p>shadowdriver tab fixture</p><iframe src=\"/frame\"></iframe>".to_string()
-    };
-    let response = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    let _ = stream.write_all(response.as_bytes());
-    let _ = stream.write_all(body.as_bytes());
-}
-
-fn temp_profile_dir(prefix: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    std::env::temp_dir().join(format!("{prefix}-{}-{nanos}", std::process::id()))
+    })
 }
