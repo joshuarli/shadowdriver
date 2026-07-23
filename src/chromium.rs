@@ -15,7 +15,7 @@ use url::Url;
 use crate::process;
 use crate::{
     BrowserCommonOptions, BrowserError, ChromiumProcessStats, ChromiumStats, ChromiumTabStats,
-    CollectedResponse, RenderResult, ResponseHeader, ResponseMetadata,
+    CollectedResponse, ReadinessSnapshot, RenderResult, ResponseHeader, ResponseMetadata,
 };
 
 type WsRead = fastwebsockets::WebSocketRead<crate::rt::net::TcpStream>;
@@ -77,6 +77,106 @@ pub struct Options {
     pub stealth: bool,
     pub debug_trace_dir: Option<PathBuf>,
     pub user_agent: String,
+}
+
+/// Inputs for constructing the same managed Chromium launch used by `Pool`.
+/// `profile_root` is converted to the stable `profile` child directory used
+/// for browser state and process ownership files.
+#[derive(Debug, Clone)]
+pub struct ChromiumStartupOptions {
+    pub binary: PathBuf,
+    pub profile_root: PathBuf,
+    pub headless: bool,
+    pub http_only: bool,
+    pub ublock: bool,
+    pub extensions: Vec<PathBuf>,
+}
+
+impl ChromiumStartupOptions {
+    pub fn new(profile_root: PathBuf) -> Self {
+        ChromiumStartupOptions {
+            binary: PathBuf::from(crate::DEFAULT_CHROMIUM_BINARY),
+            profile_root,
+            headless: true,
+            http_only: false,
+            ublock: true,
+            extensions: Vec::new(),
+        }
+    }
+}
+
+/// The fully resolved launch environment used by shadowdriver's Chromium
+/// process. This is useful to external comparison or debugging tools that
+/// need to launch a browser with exactly the same keychain, profile, and
+/// extension behavior as `Pool`.
+#[derive(Debug, Clone)]
+pub struct ChromiumStartupEnvironment {
+    pub binary: PathBuf,
+    pub profile_dir: PathBuf,
+    pub port: u16,
+    pub headless: bool,
+    pub http_only: bool,
+    pub extensions: Vec<PathBuf>,
+    pub args: Vec<String>,
+}
+
+impl ChromiumStartupEnvironment {
+    pub fn spawn(&self) -> Result<Child, String> {
+        process::terminate_profile_processes(&self.profile_dir);
+        cleanup_chromium_profile(&self.profile_dir);
+        let child = launch_chromium(
+            &self.binary,
+            &self.profile_dir,
+            self.port,
+            self.headless,
+            self.http_only,
+            &self.extensions,
+        )?;
+        process::save_browser_pid(&self.profile_dir, child.id());
+        Ok(child)
+    }
+
+    pub async fn wait_for_devtools(&self, timeout: Duration) -> Result<String, String> {
+        let websocket = poll_devtools(self.port, &self.profile_dir, timeout).await?;
+        save_devtools_port(&self.profile_dir, self.port);
+        Ok(websocket)
+    }
+
+    pub fn control_url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+}
+
+/// Resolve the managed profile, ephemeral DevTools port, and optional uBlock
+/// extension used by shadowdriver's managed Chromium launch.
+pub async fn chromium_startup_environment(
+    options: ChromiumStartupOptions,
+) -> Result<ChromiumStartupEnvironment, String> {
+    let profile_dir = managed_profile_dir(&options.profile_root)?;
+    let mut extensions = options.extensions;
+    if options.ublock {
+        let ublock = crate::ensure_ublock_origin()
+            .await
+            .map_err(|error| format!("prepare uBlock Origin: {error}"))?;
+        extensions.insert(0, ublock);
+    }
+    let port = process::free_port()?;
+    let args = chromium_args(
+        &profile_dir,
+        port,
+        options.headless,
+        options.http_only,
+        &extensions,
+    );
+    Ok(ChromiumStartupEnvironment {
+        binary: options.binary,
+        profile_dir,
+        port,
+        headless: options.headless,
+        http_only: options.http_only,
+        extensions,
+        args,
+    })
 }
 
 pub struct Pool {
@@ -533,6 +633,11 @@ impl Pool {
             "Emulation.setTimezoneOverride",
             obj(&[("timezoneId", str("America/Los_Angeles"))]),
         );
+        let document_start_setup = conn.command(
+            Some(session_id),
+            "Page.addScriptToEvaluateOnNewDocument",
+            obj(&[("source", str(crate::document_start_js()))]),
+        );
         let stealth_setup = if self.opts.stealth {
             Some(conn.command(
                 Some(session_id),
@@ -543,6 +648,9 @@ impl Pool {
             None
         };
         let (_, _, _, _) = rt::try_join4(auto_attach, metrics, ua_override, tz_override)
+            .await
+            .map_err(chromium_protocol_error)?;
+        document_start_setup
             .await
             .map_err(chromium_protocol_error)?;
         if let Some(fut) = stealth_setup {
@@ -671,6 +779,13 @@ impl Pool {
                                     ("waitForDebuggerOnStart", boolv(false)),
                                     ("flatten", boolv(true)),
                                 ]),
+                            )
+                            .await;
+                        let _ = conn
+                            .command(
+                                Some(&child_session),
+                                "Page.addScriptToEvaluateOnNewDocument",
+                                obj(&[("source", str(crate::document_start_js()))]),
                             )
                             .await;
                         if stealth {
@@ -1036,6 +1151,10 @@ impl Pool {
         eval_await(conn, session_id, preload_assets_js()).await?;
         wait_for_network_idle(conn, &active).await;
 
+        eval_await(conn, session_id, crate::final_readiness_js())
+            .await
+            .ok();
+
         // DOM fixups that must run before HTML capture: save form values,
         // capture video posters, simplify <picture> elements.
         eval_await(conn, session_id, crate::pre_capture_fixups_js())
@@ -1047,10 +1166,10 @@ impl Pool {
         let combined_json = eval_string(
             conn,
             session_id,
-            "JSON.stringify({html:document.documentElement.outerHTML,url:location.href,title:document.title,canvases:window._grabCanvases||[]})",
+            "JSON.stringify({html:document.documentElement.outerHTML,url:location.href,title:document.title,canvases:window._grabCanvases||[],readiness:window.__grabReadinessSnapshot?window.__grabReadinessSnapshot():{}})",
         )
         .await?;
-        let (html, final_url, title, canvas_data_uris) =
+        let (html, final_url, title, canvas_data_uris, readiness) =
             parse_combined_page_info(&combined_json, url);
         let collected = if self.opts.common.collect_assets {
             self.drain_bodies(conn, &active, &body_capture).await?
@@ -1068,6 +1187,7 @@ impl Pool {
                 .map(|(_, _, metadata)| metadata.clone())
                 .unwrap_or_default(),
             canvas_data_uris,
+            readiness,
         })
     }
 
@@ -1431,10 +1551,7 @@ fn tracked_session(sessions: &Mutex<FxHashSet<String>>, session_id: Option<&str>
 }
 
 fn is_network_idle_candidate(resource_type: &str) -> bool {
-    matches!(
-        resource_type,
-        "Document" | "Stylesheet" | "Image" | "Font" | "Media"
-    )
+    !matches!(resource_type, "WebSocket" | "EventSource")
 }
 
 fn ignored_auxiliary_target(context: &TargetContext, prefixes: &[String]) -> bool {
@@ -2706,7 +2823,7 @@ async fn eval_string(
 fn parse_combined_page_info(
     json_str: &str,
     fallback_url: &str,
-) -> (String, String, String, Vec<String>) {
+) -> (String, String, String, Vec<String>, ReadinessSnapshot) {
     if let Ok(info) = json::from_str::<json::Value>(json_str) {
         let html = field_str(&info, "html").unwrap_or("").to_string();
         let url = field_str(&info, "url").unwrap_or(fallback_url).to_string();
@@ -2724,13 +2841,58 @@ fn parse_combined_page_info(
             },
             _ => Vec::new(),
         };
-        (html, url, title, canvases)
+        let readiness = ReadinessSnapshot {
+            termination: field_str(get_field(&info, "readiness"), "termination")
+                .unwrap_or("unknown")
+                .to_string(),
+            dom_mutations: get_field(get_field(&info, "readiness"), "domMutations")
+                .as_u64()
+                .unwrap_or(0),
+            pending_timers: get_field(get_field(&info, "readiness"), "pendingTimers")
+                .as_u64()
+                .unwrap_or(0),
+            pending_animation_frames: get_field(
+                get_field(&info, "readiness"),
+                "pendingAnimationFrames",
+            )
+            .as_u64()
+            .unwrap_or(0),
+            pending_network: get_field(get_field(&info, "readiness"), "pendingNetwork")
+                .as_u64()
+                .unwrap_or(0),
+            pending_images: get_field(get_field(&info, "readiness"), "pendingImages")
+                .as_u64()
+                .unwrap_or(0),
+            pending_xhr: get_field(get_field(&info, "readiness"), "pendingXhr")
+                .as_u64()
+                .unwrap_or(0),
+            stylesheet_count: get_field(get_field(&info, "readiness"), "stylesheetCount")
+                .as_u64()
+                .unwrap_or(0),
+            unreadable_stylesheets: get_field(
+                get_field(&info, "readiness"),
+                "unreadableStylesheets",
+            )
+            .as_u64()
+            .unwrap_or(0),
+            hidden_content: get_field(get_field(&info, "readiness"), "hiddenContent")
+                .as_u64()
+                .unwrap_or(0),
+            component_finalizations: get_field(
+                get_field(&info, "readiness"),
+                "componentFinalizations",
+            )
+            .as_u64()
+            .unwrap_or(0),
+        };
+        (html, url, title, canvases, readiness)
     } else {
         (
             String::new(),
             fallback_url.to_string(),
             String::new(),
             Vec::new(),
+            ReadinessSnapshot::default(),
         )
     }
 }
@@ -3093,6 +3255,45 @@ mod tests {
         );
         assert!(!args.iter().any(|arg| arg == "--disable-component-update"));
         assert!(args.contains(&"--load-extension=/tmp/ext-a,/tmp/ext-b".to_string()));
+    }
+
+    #[test]
+    fn test_startup_environment_resolves_managed_profile_and_exact_args() {
+        async_io::block_on(async {
+            let root = std::env::temp_dir().join(format!(
+                "shadowdriver-startup-env-{}-{}",
+                std::process::id(),
+                fastrand::u64(..)
+            ));
+            let mut options = ChromiumStartupOptions::new(root.clone());
+            options.binary = PathBuf::from("/tmp/Chromium");
+            options.ublock = false;
+            options.extensions = vec![PathBuf::from("/tmp/extension")];
+            let environment = chromium_startup_environment(options).await.unwrap();
+
+            assert_eq!(environment.profile_dir, root.join("profile"));
+            assert!(environment.port > 0);
+            assert!(
+                environment
+                    .args
+                    .contains(&"--use-mock-keychain".to_string())
+            );
+            assert!(environment.args.contains(&format!(
+                "--user-data-dir={}",
+                environment.profile_dir.display()
+            )));
+            assert!(
+                environment
+                    .args
+                    .contains(&"--load-extension=/tmp/extension".to_string())
+            );
+            assert_eq!(
+                environment.control_url(),
+                format!("http://127.0.0.1:{}", environment.port)
+            );
+            assert_eq!(environment.profile_dir.parent(), Some(root.as_path()));
+            let _ = std::fs::remove_dir_all(root);
+        });
     }
 
     #[test]

@@ -95,13 +95,22 @@ await tab.navigate(url, wait="none", timeout=15.0)
 ```
 
 `wait` can be `"none"` (return immediately), `"interactive"` (DOM ready), or
-`"complete"` (full page load). Default `"none"` is usually sufficient — use
-`wait_ready()` to poll for a specific element.
+`"complete"` (the same bounded readiness check exposed by `tab.ready()`).
+Default `"none"` is usually sufficient for scripted navigation.
 
 ```python
 await tab.navigate("https://example.com")
-await tab.wait_ready(timeout=20.0)
+await tab.ready(timeout=20.0)
 ```
+
+Readiness includes document completion and finite activity observed by
+shadowdriver's document-start instrumentation; a timeout returns control with
+best-effort semantics.
+
+For external screenshot or debugging tools, `chromium_startup_environment()`
+returns shadowdriver's resolved Chromium binary, isolated `profile_dir`,
+DevTools port, uBlock/extension paths, and exact argument list. Its default
+includes the cached uBlock Origin extension and `--use-mock-keychain`.
 
 ### Evaluating JavaScript
 
