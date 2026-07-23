@@ -8,6 +8,9 @@ pub mod process;
 pub mod rt;
 pub mod ublock;
 
+pub use chromium::{
+    ChromiumStartupEnvironment, ChromiumStartupOptions, chromium_startup_environment,
+};
 pub use crawler::{
     BackendError, BackendErrorKind, BlockPattern, BrowserInUseError, ChromiumSessionOptions,
     CrawlerError, CrawlerEventHandlerGuard, CrawlerSession, CrawlerTab, FirefoxSessionOptions,
@@ -120,6 +123,22 @@ pub struct RenderResult {
     pub document_metadata: ResponseMetadata,
     /// Data URIs from canvas elements (indexed by data-grab-canvas attribute).
     pub canvas_data_uris: Vec<String>,
+    pub readiness: ReadinessSnapshot,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ReadinessSnapshot {
+    pub termination: String,
+    pub dom_mutations: u64,
+    pub pending_timers: u64,
+    pub pending_animation_frames: u64,
+    pub pending_network: u64,
+    pub pending_images: u64,
+    pub pending_xhr: u64,
+    pub stylesheet_count: u64,
+    pub unreadable_stylesheets: u64,
+    pub hidden_content: u64,
+    pub component_finalizations: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -354,4 +373,12 @@ pub fn force_lazy_load_js() -> &'static str {
 
 pub fn pre_capture_fixups_js() -> &'static str {
     include_str!("../js/pre_capture.js")
+}
+
+pub fn document_start_js() -> &'static str {
+    include_str!("../js/document_start.js")
+}
+
+pub fn final_readiness_js() -> &'static str {
+    include_str!("../js/final_readiness.js")
 }

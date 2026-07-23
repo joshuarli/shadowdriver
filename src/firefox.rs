@@ -11,11 +11,35 @@ use crate::bidi::BidiConnection;
 use crate::process;
 use crate::rt::sync::{AsyncMutex, Semaphore};
 use crate::{
-    BrowserCommonOptions, BrowserError, CollectedResponse, RenderResult, ResponseHeader,
-    ResponseMetadata,
+    BrowserCommonOptions, BrowserError, CollectedResponse, ReadinessSnapshot, RenderResult,
+    ResponseHeader, ResponseMetadata,
 };
 
 const MAX_TRACE_EVENTS: usize = 1000;
+
+fn readiness_snapshot(info: &json::Value) -> ReadinessSnapshot {
+    let readiness = get_field(info, "readiness");
+    let number = |name| match get_field(readiness, name) {
+        json::Value::Number(json::Number::U64(value)) => *value,
+        json::Value::Number(json::Number::I64(value)) => u64::try_from(*value).unwrap_or(0),
+        _ => 0,
+    };
+    ReadinessSnapshot {
+        termination: field_str(readiness, "termination")
+            .unwrap_or("unknown")
+            .to_string(),
+        dom_mutations: number("domMutations"),
+        pending_timers: number("pendingTimers"),
+        pending_animation_frames: number("pendingAnimationFrames"),
+        pending_network: number("pendingNetwork"),
+        pending_images: number("pendingImages"),
+        pending_xhr: number("pendingXhr"),
+        stylesheet_count: number("stylesheetCount"),
+        unreadable_stylesheets: number("unreadableStylesheets"),
+        hidden_content: number("hiddenContent"),
+        component_finalizations: number("componentFinalizations"),
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -148,6 +172,16 @@ impl Pool {
             ),
         ]);
         conn.command("browsingContext.setViewport", setvp).await?;
+
+        let document_start_params = obj(&[
+            ("functionDeclaration", str(crate::document_start_js())),
+            ("contexts", json::Value::Array({
+                let mut a = json::Array::new();
+                a.push(str(&context));
+                a
+            })),
+        ]);
+        conn.command("script.addPreloadScript", document_start_params).await.ok();
 
         // Stealth preload script — runs before every page script to make the
         // browser look like a normal Firefox, not a WebDriver-controlled one.
@@ -328,6 +362,13 @@ impl Pool {
         ]);
         conn.command("script.evaluate", eval).await?;
 
+        let final_ready = obj(&[
+            ("expression", str(crate::final_readiness_js())),
+            ("target", obj(&[("context", str(&context))])),
+            ("awaitPromise", json::Value::Bool(true)),
+        ]);
+        conn.command("script.evaluate", final_ready).await.ok();
+
         // DOM fixups that must run before HTML capture: save form values,
         // capture video posters, simplify <picture> elements, inject
         // video source URLs for CDP capture.
@@ -351,14 +392,14 @@ impl Pool {
         let eval = obj(&[
             (
                 "expression",
-                str("JSON.stringify({url:location.href,title:document.title,canvases:window._grabCanvases||[]})"),
+                str("JSON.stringify({url:location.href,title:document.title,canvases:window._grabCanvases||[],readiness:window.__grabReadinessSnapshot?window.__grabReadinessSnapshot():{}})"),
             ),
             ("target", obj(&[("context", str(&context))])),
             ("awaitPromise", json::Value::Bool(false)),
         ]);
         let info_result = conn.command("script.evaluate", eval).await?;
         let info_json = val_str(get_field(get_field(&info_result, "result"), "value"));
-        let (final_url, title, canvas_data_uris) = if let Ok(info) = json::from_str::<json::Value>(info_json) {
+        let (final_url, title, canvas_data_uris, readiness) = if let Ok(info) = json::from_str::<json::Value>(info_json) {
             let u = field_str(&info, "url").unwrap_or(url).to_string();
             let t = field_str(&info, "title").unwrap_or("").to_string();
             let c = match &info {
@@ -374,9 +415,9 @@ impl Pool {
                 },
                 _ => Vec::new(),
             };
-            (u, t, c)
+            (u, t, c, readiness_snapshot(&info))
         } else {
-            (url.to_string(), String::new(), Vec::new())
+            (url.to_string(), String::new(), Vec::new(), ReadinessSnapshot::default())
         };
 
         // Drain responseCompleted events until the browser goes idle.
@@ -453,6 +494,7 @@ impl Pool {
                 .clone()
                 .unwrap_or_default(),
             canvas_data_uris,
+            readiness,
         })
         }).await;
 

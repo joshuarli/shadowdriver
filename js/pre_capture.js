@@ -199,7 +199,10 @@
                 try {
                     var cs = getComputedStyle(el);
                     // Hidden by display:none
-                    if (cs.display === "none") {
+                    // Resource elements are non-rendering by design, but their
+                    // serialized links and styles still control the offline page.
+                    var resourceElement = /^(LINK|STYLE|META|BASE|TITLE)$/.test(el.tagName);
+                    if (!resourceElement && cs.display === "none") {
                         el.setAttribute("data-grab-hidden", "");
                     }
                     // Fixed overlay with cookie/popup signals

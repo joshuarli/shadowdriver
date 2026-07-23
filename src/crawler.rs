@@ -522,6 +522,9 @@ impl CrawlerSession {
             session: self.clone(),
             context,
         };
+        tab.add_preload_script(crate::document_start_js())
+            .await
+            .ok();
         tab.navigate("about:blank", "complete", Duration::from_secs(5))
             .await
             .ok();
@@ -665,7 +668,7 @@ impl CrawlerTab {
                 .await
                 .map_err(CrawlerError::from)?;
             if wait == "complete" {
-                wait_for_chromium_ready(&inner.conn, &self.context, timeout).await?;
+                self.ready(timeout).await?;
             }
             return Ok(());
         }
@@ -675,22 +678,24 @@ impl CrawlerTab {
             ("wait", strv(wait)),
         ]);
         match crate::rt::timeout(timeout, self.command("browsingContext.navigate", params)).await {
-            Ok(result) => result.map(|_| ()),
+            Ok(result) => {
+                result.map(|_| ())?;
+                if wait == "complete" {
+                    self.ready(timeout).await?;
+                }
+                Ok(())
+            }
             Err(_) => Ok(()),
         }
     }
 
-    pub async fn wait_ready(&self, timeout: Duration) -> Result<(), CrawlerError> {
-        if let SessionInner::Chromium(inner) = self.session.inner.as_ref() {
-            return wait_for_chromium_ready(&inner.conn, &self.context, timeout).await;
-        }
+    pub async fn ready(&self, timeout: Duration) -> Result<(), CrawlerError> {
         let deadline = crate::rt::Instant::now() + timeout;
         while crate::rt::Instant::now() < deadline {
-            if matches!(self.evaluate("document.readyState").await?, json::Value::String(state) if state == "complete")
-            {
+            if tab_readiness_ready(&self.evaluate(TAB_READINESS_JS).await?) {
                 return Ok(());
             }
-            crate::rt::sleep(Duration::from_millis(300)).await;
+            crate::rt::sleep(Duration::from_millis(100)).await;
         }
         Ok(())
     }
@@ -1299,6 +1304,9 @@ impl CrawlerSession {
             session: self.clone(),
             context,
         };
+        tab.add_preload_script(crate::document_start_js())
+            .await
+            .ok();
         if opts.apply_stealth {
             tab.add_preload_script(DEFAULT_STEALTH_JS).await.ok();
         }
@@ -1427,20 +1435,29 @@ async fn chromium_evaluate(
     Ok(get_field(get_field(&result, "result"), "value").clone())
 }
 
-async fn wait_for_chromium_ready(
-    conn: &CdpConnection,
-    context: &str,
-    timeout: Duration,
-) -> Result<(), CrawlerError> {
-    let deadline = crate::rt::Instant::now() + timeout;
-    while crate::rt::Instant::now() < deadline {
-        if matches!(chromium_evaluate(conn, context, "document.readyState").await?, json::Value::String(state) if state == "complete")
-        {
-            return Ok(());
-        }
-        crate::rt::sleep(Duration::from_millis(100)).await;
-    }
-    Ok(())
+const TAB_READINESS_JS: &str = r#"(() => {
+    const state = window.__grabReadinessSnapshot ? window.__grabReadinessSnapshot() : {};
+    return {
+        documentReady: document.readyState === "complete",
+        pendingTimers: state.pendingTimers || 0,
+        pendingAnimationFrames: state.pendingAnimationFrames || 0,
+        pendingNetwork: state.pendingNetwork || 0,
+        pendingXhr: state.pendingXhr || 0,
+        lastMutation: state.lastMutation || 0
+    };
+})()"#;
+
+fn tab_readiness_ready(value: &json::Value) -> bool {
+    let document_ready = matches!(get_field(value, "documentReady"), json::Value::Bool(true));
+    let pending = [
+        "pendingTimers",
+        "pendingAnimationFrames",
+        "pendingNetwork",
+        "pendingXhr",
+    ]
+    .iter()
+    .all(|field| get_field(value, field).as_u64().unwrap_or(0) == 0);
+    document_ready && pending
 }
 
 fn add_chromium_handler(conn: &CdpConnection, method: &str, handler: EventHandler) -> HandlerGuard {
@@ -1715,6 +1732,7 @@ fn field_str<'a>(v: &'a json::Value, key: &str) -> Option<&'a str> {
 
 trait JsonExt {
     fn as_f64(&self) -> Option<f64>;
+    fn as_u64(&self) -> Option<u64>;
 }
 
 impl JsonExt for json::Value {
@@ -1723,6 +1741,15 @@ impl JsonExt for json::Value {
             json::Value::Number(json::Number::U64(n)) => Some(*n as f64),
             json::Value::Number(json::Number::I64(n)) => Some(*n as f64),
             json::Value::Number(json::Number::F64(n)) => Some(*n),
+            _ => None,
+        }
+    }
+
+    fn as_u64(&self) -> Option<u64> {
+        match self {
+            json::Value::Number(json::Number::U64(n)) => Some(*n),
+            json::Value::Number(json::Number::I64(n)) => u64::try_from(*n).ok(),
+            json::Value::Number(json::Number::F64(n)) if *n >= 0.0 => Some(*n as u64),
             _ => None,
         }
     }
@@ -1827,5 +1854,26 @@ mod tests {
             Some("req-3")
         );
         assert_eq!(field_str(&mapped, "errorText"), Some("net::ERR_ABORTED"));
+    }
+
+    #[test]
+    fn tab_readiness_requires_document_and_finite_activity_to_settle() {
+        let ready = obj(&[
+            ("documentReady", json::Value::Bool(true)),
+            ("pendingTimers", num(0)),
+            ("pendingAnimationFrames", num(0)),
+            ("pendingNetwork", num(0)),
+            ("pendingXhr", num(0)),
+        ]);
+        assert!(tab_readiness_ready(&ready));
+
+        let active = obj(&[
+            ("documentReady", json::Value::Bool(true)),
+            ("pendingTimers", num(1)),
+        ]);
+        assert!(!tab_readiness_ready(&active));
+
+        let loading = obj(&[("documentReady", json::Value::Bool(false))]);
+        assert!(!tab_readiness_ready(&loading));
     }
 }

@@ -4,8 +4,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ::shadowdriver::{
-    BlockPattern, ChromiumSessionOptions, CrawlerError, CrawlerSession, CrawlerTab,
-    FirefoxSessionOptions, TabOptions, UBLOCK_ORIGIN_VERSION,
+    BlockPattern, ChromiumSessionOptions, ChromiumStartupOptions, CrawlerError, CrawlerSession,
+    CrawlerTab, FirefoxSessionOptions, TabOptions, UBLOCK_ORIGIN_VERSION,
+    chromium_startup_environment as chromium_startup_environment_impl,
     ensure_ublock_origin as ensure_ublock_origin_impl,
 };
 use miniserde::json;
@@ -142,10 +143,10 @@ impl PyTab {
     }
 
     #[pyo3(signature = (timeout=20.0))]
-    async fn wait_ready(&self, timeout: Option<f64>) -> PyResult<()> {
+    async fn ready(&self, timeout: Option<f64>) -> PyResult<()> {
         let tab = self.inner.clone();
         let timeout = Duration::from_secs_f64(timeout.unwrap_or(20.0).max(0.0));
-        tab.wait_ready(timeout).await.map_err(to_py_err)
+        tab.ready(timeout).await.map_err(to_py_err)
     }
 
     async fn evaluate(&self, js: String) -> PyResult<Py<PyAny>> {
@@ -355,6 +356,64 @@ async fn ensure_ublock_origin() -> PyResult<PathBuf> {
 }
 
 #[pyfunction]
+#[pyo3(signature = (profile_root=None, binary=None, headless=true, http_only=false, ublock=true, extensions=None))]
+async fn chromium_startup_environment(
+    profile_root: Option<PathBuf>,
+    binary: Option<PathBuf>,
+    headless: bool,
+    http_only: bool,
+    ublock: bool,
+    extensions: Option<Vec<PathBuf>>,
+) -> PyResult<Py<PyAny>> {
+    let profile_root =
+        profile_root.unwrap_or_else(|| managed_profile_dir(BrowserBackend::Chromium));
+    let mut options = ChromiumStartupOptions::new(profile_root);
+    options.binary = binary.unwrap_or_else(|| default_binary(BrowserBackend::Chromium));
+    options.headless = headless;
+    options.http_only = http_only;
+    options.ublock = ublock;
+    options.extensions = extensions.unwrap_or_default();
+    let environment = chromium_startup_environment_impl(options)
+        .await
+        .map_err(PyRuntimeError::new_err)?;
+    let args = json::Value::Array(
+        environment
+            .args
+            .iter()
+            .map(|arg| json::Value::String(arg.clone()))
+            .collect(),
+    );
+    let extensions = json::Value::Array(
+        environment
+            .extensions
+            .iter()
+            .map(|path| json::Value::String(path.to_string_lossy().into_owned()))
+            .collect(),
+    );
+    let result = json::Value::Object(json::Object::from_iter([
+        (
+            "binary".to_string(),
+            json::Value::String(environment.binary.to_string_lossy().into_owned()),
+        ),
+        (
+            "profile_dir".to_string(),
+            json::Value::String(environment.profile_dir.to_string_lossy().into_owned()),
+        ),
+        (
+            "port".to_string(),
+            json::Value::Number(json::Number::U64(u64::from(environment.port))),
+        ),
+        (
+            "control_url".to_string(),
+            json::Value::String(environment.control_url()),
+        ),
+        ("args".to_string(), args),
+        ("extensions".to_string(), extensions),
+    ]));
+    with_gil(|py| json_to_py(py, &result))
+}
+
+#[pyfunction]
 fn default_firefox_binary() -> PathBuf {
     PathBuf::from(::shadowdriver::DEFAULT_FIREFOX_BINARY)
 }
@@ -437,6 +496,7 @@ fn shadowdriver(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ensure_browser, m)?)?;
     m.add_function(wrap_pyfunction!(browser_session, m)?)?;
     m.add_function(wrap_pyfunction!(ensure_ublock_origin, m)?)?;
+    m.add_function(wrap_pyfunction!(chromium_startup_environment, m)?)?;
     m.add_function(wrap_pyfunction!(navigate, m)?)?;
     m.add_function(wrap_pyfunction!(fetch_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(human_click, m)?)?;

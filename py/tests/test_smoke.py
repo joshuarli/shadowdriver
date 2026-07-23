@@ -30,6 +30,7 @@ class TestModule:
         "ensure_browser",
         "browser_session",
         "ensure_ublock_origin",
+        "chromium_startup_environment",
         "UBLOCK_ORIGIN_VERSION",
         "navigate",
         "fetch_bytes",
