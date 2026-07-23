@@ -6,11 +6,39 @@
     const urls = [];
     const seen = new Set();
     const add = (u) => {
+        if (!u) return;
         try {
             const abs = new URL(u, location.href).href;
             if (!seen.has(abs)) { seen.add(abs); urls.push(abs); }
         } catch (_) {}
     };
+    const addSrcset = (value) => {
+        const descriptor = /\s+(\d+(?:\.\d+)?)(w|x)(?=\s*(?:,|$))/g;
+        let bestUrl = '', bestResolution = -1, match;
+        while ((match = descriptor.exec(value || '')) !== null) {
+            const before = value.slice(0, match.index).trim();
+            const url = before.split(/\s*,\s*/).pop().split(/\s+/)[0];
+            const resolution = Number(match[1]);
+            if (url && resolution >= bestResolution) {
+                bestUrl = url;
+                bestResolution = resolution;
+            }
+        }
+        const fallback = (value || '').trim().split(/\s*,\s*/)[0].split(/\s+/)[0];
+        add(bestUrl || fallback);
+    };
+    const scanLazyNode = (root) => {
+        if (!root || !root.querySelectorAll) return;
+        const elements = root.matches && root.matches('img,source,video,audio') ? [root] : [];
+        Array.from(root.querySelectorAll('img,source,video,audio,a[href]')).concat(elements).forEach(el => {
+            add(el.getAttribute('data-src'));
+            addSrcset(el.getAttribute('data-srcset') || '');
+            add(el.getAttribute('src'));
+            addSrcset(el.getAttribute('srcset') || '');
+            if (el.tagName === 'A') add(el.getAttribute('href'));
+        });
+    };
+    scanLazyNode(document);
 
     // Fetch only the highest-resolution srcset candidate. The crawler keeps
     // one candidate in the rewritten HTML, so this also bounds browser work
@@ -108,6 +136,22 @@
             .finally(() => clearTimeout(timer));
     };
 
+    // Keep discovering assets while application code creates later DOM
+    // generations. The queue is intentionally shared with the fetch loop so
+    // newly discovered URLs are fetched in the same bounded preload phase.
+    const lazyObserver = new MutationObserver(records => {
+        records.forEach(record => {
+            Array.from(record.addedNodes || []).forEach(scanLazyNode);
+            if (record.type === 'attributes') scanLazyNode(record.target);
+        });
+    });
+    lazyObserver.observe(document, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['src', 'srcset', 'data-src', 'data-srcset', 'href', 'style', 'loading'],
+    });
+
     const BATCH = 8;
     const work = (async () => {
         for (let i = 0; i < urls.length; i += BATCH) {
@@ -120,4 +164,5 @@
         work,
         new Promise(r => setTimeout(r, OVERALL_TIMEOUT))
     ]);
+    lazyObserver.disconnect();
 })()

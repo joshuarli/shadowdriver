@@ -33,6 +33,23 @@ fn concurrent_chromium_renders_use_independent_tabs() -> Result<(), Box<dyn std:
             let result = result?;
             assert!(result.html.contains("shadowdriver tab fixture"));
             assert_eq!(result.title, "tab fixture");
+            assert!(
+                result
+                    .html
+                    .contains("data-shadowdriver-hook=\"document-start\"")
+            );
+            assert_eq!(result.readiness.visual_capture_count, 2);
+            assert!(result.readiness.visual_stable);
+            assert!(result.readiness.visual_layout_stable);
+            assert!(result.readiness.visual_layout_width > 0);
+            assert!(result.readiness.visual_layout_height > 0);
+            assert_eq!(result.readiness.visual_hashes.len(), 2);
+            assert!(
+                result.readiness.target_count >= 1,
+                "target diagnostics: {:?}",
+                result.readiness
+            );
+            assert!(result.readiness.frame_target_count >= 1);
         }
 
         pool.terminate().await;
@@ -50,10 +67,20 @@ fn chromium_options(profile_dir: PathBuf) -> BrowserOptions {
             settle: Duration::ZERO,
             render_timeout: Duration::from_secs(60),
             scroll: false,
+            load_deferred_before_frames: true,
+            finalize_reveals: true,
+            document_start_hooks: vec![
+                "(() => { window.__shadowdriverHook = 'document-start'; })()".to_string(),
+            ],
+            pre_capture_hooks: vec![
+                "(() => { document.documentElement.dataset.shadowdriverHook = window.__shadowdriverHook || 'missing'; })()".to_string(),
+            ],
             http_only: true,
             collect_assets: true,
             ignored_target_url_prefixes: Vec::new(),
             tab_jitter: Duration::ZERO,
+            visual_stability: shadowdriver::VisualStabilityMode::StrictScreenshot,
+            visual_stability_tolerance_bytes: 0,
         },
         backend: BackendOptions::Chromium(ChromiumBackendOptions {
             binary: PathBuf::from(DEFAULT_CHROMIUM_BINARY),
@@ -64,6 +91,7 @@ fn chromium_options(profile_dir: PathBuf) -> BrowserOptions {
             stealth: false,
             debug_trace_dir: None,
             user_agent: "shadowdriver-test/1.0".to_string(),
+            startup_environment: None,
         }),
     }
 }
@@ -92,13 +120,18 @@ fn start_fixture_server()
 fn respond(mut stream: TcpStream) {
     let mut request = [0u8; 1024];
     let _ = stream.read(&mut request);
-    let body = b"<!doctype html><title>tab fixture</title><p>shadowdriver tab fixture</p>";
+    let is_frame = request.starts_with(b"GET /frame");
+    let body = if is_frame {
+        "<!doctype html><title>frame fixture</title><p>shadowdriver frame fixture</p>".to_string()
+    } else {
+        "<!doctype html><title>tab fixture</title><p>shadowdriver tab fixture</p><iframe src=\"/frame\"></iframe>".to_string()
+    };
     let response = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     let _ = stream.write_all(response.as_bytes());
-    let _ = stream.write_all(body);
+    let _ = stream.write_all(body.as_bytes());
 }
 
 fn temp_profile_dir(prefix: &str) -> PathBuf {

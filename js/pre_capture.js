@@ -3,6 +3,28 @@
 // includes the fixup results.
 (async () => {
     try {
+        // Restore capture-only viewport scaling before serializing HTML. The
+        // scale makes browser-side lazy-load checks see the full document but
+        // is not authored page state and would otherwise distort the offline
+        // layout.
+        (window.__grabTemporaryMutations || []).reverse().forEach(function (mutation) {
+            var element = mutation.element;
+            if (!element || !element.style) return;
+            mutation.properties.forEach(function (property) {
+                if (property.value) element.style.setProperty(property.name, property.value, property.priority);
+                else element.style.removeProperty(property.name);
+            });
+            (mutation.attributes || []).forEach(function (attribute) {
+                if (attribute.value === null || attribute.value === undefined) element.removeAttribute(attribute.name);
+                else element.setAttribute(attribute.name, attribute.value);
+            });
+        });
+        window.__grabTemporaryMutations = [];
+        if (window.__grabReadinessState) {
+            window.__grabReadinessState.policyChanges = window.__grabReadinessState.policyChanges || [];
+            window.__grabReadinessState.policyChanges.push('temporary-mutations:restored');
+        }
+
         // -- blob-backed video source injection --
         // Substack and some other video hosts create blob:// URLs (via
         // URL.createObjectURL) and set them as <video> src. Blob URLs are
@@ -128,6 +150,23 @@
             }
         });
 
+        // Picture simplification can change the selected slide's intrinsic
+        // height after the readiness pass measured the carousel. Recalculate
+        // only carousels already marked for static offline output so authored
+        // layout containers remain untouched.
+        document.querySelectorAll("[data-grab-static-carousel]").forEach(function (slider) {
+            var viewport = slider.parentElement;
+            if (!viewport) return;
+            if (/flickity-viewport|swiper-container/i.test(viewport.className || "")) {
+                // Keep the static carousel in normal flow after picture
+                // simplification; the selected slide supplies its intrinsic
+                // height instead of stale runtime geometry.
+                slider.style.position = "relative";
+                viewport.style.setProperty("height", "auto", "important");
+                slider.style.setProperty("height", "auto", "important");
+            }
+        });
+
         // -- canvas rasterization --
         // Convert canvas elements to data URIs so their content survives
         // into the offline copy. Tainted canvases (cross-origin drawImage)
@@ -182,6 +221,35 @@
                 el.appendChild(template);
             }
         });
+        // Closed roots are intentionally not exposed through host.shadowRoot.
+        // The document-start attachShadow hook retains a capture-only handle
+        // so their rendered content and adopted styles are serialized too.
+        var closedShadowRoots = window.__grabClosedShadowRoots || [];
+        closedShadowRoots.forEach(function (entry) {
+            var el = entry.host;
+            var sr = entry.root;
+            if (!el || !sr || el.querySelector("template[shadowrootmode]")) return;
+            var template = document.createElement("div");
+            template.setAttribute("data-grab-shadow-root", "closed");
+            Array.from(sr.childNodes).forEach(function (child) {
+                template.appendChild(child.cloneNode(true));
+            });
+            var adopted = sr.adoptedStyleSheets;
+            if (adopted && adopted.length) {
+                adopted.forEach(function (sheet) {
+                    var text = "";
+                    var sheetMap = window._grabSheetText;
+                    if (sheetMap && sheetMap.has(sheet)) text = sheetMap.get(sheet);
+                    else { try { text = Array.from(sheet.cssRules).map(function (r) { return r.cssText; }).join("\n"); } catch (_) {} }
+                    if (text) {
+                        var styleEl = document.createElement("style");
+                        styleEl.textContent = text;
+                        template.appendChild(styleEl);
+                    }
+                });
+            }
+            el.appendChild(template);
+        });
 
         // -- computed-style hidden element detection + overlay removal --
         // The HTML rewriter removes elements with inline display:none or
@@ -202,7 +270,10 @@
                     // Resource elements are non-rendering by design, but their
                     // serialized links and styles still control the offline page.
                     var resourceElement = /^(LINK|STYLE|META|BASE|TITLE)$/.test(el.tagName);
-                    if (!resourceElement && cs.display === "none") {
+                    var uiIdentity = (el.id || "") + " " + (el.className || "") + " " + (el.getAttribute("role") || "");
+                    var protectedUi = /modal|dialog|drawer|menu|tooltip|cookie|consent|popup|newsletter|overlay/i.test(uiIdentity);
+                    var loadingUi = /loading|skeleton|placeholder|spinner|shimmer/i.test(uiIdentity) || el.getAttribute("aria-busy") === "true";
+                    if (!resourceElement && !protectedUi && !loadingUi && cs.display === "none") {
                         el.setAttribute("data-grab-hidden", "");
                     }
                     // Fixed overlay with cookie/popup signals
