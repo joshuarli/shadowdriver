@@ -1,25 +1,30 @@
-use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use shadowdriver::{ChromiumSessionOptions, CrawlerSession};
 
-use shadowdriver::{ChromiumSessionOptions, CrawlerSession, DEFAULT_CHROMIUM_BINARY};
+mod support;
+use support::chromium::{ManagedChromium, temp_profile_dir};
 
 #[test]
 #[ignore = "requires local Chromium"]
 fn persistent_chromium_close_preserves_reconnect_metadata() -> Result<(), Box<dyn std::error::Error>>
 {
     async_io::block_on(async {
-        let profile_dir = temp_profile_dir("shadowdriver-chromium-persistence");
-        std::fs::create_dir_all(&profile_dir)?;
+        let browser = ManagedChromium::launch(
+            temp_profile_dir("shadowdriver-chromium-persistence"),
+            Vec::new(),
+            false,
+        )
+        .await?;
 
         let mut opts = ChromiumSessionOptions::new(
-            PathBuf::from(DEFAULT_CHROMIUM_BINARY),
-            profile_dir.clone(),
+            browser.environment.binary.clone(),
+            browser.environment.profile_dir.clone(),
         );
+        opts.control_url = Some(browser.environment.control_url());
         opts.persistent = true;
 
         let session = CrawlerSession::ensure_chromium(opts.clone()).await?;
-        let devtools_port = profile_dir.join("devtools-port");
-        let browser_pid = profile_dir.join("browser-pid");
+        let devtools_port = browser.environment.profile_dir.join("devtools-port");
+        let browser_pid = browser.environment.profile_dir.join("browser-pid");
         assert!(devtools_port.exists());
         assert!(browser_pid.exists());
 
@@ -30,14 +35,7 @@ fn persistent_chromium_close_preserves_reconnect_metadata() -> Result<(), Box<dy
 
         let session = CrawlerSession::ensure_chromium(opts).await?;
         session.close(true).await;
+        assert!(browser_pid.exists());
         Ok(())
     })
-}
-
-fn temp_profile_dir(prefix: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    std::env::temp_dir().join(format!("{prefix}-{}-{nanos}", std::process::id()))
 }

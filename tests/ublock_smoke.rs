@@ -1,45 +1,39 @@
-use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use miniserde::json::{Object, Value};
-use shadowdriver::{ChromiumSessionOptions, CrawlerSession, DEFAULT_CHROMIUM_BINARY, TabOptions};
+use shadowdriver::{ChromiumSessionOptions, CrawlerSession, TabOptions};
+
+mod support;
+use support::chromium::{ManagedChromium, temp_profile_dir};
 
 #[test]
-#[ignore = "requires SHADOWDRIVER_UBLOCK_DIR and public internet access"]
+#[ignore = "requires Chromium and public internet access"]
 fn ublock_origin_loads_and_affects_adblock_tester() -> Result<(), Box<dyn std::error::Error>> {
     async_io::block_on(async {
-        let ublock_dir = std::env::var_os("SHADOWDRIVER_UBLOCK_DIR")
-            .map(PathBuf::from)
-            .ok_or("set SHADOWDRIVER_UBLOCK_DIR to an unpacked uBlock Origin Chromium directory")?;
-        if !ublock_dir.join("manifest.json").exists() {
-            return Err(format!("{} does not contain manifest.json", ublock_dir.display()).into());
-        }
-
-        let baseline_profile_dir = temp_profile_dir("shadowdriver-ublock-baseline");
-        std::fs::create_dir_all(&baseline_profile_dir)?;
-        let mut baseline_opts = ChromiumSessionOptions::new(
-            PathBuf::from(DEFAULT_CHROMIUM_BINARY),
-            baseline_profile_dir,
-        );
+        let baseline_browser = ManagedChromium::launch(
+            temp_profile_dir("shadowdriver-ublock-baseline"),
+            Vec::new(),
+            false,
+        )
+        .await?;
+        let mut baseline_opts = options_for(&baseline_browser);
         baseline_opts.persistent = false;
-        baseline_opts.headless = std::env::var_os("SHADOWDRIVER_UBLOCK_HEADFUL").is_none();
         let baseline_session = CrawlerSession::ensure_chromium(baseline_opts).await?;
         let baseline_text = adblock_tester_text(&baseline_session).await?;
         let baseline_score = adblock_tester_score(&baseline_text)?;
         eprintln!("adblock-tester without uBlock: {baseline_score}/100");
         baseline_session.close(true).await;
+        drop(baseline_browser);
 
-        let profile_dir = temp_profile_dir("shadowdriver-ublock-smoke");
-        std::fs::create_dir_all(&profile_dir)?;
-
-        let mut opts = ChromiumSessionOptions::new(
-            PathBuf::from(DEFAULT_CHROMIUM_BINARY),
-            profile_dir.clone(),
-        );
+        let browser = ManagedChromium::launch(
+            temp_profile_dir("shadowdriver-ublock-smoke"),
+            Vec::new(),
+            true,
+        )
+        .await?;
+        let mut opts = options_for(&browser);
         opts.persistent = true;
-        opts.extensions = vec![ublock_dir.canonicalize()?];
-        opts.headless = std::env::var_os("SHADOWDRIVER_UBLOCK_HEADFUL").is_none();
 
         let session = CrawlerSession::ensure_chromium(opts.clone()).await?;
         assert!(
@@ -76,6 +70,15 @@ fn ublock_origin_loads_and_affects_adblock_tester() -> Result<(), Box<dyn std::e
         eprintln!("adblock-tester persistent reconnect score: {second_score}/100");
         Ok(())
     })
+}
+
+fn options_for(browser: &ManagedChromium) -> ChromiumSessionOptions {
+    let mut options = ChromiumSessionOptions::new(
+        browser.environment.binary.clone(),
+        browser.environment.profile_dir.clone(),
+    );
+    options.control_url = Some(browser.environment.control_url());
+    options
 }
 
 fn wait_for_extension_warmup() {
@@ -139,14 +142,6 @@ fn adblock_tester_score(text: &str) -> Result<u64, Box<dyn std::error::Error>> {
         .ok_or("adblock-tester score number not found")?
         .parse()?;
     Ok(score)
-}
-
-fn temp_profile_dir(prefix: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    std::env::temp_dir().join(format!("{prefix}-{}-{nanos}", std::process::id()))
 }
 
 fn obj(pairs: &[(&str, Value)]) -> Value {
