@@ -1876,4 +1876,21 @@ mod tests {
         let loading = obj(&[("documentReady", json::Value::Bool(false))]);
         assert!(!tab_readiness_ready(&loading));
     }
+
+    #[test]
+    fn readiness_decision_can_be_recomputed_from_snapshot() {
+        let mut snapshot = crate::ReadinessSnapshot {
+            termination: "stable".into(),
+            termination_reason: crate::ReadinessReason::Stable,
+            stable_frames: 3,
+            ..Default::default()
+        };
+        assert!(snapshot.decision_matches_recorded_reason());
+        snapshot.pending_network = 1;
+        assert_eq!(
+            snapshot.recompute_reason(),
+            crate::ReadinessReason::Deadline
+        );
+        assert!(!snapshot.decision_matches_recorded_reason());
+    }
 }

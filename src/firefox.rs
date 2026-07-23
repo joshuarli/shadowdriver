@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{self, Arc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -11,8 +11,8 @@ use crate::bidi::BidiConnection;
 use crate::process;
 use crate::rt::sync::{AsyncMutex, Semaphore};
 use crate::{
-    BrowserCommonOptions, BrowserError, CollectedResponse, ReadinessSnapshot, RenderResult,
-    ResponseHeader, ResponseMetadata,
+    BrowserCommonOptions, BrowserError, CollectedResponse, HiddenContentBounds, ReadinessReason,
+    ReadinessSnapshot, RenderResult, ResponseHeader, ResponseMetadata, StylesheetSnapshot,
 };
 
 const MAX_TRACE_EVENTS: usize = 1000;
@@ -28,16 +28,132 @@ fn readiness_snapshot(info: &json::Value) -> ReadinessSnapshot {
         termination: field_str(readiness, "termination")
             .unwrap_or("unknown")
             .to_string(),
+        termination_reason: ReadinessReason::parse(
+            field_str(readiness, "terminationReason").unwrap_or("unknown"),
+        ),
         dom_mutations: number("domMutations"),
+        last_mutation_ms: match get_field(readiness, "lastMutation") {
+            json::Value::Number(json::Number::F64(value)) => *value,
+            json::Value::Number(json::Number::U64(value)) => *value as f64,
+            _ => 0.0,
+        },
         pending_timers: number("pendingTimers"),
+        pending_intervals: number("pendingIntervals"),
+        pending_idle_callbacks: number("pendingIdleCallbacks"),
         pending_animation_frames: number("pendingAnimationFrames"),
         pending_network: number("pendingNetwork"),
         pending_images: number("pendingImages"),
+        pending_videos: number("pendingVideos"),
         pending_xhr: number("pendingXhr"),
+        pending_web_sockets: number("pendingWebSockets"),
+        pending_event_sources: number("pendingEventSources"),
+        pending_custom_elements: number("pendingCustomElements"),
+        pending_fonts: number("pendingFonts"),
+        pending_microtasks: number("pendingMicrotasks"),
+        cdp_active_requests: number("cdpActiveRequests"),
+        cdp_open_streams: number("cdpOpenStreams"),
+        cdp_seen_requests: number("cdpSeenRequests"),
+        cdp_request_types: match get_field(readiness, "cdpRequestTypes") {
+            json::Value::Array(values) => values
+                .iter()
+                .filter_map(|value| match value {
+                    json::Value::String(value) => Some(value.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        },
+        lazy_strategies: match get_field(readiness, "lazyStrategies") {
+            json::Value::Array(values) => values
+                .iter()
+                .filter_map(|value| match value {
+                    json::Value::String(value) => Some(value.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        },
+        outstanding_lazy_observers: number("outstandingLazyObservers"),
+        active_network: Vec::new(),
+        policy_changes: match get_field(readiness, "policyChanges") {
+            json::Value::Array(values) => values
+                .iter()
+                .filter_map(|value| match value {
+                    json::Value::String(value) => Some(value.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        },
+        content_elements: number("contentElements"),
+        control_elements: number("controlElements"),
+        overlay_elements: number("overlayElements"),
+        loading_elements: number("loadingElements"),
+        decorative_elements: number("decorativeElements"),
+        network_completed_requests: number("networkCompletedRequests"),
+        network_failed_requests: number("networkFailedRequests"),
+        network_canceled_requests: number("networkCanceledRequests"),
+        network_redirects: number("networkRedirects"),
+        navigation_count: number("navigationCount"),
+        target_count: number("targetCount").max(1),
+        frame_target_count: number("frameTargetCount"),
+        worker_target_count: number("workerTargetCount"),
+        service_worker_target_count: number("serviceWorkerTargetCount"),
+        extension_target_count: number("extensionTargetCount"),
+        detached_target_count: number("detachedTargetCount"),
         stylesheet_count: number("stylesheetCount"),
+        stylesheet_order: match get_field(readiness, "stylesheetOrder") {
+            json::Value::Array(values) => values
+                .iter()
+                .filter_map(|value| match value {
+                    json::Value::String(value) => Some(value.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        },
+        stylesheet_details: stylesheet_snapshots(get_field(readiness, "stylesheetDetails")),
         unreadable_stylesheets: number("unreadableStylesheets"),
         hidden_content: number("hiddenContent"),
+        hidden_content_samples: match get_field(readiness, "hiddenContentSamples") {
+            json::Value::Array(values) => values
+                .iter()
+                .filter_map(|value| match value {
+                    json::Value::String(value) => Some(value.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        },
+        hidden_content_bounds: hidden_content_bounds(get_field(readiness, "hiddenContentBounds")),
         component_finalizations: number("componentFinalizations"),
+        activity_quiet_polls: number("activityQuietPolls"),
+        activity_deadline_ms: number("activityDeadlineMs"),
+        stable_frames: number("stableFrames"),
+        layout_shifts: number("layoutShifts"),
+        visual_capture_count: number("visualCaptureCount"),
+        visual_stable: matches!(
+            get_field(readiness, "visualStable"),
+            json::Value::Bool(true)
+        ),
+        visual_width: number("visualWidth"),
+        visual_height: number("visualHeight"),
+        visual_hashes: match get_field(readiness, "visualHashes") {
+            json::Value::Array(values) => values
+                .iter()
+                .filter_map(|value| match value {
+                    json::Value::String(value) => Some(value.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        },
+        visual_layout_stable: matches!(
+            get_field(readiness, "visualLayoutStable"),
+            json::Value::Bool(true)
+        ),
+        visual_layout_width: number("visualLayoutWidth"),
+        visual_layout_height: number("visualLayoutHeight"),
     }
 }
 
@@ -69,6 +185,14 @@ struct BrowserState {
     /// ourselves; false when connected to an existing browser. Only the owner
     /// terminates the process on shutdown.
     owns_browser: bool,
+}
+
+#[derive(Default)]
+struct BidiNetworkCounters {
+    completed: AtomicU64,
+    failed: AtomicU64,
+    canceled: AtomicU64,
+    redirects: AtomicU64,
 }
 
 /// Try to connect to an already-running Firefox using the saved BiDi port.
@@ -182,6 +306,20 @@ impl Pool {
             })),
         ]);
         conn.command("script.addPreloadScript", document_start_params).await.ok();
+        for source in &self._opts.common.document_start_hooks {
+            let params = obj(&[
+                ("functionDeclaration", str(source)),
+                (
+                    "contexts",
+                    json::Value::Array({
+                        let mut a = json::Array::new();
+                        a.push(str(&context));
+                        a
+                    }),
+                ),
+            ]);
+            conn.command("script.addPreloadScript", params).await.ok();
+        }
 
         // Stealth preload script — runs before every page script to make the
         // browser look like a normal Firefox, not a WebDriver-controlled one.
@@ -212,10 +350,38 @@ impl Pool {
         // We store (request_id, url, mime_type) for each completed response.
         let completed: Arc<sync::Mutex<Vec<(String, String, String, ResponseMetadata)>>> =
             Arc::new(sync::Mutex::new(Vec::new()));
+        let active_requests = Arc::new(sync::Mutex::new(FxHashSet::default()));
+        let network_counters = Arc::new(BidiNetworkCounters::default());
         let document_metadata: Arc<sync::Mutex<Option<ResponseMetadata>>> =
             Arc::new(sync::Mutex::new(None));
+        let _before_request_handler = {
+            let active_requests = Arc::clone(&active_requests);
+            let network_counters = Arc::clone(&network_counters);
+            let context2 = context.clone();
+            let trace = trace.clone();
+            conn.add_handler(
+                "network.beforeRequestSent",
+                Box::new(move |params: json::Value| {
+                    if field_str(&params, "context").unwrap_or("") != context2.as_str() {
+                        return;
+                    }
+                    let request = get_field(&params, "request");
+                    let request_id = field_str(request, "request").unwrap_or("");
+                    if request_id.is_empty() {
+                        return;
+                    }
+                    if value_as_u64(get_field(&params, "redirectCount")).unwrap_or(0) > 0 {
+                        network_counters.redirects.fetch_add(1, Ordering::Relaxed);
+                    }
+                    active_requests.lock().unwrap().insert(request_id.to_string());
+                    trace.record_phase("network_request_started");
+                }),
+            )
+        };
         let _response_completed_handler = {
             let completed2 = Arc::clone(&completed);
+            let active_requests = Arc::clone(&active_requests);
+            let network_counters = Arc::clone(&network_counters);
             let document_metadata = Arc::clone(&document_metadata);
             let context2 = context.clone();
             let trace = trace.clone();
@@ -240,8 +406,35 @@ impl Pool {
                         }
                     }
                     if !req_id.is_empty() {
+                        active_requests.lock().unwrap().remove(&req_id);
+                        network_counters.completed.fetch_add(1, Ordering::Relaxed);
                         let mut v = completed2.lock().unwrap();
                         v.push((req_id, url, mime, metadata));
+                    }
+                }),
+            )
+        };
+        let _fetch_error_handler = {
+            let active_requests = Arc::clone(&active_requests);
+            let network_counters = Arc::clone(&network_counters);
+            let context2 = context.clone();
+            conn.add_handler(
+                "network.fetchError",
+                Box::new(move |params: json::Value| {
+                    if field_str(&params, "context").unwrap_or("") != context2.as_str() {
+                        return;
+                    }
+                    let request = get_field(&params, "request");
+                    let request_id = field_str(request, "request").unwrap_or("");
+                    if !request_id.is_empty() {
+                        active_requests.lock().unwrap().remove(request_id);
+                        network_counters.failed.fetch_add(1, Ordering::Relaxed);
+                        let error = field_str(&params, "errorText").unwrap_or("");
+                        if error.to_ascii_lowercase().contains("abort")
+                            || error.to_ascii_lowercase().contains("cancel")
+                        {
+                            network_counters.canceled.fetch_add(1, Ordering::Relaxed);
+                        }
                     }
                 }),
             )
@@ -250,6 +443,8 @@ impl Pool {
         // Subscribe to network events for this context.
         let mut events_arr = json::Array::new();
         events_arr.push(str("network.responseCompleted"));
+        events_arr.push(str("network.beforeRequestSent"));
+        events_arr.push(str("network.fetchError"));
         let mut ctxs_arr = json::Array::new();
         ctxs_arr.push(str(&context));
         let sub = obj(&[
@@ -294,6 +489,7 @@ impl Pool {
             ("wait", str("interactive")),
         ]);
         conn.command("browsingContext.navigate", nav).await?;
+        trace.record_phase("navigation_started");
 
         // Poll document.readyState until "complete" so the BiDi collector
         // captures all subresources, but reserve ≥30 s of the render_timeout
@@ -321,6 +517,7 @@ impl Pool {
                 crate::rt::sleep(Duration::from_millis(50)).await;
             }
         }
+        trace.record_phase("navigation_loaded");
 
         // Force lazy-loaded content to appear instantly by tricking the page
         // into thinking the viewport covers the entire scroll height, and
@@ -332,10 +529,12 @@ impl Pool {
             ("awaitPromise", json::Value::Bool(false)),
         ]);
         let _ = conn.command("script.evaluate", force_lazy).await;
+        trace.record_phase("lazy_forced");
 
         // Settle: wait for the DOM to stop mutating when requested. A zero
         // settle duration skips the browser-side MutationObserver entirely.
         wait_for_dom_settled(&conn, &context, self._opts.common.settle).await;
+        trace.record_phase("initial_settle");
 
         // Auto-scroll.
         if self._opts.common.scroll {
@@ -347,6 +546,7 @@ impl Pool {
             ]);
             conn.command("script.evaluate", eval).await?;
             wait_for_dom_settled(&conn, &context, self._opts.common.settle).await;
+            trace.record_phase("scroll_settled");
         }
 
         // Force the browser to fetch every image variant (srcset thumbnails,
@@ -361,23 +561,44 @@ impl Pool {
             ("awaitPromise", json::Value::Bool(true)),
         ]);
         conn.command("script.evaluate", eval).await?;
+        trace.record_phase("preload_complete");
 
-        let final_ready = obj(&[
-            ("expression", str(crate::final_readiness_js())),
-            ("target", obj(&[("context", str(&context))])),
-            ("awaitPromise", json::Value::Bool(true)),
-        ]);
-        conn.command("script.evaluate", final_ready).await.ok();
-
-        // DOM fixups that must run before HTML capture: save form values,
-        // capture video posters, simplify <picture> elements, inject
-        // video source URLs for CDP capture.
+        // Apply serialization fixups before final readiness so shadow roots,
+        // adopted styles, media placeholders, and cleanup mutations are part
+        // of the stability decision.
         let fixup = obj(&[
             ("expression", str(crate::pre_capture_fixups_js())),
             ("target", obj(&[("context", str(&context))])),
             ("awaitPromise", json::Value::Bool(false)),
         ]);
         let _ = conn.command("script.evaluate", fixup).await;
+
+        let capture_options = obj(&[
+            ("expression", str(&format!(
+                "window.__grabCaptureOptions = {{finalizeReveals:{}}};",
+                self._opts.common.finalize_reveals
+            ))),
+            ("target", obj(&[("context", str(&context))])),
+            ("awaitPromise", json::Value::Bool(false)),
+        ]);
+        let _ = conn.command("script.evaluate", capture_options).await;
+        let final_ready = obj(&[
+            ("expression", str(crate::final_readiness_js())),
+            ("target", obj(&[("context", str(&context))])),
+            ("awaitPromise", json::Value::Bool(true)),
+        ]);
+        conn.command("script.evaluate", final_ready).await.ok();
+        trace.record_phase("finalization_complete");
+
+        // Client hooks remain immediately before HTML capture.
+        for source in &self._opts.common.pre_capture_hooks {
+            let eval = obj(&[
+                ("expression", str(source)),
+                ("target", obj(&[("context", str(&context))])),
+                ("awaitPromise", json::Value::Bool(true)),
+            ]);
+            let _ = conn.command("script.evaluate", eval).await;
+        }
 
         // Get HTML.
         let eval = obj(&[
@@ -387,6 +608,7 @@ impl Pool {
         ]);
         let html_result = conn.command("script.evaluate", eval).await?;
         let html = val_str(get_field(get_field(&html_result, "result"), "value")).to_string();
+        trace.record_phase("html_captured");
 
         // Get URL + title + canvas data URIs.
         let eval = obj(&[
@@ -399,7 +621,7 @@ impl Pool {
         ]);
         let info_result = conn.command("script.evaluate", eval).await?;
         let info_json = val_str(get_field(get_field(&info_result, "result"), "value"));
-        let (final_url, title, canvas_data_uris, readiness) = if let Ok(info) = json::from_str::<json::Value>(info_json) {
+        let (final_url, title, canvas_data_uris, mut readiness) = if let Ok(info) = json::from_str::<json::Value>(info_json) {
             let u = field_str(&info, "url").unwrap_or(url).to_string();
             let t = field_str(&info, "title").unwrap_or("").to_string();
             let c = match &info {
@@ -483,6 +705,26 @@ impl Pool {
             }
         }
 
+        readiness.network_completed_requests = network_counters.completed.load(Ordering::Relaxed);
+        readiness.network_failed_requests = network_counters.failed.load(Ordering::Relaxed);
+        readiness.network_canceled_requests = network_counters.canceled.load(Ordering::Relaxed);
+        readiness.network_redirects = network_counters.redirects.load(Ordering::Relaxed);
+        readiness.navigation_count = 1;
+        readiness.target_count = 1;
+        readiness.active_network = active_requests
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|_request_id| crate::ActiveNetworkSnapshot {
+                session_id: context.clone(),
+                target_type: "page".into(),
+                frame_id: context.clone(),
+                resource_type: "unknown".into(),
+                url: String::new(),
+            })
+            .collect();
+        trace.record_readiness(&readiness);
+
         Ok::<_, BrowserError>(RenderResult {
             html,
             final_url,
@@ -505,6 +747,8 @@ impl Pool {
             Ok(inner) => {
                 if let Err(err) = &inner {
                     trace.write(&err.to_string());
+                } else {
+                    trace.write("ok");
                 }
                 inner
             }
@@ -760,6 +1004,64 @@ impl DebugTrace {
         }
     }
 
+    fn record_phase(&self, phase: &str) {
+        if self.dir.is_none() {
+            return;
+        }
+        let mut event = json::Object::new();
+        event.insert(
+            "tsMs".into(),
+            num(self
+                .started
+                .elapsed()
+                .as_millis()
+                .try_into()
+                .unwrap_or(u64::MAX)),
+        );
+        event.insert("method".into(), str(phase));
+        let mut events = self.events.lock().unwrap();
+        if events.len() < MAX_TRACE_EVENTS {
+            events.push(json::Value::Object(event));
+        }
+    }
+
+    fn record_readiness(&self, readiness: &ReadinessSnapshot) {
+        if self.dir.is_none() {
+            return;
+        }
+        let mut event = json::Object::new();
+        event.insert("termination".into(), str(&readiness.termination));
+        event.insert(
+            "terminationReason".into(),
+            str(readiness.termination_reason.as_str()),
+        );
+        event.insert("domMutations".into(), num(readiness.dom_mutations));
+        event.insert("pendingNetwork".into(), num(readiness.pending_network));
+        event.insert(
+            "networkCompleted".into(),
+            num(readiness.network_completed_requests),
+        );
+        event.insert(
+            "networkFailed".into(),
+            num(readiness.network_failed_requests),
+        );
+        event.insert("stableFrames".into(), num(readiness.stable_frames));
+        event.insert(
+            "tsMs".into(),
+            num(self
+                .started
+                .elapsed()
+                .as_millis()
+                .try_into()
+                .unwrap_or(u64::MAX)),
+        );
+        event.insert("method".into(), str("readiness_snapshot"));
+        let mut events = self.events.lock().unwrap();
+        if events.len() < MAX_TRACE_EVENTS {
+            events.push(json::Value::Object(event));
+        }
+    }
+
     fn write(&self, error: &str) {
         let Some(dir) = &self.dir else {
             return;
@@ -853,6 +1155,51 @@ fn get_field<'a>(v: &'a json::Value, key: &str) -> &'a json::Value {
         json::Value::Object(obj) => obj.get(key).unwrap_or(&json::Value::Null),
         _ => &json::Value::Null,
     }
+}
+
+fn stylesheet_snapshots(v: &json::Value) -> Vec<StylesheetSnapshot> {
+    let json::Value::Array(values) = v else {
+        return Vec::new();
+    };
+    values
+        .iter()
+        .map(|value| StylesheetSnapshot {
+            url: field_str(value, "url").unwrap_or("").to_string(),
+            media: field_str(value, "media").unwrap_or("").to_string(),
+            disabled: matches!(get_field(value, "disabled"), json::Value::Bool(true)),
+            readable: matches!(get_field(value, "readable"), json::Value::Bool(true)),
+            rule_count: match get_field(value, "ruleCount") {
+                json::Value::Number(json::Number::U64(number)) => *number,
+                _ => 0,
+            },
+            order: match get_field(value, "order") {
+                json::Value::Number(json::Number::U64(number)) => *number,
+                _ => 0,
+            },
+        })
+        .collect()
+}
+
+fn hidden_content_bounds(v: &json::Value) -> Vec<HiddenContentBounds> {
+    let json::Value::Array(values) = v else {
+        return Vec::new();
+    };
+    let number = |value: &json::Value| match value {
+        json::Value::Number(json::Number::U64(number)) => *number as f64,
+        json::Value::Number(json::Number::I64(number)) => *number as f64,
+        json::Value::Number(json::Number::F64(number)) => *number,
+        _ => 0.0,
+    };
+    values
+        .iter()
+        .map(|value| HiddenContentBounds {
+            selector: field_str(value, "selector").unwrap_or("").to_string(),
+            x: number(get_field(value, "x")),
+            y: number(get_field(value, "y")),
+            width: number(get_field(value, "width")),
+            height: number(get_field(value, "height")),
+        })
+        .collect()
 }
 
 fn val_str(v: &json::Value) -> &str {

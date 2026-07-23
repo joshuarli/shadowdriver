@@ -24,6 +24,14 @@ use std::time::Duration;
 pub const DEFAULT_FIREFOX_BINARY: &str = "/Applications/Firefox.app/Contents/MacOS/firefox";
 pub const DEFAULT_CHROMIUM_BINARY: &str = "/Applications/Chromium.app/Contents/MacOS/Chromium";
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum VisualStabilityMode {
+    #[default]
+    LayoutOnly,
+    StrictScreenshot,
+    Disabled,
+}
+
 #[derive(Debug, Clone)]
 pub struct BrowserCommonOptions {
     pub headless: bool,
@@ -31,6 +39,17 @@ pub struct BrowserCommonOptions {
     pub settle: Duration,
     pub render_timeout: Duration,
     pub scroll: bool,
+    /// Pause newly attached targets until document-start instrumentation has
+    /// been installed. This makes frame ordering an explicit capture policy.
+    pub load_deferred_before_frames: bool,
+    /// Apply JavaScript-free reveal/component finalization before serialization.
+    pub finalize_reveals: bool,
+    /// Additional JavaScript functions installed before every document script.
+    /// These hooks are scoped to the renderer tab and are best-effort.
+    pub document_start_hooks: Vec<String>,
+    /// Additional JavaScript functions evaluated immediately before capture.
+    /// These hooks run in the same document that produces the final HTML.
+    pub pre_capture_hooks: Vec<String>,
     pub http_only: bool,
     /// Whether renderers should transfer captured response bodies over the
     /// browser protocol. Network metadata is still collected for rendering.
@@ -40,6 +59,25 @@ pub struct BrowserCommonOptions {
     /// built-in crawl rules.
     pub ignored_target_url_prefixes: Vec<String>,
     pub tab_jitter: Duration,
+    /// Controls the final visual-stability check. Layout-only uses the
+    /// browser-side animation-frame metrics; strict mode also compares two
+    /// full-page PNG captures after logical readiness.
+    pub visual_stability: VisualStabilityMode,
+    /// Maximum number of differing encoded PNG bytes tolerated between strict
+    /// captures. The default is zero; callers must opt into raster tolerance.
+    pub visual_stability_tolerance_bytes: u64,
+}
+
+impl BrowserCommonOptions {
+    pub fn with_document_start_hook(mut self, source: impl Into<String>) -> Self {
+        self.document_start_hooks.push(source.into());
+        self
+    }
+
+    pub fn with_pre_capture_hook(mut self, source: impl Into<String>) -> Self {
+        self.pre_capture_hooks.push(source.into());
+        self
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -73,6 +111,7 @@ pub struct ChromiumBackendOptions {
     pub stealth: bool,
     pub debug_trace_dir: Option<PathBuf>,
     pub user_agent: String,
+    pub startup_environment: Option<ChromiumStartupEnvironment>,
 }
 
 #[derive(Debug, Clone)]
@@ -129,16 +168,175 @@ pub struct RenderResult {
 #[derive(Debug, Clone, Default)]
 pub struct ReadinessSnapshot {
     pub termination: String,
+    pub termination_reason: ReadinessReason,
     pub dom_mutations: u64,
+    pub last_mutation_ms: f64,
     pub pending_timers: u64,
+    pub pending_intervals: u64,
+    pub pending_idle_callbacks: u64,
     pub pending_animation_frames: u64,
     pub pending_network: u64,
     pub pending_images: u64,
+    pub pending_videos: u64,
     pub pending_xhr: u64,
+    pub pending_web_sockets: u64,
+    pub pending_event_sources: u64,
+    pub pending_custom_elements: u64,
+    pub pending_fonts: u64,
+    pub pending_microtasks: u64,
+    pub cdp_active_requests: u64,
+    pub cdp_open_streams: u64,
+    pub cdp_seen_requests: u64,
+    pub cdp_request_types: Vec<String>,
+    pub lazy_strategies: Vec<String>,
+    pub outstanding_lazy_observers: u64,
+    pub active_network: Vec<ActiveNetworkSnapshot>,
+    pub policy_changes: Vec<String>,
+    pub content_elements: u64,
+    pub control_elements: u64,
+    pub overlay_elements: u64,
+    pub loading_elements: u64,
+    pub decorative_elements: u64,
+    pub network_completed_requests: u64,
+    pub network_failed_requests: u64,
+    pub network_canceled_requests: u64,
+    pub network_redirects: u64,
+    pub navigation_count: u64,
+    pub target_count: u64,
+    pub frame_target_count: u64,
+    pub worker_target_count: u64,
+    pub service_worker_target_count: u64,
+    pub extension_target_count: u64,
+    pub detached_target_count: u64,
     pub stylesheet_count: u64,
+    pub stylesheet_order: Vec<String>,
+    pub stylesheet_details: Vec<StylesheetSnapshot>,
     pub unreadable_stylesheets: u64,
     pub hidden_content: u64,
+    pub hidden_content_samples: Vec<String>,
+    pub hidden_content_bounds: Vec<HiddenContentBounds>,
     pub component_finalizations: u64,
+    pub activity_quiet_polls: u64,
+    pub activity_deadline_ms: u64,
+    pub stable_frames: u64,
+    pub layout_shifts: u64,
+    pub visual_capture_count: u64,
+    pub visual_stable: bool,
+    pub visual_width: u64,
+    pub visual_height: u64,
+    pub visual_hashes: Vec<String>,
+    pub visual_layout_stable: bool,
+    pub visual_layout_width: u64,
+    pub visual_layout_height: u64,
+}
+
+impl ReadinessSnapshot {
+    /// Recompute the terminal logical-readiness decision from the persisted
+    /// snapshot. This deliberately mirrors the bounded finalization policy:
+    /// finite work must be empty and three layout-stable frames are required.
+    /// It lets a trace consumer audit a recorded decision without rerunning
+    /// page JavaScript.
+    pub fn recompute_reason(&self) -> ReadinessReason {
+        let finite_work = self.pending_network
+            + self.pending_images
+            + self.pending_videos
+            + self.pending_xhr
+            + self.pending_custom_elements
+            + self.pending_fonts
+            + self.pending_microtasks;
+        if finite_work == 0 && self.stable_frames >= 3 {
+            ReadinessReason::Stable
+        } else {
+            ReadinessReason::Deadline
+        }
+    }
+
+    pub fn decision_matches_recorded_reason(&self) -> bool {
+        self.recompute_reason() == self.termination_reason
+            || (self.termination_reason == ReadinessReason::NavigationError
+                && self.termination != "stable")
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ActiveNetworkSnapshot {
+    pub session_id: String,
+    pub target_type: String,
+    pub frame_id: String,
+    pub resource_type: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct HiddenContentBounds {
+    pub selector: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct StylesheetSnapshot {
+    pub url: String,
+    pub media: String,
+    pub disabled: bool,
+    pub readable: bool,
+    pub rule_count: u64,
+    pub order: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ReadinessReason {
+    Stable,
+    Deadline,
+    NavigationError,
+    Network,
+    Xhr,
+    Images,
+    Videos,
+    Fonts,
+    CustomElements,
+    AnimationFrames,
+    DomMutations,
+    #[default]
+    Unknown,
+}
+
+impl ReadinessReason {
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "stable" => Self::Stable,
+            "deadline" => Self::Deadline,
+            "navigation_error" => Self::NavigationError,
+            "network" => Self::Network,
+            "xhr" => Self::Xhr,
+            "images" => Self::Images,
+            "videos" => Self::Videos,
+            "fonts" => Self::Fonts,
+            "custom_elements" => Self::CustomElements,
+            "animation_frames" => Self::AnimationFrames,
+            "dom_mutations" => Self::DomMutations,
+            _ => Self::Unknown,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Deadline => "deadline",
+            Self::NavigationError => "navigation_error",
+            Self::Network => "network",
+            Self::Xhr => "xhr",
+            Self::Images => "images",
+            Self::Videos => "videos",
+            Self::Fonts => "fonts",
+            Self::CustomElements => "custom_elements",
+            Self::AnimationFrames => "animation_frames",
+            Self::DomMutations => "dom_mutations",
+            Self::Unknown => "unknown",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -320,6 +518,7 @@ impl Pool {
                     stealth: backend.stealth,
                     debug_trace_dir: backend.debug_trace_dir,
                     user_agent: backend.user_agent,
+                    startup_environment: backend.startup_environment,
                 };
                 chromium::Pool::new(opts)
                     .await

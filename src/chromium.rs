@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::rt;
 use crate::rt::sync::{Semaphore, oneshot};
+use base64::Engine as _;
 use fastwebsockets::{self as fws, OpCode, Role};
 use miniserde::json;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -14,8 +15,9 @@ use url::Url;
 
 use crate::process;
 use crate::{
-    BrowserCommonOptions, BrowserError, ChromiumProcessStats, ChromiumStats, ChromiumTabStats,
-    CollectedResponse, ReadinessSnapshot, RenderResult, ResponseHeader, ResponseMetadata,
+    ActiveNetworkSnapshot, BrowserCommonOptions, BrowserError, ChromiumProcessStats, ChromiumStats,
+    ChromiumTabStats, CollectedResponse, HiddenContentBounds, ReadinessReason, ReadinessSnapshot,
+    RenderResult, ResponseHeader, ResponseMetadata, StylesheetSnapshot, VisualStabilityMode,
 };
 
 type WsRead = fastwebsockets::WebSocketRead<crate::rt::net::TcpStream>;
@@ -77,6 +79,7 @@ pub struct Options {
     pub stealth: bool,
     pub debug_trace_dir: Option<PathBuf>,
     pub user_agent: String,
+    pub startup_environment: Option<ChromiumStartupEnvironment>,
 }
 
 /// Inputs for constructing the same managed Chromium launch used by `Pool`.
@@ -124,14 +127,7 @@ impl ChromiumStartupEnvironment {
     pub fn spawn(&self) -> Result<Child, String> {
         process::terminate_profile_processes(&self.profile_dir);
         cleanup_chromium_profile(&self.profile_dir);
-        let child = launch_chromium(
-            &self.binary,
-            &self.profile_dir,
-            self.port,
-            self.headless,
-            self.http_only,
-            &self.extensions,
-        )?;
+        let child = launch_chromium_with_args(&self.binary, &self.profile_dir, &self.args)?;
         process::save_browser_pid(&self.profile_dir, child.id());
         Ok(child)
     }
@@ -232,7 +228,13 @@ impl Pool {
                 owns_browser: false,
             }
         } else {
-            opts.profile_dir = managed_profile_dir(&opts.profile_dir)?;
+            if let Some(environment) = &opts.startup_environment {
+                opts.binary = environment.binary.clone();
+                opts.profile_dir = environment.profile_dir.clone();
+                opts.extensions = environment.extensions.clone();
+            } else {
+                opts.profile_dir = managed_profile_dir(&opts.profile_dir)?;
+            }
             if opts.fresh_browser {
                 launch_managed_browser(&opts).await?
             } else {
@@ -459,8 +461,7 @@ impl Pool {
             *lock_named(&tab.metrics, "tab.metrics") = metrics;
         }
         if std::env::var_os("SHADOWDRIVER_PURGE_JAVASCRIPT_MEMORY").is_some() && !tab_conn.is_dead()
-        {
-            if let Err(error) = tab_conn
+            && let Err(error) = tab_conn
                 .command(
                     Some(&tab.session_id),
                     "Memory.forciblyPurgeJavaScriptMemory",
@@ -470,7 +471,6 @@ impl Pool {
             {
                 tracing::warn!(%error, "Chromium JavaScript memory purge failed");
             }
-        }
         cleanup.cleanup().await;
         result
     }
@@ -604,7 +604,10 @@ impl Pool {
             "Target.setAutoAttach",
             obj(&[
                 ("autoAttach", boolv(true)),
-                ("waitForDebuggerOnStart", boolv(false)),
+                (
+                    "waitForDebuggerOnStart",
+                    boolv(self.opts.common.load_deferred_before_frames),
+                ),
                 ("flatten", boolv(true)),
             ]),
         );
@@ -653,9 +656,25 @@ impl Pool {
         document_start_setup
             .await
             .map_err(chromium_protocol_error)?;
+        for source in &self.opts.common.document_start_hooks {
+            conn.command(
+                Some(session_id),
+                "Page.addScriptToEvaluateOnNewDocument",
+                obj(&[("source", str(source))]),
+            )
+            .await
+            .map_err(chromium_protocol_error)?;
+        }
         if let Some(fut) = stealth_setup {
             fut.await.map_err(chromium_protocol_error)?;
         }
+        conn.command(
+            Some(session_id),
+            "Runtime.runIfWaitingForDebugger",
+            obj(&[]),
+        )
+        .await
+        .map_err(chromium_protocol_error)?;
         Ok(())
     }
 
@@ -699,11 +718,14 @@ impl Pool {
             );
             contexts
         }));
+        let detached_targets = Arc::new(AtomicU64::new(0));
+        let load_deferred_before_frames = self.opts.common.load_deferred_before_frames;
         let ignored_target_url_prefixes = self.opts.common.ignored_target_url_prefixes.clone();
         let responses: Arc<Mutex<FxHashMap<ResponseKey, ResponseMeta>>> =
             Arc::new(Mutex::new(FxHashMap::default()));
         let active: Arc<Mutex<FxHashMap<ResponseKey, ActiveRequest>>> =
             Arc::new(Mutex::new(FxHashMap::default()));
+        let network_counters = Arc::new(NetworkCounters::default());
         let body_capture = Arc::new(BodyCapture::default());
         let main_document: Arc<Mutex<Option<(String, String, ResponseMetadata)>>> =
             Arc::new(Mutex::new(None));
@@ -713,6 +735,7 @@ impl Pool {
             let trace = trace.clone();
             let stealth = self.opts.stealth;
             let user_agent = self.opts.user_agent.clone();
+            let common_document_start_hooks = self.opts.common.document_start_hooks.clone();
             let target_contexts = Arc::clone(&target_contexts);
             handler_conn
                 .clone()
@@ -726,6 +749,7 @@ impl Pool {
                         return;
                     }
                     let child_session = child_session.to_string();
+                    let common_document_start_hooks = common_document_start_hooks.clone();
                     if !lock_named(&sessions, "render.sessions").insert(child_session.clone()) {
                         return;
                     }
@@ -776,7 +800,7 @@ impl Pool {
                                 "Target.setAutoAttach",
                                 obj(&[
                                     ("autoAttach", boolv(true)),
-                                    ("waitForDebuggerOnStart", boolv(false)),
+                                    ("waitForDebuggerOnStart", boolv(load_deferred_before_frames)),
                                     ("flatten", boolv(true)),
                                 ]),
                             )
@@ -788,6 +812,15 @@ impl Pool {
                                 obj(&[("source", str(crate::document_start_js()))]),
                             )
                             .await;
+                        for source in &common_document_start_hooks {
+                            let _ = conn
+                                .command(
+                                    Some(&child_session),
+                                    "Page.addScriptToEvaluateOnNewDocument",
+                                    obj(&[("source", str(source))]),
+                                )
+                                .await;
+                        }
                         if stealth {
                             let _ = conn
                                 .command(
@@ -797,6 +830,13 @@ impl Pool {
                                 )
                                 .await;
                         }
+                        let _ = conn
+                            .command(
+                                Some(&child_session),
+                                "Runtime.runIfWaitingForDebugger",
+                                obj(&[]),
+                            )
+                            .await;
                     });
                 })
         };
@@ -813,14 +853,31 @@ impl Pool {
                     .values_mut()
                     .find(|context| context.target_id == target_id)
                 {
-                    if let Some(url) = field_str(target, "url") {
-                        if !url.is_empty() {
+                    if let Some(url) = field_str(target, "url")
+                        && !url.is_empty() {
                             context.url = url.to_string();
                         }
-                    }
                     if let Some(target_type) = field_str(target, "type") {
                         context.target_type = target_type.to_string();
                     }
+                }
+            })
+        };
+        let _target_detached_handler = {
+            let sessions = Arc::clone(&sessions);
+            let target_contexts = Arc::clone(&target_contexts);
+            let detached_targets = Arc::clone(&detached_targets);
+            let trace = trace.clone();
+            let root_session_id = session_id.to_string();
+            conn.add_handler("Target.detachedFromTarget", move |event| {
+                let child_session = field_str(&event.params, "sessionId").unwrap_or("");
+                if child_session.is_empty() || child_session == root_session_id {
+                    return;
+                }
+                if lock_named(&sessions, "render.sessions").remove(child_session) {
+                    lock_named(&target_contexts, "render.target_contexts").remove(child_session);
+                    detached_targets.fetch_add(1, Ordering::Relaxed);
+                    trace.record_target_detached(child_session);
                 }
             })
         };
@@ -828,6 +885,7 @@ impl Pool {
             let active = Arc::clone(&active);
             let sessions = Arc::clone(&sessions);
             let trace = trace.clone();
+            let network_counters = Arc::clone(&network_counters);
             conn.add_handler("Network.requestWillBeSent", move |event| {
                 if !tracked_session(&sessions, event.session_id.as_deref()) {
                     return;
@@ -839,11 +897,14 @@ impl Pool {
                     return;
                 }
                 let resource_type = field_str(&event.params, "type").unwrap_or("").to_string();
-                if !is_network_idle_candidate(&resource_type) {
-                    return;
-                }
                 let request = get_field(&event.params, "request");
                 let url = field_str(request, "url").unwrap_or("").to_string();
+                if !matches!(
+                    get_field(&event.params, "redirectResponse"),
+                    json::Value::Null
+                ) {
+                    network_counters.redirects.fetch_add(1, Ordering::Relaxed);
+                }
                 lock_named(&active, "render.active").insert(
                     ResponseKey::new(session_id, request_id),
                     ActiveRequest {
@@ -924,6 +985,7 @@ impl Pool {
             let target_contexts = Arc::clone(&target_contexts);
             let ignored_target_url_prefixes = ignored_target_url_prefixes.clone();
             let trace = trace.clone();
+            let network_counters = Arc::clone(&network_counters);
             conn.add_handler("Network.loadingFinished", move |event| {
                 if !tracked_session(&sessions, event.session_id.as_deref()) {
                     return;
@@ -933,6 +995,7 @@ impl Pool {
                 if let Some(request_id) = field_str(&event.params, "requestId") {
                     let key = ResponseKey::new(session_id, request_id);
                     lock_named(&active, "render.active").remove(&key);
+                    network_counters.completed.fetch_add(1, Ordering::Relaxed);
                     body_capture.completed.fetch_add(1, Ordering::Relaxed);
                     if let Some(meta) = lock_named(&responses, "render.responses").get_mut(&key) {
                         meta.encoded_len = get_field(&event.params, "encodedDataLength").as_u64();
@@ -1046,6 +1109,7 @@ impl Pool {
             let active = Arc::clone(&active);
             let sessions = Arc::clone(&sessions);
             let trace = trace.clone();
+            let network_counters = Arc::clone(&network_counters);
             conn.add_handler("Network.loadingFailed", move |event| {
                 if !tracked_session(&sessions, event.session_id.as_deref()) {
                     return;
@@ -1055,6 +1119,14 @@ impl Pool {
                 if let Some(request_id) = field_str(&event.params, "requestId") {
                     lock_named(&active, "render.active")
                         .remove(&ResponseKey::new(session_id, request_id));
+                    network_counters.failed.fetch_add(1, Ordering::Relaxed);
+                    let error_text = field_str(&event.params, "errorText").unwrap_or("");
+                    if field_bool(&event.params, "canceled").unwrap_or(false)
+                        || error_text.eq_ignore_ascii_case("net::ERR_ABORTED")
+                        || error_text.eq_ignore_ascii_case("net::ERR_CANCELED")
+                    {
+                        network_counters.canceled.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
             })
         };
@@ -1072,9 +1144,38 @@ impl Pool {
                 let _ = tx.send(());
             }
         });
+        let _frame_navigation_handler = {
+            let sessions = Arc::clone(&sessions);
+            let network_counters = Arc::clone(&network_counters);
+            let trace = trace.clone();
+            conn.add_handler("Page.frameNavigated", move |event| {
+                if !tracked_session(&sessions, event.session_id.as_deref()) {
+                    return;
+                }
+                let frame = get_field(&event.params, "frame");
+                network_counters.navigations.fetch_add(1, Ordering::Relaxed);
+                trace.record("Page.frameNavigated", event.session_id.as_deref(), {
+                    let mut extra = json::Object::new();
+                    if let Some(frame_id) = field_str(frame, "id") {
+                        extra.insert("frameId".into(), str(frame_id));
+                    }
+                    if let Some(parent_id) = field_str(frame, "parentId") {
+                        extra.insert("parentFrameId".into(), str(parent_id));
+                    }
+                    if let Some(url) = field_str(frame, "url") {
+                        extra.insert("url".into(), str(url));
+                    }
+                    extra
+                });
+            })
+        };
 
+        lock_named(&active, "render.active").clear();
+        lock_named(&responses, "render.responses").clear();
+        lock_named(&main_document, "render.main_document").take();
         conn.command(Some(session_id), "Page.navigate", obj(&[("url", str(url))]))
             .await?;
+        trace.record_phase("navigation_started");
 
         // Wait for the load event. This replaces both the old readyState
         // polling loop AND the fixed settle sleep. loadEventFired means all
@@ -1091,6 +1192,7 @@ impl Pool {
                 message: "CDP connection died during page load".into(),
             });
         }
+        trace.record_phase("navigation_loaded");
 
         if let Some((doc_url, content_type, _metadata)) =
             lock_named(&main_document, "render.main_document").clone()
@@ -1137,29 +1239,71 @@ impl Pool {
         eval_await(conn, session_id, crate::force_lazy_load_js())
             .await
             .ok();
+        trace.record_phase("lazy_forced");
 
         // Wait for the DOM to settle after load when requested. A zero settle
         // duration is useful for static benchmark fixtures and skips the
         // browser-side MutationObserver entirely.
         wait_for_dom_settled(conn, session_id, self.opts.common.settle).await;
+        trace.record_phase("initial_settle");
 
         if self.opts.common.scroll {
             eval_await(conn, session_id, auto_scroll_js()).await?;
             wait_for_dom_settled(conn, session_id, self.opts.common.settle).await;
+            trace.record_phase("scroll_settled");
         }
 
         eval_await(conn, session_id, preload_assets_js()).await?;
+        trace.record_phase("preload_complete");
         wait_for_network_idle(conn, &active).await;
 
-        eval_await(conn, session_id, crate::final_readiness_js())
-            .await
-            .ok();
-
-        // DOM fixups that must run before HTML capture: save form values,
-        // capture video posters, simplify <picture> elements.
+        // Apply capture-only serialization fixups before the final readiness
+        // pass so shadow roots, adopted styles, canvas replacements, and
+        // temporary-mutation cleanup participate in the stability decision.
         eval_await(conn, session_id, crate::pre_capture_fixups_js())
             .await
             .ok();
+
+        let capture_options = format!(
+            "window.__grabCaptureOptions = {{finalizeReveals:{}}};",
+            self.opts.common.finalize_reveals
+        );
+        eval_await(conn, session_id, &capture_options).await.ok();
+        eval_await(conn, session_id, crate::final_readiness_js())
+            .await
+            .ok();
+        // Finalization may start fetches (for example, reconstructed video
+        // sources). Reconcile the protocol-level request set after the page
+        // has finished its browser-side readiness pass, not only before it.
+        wait_for_network_idle(conn, &active).await;
+        trace.record_phase("finalization_complete");
+
+        // Client hooks remain immediately before HTML capture.
+        for source in &self.opts.common.pre_capture_hooks {
+            eval_await(conn, session_id, source).await.ok();
+        }
+
+        let visual = match self.opts.common.visual_stability {
+            VisualStabilityMode::StrictScreenshot => {
+                capture_visual_stability(
+                    conn,
+                    session_id,
+                    self.opts.common.visual_stability_tolerance_bytes,
+                )
+                .await
+            }
+            VisualStabilityMode::LayoutOnly | VisualStabilityMode::Disabled => VisualSnapshot {
+                stable: matches!(
+                    self.opts.common.visual_stability,
+                    VisualStabilityMode::LayoutOnly
+                ),
+                ..VisualSnapshot::default()
+            },
+        };
+        trace.record_phase("visual_stability_checked");
+        for (index, image) in visual.images.iter().enumerate() {
+            trace.write_artifact(&format!("screenshot-{index}.png"), image);
+        }
 
         // Capture HTML + page info in a single CDP round-trip instead of two
         // sequential eval_string calls.
@@ -1169,14 +1313,46 @@ impl Pool {
             "JSON.stringify({html:document.documentElement.outerHTML,url:location.href,title:document.title,canvases:window._grabCanvases||[],readiness:window.__grabReadinessSnapshot?window.__grabReadinessSnapshot():{}})",
         )
         .await?;
-        let (html, final_url, title, canvas_data_uris, readiness) =
+        trace.record_phase("html_captured");
+        let (html, final_url, title, canvas_data_uris, mut readiness) =
             parse_combined_page_info(&combined_json, url);
+        let (active_requests, open_streams, seen_requests, request_types) =
+            network_diagnostics(&active, &responses);
+        readiness.cdp_active_requests = active_requests;
+        readiness.cdp_open_streams = open_streams;
+        readiness.cdp_seen_requests = seen_requests;
+        readiness.cdp_request_types = request_types;
+        readiness.network_completed_requests = network_counters.completed.load(Ordering::Relaxed);
+        readiness.network_failed_requests = network_counters.failed.load(Ordering::Relaxed);
+        readiness.network_canceled_requests = network_counters.canceled.load(Ordering::Relaxed);
+        readiness.network_redirects = network_counters.redirects.load(Ordering::Relaxed);
+        readiness.navigation_count = network_counters.navigations.load(Ordering::Relaxed);
+        let (target_count, target_frame_count, worker_count, service_worker_count, extension_count) =
+            target_diagnostics(&target_contexts);
+        let frame_count = frame_diagnostics(&active, &responses).max(target_frame_count);
+        readiness.target_count = target_count;
+        readiness.frame_target_count = frame_count;
+        readiness.worker_target_count = worker_count;
+        readiness.service_worker_target_count = service_worker_count;
+        readiness.extension_target_count = extension_count;
+        readiness.detached_target_count = detached_targets.load(Ordering::Relaxed);
+        readiness.active_network = active_network_inventory(&active, &target_contexts);
+        readiness.visual_capture_count = visual.capture_count;
+        readiness.visual_stable = visual.stable;
+        readiness.visual_width = visual.width;
+        readiness.visual_height = visual.height;
+        readiness.visual_hashes = visual.hashes;
+        readiness.visual_layout_stable = visual.layout_stable;
+        readiness.visual_layout_width = visual.layout_width;
+        readiness.visual_layout_height = visual.layout_height;
+        trace.record_readiness(&readiness);
         let collected = if self.opts.common.collect_assets {
             self.drain_bodies(conn, &active, &body_capture).await?
         } else {
             Vec::new()
         };
 
+        trace.write("ok");
         Ok(RenderResult {
             html,
             final_url,
@@ -1539,6 +1715,15 @@ struct ActiveRequest {
     initiator: Option<String>,
 }
 
+#[derive(Default)]
+struct NetworkCounters {
+    completed: AtomicU64,
+    failed: AtomicU64,
+    canceled: AtomicU64,
+    redirects: AtomicU64,
+    navigations: AtomicU64,
+}
+
 struct TargetContext {
     target_id: String,
     target_type: String,
@@ -1548,10 +1733,6 @@ struct TargetContext {
 fn tracked_session(sessions: &Mutex<FxHashSet<String>>, session_id: Option<&str>) -> bool {
     session_id
         .is_some_and(|session_id| lock_named(sessions, "render.sessions").contains(session_id))
-}
-
-fn is_network_idle_candidate(resource_type: &str) -> bool {
-    !matches!(resource_type, "WebSocket" | "EventSource")
 }
 
 fn ignored_auxiliary_target(context: &TargetContext, prefixes: &[String]) -> bool {
@@ -1588,7 +1769,12 @@ async fn wait_for_network_idle(
                 }
                 fresh
             });
-            active.len()
+            active
+                .values()
+                .filter(|request| {
+                    !matches!(request.resource_type.as_str(), "WebSocket" | "EventSource")
+                })
+                .count()
         };
 
         if active_count == 0 {
@@ -1606,6 +1792,211 @@ async fn wait_for_network_idle(
         }
         rt::sleep(Duration::from_millis(100)).await;
     }
+}
+
+fn network_diagnostics(
+    active: &Mutex<FxHashMap<ResponseKey, ActiveRequest>>,
+    responses: &Mutex<FxHashMap<ResponseKey, ResponseMeta>>,
+) -> (u64, u64, u64, Vec<String>) {
+    let active = lock_named(active, "render.active");
+    let responses = lock_named(responses, "render.responses");
+    let mut types = FxHashSet::default();
+    let mut open_streams = 0;
+    for request in active.values() {
+        types.insert(request.resource_type.clone());
+        if matches!(request.resource_type.as_str(), "WebSocket" | "EventSource") {
+            open_streams += 1;
+        }
+    }
+    for response in responses.values() {
+        types.insert(response.resource_type.clone());
+    }
+    let mut types: Vec<_> = types.into_iter().collect();
+    types.sort();
+    (
+        active.len() as u64,
+        open_streams,
+        (responses.len() + active.len()) as u64,
+        types,
+    )
+}
+
+fn target_diagnostics(
+    contexts: &Mutex<FxHashMap<String, TargetContext>>,
+) -> (u64, u64, u64, u64, u64) {
+    let contexts = lock_named(contexts, "render.target_contexts");
+    let mut frames = 0;
+    let mut workers = 0;
+    let mut service_workers = 0;
+    let mut extensions = 0;
+    for context in contexts.values() {
+        match context.target_type.as_str() {
+            "iframe" => frames += 1,
+            "worker" | "shared_worker" => workers += 1,
+            "service_worker" => service_workers += 1,
+            "extension" => extensions += 1,
+            _ => {}
+        }
+    }
+    (
+        contexts.len() as u64,
+        frames,
+        workers,
+        service_workers,
+        extensions,
+    )
+}
+
+fn frame_diagnostics(
+    active: &Mutex<FxHashMap<ResponseKey, ActiveRequest>>,
+    responses: &Mutex<FxHashMap<ResponseKey, ResponseMeta>>,
+) -> u64 {
+    let active = lock_named(active, "render.active");
+    let responses = lock_named(responses, "render.responses");
+    let mut frames = FxHashSet::default();
+    for request in active.values() {
+        if let Some(frame_id) = &request.frame_id {
+            frames.insert(frame_id.clone());
+        }
+    }
+    for response in responses.values() {
+        if let Some(frame_id) = &response.frame_id {
+            frames.insert(frame_id.clone());
+        }
+    }
+    frames.len().saturating_sub(1) as u64
+}
+
+fn active_network_inventory(
+    active: &Mutex<FxHashMap<ResponseKey, ActiveRequest>>,
+    contexts: &Mutex<FxHashMap<String, TargetContext>>,
+) -> Vec<ActiveNetworkSnapshot> {
+    let active = lock_named(active, "render.active");
+    let contexts = lock_named(contexts, "render.target_contexts");
+    active
+        .iter()
+        .map(|(key, request)| {
+            let context = contexts.get(&key.session_id);
+            ActiveNetworkSnapshot {
+                session_id: key.session_id.clone(),
+                target_type: context
+                    .map(|context| context.target_type.clone())
+                    .unwrap_or_else(|| "unknown".into()),
+                frame_id: request.frame_id.clone().unwrap_or_default(),
+                resource_type: request.resource_type.clone(),
+                url: request.url.clone(),
+            }
+        })
+        .collect()
+}
+
+#[derive(Debug, Default)]
+struct VisualSnapshot {
+    capture_count: u64,
+    stable: bool,
+    width: u64,
+    height: u64,
+    hashes: Vec<String>,
+    layout_stable: bool,
+    layout_width: u64,
+    layout_height: u64,
+    images: Vec<Vec<u8>>,
+}
+
+async fn capture_visual_stability(
+    conn: &CdpConnection,
+    session_id: &str,
+    tolerance_bytes: u64,
+) -> VisualSnapshot {
+    let first = capture_screenshot(conn, session_id).await;
+    let first_layout = capture_layout_metrics(conn, session_id).await;
+    rt::sleep(Duration::from_millis(50)).await;
+    let second = capture_screenshot(conn, session_id).await;
+    let second_layout = capture_layout_metrics(conn, session_id).await;
+    let mut snapshot = VisualSnapshot {
+        capture_count: (first.is_some() as u64) + (second.is_some() as u64),
+        ..VisualSnapshot::default()
+    };
+    for bytes in [&first, &second].into_iter().flatten() {
+        let (width, height) = png_dimensions(bytes).unwrap_or_default();
+        snapshot.width = snapshot.width.max(width);
+        snapshot.height = snapshot.height.max(height);
+        snapshot.hashes.push(fnv1a_hash(bytes));
+        snapshot.images.push(bytes.clone());
+    }
+    let byte_difference = first
+        .as_deref()
+        .zip(second.as_deref())
+        .map(|(a, b)| {
+            a.iter()
+                .zip(b)
+                .filter(|(left, right)| left != right)
+                .count() as u64
+                + a.len().abs_diff(b.len()) as u64
+        })
+        .unwrap_or(u64::MAX);
+    snapshot.stable = snapshot.capture_count == 2
+        && snapshot.hashes.len() == 2
+        && byte_difference <= tolerance_bytes
+        && snapshot.width > 0
+        && snapshot.height > 0;
+    snapshot.layout_stable = first_layout.is_some() && first_layout == second_layout;
+    if let Some((width, height)) = first_layout {
+        snapshot.layout_width = width;
+        snapshot.layout_height = height;
+    }
+    snapshot.stable &= snapshot.layout_stable;
+    snapshot
+}
+
+async fn capture_screenshot(conn: &CdpConnection, session_id: &str) -> Option<Vec<u8>> {
+    let result = conn
+        .command(
+            Some(session_id),
+            "Page.captureScreenshot",
+            obj(&[
+                ("format", str("png")),
+                ("captureBeyondViewport", boolv(true)),
+                ("fromSurface", boolv(true)),
+            ]),
+        )
+        .await
+        .ok()?;
+    let data = field_str(&result, "data")?;
+    base64::engine::general_purpose::STANDARD.decode(data).ok()
+}
+
+async fn capture_layout_metrics(conn: &CdpConnection, session_id: &str) -> Option<(u64, u64)> {
+    let result = conn
+        .command(Some(session_id), "Page.getLayoutMetrics", obj(&[]))
+        .await
+        .ok()?;
+    let content = get_field(&result, "contentSize");
+    Some((
+        get_field(content, "width").as_u64().unwrap_or(0),
+        get_field(content, "height").as_u64().unwrap_or(0),
+    ))
+}
+
+fn png_dimensions(bytes: &[u8]) -> Option<(u64, u64)> {
+    (bytes.len() >= 24
+        && bytes.get(..8) == Some(b"\x89PNG\r\n\x1a\n")
+        && bytes.get(12..16) == Some(b"IHDR"))
+    .then(|| {
+        (
+            u32::from_be_bytes(bytes[16..20].try_into().unwrap()) as u64,
+            u32::from_be_bytes(bytes[20..24].try_into().unwrap()) as u64,
+        )
+    })
+}
+
+fn fnv1a_hash(bytes: &[u8]) -> String {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
 }
 
 fn should_collect_body(meta: &ResponseMeta) -> bool {
@@ -1708,6 +2099,54 @@ impl DebugTrace {
         self.record(method, event.session_id.as_deref(), extra);
     }
 
+    fn record_phase(&self, phase: &str) {
+        self.record(phase, None, json::Object::new());
+    }
+
+    fn record_readiness(&self, readiness: &ReadinessSnapshot) {
+        let mut extra = json::Object::new();
+        extra.insert("termination".into(), str(&readiness.termination));
+        extra.insert(
+            "terminationReason".into(),
+            str(readiness.termination_reason.as_str()),
+        );
+        extra.insert("domMutations".into(), num(readiness.dom_mutations));
+        extra.insert(
+            "lastMutationMs".into(),
+            num(readiness.last_mutation_ms as u64),
+        );
+        extra.insert("pendingTimers".into(), num(readiness.pending_timers));
+        extra.insert("pendingNetwork".into(), num(readiness.pending_network));
+        extra.insert("activeRequests".into(), num(readiness.cdp_active_requests));
+        extra.insert(
+            "networkCompleted".into(),
+            num(readiness.network_completed_requests),
+        );
+        extra.insert(
+            "networkFailed".into(),
+            num(readiness.network_failed_requests),
+        );
+        extra.insert("stableFrames".into(), num(readiness.stable_frames));
+        extra.insert("layoutShifts".into(), num(readiness.layout_shifts));
+        extra.insert("visualStable".into(), boolv(readiness.visual_stable));
+        extra.insert(
+            "visualLayoutStable".into(),
+            boolv(readiness.visual_layout_stable),
+        );
+        extra.insert("visualWidth".into(), num(readiness.visual_width));
+        extra.insert("visualHeight".into(), num(readiness.visual_height));
+        self.record("readiness_snapshot", None, extra);
+    }
+
+    fn write_artifact(&self, name: &str, bytes: &[u8]) {
+        let Some(dir) = &self.dir else {
+            return;
+        };
+        if std::fs::create_dir_all(dir).is_ok() {
+            let _ = std::fs::write(dir.join(name), bytes);
+        }
+    }
+
     fn record_target_attached(&self, event: &CdpEvent) {
         if self.dir.is_none() {
             return;
@@ -1728,6 +2167,14 @@ impl DebugTrace {
             "Target.attachedToTarget",
             event.session_id.as_deref(),
             extra,
+        );
+    }
+
+    fn record_target_detached(&self, session_id: &str) {
+        self.record(
+            "Target.detachedFromTarget",
+            Some(session_id),
+            json::Object::new(),
         );
     }
 
@@ -1848,21 +2295,30 @@ async fn launch_managed_browser(opts: &Options) -> Result<BrowserState, String> 
     let mut last_error = None;
     for _ in 0..2 {
         cleanup_chromium_profile(&opts.profile_dir);
-        let port = process::free_port()?;
+        let environment = opts.startup_environment.clone();
+        let port = match &environment {
+            Some(environment) => environment.port,
+            None => process::free_port()?,
+        };
         let binary = opts.binary.clone();
         let profile_dir = opts.profile_dir.clone();
         let extensions = opts.extensions.clone();
         let headless = opts.common.headless;
         let http_only = opts.common.http_only;
-        let mut child = rt::spawn_blocking(move || {
-            launch_chromium(
+        let mut child = rt::spawn_blocking(move || match environment {
+            Some(environment) => launch_chromium_with_args(
+                &environment.binary,
+                &environment.profile_dir,
+                &environment.args,
+            ),
+            None => launch_chromium(
                 &binary,
                 &profile_dir,
                 port,
                 headless,
                 http_only,
                 &extensions,
-            )
+            ),
         })
         .await
         .map_err(|e| format!("spawn Chromium: {e}"))??;
@@ -1952,6 +2408,20 @@ pub(crate) fn launch_chromium(
     if !extensions.is_empty() {
         set_developer_mode_pref(profile_dir);
     }
+    let args = chromium_args(profile_dir, port, headless, http_only, extensions);
+    launch_chromium_with_args(binary, profile_dir, &args)
+}
+
+fn launch_chromium_with_args(
+    binary: &Path,
+    profile_dir: &Path,
+    args: &[String],
+) -> Result<Child, String> {
+    std::fs::create_dir_all(profile_dir).map_err(|e| format!("create profile dir: {e}"))?;
+    if args.iter().any(|arg| arg.starts_with("--load-extension=")) {
+        set_developer_mode_pref(profile_dir);
+    }
+
     let log = std::fs::OpenOptions::new()
         .create(true)
         .write(true)
@@ -1959,11 +2429,9 @@ pub(crate) fn launch_chromium(
         .open(profile_dir.join("chromium.log"))
         .map_err(|e| format!("open log: {e}"))?;
 
-    let args = chromium_args(profile_dir, port, headless, http_only, extensions);
-
     Command::new(binary)
         .process_group(0)
-        .args(&args)
+        .args(args)
         .stdout(Stdio::from(
             log.try_clone().map_err(|e| format!("clone log: {e}"))?,
         ))
@@ -2696,7 +3164,7 @@ fn fail_pending(inner: &CdpInner, message: String) {
     }
 }
 
-fn handle_message(text: &str, inner: &CdpInner) {
+fn handle_message(text: &str, inner: &Arc<CdpInner>) {
     let value: json::Value = match json::from_str(text) {
         Ok(value) => value,
         Err(_) => {
@@ -2707,20 +3175,28 @@ fn handle_message(text: &str, inner: &CdpInner) {
 
     if let json::Value::Object(obj) = &value {
         if let Some(id) = obj.get("id").and_then(value_u64) {
-            let mut pending = lock_named(&inner.pending, "cdp.pending");
-            if let Some(pending) = pending.remove(&id) {
-                if let Some(error) = obj.get("error") {
-                    let message = field_str(error, "message").unwrap_or("unknown").to_string();
-                    let code = get_field(error, "code").as_i64();
-                    let _ = pending.tx.send(Err(CdpError {
-                        kind: CdpErrorKind::Protocol,
-                        message,
-                        code,
-                    }));
-                } else {
-                    let result = obj.get("result").cloned().unwrap_or(json::Value::Null);
-                    let _ = pending.tx.send(Ok(result));
-                }
+            if let Ok(mut pending) = inner.pending.try_lock() {
+                resolve_pending(&mut pending, id, obj);
+            } else {
+                let inner = Arc::clone(inner);
+                let response = obj.clone();
+                rt::spawn(async move {
+                    let deadline = Instant::now() + Duration::from_millis(100);
+                    loop {
+                        if let Ok(mut pending) = inner.pending.try_lock() {
+                            resolve_pending(&mut pending, id, &response);
+                            break;
+                        }
+                        if Instant::now() >= deadline {
+                            tracing::warn!(
+                                id,
+                                "dropping delayed CDP response after bounded lock wait"
+                            );
+                            break;
+                        }
+                        rt::sleep(Duration::from_millis(1)).await;
+                    }
+                });
             }
             return;
         }
@@ -2728,21 +3204,63 @@ fn handle_message(text: &str, inner: &CdpInner) {
         if let Some(method) = obj.get("method").and_then(val_str) {
             let params = obj.get("params").cloned().unwrap_or(json::Value::Null);
             let session_id = obj.get("sessionId").and_then(val_str).map(str::to_string);
-            let method_handlers = lock_named(&inner.handlers, "cdp.handlers")
-                .get(method)
-                .map(|handlers| {
-                    handlers
-                        .iter()
-                        .map(|handler| Arc::clone(&handler.handler))
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
-            for handler in method_handlers {
-                handler(CdpEvent {
-                    session_id: session_id.clone(),
-                    params: params.clone(),
+            let event = CdpEvent { session_id, params };
+            if let Ok(handlers) = inner.handlers.try_lock() {
+                dispatch_event_handlers(&handlers, method, event);
+            } else {
+                let inner = Arc::clone(inner);
+                let method = method.to_string();
+                rt::spawn(async move {
+                    let deadline = Instant::now() + Duration::from_millis(100);
+                    loop {
+                        if let Ok(handlers) = inner.handlers.try_lock() {
+                            dispatch_event_handlers(&handlers, &method, event);
+                            break;
+                        }
+                        if Instant::now() >= deadline {
+                            tracing::warn!(method = %method, "dropping delayed CDP event after bounded lock wait");
+                            break;
+                        }
+                        rt::sleep(Duration::from_millis(1)).await;
+                    }
                 });
             }
+        }
+    }
+}
+
+fn dispatch_event_handlers(
+    handlers: &FxHashMap<String, Vec<RegisteredHandler>>,
+    method: &str,
+    event: CdpEvent,
+) {
+    let method_handlers = handlers
+        .get(method)
+        .map(|handlers| {
+            handlers
+                .iter()
+                .map(|handler| Arc::clone(&handler.handler))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    for handler in method_handlers {
+        handler(event.clone());
+    }
+}
+
+fn resolve_pending(pending: &mut FxHashMap<u64, Pending>, id: u64, obj: &json::Object) {
+    if let Some(pending) = pending.remove(&id) {
+        if let Some(error) = obj.get("error") {
+            let message = field_str(error, "message").unwrap_or("unknown").to_string();
+            let code = get_field(error, "code").as_i64();
+            let _ = pending.tx.send(Err(CdpError {
+                kind: CdpErrorKind::Protocol,
+                message,
+                code,
+            }));
+        } else {
+            let result = obj.get("result").cloned().unwrap_or(json::Value::Null);
+            let _ = pending.tx.send(Ok(result));
         }
     }
 }
@@ -2845,12 +3363,27 @@ fn parse_combined_page_info(
             termination: field_str(get_field(&info, "readiness"), "termination")
                 .unwrap_or("unknown")
                 .to_string(),
+            termination_reason: ReadinessReason::parse(
+                field_str(get_field(&info, "readiness"), "terminationReason").unwrap_or("unknown"),
+            ),
             dom_mutations: get_field(get_field(&info, "readiness"), "domMutations")
                 .as_u64()
                 .unwrap_or(0),
+            last_mutation_ms: get_field(get_field(&info, "readiness"), "lastMutation")
+                .as_f64()
+                .unwrap_or(0.0),
             pending_timers: get_field(get_field(&info, "readiness"), "pendingTimers")
                 .as_u64()
                 .unwrap_or(0),
+            pending_intervals: get_field(get_field(&info, "readiness"), "pendingIntervals")
+                .as_u64()
+                .unwrap_or(0),
+            pending_idle_callbacks: get_field(
+                get_field(&info, "readiness"),
+                "pendingIdleCallbacks",
+            )
+            .as_u64()
+            .unwrap_or(0),
             pending_animation_frames: get_field(
                 get_field(&info, "readiness"),
                 "pendingAnimationFrames",
@@ -2863,12 +3396,135 @@ fn parse_combined_page_info(
             pending_images: get_field(get_field(&info, "readiness"), "pendingImages")
                 .as_u64()
                 .unwrap_or(0),
+            pending_videos: get_field(get_field(&info, "readiness"), "pendingVideos")
+                .as_u64()
+                .unwrap_or(0),
             pending_xhr: get_field(get_field(&info, "readiness"), "pendingXhr")
+                .as_u64()
+                .unwrap_or(0),
+            pending_web_sockets: get_field(get_field(&info, "readiness"), "pendingWebSockets")
+                .as_u64()
+                .unwrap_or(0),
+            pending_event_sources: get_field(get_field(&info, "readiness"), "pendingEventSources")
+                .as_u64()
+                .unwrap_or(0),
+            pending_custom_elements: get_field(
+                get_field(&info, "readiness"),
+                "pendingCustomElements",
+            )
+            .as_u64()
+            .unwrap_or(0),
+            pending_fonts: get_field(get_field(&info, "readiness"), "pendingFonts")
+                .as_u64()
+                .unwrap_or(0),
+            pending_microtasks: get_field(get_field(&info, "readiness"), "pendingMicrotasks")
+                .as_u64()
+                .unwrap_or(0),
+            cdp_active_requests: get_field(get_field(&info, "readiness"), "cdpActiveRequests")
+                .as_u64()
+                .unwrap_or(0),
+            cdp_open_streams: get_field(get_field(&info, "readiness"), "cdpOpenStreams")
+                .as_u64()
+                .unwrap_or(0),
+            cdp_seen_requests: get_field(get_field(&info, "readiness"), "cdpSeenRequests")
+                .as_u64()
+                .unwrap_or(0),
+            cdp_request_types: string_array(get_field(
+                get_field(&info, "readiness"),
+                "cdpRequestTypes",
+            )),
+            lazy_strategies: string_array(get_field(
+                get_field(&info, "readiness"),
+                "lazyStrategies",
+            )),
+            outstanding_lazy_observers: get_field(
+                get_field(&info, "readiness"),
+                "outstandingLazyObservers",
+            )
+            .as_u64()
+            .unwrap_or(0),
+            active_network: Vec::new(),
+            policy_changes: string_array(get_field(get_field(&info, "readiness"), "policyChanges")),
+            content_elements: get_field(get_field(&info, "readiness"), "contentElements")
+                .as_u64()
+                .unwrap_or(0),
+            control_elements: get_field(get_field(&info, "readiness"), "controlElements")
+                .as_u64()
+                .unwrap_or(0),
+            overlay_elements: get_field(get_field(&info, "readiness"), "overlayElements")
+                .as_u64()
+                .unwrap_or(0),
+            loading_elements: get_field(get_field(&info, "readiness"), "loadingElements")
+                .as_u64()
+                .unwrap_or(0),
+            decorative_elements: get_field(get_field(&info, "readiness"), "decorativeElements")
+                .as_u64()
+                .unwrap_or(0),
+            network_completed_requests: get_field(
+                get_field(&info, "readiness"),
+                "networkCompletedRequests",
+            )
+            .as_u64()
+            .unwrap_or(0),
+            network_failed_requests: get_field(
+                get_field(&info, "readiness"),
+                "networkFailedRequests",
+            )
+            .as_u64()
+            .unwrap_or(0),
+            network_canceled_requests: get_field(
+                get_field(&info, "readiness"),
+                "networkCanceledRequests",
+            )
+            .as_u64()
+            .unwrap_or(0),
+            network_redirects: get_field(get_field(&info, "readiness"), "networkRedirects")
+                .as_u64()
+                .unwrap_or(0),
+            navigation_count: get_field(get_field(&info, "readiness"), "navigationCount")
+                .as_u64()
+                .unwrap_or(0),
+            target_count: get_field(get_field(&info, "readiness"), "targetCount")
+                .as_u64()
+                .unwrap_or(0),
+            frame_target_count: get_field(get_field(&info, "readiness"), "frameTargetCount")
+                .as_u64()
+                .unwrap_or(0),
+            worker_target_count: get_field(get_field(&info, "readiness"), "workerTargetCount")
+                .as_u64()
+                .unwrap_or(0),
+            service_worker_target_count: get_field(
+                get_field(&info, "readiness"),
+                "serviceWorkerTargetCount",
+            )
+            .as_u64()
+            .unwrap_or(0),
+            extension_target_count: get_field(
+                get_field(&info, "readiness"),
+                "extensionTargetCount",
+            )
+            .as_u64()
+            .unwrap_or(0),
+            detached_target_count: get_field(get_field(&info, "readiness"), "detachedTargetCount")
                 .as_u64()
                 .unwrap_or(0),
             stylesheet_count: get_field(get_field(&info, "readiness"), "stylesheetCount")
                 .as_u64()
                 .unwrap_or(0),
+            stylesheet_order: match get_field(get_field(&info, "readiness"), "stylesheetOrder") {
+                json::Value::Array(values) => values
+                    .iter()
+                    .filter_map(|value| match value {
+                        json::Value::String(value) => Some(value.clone()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            },
+            stylesheet_details: stylesheet_snapshots(get_field(
+                get_field(&info, "readiness"),
+                "stylesheetDetails",
+            )),
             unreadable_stylesheets: get_field(
                 get_field(&info, "readiness"),
                 "unreadableStylesheets",
@@ -2878,12 +3534,51 @@ fn parse_combined_page_info(
             hidden_content: get_field(get_field(&info, "readiness"), "hiddenContent")
                 .as_u64()
                 .unwrap_or(0),
+            hidden_content_samples: string_array(get_field(
+                get_field(&info, "readiness"),
+                "hiddenContentSamples",
+            )),
+            hidden_content_bounds: hidden_content_bounds(get_field(
+                get_field(&info, "readiness"),
+                "hiddenContentBounds",
+            )),
             component_finalizations: get_field(
                 get_field(&info, "readiness"),
                 "componentFinalizations",
             )
             .as_u64()
             .unwrap_or(0),
+            activity_quiet_polls: get_field(get_field(&info, "readiness"), "activityQuietPolls")
+                .as_u64()
+                .unwrap_or(0),
+            activity_deadline_ms: get_field(get_field(&info, "readiness"), "activityDeadlineMs")
+                .as_u64()
+                .unwrap_or(0),
+            stable_frames: get_field(get_field(&info, "readiness"), "stableFrames")
+                .as_u64()
+                .unwrap_or(0),
+            layout_shifts: get_field(get_field(&info, "readiness"), "layoutShifts")
+                .as_u64()
+                .unwrap_or(0),
+            visual_capture_count: get_field(get_field(&info, "readiness"), "visualCaptureCount")
+                .as_u64()
+                .unwrap_or(0),
+            visual_stable: get_field(get_field(&info, "readiness"), "visualStable").as_bool(),
+            visual_width: get_field(get_field(&info, "readiness"), "visualWidth")
+                .as_u64()
+                .unwrap_or(0),
+            visual_height: get_field(get_field(&info, "readiness"), "visualHeight")
+                .as_u64()
+                .unwrap_or(0),
+            visual_hashes: string_array(get_field(get_field(&info, "readiness"), "visualHashes")),
+            visual_layout_stable: get_field(get_field(&info, "readiness"), "visualLayoutStable")
+                .as_bool(),
+            visual_layout_width: get_field(get_field(&info, "readiness"), "visualLayoutWidth")
+                .as_u64()
+                .unwrap_or(0),
+            visual_layout_height: get_field(get_field(&info, "readiness"), "visualLayoutHeight")
+                .as_u64()
+                .unwrap_or(0),
         };
         (html, url, title, canvases, readiness)
     } else {
@@ -3010,6 +3705,40 @@ fn value_array(v: &json::Value) -> &[json::Value] {
         json::Value::Array(values) => values,
         _ => &[],
     }
+}
+
+fn string_array(v: &json::Value) -> Vec<String> {
+    value_array(v)
+        .iter()
+        .filter_map(|value| val_str(value).map(str::to_string))
+        .collect()
+}
+
+fn stylesheet_snapshots(v: &json::Value) -> Vec<StylesheetSnapshot> {
+    value_array(v)
+        .iter()
+        .map(|value| StylesheetSnapshot {
+            url: field_str(value, "url").unwrap_or("").to_string(),
+            media: field_str(value, "media").unwrap_or("").to_string(),
+            disabled: get_field(value, "disabled").as_bool(),
+            readable: get_field(value, "readable").as_bool(),
+            rule_count: get_field(value, "ruleCount").as_u64().unwrap_or(0),
+            order: get_field(value, "order").as_u64().unwrap_or(0),
+        })
+        .collect()
+}
+
+fn hidden_content_bounds(v: &json::Value) -> Vec<HiddenContentBounds> {
+    value_array(v)
+        .iter()
+        .map(|value| HiddenContentBounds {
+            selector: field_str(value, "selector").unwrap_or("").to_string(),
+            x: get_field(value, "x").as_f64().unwrap_or(0.0),
+            y: get_field(value, "y").as_f64().unwrap_or(0.0),
+            width: get_field(value, "width").as_f64().unwrap_or(0.0),
+            height: get_field(value, "height").as_f64().unwrap_or(0.0),
+        })
+        .collect()
 }
 
 fn value_u64(v: &json::Value) -> Option<u64> {
@@ -3258,6 +3987,18 @@ mod tests {
     }
 
     #[test]
+    fn test_png_dimensions_and_hash_are_deterministic() {
+        let mut png = vec![
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, b'I', b'H', b'D', b'R',
+        ];
+        png.extend_from_slice(&1680u32.to_be_bytes());
+        png.extend_from_slice(&947u32.to_be_bytes());
+        assert_eq!(png_dimensions(&png), Some((1680, 947)));
+        assert_eq!(fnv1a_hash(&png), fnv1a_hash(&png));
+        assert_ne!(fnv1a_hash(&png), fnv1a_hash(b"different"));
+    }
+
+    #[test]
     fn test_startup_environment_resolves_managed_profile_and_exact_args() {
         async_io::block_on(async {
             let root = std::env::temp_dir().join(format!(
@@ -3399,10 +4140,16 @@ mod tests {
                 settle: Duration::from_secs(1),
                 render_timeout: Duration::from_secs(30),
                 scroll: false,
+                load_deferred_before_frames: true,
+                finalize_reveals: true,
+                document_start_hooks: Vec::new(),
+                pre_capture_hooks: Vec::new(),
                 http_only: false,
                 collect_assets: true,
                 ignored_target_url_prefixes: Vec::new(),
                 tab_jitter: Duration::ZERO,
+                visual_stability: crate::VisualStabilityMode::LayoutOnly,
+                visual_stability_tolerance_bytes: 0,
             },
             binary: PathBuf::from("chromium"),
             profile_dir: PathBuf::from("/tmp/p"),
@@ -3412,6 +4159,7 @@ mod tests {
             stealth: true,
             debug_trace_dir: None,
             user_agent: "test-ua/1.0".to_string(),
+            startup_environment: None,
         };
         assert_eq!(opts.user_agent, "test-ua/1.0");
         // Verify the field survives clone — it's used inside render_target_inner

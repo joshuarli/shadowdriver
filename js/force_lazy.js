@@ -73,6 +73,21 @@
         const ratio = Math.min(realVH / sh, realVW / sw);
         if (ratio < 1) {
             const ox = (realVH / sh < 1 ? "50%" : "0") + " " + (realVW / sw < 1 ? "50%" : "0") + " 0";
+            const rootStyle = document.documentElement.style;
+            window.__grabTemporaryMutations = window.__grabTemporaryMutations || [];
+            window.__grabTemporaryMutations.push({
+                element: document.documentElement,
+                properties: ["transform", "transform-origin", "min-height"].map(name => ({
+                    name,
+                    value: rootStyle.getPropertyValue(name),
+                    priority: rootStyle.getPropertyPriority(name),
+                })),
+                attributes: [{
+                    name: "data-grab-temporary",
+                    value: document.documentElement.getAttribute("data-grab-temporary"),
+                }],
+            });
+            document.documentElement.setAttribute("data-grab-temporary", "viewport");
             document.documentElement.style.setProperty("transform", "scale3d(" + ratio + ", " + ratio + ", 1)", "important");
             document.documentElement.style.setProperty("transform-origin", ox, "important");
             document.documentElement.style.setProperty("min-height", (100 / ratio) + "vh", "important");
