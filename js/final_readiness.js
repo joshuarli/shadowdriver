@@ -1,5 +1,18 @@
 (async () => {
     const state = window.__grabReadinessState || {};
+    let layoutMutationObserver;
+    try {
+        if (window.MutationObserver && document.body) {
+            layoutMutationObserver = new MutationObserver(records => {
+                state.layoutShifts = (state.layoutShifts || 0) + records.length;
+            });
+            layoutMutationObserver.observe(document.body, {
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['class', 'style'],
+            });
+        }
+    } catch (_) {}
     const finalizeReveals = !window.__grabCaptureOptions ||
         window.__grabCaptureOptions.finalizeReveals !== false;
     const wait = (promise, ms) => Promise.race([promise, new Promise(resolve => setTimeout(resolve, ms))]);
@@ -274,6 +287,7 @@
         + (state.customElements?.size || 0)
         + (state.fonts?.size || 0)
         + (state.frames?.size || 0)
+        + (state.intervals?.size || 0)
         + (state.microtasks || 0);
     const activityDeadline = performance.now() + 5000;
     let activityQuiet = 0;
@@ -282,6 +296,21 @@
         else activityQuiet = 0;
         await new Promise(resolve => setTimeout(resolve, 100));
     }
+
+    let resizeObserver;
+    try {
+        if (window.ResizeObserver && document.body) {
+            let previousSize;
+            resizeObserver = new ResizeObserver(entries => {
+                entries.forEach(entry => {
+                    const size = `${entry.contentRect.width},${entry.contentRect.height}`;
+                    if (previousSize && size !== previousSize) state.layoutShifts = (state.layoutShifts || 0) + 1;
+                    previousSize = size;
+                });
+            });
+            resizeObserver.observe(document.body);
+        }
+    } catch (_) {}
 
     let previous = '';
     let stable = 0;
@@ -296,6 +325,8 @@
         if (current === previous) stable++; else stable = 0;
         previous = current;
     }
+    resizeObserver?.disconnect();
+    layoutMutationObserver?.disconnect();
     if (state) {
         state.activityQuietPolls = activityQuiet;
         state.activityDeadlineMs = 5000;
@@ -317,6 +348,8 @@
             state.terminationReason = 'custom_elements';
         } else if ((state.frames?.size || 0) > 0) {
             state.terminationReason = 'animation_frames';
+        } else if ((state.intervals?.size || 0) > 0) {
+            state.terminationReason = 'intervals';
         } else if (state.domMutations && state.domMutations !== state.lastSettledDomMutations) {
             state.terminationReason = 'dom_mutations';
         } else {

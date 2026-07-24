@@ -1,0 +1,25 @@
+<!doctype html>
+<title>visual stability fixture</title>
+<style>#box { width: 120px; height: 40px; background: teal; }</style>
+<div id="box"></div>
+<script>
+  let frames = 0;
+  function settle() {
+    frames += 1;
+    document.querySelector('#box').style.transform = `translateX(${Math.max(0, 12 - frames)}px)`;
+    if (frames === 5) document.querySelector('#box').style.height = '80px';
+    if (frames < 12) requestAnimationFrame(settle);
+  }
+  requestAnimationFrame(settle);
+  let shifts = 0;
+  function shiftLayout() {
+    document.querySelector('#box').style.height = shifts % 2 ? '40px' : '2000px';
+    shifts += 1;
+    if (shifts < 12) setTimeout(shiftLayout, 30);
+  }
+  function waitForCapture() {
+    if (window.__grabCaptureOptions) setTimeout(shiftLayout, 50);
+    else setTimeout(waitForCapture, 10);
+  }
+  waitForCapture();
+</script>

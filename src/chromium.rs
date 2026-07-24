@@ -460,7 +460,8 @@ impl Pool {
             };
             *lock_named(&tab.metrics, "tab.metrics") = metrics;
         }
-        if std::env::var_os("SHADOWDRIVER_PURGE_JAVASCRIPT_MEMORY").is_some() && !tab_conn.is_dead()
+        if std::env::var_os("SHADOWDRIVER_PURGE_JAVASCRIPT_MEMORY").is_some()
+            && !tab_conn.is_dead()
             && let Err(error) = tab_conn
                 .command(
                     Some(&tab.session_id),
@@ -468,9 +469,9 @@ impl Pool {
                     obj(&[]),
                 )
                 .await
-            {
-                tracing::warn!(%error, "Chromium JavaScript memory purge failed");
-            }
+        {
+            tracing::warn!(%error, "Chromium JavaScript memory purge failed");
+        }
         cleanup.cleanup().await;
         result
     }
@@ -854,9 +855,10 @@ impl Pool {
                     .find(|context| context.target_id == target_id)
                 {
                     if let Some(url) = field_str(target, "url")
-                        && !url.is_empty() {
-                            context.url = url.to_string();
-                        }
+                        && !url.is_empty()
+                    {
+                        context.url = url.to_string();
+                    }
                     if let Some(target_type) = field_str(target, "type") {
                         context.target_type = target_type.to_string();
                     }

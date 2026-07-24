@@ -2,3 +2,4 @@
 <title>tab fixture</title>
 <p>shadowdriver tab fixture</p>
 <iframe src="/frame.html"></iframe>
+<script>document.body.dataset.tab = new URL(location.href).searchParams.get('tab') || 'missing';</script>

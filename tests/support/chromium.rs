@@ -1,8 +1,21 @@
 use std::path::PathBuf;
 use std::process::Child;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use shadowdriver::{ChromiumStartupEnvironment, ChromiumStartupOptions, DEFAULT_CHROMIUM_BINARY};
+use shadowdriver::{
+    BackendOptions, BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions,
+    ChromiumStartupEnvironment, ChromiumStartupOptions, DEFAULT_CHROMIUM_BINARY, Pool,
+    VisualStabilityMode,
+};
+
+static BROWSER_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+pub fn browser_test_lock() -> MutexGuard<'static, ()> {
+    BROWSER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 pub fn temp_profile_dir(prefix: &str) -> PathBuf {
     let nanos = SystemTime::now()
@@ -35,6 +48,52 @@ pub async fn startup_environment_with_http_only(
         .or_else(|| std::env::var_os("SHADOWDRIVER_UBLOCK_HEADFUL"))
         .is_none();
     shadowdriver::chromium_startup_environment(options).await
+}
+
+pub async fn render_pool(
+    profile_root: PathBuf,
+    settle: std::time::Duration,
+    scroll: bool,
+    visual_stability: VisualStabilityMode,
+) -> Result<Pool, shadowdriver::BrowserError> {
+    let environment =
+        startup_environment_with_http_only(profile_root.clone(), Vec::new(), false, true)
+            .await
+            .map_err(|message| shadowdriver::BrowserError::Backend {
+                backend: "chromium",
+                message,
+            })?;
+    Pool::new(BrowserOptions {
+        common: BrowserCommonOptions {
+            headless: true,
+            workers: 4,
+            settle,
+            render_timeout: std::time::Duration::from_secs(30),
+            scroll,
+            load_deferred_before_frames: true,
+            finalize_reveals: true,
+            document_start_hooks: Vec::new(),
+            pre_capture_hooks: Vec::new(),
+            http_only: true,
+            collect_assets: true,
+            ignored_target_url_prefixes: Vec::new(),
+            tab_jitter: std::time::Duration::ZERO,
+            visual_stability,
+            visual_stability_tolerance_bytes: 0,
+        },
+        backend: BackendOptions::Chromium(ChromiumBackendOptions {
+            binary: environment.binary.clone(),
+            profile_dir: environment.profile_dir.clone(),
+            control_url: None,
+            fresh_browser: true,
+            extensions: environment.extensions.clone(),
+            stealth: false,
+            debug_trace_dir: None,
+            user_agent: "shadowdriver-coverage/1.0".to_owned(),
+            startup_environment: Some(environment),
+        }),
+    })
+    .await
 }
 
 pub struct ManagedChromium {

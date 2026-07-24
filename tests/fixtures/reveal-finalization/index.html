@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>reveal finalization fixture</title>
+<style>
+  .animate-on-scroll { width: 260px; height: 80px; opacity: 0; visibility: hidden; }
+  .modal { width: 200px; height: 100px; opacity: 0; visibility: hidden; }
+</style>
+<main>
+  <section class="animate-on-scroll" id="content">content without reveal callback</section>
+  <div class="modal" id="closed-modal">closed modal content</div>
+  <div class="flickity-viewport" style="height: 240px">
+    <div class="flickity-slider" style="transform:translateX(-240px);height:240px">
+      <div class="carousel-cell" aria-selected="true"><img src="/carousel.svg" alt="selected"></div>
+      <div class="carousel-cell"><noscript>fallback</noscript><img src="/carousel.svg" alt="other"></div>
+    </div>
+  </div>
+</main>

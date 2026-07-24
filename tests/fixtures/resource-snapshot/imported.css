@@ -1,0 +1,2 @@
+@import url('/nested-import.css');
+#dynamic-title { background-image: url('/background.svg'); }

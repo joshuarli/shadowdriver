@@ -15,6 +15,18 @@
         stableFrames: 0, layoutShifts: 0,
         lastMutation: performance.now()
     };
+    // Layout-shift entries complement the lightweight geometry sampling in
+    // final_readiness.js, which can miss shifts that occur between samples.
+    try {
+        if (window.PerformanceObserver) {
+            const observer = new PerformanceObserver(list => {
+                list.getEntries().forEach(entry => {
+                    if (!entry.hadRecentInput) state.layoutShifts++;
+                });
+            });
+            observer.observe({type: 'layout-shift', buffered: true});
+        }
+    } catch (_) {}
     const remember = (set, value) => { set.add(value); return value; };
     const forget = (set, value) => set.delete(value);
     window.__grabClosedShadowRoots = window.__grabClosedShadowRoots || [];

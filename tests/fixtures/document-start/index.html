@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>document-start fixture</title>
+<style>
+  #reveal { width: 240px; height: 80px; opacity: 0; }
+  #reveal.is-visible { opacity: 1; }
+</style>
+<main>
+  <section id="reveal">startup observer content</section>
+  <div id="closed-modal" class="modal" hidden>closed modal</div>
+</main>
+<script>
+  const target = document.querySelector('#reveal');
+  const observer = new IntersectionObserver(entries => {
+    if (entries.some(entry => entry.isIntersecting)) {
+      setTimeout(() => {
+        target.classList.add('is-visible');
+        target.dataset.revealed = 'yes';
+      }, 25);
+    }
+  });
+  observer.observe(target);
+</script>
