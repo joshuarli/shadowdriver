@@ -5,15 +5,22 @@ written by shadowdriver-managed browsers and terminates each one.  This
 is deterministic: every browser shadowdriver launches writes a tracking
 file.  No heuristic `ps` scanning needed.
 
-When SHADOWDRIVER_CACHE_DIR is set, only that directory is scanned so
-tests never touch the user's real cache.
+Tests create a temporary SHADOWDRIVER_CACHE_DIR when one is not supplied,
+so cleanup never touches the user's real cache.
 """
 
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
+
+
+_test_cache = None
+if "SHADOWDRIVER_CACHE_DIR" not in os.environ:
+    _test_cache = tempfile.TemporaryDirectory(prefix="shadowdriver-pytest-")
+    os.environ["SHADOWDRIVER_CACHE_DIR"] = _test_cache.name
 
 
 def _managed_profile_dirs() -> list[Path]:
@@ -121,3 +128,5 @@ def _terminate_profile(profile_dir: Path) -> None:
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     for d in _managed_profile_dirs():
         _terminate_profile(d)
+    if _test_cache is not None:
+        _test_cache.cleanup()

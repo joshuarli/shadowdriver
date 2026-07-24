@@ -18,11 +18,13 @@ pub fn browser_test_lock() -> MutexGuard<'static, ()> {
 }
 
 pub fn temp_profile_dir(prefix: &str) -> PathBuf {
+    let root = super::configure_rust_test_cache().join("profiles");
+    std::fs::create_dir_all(&root).expect("create Rust test profiles directory");
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    std::env::temp_dir().join(format!("{prefix}-{}-{nanos}", std::process::id()))
+    root.join(format!("{prefix}-{}-{nanos}", std::process::id()))
 }
 
 pub async fn startup_environment(

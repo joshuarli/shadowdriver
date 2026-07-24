@@ -1,6 +1,4 @@
-.PHONY: lint test build
-
-SHADOWDRIVER_CACHE_DIR ?= $(shell mktemp -d /tmp/shadowdriver-test-XXXXXX)
+.PHONY: lint test test-py build
 
 lint:
 	cargo fmt --all
@@ -10,11 +8,11 @@ lint:
 	uv --directory py run ty check --fix
 
 test:
-	@mkdir -p $(SHADOWDRIVER_CACHE_DIR)
-	@SHADOWDRIVER_CACHE_DIR=$(SHADOWDRIVER_CACHE_DIR) cargo test
-	@SHADOWDRIVER_CACHE_DIR=$(SHADOWDRIVER_CACHE_DIR) uv --directory py run pytest
-	@rm -rf $(SHADOWDRIVER_CACHE_DIR)
-	@echo "  cleanup: removed $(SHADOWDRIVER_CACHE_DIR)"
+	@cargo test
+	@uv --directory py run pytest
+
+test-py:
+	@uv --directory py run pytest
 
 build:
 	cargo build

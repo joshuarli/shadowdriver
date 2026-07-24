@@ -110,7 +110,8 @@ download.
 ```bash
 make build                           # cargo build
 cargo build --profile dist           # optimized build (fat LTO, stripped)
-cd py && uv run --with maturin maturin develop   # build + install .so for dev
+cd py && uv run pytest                         # build the extension as needed and run Python tests
+cd py && uv sync --reinstall-package shadowdriver # force a clean extension rebuild
 cd py && uv run --with maturin maturin build     # wheel
 ```
 
@@ -131,10 +132,10 @@ these files, terminates the process group, kills any subprocess stragglers
 that reference the profile directory, and only clears the tracking files
 after confirming the browser PID is dead.
 
-For isolation, `make test` sets `SHADOWDRIVER_CACHE_DIR` to a temp directory
-that is removed after the run, so the user's real cache is never touched.
-Running `cargo test` directly scans the real cache dirs for convenience
-during development.
+For isolation, the Rust test support module uses a disposable cache directory
+under the system temp directory, while the Python `conftest.py` creates its
+own temporary cache directory. Both are removed by their respective test
+cleanup hooks, so the user's real cache is never touched by browser tests.
 
 - Rust: `tests/zzz_cleanup.rs` (runs last, calls `kill_all_managed_browsers`)
 - Python: `tests/conftest.py` (`pytest_sessionfinish` hook)
