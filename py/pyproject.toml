@@ -13,6 +13,18 @@ bindings = "pyo3"
 module-name = "shadowdriver"
 profile = "dist"
 
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "src/**/*.rs" },
+    { file = "../Cargo.toml" },
+    { file = "../Cargo.lock" },
+    { file = "../src/**/*.rs" },
+    { file = "../js/**/*.js" },
+]
+
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",

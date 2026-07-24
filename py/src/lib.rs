@@ -414,25 +414,25 @@ async fn chromium_startup_environment(
 }
 
 #[pyfunction]
-fn default_firefox_binary() -> PathBuf {
+async fn default_firefox_binary() -> PathBuf {
     PathBuf::from(::shadowdriver::DEFAULT_FIREFOX_BINARY)
 }
 
 #[pyfunction]
-fn default_chromium_binary() -> PathBuf {
+async fn default_chromium_binary() -> PathBuf {
     PathBuf::from(::shadowdriver::DEFAULT_CHROMIUM_BINARY)
 }
 
 #[pyfunction]
 #[pyo3(signature = (browser="chromium".to_string()))]
-fn default_browser_binary(browser: String) -> PyResult<PathBuf> {
+async fn default_browser_binary(browser: String) -> PyResult<PathBuf> {
     let backend = parse_backend(&browser)?;
     Ok(default_binary(backend))
 }
 
 #[pyfunction]
 #[pyo3(signature = (browser="chromium".to_string()))]
-fn default_profile_dir(browser: String) -> PyResult<PathBuf> {
+async fn default_profile_dir(browser: String) -> PyResult<PathBuf> {
     let backend = parse_backend(&browser)?;
     Ok(managed_profile_dir(backend))
 }

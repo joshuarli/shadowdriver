@@ -465,8 +465,7 @@ mod tests {
 /// `bidi-port`, or `devtools-port`).
 ///
 /// When `SHADOWDRIVER_CACHE_DIR` is set, only that directory is scanned.
-/// This lets `make test` point the cleanup at an isolated temp directory
-/// so the user's real cache is never touched by test runs.
+/// Test harnesses use this to scope cleanup to their disposable cache.
 fn find_managed_profile_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Ok(root) = std::env::var("SHADOWDRIVER_CACHE_DIR") {
