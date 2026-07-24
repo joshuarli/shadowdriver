@@ -5,11 +5,12 @@ use miniserde::json::{Object, Value};
 use shadowdriver::{ChromiumSessionOptions, CrawlerSession, TabOptions};
 
 mod support;
-use support::chromium::{ManagedChromium, temp_profile_dir};
+use support::chromium::{ManagedChromium, browser_test_lock, temp_profile_dir};
 
 #[test]
 #[ignore = "requires Chromium and public internet access"]
 fn ublock_origin_loads_and_affects_adblock_tester() -> Result<(), Box<dyn std::error::Error>> {
+    let _browser_lock = browser_test_lock();
     async_io::block_on(async {
         let baseline_browser = ManagedChromium::launch(
             temp_profile_dir("shadowdriver-ublock-baseline"),

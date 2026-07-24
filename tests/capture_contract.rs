@@ -1,0 +1,445 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use shadowdriver::{ReadinessReason, RenderResult, VisualStabilityMode};
+
+mod support;
+use support::chromium::{browser_test_lock, render_pool, temp_profile_dir};
+use support::http::{LocalHttpServer, Request, Response};
+
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+
+#[test]
+#[ignore = "requires local Chromium"]
+fn document_start_hooks_reveal_startup_observers() -> Result<(), Box<dyn std::error::Error>> {
+    let (result, _) = render_fixture("document-start", true, VisualStabilityMode::LayoutOnly)?;
+    assert!(
+        result.html.contains("data-revealed=\"yes\""),
+        "{}",
+        result.html
+    );
+    assert!(result.html.contains("is-visible"), "{}", result.html);
+    assert!(result.html.contains("startup observer content"));
+    assert!(result.html.contains("id=\"closed-modal\""));
+    assert!(!result.html.contains("data-grab-temporary"));
+    assert!(result.readiness.dom_mutations > 0);
+    assert!(result.readiness.stable_frames >= 3);
+    assert_eq!(result.readiness.termination_reason, ReadinessReason::Stable);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local Chromium"]
+fn a_document_start_state_isolated_between_tabs_and_navigations()
+-> Result<(), Box<dyn std::error::Error>> {
+    let _browser_lock = browser_test_lock();
+    let server = LocalHttpServer::serve_dir(Path::new(FIXTURES).join("document-lifecycle"));
+    let mut pool = async_io::block_on(render_pool(
+        temp_profile_dir("shadowdriver-document-lifecycle"),
+        Duration::from_millis(100),
+        false,
+        VisualStabilityMode::Disabled,
+    ))?;
+    let first = match async_io::block_on(pool.render(&server.url("/tab-a.html"))) {
+        Ok(result) => result,
+        Err(shadowdriver::BrowserError::ConnectionDead { .. }) => {
+            async_io::block_on(pool.terminate());
+            pool = async_io::block_on(render_pool(
+                temp_profile_dir("shadowdriver-document-lifecycle-retry"),
+                Duration::from_millis(100),
+                false,
+                VisualStabilityMode::Disabled,
+            ))?;
+            async_io::block_on(pool.render(&server.url("/tab-a.html")))?
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let second = async_io::block_on(pool.render(&server.url("/tab-b.html")))?;
+    assert!(first.html.contains("tab-a"), "{}", first.html);
+    assert!(second.html.contains("tab-b"), "{}", second.html);
+    assert!(!first.html.contains("tab-b"));
+    assert!(!second.html.contains("tab-a"));
+
+    let navigated = async_io::block_on(pool.render(&server.url("/first.html")))?;
+    assert!(
+        navigated.html.contains("second document"),
+        "{}",
+        navigated.html
+    );
+    assert!(!navigated.html.contains("first document"));
+    async_io::block_on(pool.terminate());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local Chromium"]
+fn finalization_reveals_content_without_opening_modal_ui() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (result, _) = render_fixture(
+        "reveal-finalization",
+        false,
+        VisualStabilityMode::LayoutOnly,
+    )?;
+    assert!(result.html.contains("data-grab-reveal-finalized"));
+    assert!(result.html.contains("content without reveal callback"));
+    assert!(result.html.contains("id=\"closed-modal\""));
+    let modal_id = result
+        .html
+        .find("id=\"closed-modal\"")
+        .expect("closed modal");
+    let modal_start = result.html[..modal_id]
+        .rfind("<div")
+        .expect("closed modal element");
+    assert!(!result.html[modal_start..modal_id].contains("data-grab-reveal-finalized"));
+    assert!(result.readiness.component_finalizations >= 1);
+    assert!(
+        result
+            .readiness
+            .policy_changes
+            .iter()
+            .any(|change| change.starts_with("reveal:"))
+    );
+    assert!(result.readiness.overlay_elements >= 1);
+    assert!(
+        result
+            .readiness
+            .hidden_content_samples
+            .iter()
+            .any(|sample| sample == "#content")
+    );
+    assert!(
+        result
+            .readiness
+            .hidden_content_bounds
+            .iter()
+            .any(|bounds| bounds.selector == "#content")
+    );
+    assert!(
+        result.html.contains("data-grab-static-carousel"),
+        "{}",
+        result.html
+    );
+    assert!(
+        result
+            .html
+            .contains("data-grab-offline-policy=\"reveal-finalization\"")
+    );
+    assert!(
+        result
+            .readiness
+            .policy_changes
+            .iter()
+            .any(|change| change == "carousel:static-gallery")
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local Chromium"]
+fn readiness_waits_for_fetch_xhr_timers_and_custom_elements()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (result, requests) =
+        render_fixture("activity-settle", false, VisualStabilityMode::LayoutOnly)?;
+    assert!(result.html.contains("fetch complete"));
+    assert!(result.html.contains("xhr complete"));
+    assert!(result.html.contains("timer complete"));
+    assert!(result.html.contains("custom complete"));
+    assert!(result.html.contains("data-frame=\"complete\""));
+    assert!(
+        requests
+            .iter()
+            .any(|record| record.request.target == "/fetch.txt")
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|record| record.request.target == "/xhr.txt")
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|record| record.request.target == "/events")
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|record| record.request.target == "/socket")
+    );
+    assert_eq!(result.readiness.pending_network, 0);
+    assert_eq!(result.readiness.pending_intervals, 0);
+    assert_eq!(result.readiness.pending_idle_callbacks, 0);
+    assert_eq!(result.readiness.pending_animation_frames, 0);
+    assert_eq!(result.readiness.pending_images, 0);
+    assert_eq!(result.readiness.pending_videos, 0);
+    assert_eq!(result.readiness.pending_xhr, 0);
+    assert_eq!(result.readiness.pending_custom_elements, 0);
+    assert_eq!(result.readiness.pending_web_sockets, 0);
+    assert_eq!(result.readiness.pending_event_sources, 0);
+    assert_eq!(result.readiness.pending_fonts, 0);
+    assert_eq!(result.readiness.pending_microtasks, 0);
+    assert_eq!(result.readiness.termination_reason, ReadinessReason::Stable);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local Chromium"]
+fn pre_capture_serializes_resources_and_shadow_dom() -> Result<(), Box<dyn std::error::Error>> {
+    let (result, requests) =
+        render_fixture("resource-snapshot", false, VisualStabilityMode::LayoutOnly)?;
+    assert!(result.html.contains("dynamic.css"), "{}", result.html);
+    assert!(result.html.contains("id=\"saved-input\" value=\"changed\""));
+    assert!(
+        result
+            .html
+            .contains("id=\"saved-textarea\" value=\"changed textarea\"")
+    );
+    assert!(result.html.contains("id=\"saved-select\""));
+    assert!(result.html.contains("selected") && result.html.contains(">two</option>"));
+    assert!(!result.html.contains("<picture"), "{}", result.html);
+    assert!(result.html.contains("poster=\"/poster.svg\""));
+    assert!(result.html.contains("data-grab-canvas=\"0\""));
+    assert!(result.html.contains("open shadow content"));
+    assert!(result.html.contains("data-grab-shadow-root=\"closed\""));
+    assert!(result.html.contains("closed shadow content"));
+    assert!(result.html.contains("data-grab-adopted-cssom"));
+    assert!(
+        requests
+            .iter()
+            .any(|record| record.request.target.ends_with("/asset.svg"))
+    );
+    for target in [
+        "/generated.svg",
+        "/replacement.svg",
+        "/srcset-high.svg",
+        "/picture-high.svg",
+    ] {
+        assert!(
+            requests
+                .iter()
+                .any(|record| record.request.target == target),
+            "missing preload request for {target}: {:?}",
+            requests
+                .iter()
+                .map(|record| &record.request.target)
+                .collect::<Vec<_>>()
+        );
+    }
+    assert!(
+        result
+            .collected_responses
+            .iter()
+            .any(|response| response.url.ends_with("/base.css")),
+        "collected URLs: {:?}; requests: {:?}",
+        result
+            .collected_responses
+            .iter()
+            .map(|response| &response.url)
+            .collect::<Vec<_>>(),
+        requests
+    );
+    assert!(
+        result
+            .collected_responses
+            .iter()
+            .any(|response| response.url.ends_with("/dynamic.css"))
+    );
+    assert!(result.readiness.stylesheet_count >= 3);
+    assert!(
+        result
+            .readiness
+            .stylesheet_order
+            .first()
+            .is_some_and(|url| url.ends_with("/base.css")),
+        "{:?}",
+        result.readiness.stylesheet_order
+    );
+    assert!(result.readiness.hidden_content_samples.is_empty());
+    assert!(result.html.contains("id=\"generated-image\""));
+    assert!(result.html.contains("id=\"replaced-image\""));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local Chromium"]
+fn frame_and_worker_targets_are_reported() -> Result<(), Box<dyn std::error::Error>> {
+    let (result, _) = render_fixture("frame-routing", false, VisualStabilityMode::LayoutOnly)?;
+    assert!(result.html.contains("child.html"));
+    assert!(
+        result.readiness.frame_target_count >= 1,
+        "{:?}",
+        result.readiness
+    );
+    assert!(
+        result.readiness.worker_target_count >= 1,
+        "{:?}",
+        result.readiness
+    );
+    assert!(result.readiness.target_count >= 2, "{:?}", result.readiness);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local Chromium"]
+fn strict_visual_capture_waits_for_stability() -> Result<(), Box<dyn std::error::Error>> {
+    let (result, _) = render_fixture(
+        "visual-stability",
+        false,
+        VisualStabilityMode::StrictScreenshot,
+    )?;
+    assert_eq!(result.readiness.visual_capture_count, 2);
+    assert!(result.readiness.visual_stable);
+    assert!(result.readiness.visual_layout_stable);
+    assert_eq!(result.readiness.visual_hashes.len(), 2);
+    assert!(result.readiness.visual_width > 0);
+    assert!(result.readiness.visual_height > 0);
+    assert!(result.readiness.visual_layout_width > 0);
+    assert!(result.readiness.visual_layout_height > 0);
+    assert!(result.readiness.layout_shifts > 0, "{:?}", result.readiness);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local Chromium"]
+fn pre_capture_failure_restores_temporary_mutations() -> Result<(), Box<dyn std::error::Error>> {
+    let (result, _) = render_fixture(
+        "pre-capture-failure",
+        false,
+        VisualStabilityMode::LayoutOnly,
+    )?;
+    assert!(
+        !result.html.contains("data-grab-temporary"),
+        "{}",
+        result.html
+    );
+    assert!(!result.html.contains("transform: scale"), "{}", result.html);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local Chromium"]
+fn stylesheet_order_and_unreadable_sheets_are_reported() -> Result<(), Box<dyn std::error::Error>> {
+    let _browser_lock = browser_test_lock();
+    let cross_origin = LocalHttpServer::bind_handler(|request| match request.target.as_str() {
+        "/cross.css" => Response::ok("text/css", b"body { color: red; }"),
+        _ => Response::not_found(),
+    });
+    let cross_url = cross_origin.url("/cross.css");
+    let fixture = fs::read_to_string(Path::new(FIXTURES).join("stylesheet-order/index.html"))?;
+    let server = LocalHttpServer::bind_handler(move |request| {
+        let html = fixture.replace("CROSS_ORIGIN_URL", &cross_url);
+        match request.target.as_str() {
+            "/" | "/stylesheet-order/index.html" => {
+                Response::ok("text/html; charset=utf-8", html.clone())
+            }
+            "/first.css" => Response::ok("text/css", b"body { background: white; }"),
+            _ => Response::not_found(),
+        }
+    });
+    let pool = async_io::block_on(render_pool(
+        temp_profile_dir("shadowdriver-stylesheet-order"),
+        Duration::from_millis(100),
+        false,
+        VisualStabilityMode::LayoutOnly,
+    ))?;
+    let result = async_io::block_on(pool.render(&server.url("/")))?;
+    async_io::block_on(pool.terminate());
+    assert!(result.readiness.stylesheet_order[0].ends_with("/first.css"));
+    assert!(result.readiness.unreadable_stylesheets >= 1);
+    assert!(
+        result
+            .readiness
+            .stylesheet_details
+            .iter()
+            .any(|sheet| !sheet.readable)
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local Chromium"]
+fn unfinished_custom_element_reaches_a_diagnostic_deadline()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = PathBuf::from(FIXTURES).join("activity-deadline/index.html");
+    let html = fs::read(fixture)?;
+    let server =
+        LocalHttpServer::bind_handler(move |request: &Request| match request.target.as_str() {
+            "/" | "/activity-deadline/index.html" => {
+                Response::ok("text/html; charset=utf-8", html.clone())
+            }
+            "/never.txt" => Response::ok("text/plain; charset=utf-8", b"late".to_vec())
+                .with_delay(Duration::from_secs(7)),
+            _ => Response::not_found(),
+        });
+    let pool = async_io::block_on(render_pool(
+        temp_profile_dir("shadowdriver-activity-deadline"),
+        Duration::from_millis(100),
+        false,
+        VisualStabilityMode::Disabled,
+    ))?;
+    let result = async_io::block_on(pool.render(&server.url("/")))?;
+    async_io::block_on(pool.terminate());
+    assert_eq!(result.readiness.termination, "deadline");
+    assert_eq!(
+        result.readiness.termination_reason,
+        ReadinessReason::CustomElements
+    );
+    assert!(result.readiness.pending_custom_elements > 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local Chromium"]
+fn unfinished_interval_reaches_a_diagnostic_deadline() -> Result<(), Box<dyn std::error::Error>> {
+    let (result, _) = render_fixture("interval-deadline", false, VisualStabilityMode::Disabled)?;
+    assert_eq!(result.readiness.termination, "deadline");
+    assert_eq!(
+        result.readiness.termination_reason,
+        ReadinessReason::Intervals
+    );
+    assert!(result.readiness.pending_intervals > 0);
+    assert!(result.readiness.layout_shifts > 0, "{:?}", result.readiness);
+    assert!(result.readiness.decision_matches_recorded_reason());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local Chromium"]
+fn browser_termination_is_recovered_by_pool_relaunch() -> Result<(), Box<dyn std::error::Error>> {
+    let _browser_lock = browser_test_lock();
+    let fixture_dir = Path::new(FIXTURES).join("document-start");
+    let server = LocalHttpServer::serve_dir(fixture_dir);
+    let pool = async_io::block_on(render_pool(
+        temp_profile_dir("shadowdriver-reconnect"),
+        Duration::from_millis(100),
+        false,
+        VisualStabilityMode::Disabled,
+    ))?;
+    let first = async_io::block_on(pool.render(&server.url("/")))?;
+    assert!(first.html.contains("startup observer content"));
+    pool.force_terminate();
+    let second = async_io::block_on(pool.render(&server.url("/")))?;
+    assert!(second.html.contains("startup observer content"));
+    async_io::block_on(pool.terminate());
+    Ok(())
+}
+
+fn render_fixture(
+    name: &str,
+    scroll: bool,
+    visual_stability: VisualStabilityMode,
+) -> Result<(RenderResult, Vec<support::http::RequestRecord>), Box<dyn std::error::Error>> {
+    let _browser_lock = browser_test_lock();
+    let fixture_dir = Path::new(FIXTURES).join(name);
+    let server = LocalHttpServer::serve_dir(fixture_dir);
+    let pool = async_io::block_on(render_pool(
+        temp_profile_dir(&format!("shadowdriver-{name}")),
+        Duration::from_millis(250),
+        scroll,
+        visual_stability,
+    ))?;
+    let result = async_io::block_on(pool.render(&server.url("/")))?;
+    let requests = server.requests();
+    async_io::block_on(pool.terminate());
+    Ok((result, requests))
+}

@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>activity settle fixture</title>
+<main>
+  <p id="fetch-state">fetch pending</p>
+  <p id="xhr-state">xhr pending</p>
+  <p id="timer-state">timer pending</p>
+  <activity-element id="custom-state">custom pending</activity-element>
+  <img id="activity-image" src="/activity-image.svg" alt="activity image">
+  <video id="activity-video" src="/missing-video.mp4"></video>
+</main>
+<script>
+  fetch('/fetch.txt').then(() => document.querySelector('#fetch-state').textContent = 'fetch complete');
+  const xhr = new XMLHttpRequest();
+  xhr.addEventListener('loadend', () => document.querySelector('#xhr-state').textContent = 'xhr complete');
+  xhr.open('GET', '/xhr.txt');
+  xhr.send();
+  setTimeout(() => document.querySelector('#timer-state').textContent = 'timer complete', 120);
+  requestAnimationFrame(() => document.body.dataset.frame = 'complete');
+  if (window.requestIdleCallback) requestIdleCallback(() => document.body.dataset.idle = 'complete');
+  queueMicrotask(() => document.body.dataset.microtask = 'complete');
+  const font = new FontFace('ActivityFont', 'url(/missing-font.woff2)');
+  document.fonts.add(font);
+  font.load().catch(() => {});
+  const socket = new WebSocket(`ws://${location.host}/socket`);
+  socket.onerror = () => socket.close();
+  const events = new EventSource('/events');
+  events.onerror = () => events.close();
+  class ActivityElement extends HTMLElement {
+    connectedCallback() { this.textContent = 'custom complete'; }
+  }
+  setTimeout(() => customElements.define('activity-element', ActivityElement), 80);
+</script>

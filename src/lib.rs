@@ -243,6 +243,7 @@ impl ReadinessSnapshot {
             + self.pending_xhr
             + self.pending_custom_elements
             + self.pending_fonts
+            + self.pending_intervals
             + self.pending_microtasks;
         if finite_work == 0 && self.stable_frames >= 3 {
             ReadinessReason::Stable
@@ -252,9 +253,11 @@ impl ReadinessSnapshot {
     }
 
     pub fn decision_matches_recorded_reason(&self) -> bool {
-        self.recompute_reason() == self.termination_reason
-            || (self.termination_reason == ReadinessReason::NavigationError
-                && self.termination != "stable")
+        match self.recompute_reason() {
+            ReadinessReason::Stable => self.termination_reason == ReadinessReason::Stable,
+            ReadinessReason::Deadline => self.termination != "stable",
+            _ => false,
+        }
     }
 }
 
@@ -298,6 +301,7 @@ pub enum ReadinessReason {
     Fonts,
     CustomElements,
     AnimationFrames,
+    Intervals,
     DomMutations,
     #[default]
     Unknown,
@@ -316,6 +320,7 @@ impl ReadinessReason {
             "fonts" => Self::Fonts,
             "custom_elements" => Self::CustomElements,
             "animation_frames" => Self::AnimationFrames,
+            "intervals" => Self::Intervals,
             "dom_mutations" => Self::DomMutations,
             _ => Self::Unknown,
         }
@@ -333,6 +338,7 @@ impl ReadinessReason {
             Self::Fonts => "fonts",
             Self::CustomElements => "custom_elements",
             Self::AnimationFrames => "animation_frames",
+            Self::Intervals => "intervals",
             Self::DomMutations => "dom_mutations",
             Self::Unknown => "unknown",
         }

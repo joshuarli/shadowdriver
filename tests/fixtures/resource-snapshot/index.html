@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>resource snapshot fixture</title>
+<link rel="stylesheet" href="/base.css">
+<link rel="stylesheet" href="/imported.css">
+<main>
+  <h1 id="dynamic-title">resource snapshot</h1>
+  <img id="lazy-image" loading="lazy" data-src="/asset.svg" alt="asset">
+  <img id="srcset-image" srcset="/srcset-low.svg 1x, /srcset-high.svg 2x" alt="srcset">
+  <picture><source srcset="/picture-low.svg 1x, /picture-high.svg 2x"><img alt="picture"></picture>
+  <div id="nested-scroll" style="height:40px;overflow:auto"><div style="height:400px"><img id="nested-lazy" data-src="/nested.svg" loading="lazy" alt="nested"></div></div>
+  <form><input id="saved-input" value="initial"><textarea id="saved-textarea">initial</textarea><select id="saved-select"><option>one</option><option selected>two</option></select></form>
+  <canvas id="canvas" width="24" height="12"></canvas>
+  <video poster="/poster.svg"></video>
+  <div id="open-host"></div>
+  <div id="closed-host"></div>
+</main>
+<script>
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync('#dynamic-title { color: rgb(1, 2, 3); }');
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  const open = document.querySelector('#open-host').attachShadow({mode: 'open'});
+  open.adoptedStyleSheets = [sheet];
+  open.innerHTML = '<span>open shadow content</span>';
+  const closed = document.querySelector('#closed-host').attachShadow({mode: 'closed'});
+  closed.innerHTML = '<span>closed shadow content</span>';
+  const context = document.querySelector('#canvas').getContext('2d');
+  context.fillStyle = 'rgb(20, 40, 60)';
+  context.fillRect(0, 0, 24, 12);
+  document.querySelector('#saved-input').value = 'changed';
+  document.querySelector('#saved-textarea').value = 'changed textarea';
+  const generated = new Image();
+  generated.id = 'generated-image';
+  generated.alt = 'generated';
+  generated.src = '/generated.svg';
+  document.querySelector('main').appendChild(generated);
+  const replacement = document.createElement('img');
+  replacement.id = 'replaced-image';
+  replacement.dataset.src = '/replacement.svg';
+  setTimeout(() => document.querySelector('#nested-scroll').appendChild(replacement), 30);
+  fetch('http://127.0.0.1:1/unreachable').catch(() => {});
+  const failed = new Image();
+  failed.src = '/missing.svg';
+  setTimeout(() => {
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = '/dynamic.css';
+    document.head.appendChild(link);
+  }, 40);
+</script>

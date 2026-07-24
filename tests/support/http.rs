@@ -3,7 +3,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -11,6 +11,7 @@ use std::time::Duration;
 pub struct Request {
     pub method: String,
     pub target: String,
+    pub headers: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug)]
@@ -25,6 +26,7 @@ pub struct Response {
     pub body: Vec<u8>,
     pub delay: Duration,
     pub chunk_delay: Duration,
+    pub headers: Vec<(String, String)>,
 }
 
 impl Response {
@@ -35,6 +37,7 @@ impl Response {
             body: body.into(),
             delay: Duration::ZERO,
             chunk_delay: Duration::ZERO,
+            headers: Vec::new(),
         }
     }
 
@@ -45,6 +48,7 @@ impl Response {
             body: b"not found\n".to_vec(),
             delay: Duration::ZERO,
             chunk_delay: Duration::ZERO,
+            headers: Vec::new(),
         }
     }
 
@@ -57,6 +61,11 @@ impl Response {
         self.chunk_delay = delay;
         self
     }
+
+    pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.headers.push((name.into(), value.into()));
+        self
+    }
 }
 
 type Handler = Arc<dyn Fn(&Request) -> Response + Send + Sync + 'static>;
@@ -66,6 +75,7 @@ pub struct LocalHttpServer {
     thread: Option<JoinHandle<()>>,
     port: u16,
     requests: Arc<Mutex<Vec<RequestRecord>>>,
+    changed: Arc<Condvar>,
 }
 
 impl LocalHttpServer {
@@ -88,9 +98,11 @@ impl LocalHttpServer {
             .port();
         let stop = Arc::new(AtomicBool::new(false));
         let requests = Arc::new(Mutex::new(Vec::new()));
+        let changed = Arc::new(Condvar::new());
         let handler: Handler = Arc::new(handler);
         let stop_for_thread = Arc::clone(&stop);
         let requests_for_thread = Arc::clone(&requests);
+        let changed_for_thread = Arc::clone(&changed);
         let workers = Arc::new(Mutex::new(Vec::<JoinHandle<()>>::new()));
         let workers_for_thread = Arc::clone(&workers);
         let thread = thread::spawn(move || {
@@ -99,8 +111,10 @@ impl LocalHttpServer {
                     Ok((stream, _)) => {
                         let handler = Arc::clone(&handler);
                         let requests = Arc::clone(&requests_for_thread);
-                        let worker =
-                            thread::spawn(move || serve_connection(stream, handler, requests));
+                        let changed = Arc::clone(&changed_for_thread);
+                        let worker = thread::spawn(move || {
+                            serve_connection(stream, handler, requests, changed)
+                        });
                         workers_for_thread
                             .lock()
                             .expect("lock HTTP workers")
@@ -126,6 +140,7 @@ impl LocalHttpServer {
             thread: Some(thread),
             port,
             requests,
+            changed,
         }
     }
 
@@ -143,6 +158,33 @@ impl LocalHttpServer {
 
     pub fn requests(&self) -> Vec<RequestRecord> {
         self.requests.lock().expect("lock HTTP requests").clone()
+    }
+
+    pub fn wait_for_target(&self, target: &str, timeout: Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut requests = self.requests.lock().expect("lock HTTP requests");
+        loop {
+            if requests
+                .iter()
+                .any(|record| record.request.target == target)
+            {
+                return true;
+            }
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            let (next, result) = self
+                .changed
+                .wait_timeout(requests, remaining)
+                .expect("wait for HTTP request");
+            requests = next;
+            if result.timed_out() {
+                return requests
+                    .iter()
+                    .any(|record| record.request.target == target);
+            }
+        }
     }
 
     pub fn stop(&mut self) {
@@ -163,6 +205,7 @@ fn serve_connection(
     mut stream: TcpStream,
     handler: Handler,
     requests: Arc<Mutex<Vec<RequestRecord>>>,
+    changed: Arc<Condvar>,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let mut bytes = Vec::new();
@@ -182,16 +225,19 @@ fn serve_connection(
             return;
         }
     }
-    let line = String::from_utf8_lossy(
-        bytes
-            .split(|byte| *byte == b'\r' || *byte == b'\n')
-            .next()
-            .unwrap_or_default(),
-    );
-    let mut fields = line.split_whitespace();
+    let mut lines = bytes.split(|byte| *byte == b'\r' || *byte == b'\n');
+    let request_line = String::from_utf8_lossy(lines.next().unwrap_or_default());
+    let mut fields = request_line.split_whitespace();
     let request = Request {
         method: fields.next().unwrap_or_default().to_owned(),
         target: fields.next().unwrap_or("/").to_owned(),
+        headers: lines
+            .filter_map(|line| {
+                let line = String::from_utf8_lossy(line);
+                let (name, value) = line.split_once(':')?;
+                Some((name.trim().to_owned(), value.trim().to_owned()))
+            })
+            .collect(),
     };
     let response = handler(&request);
     requests
@@ -201,6 +247,7 @@ fn serve_connection(
             request: request.clone(),
             status: response.status,
         });
+    changed.notify_all();
     if !response.delay.is_zero() {
         thread::sleep(response.delay);
     }
@@ -211,12 +258,20 @@ fn serve_connection(
         _ => "Test Response",
     };
     let headers = format!(
-        "HTTP/1.1 {} {reason}\r\nContent-Length: {}\r\nContent-Type: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {} {reason}\r\nContent-Length: {}\r\nContent-Type: {}\r\nConnection: close\r\n",
         response.status,
         response.body.len(),
         response.content_type,
     );
-    if stream.write_all(headers.as_bytes()).is_err() || request.method == "HEAD" {
+    if stream.write_all(headers.as_bytes()).is_err() {
+        return;
+    }
+    for (name, value) in response.headers {
+        if writeln!(stream, "{name}: {value}\r").is_err() {
+            return;
+        }
+    }
+    if stream.write_all(b"\r\n").is_err() || request.method == "HEAD" {
         return;
     }
     let chunks = response.body.chunks(4096);
@@ -306,6 +361,7 @@ mod tests {
         let request = Request {
             method: "GET".to_owned(),
             target: "/../secret.txt".to_owned(),
+            headers: Vec::new(),
         };
         assert_eq!(file_response(Path::new("/tmp"), &request).status, 404);
     }

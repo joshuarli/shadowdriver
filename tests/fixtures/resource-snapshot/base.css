@@ -1,0 +1,2 @@
+@import url('/nested-import.css');
+body { font-family: sans-serif; background: url('/resource-snapshot/asset.svg'); }

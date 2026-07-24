@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>pre-capture failure fixture</title>
+<main>capture cleanup</main>
+<script>
+  let failOnce = true;
+  const originalQuerySelectorAll = Document.prototype.querySelectorAll;
+  Document.prototype.querySelectorAll = function (selector) {
+    if (failOnce && selector === 'input, textarea, select') {
+      failOnce = false;
+      throw new Error('intentional pre-capture failure');
+    }
+    return originalQuerySelectorAll.call(this, selector);
+  };
+</script>

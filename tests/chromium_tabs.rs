@@ -8,12 +8,13 @@ use shadowdriver::{
 };
 
 mod support;
-use support::chromium::{startup_environment_with_http_only, temp_profile_dir};
+use support::chromium::{browser_test_lock, startup_environment_with_http_only, temp_profile_dir};
 use support::http::LocalHttpServer;
 
 #[test]
 #[ignore = "requires local Chromium"]
 fn concurrent_chromium_renders_use_independent_tabs() -> Result<(), Box<dyn std::error::Error>> {
+    let _browser_lock = browser_test_lock();
     async_io::block_on(async {
         let profile_dir = temp_profile_dir("shadowdriver-chromium-tabs");
         let fixture_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tabs");
@@ -27,9 +28,10 @@ fn concurrent_chromium_renders_use_independent_tabs() -> Result<(), Box<dyn std:
         }))
         .await;
 
-        for result in results {
+        for (tab, result) in results.into_iter().enumerate() {
             let result = result?;
             assert!(result.html.contains("shadowdriver tab fixture"));
+            assert!(result.html.contains(&format!("data-tab=\"{tab}\"")));
             assert_eq!(result.title, "tab fixture");
             assert!(
                 result

@@ -1,12 +1,13 @@
 use shadowdriver::{ChromiumSessionOptions, CrawlerSession};
 
 mod support;
-use support::chromium::{ManagedChromium, temp_profile_dir};
+use support::chromium::{ManagedChromium, browser_test_lock, temp_profile_dir};
 
 #[test]
 #[ignore = "requires local Chromium"]
 fn persistent_chromium_close_preserves_reconnect_metadata() -> Result<(), Box<dyn std::error::Error>>
 {
+    let _browser_lock = browser_test_lock();
     async_io::block_on(async {
         let browser = ManagedChromium::launch(
             temp_profile_dir("shadowdriver-chromium-persistence"),
