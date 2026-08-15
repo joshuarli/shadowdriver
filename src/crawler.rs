@@ -305,6 +305,27 @@ impl CrawlerSession {
         }
     }
 
+    /// Install Chromium cookie parameters before creating or navigating tabs.
+    ///
+    /// The command is sent through a temporary initialized page target because
+    /// Chromium exposes `Network.setCookies` on a target session. The cookie
+    /// store itself is shared by every page target created afterward.
+    pub async fn set_cookies(&self, cookies: json::Value) -> Result<(), CrawlerError> {
+        if !matches!(self.inner.as_ref(), SessionInner::Chromium(_)) {
+            return Err(CrawlerError::protocol(
+                ProtocolErrorKind::Protocol,
+                "setting cookies is only supported for Chromium sessions",
+            ));
+        }
+        let tab = self.new_tab(TabOptions::default()).await?;
+        let result = tab
+            .command("Network.setCookies", obj(&[("cookies", cookies)]))
+            .await
+            .map(|_| ());
+        tab.close().await.ok();
+        result
+    }
+
     pub async fn ensure_firefox(opts: FirefoxSessionOptions) -> Result<Self, CrawlerError> {
         if opts.persistent
             && let Some(port) = process::read_existing_port(&opts.profile_dir)

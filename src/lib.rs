@@ -1,6 +1,7 @@
 pub mod bidi;
 pub mod blocking;
 pub mod chromium;
+mod cookies;
 pub mod crawler;
 pub mod firefox;
 pub mod prefs;
@@ -541,6 +542,23 @@ impl Pool {
         match self {
             Pool::Firefox(pool) => pool.render(url).await,
             Pool::Chromium(pool) => pool.render(url).await,
+        }
+    }
+
+    /// Install cookies from a JSON or Netscape cookie export before rendering.
+    pub async fn set_cookies_file(&self, path: &std::path::Path) -> Result<(), BrowserError> {
+        let cookies = cookies::load(path).map_err(|message| BrowserError::Backend {
+            backend: "cookies",
+            message,
+        })?;
+        self.set_cookies(cookies).await
+    }
+
+    /// Install cookie parameters in the browser's shared cookie store.
+    pub async fn set_cookies(&self, cookies: miniserde::json::Value) -> Result<(), BrowserError> {
+        match self {
+            Pool::Firefox(pool) => pool.set_cookies(cookies).await,
+            Pool::Chromium(pool) => pool.set_cookies(cookies).await,
         }
     }
 
