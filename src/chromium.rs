@@ -318,6 +318,25 @@ impl Pool {
         }
     }
 
+    pub async fn set_cookies(&self, cookies: json::Value) -> Result<(), BrowserError> {
+        let conn = self.connection().await?;
+        let tab = self.create_tab(&conn).await?;
+        let cleanup =
+            TabCleanupGuard::new(Arc::clone(&self.active_tabs), conn, tab.target_id.clone());
+        let result = tab
+            .conn
+            .command(
+                Some(&tab.session_id),
+                "Network.setCookies",
+                obj(&[("cookies", cookies)]),
+            )
+            .await
+            .map(|_| ())
+            .map_err(chromium_protocol_error);
+        cleanup.cleanup().await;
+        result
+    }
+
     pub fn force_terminate(&self) {
         if self.emergency.owns_browser.swap(false, Ordering::AcqRel) {
             let pid = self.emergency.pid.load(Ordering::Acquire);

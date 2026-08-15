@@ -4,6 +4,7 @@ use std::sync::{self, Arc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustc_hash::FxHashSet;
+use url::Url;
 
 use miniserde::json;
 
@@ -763,6 +764,27 @@ impl Pool {
         }
     }
 
+    pub async fn set_cookies(&self, cookies: json::Value) -> Result<(), BrowserError> {
+        let json::Value::Array(cookies) = cookies else {
+            return Err(BrowserError::Protocol {
+                backend: "firefox",
+                message: "cookies must be a JSON array".into(),
+                code: None,
+            });
+        };
+        let conn = self.connection().await?;
+        for cookie in cookies {
+            let cookie = bidi_cookie(&cookie).map_err(|message| BrowserError::Protocol {
+                backend: "firefox",
+                message,
+                code: None,
+            })?;
+            conn.command("storage.setCookie", obj(&[("cookie", cookie)]))
+                .await?;
+        }
+        Ok(())
+    }
+
     async fn connection(&self) -> Result<BidiConnection, BrowserError> {
         // Fast path: if the pool is tearing down, don't contend on the lock —
         // and don't restart a browser we're shutting down (mirrors chromium).
@@ -1148,6 +1170,58 @@ fn obj(pairs: &[(&str, json::Value)]) -> json::Value {
         m.insert(k.to_string(), v.clone());
     }
     json::Value::Object(m)
+}
+
+fn bidi_cookie(value: &json::Value) -> Result<json::Value, String> {
+    let json::Value::Object(source) = value else {
+        return Err("cookie must be an object".into());
+    };
+    let name = field_str(value, "name").ok_or("cookie needs a string name")?;
+    let raw_value = field_str(value, "value").ok_or("cookie needs a string value")?;
+    let domain = field_str(value, "domain")
+        .map(ToOwned::to_owned)
+        .or_else(|| {
+            field_str(value, "url")
+                .and_then(|url| Url::parse(url).ok())
+                .and_then(|url| url.host_str().map(ToOwned::to_owned))
+        })
+        .ok_or("cookie needs a domain or URL with a host")?;
+    let mut cookie = json::Object::new();
+    cookie.insert("name".into(), str(name));
+    cookie.insert(
+        "value".into(),
+        obj(&[("type", str("string")), ("value", str(raw_value))]),
+    );
+    cookie.insert("domain".into(), str(&domain));
+    cookie.insert("path".into(), str(field_str(value, "path").unwrap_or("/")));
+    cookie.insert(
+        "secure".into(),
+        json::Value::Bool(matches!(
+            source.get("secure"),
+            Some(json::Value::Bool(true))
+        )),
+    );
+    cookie.insert(
+        "httpOnly".into(),
+        json::Value::Bool(matches!(
+            source.get("httpOnly"),
+            Some(json::Value::Bool(true))
+        )),
+    );
+    let same_site = match field_str(value, "sameSite") {
+        Some("Strict" | "strict") => "strict",
+        Some("None" | "none" | "no_restriction") => "none",
+        Some("Lax" | "lax") => "lax",
+        _ => "default",
+    };
+    cookie.insert("sameSite".into(), str(same_site));
+    if let Some(expiry) = source
+        .get("expires")
+        .or_else(|| source.get("expirationDate"))
+    {
+        cookie.insert("expiry".into(), expiry.clone());
+    }
+    Ok(json::Value::Object(cookie))
 }
 
 fn get_field<'a>(v: &'a json::Value, key: &str) -> &'a json::Value {
