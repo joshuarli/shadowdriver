@@ -322,6 +322,40 @@ log = await shadowdriver.browser_log_tail(lines=40, browser="chromium")
 await shadowdriver.kill(browser="chromium")
 ```
 
+## Interactive login windows
+
+`launch_browser_window()` opens the browser for interactive use (e.g.
+logging into a site) and `wait_browser_window_exit()` blocks until the
+window is closed. On macOS the browser is launched through LaunchServices
+so it becomes the foreground application and receives keyboard input.
+
+`wait_browser_window_exit()` distinguishes a manual window close from a
+crash and raises `BrowserCrashedError` with diagnostics (launch age, leftover
+singleton lock files, log tail) when it detects the latter. A browser that
+never comes up is always a crash. For Chromium, leftover singleton lock files
+are the crash signal — Chromium removes them on a clean exit, so this catches
+both instant crashes and crashes that happen minutes after launch. For
+backends without that signal (Firefox), an exit inside the `grace_seconds`
+window after launch is treated as a crash. An exit without crash artifacts
+after the grace window is a normal close.
+
+```python
+await shadowdriver.launch_browser_window(
+    browser="chromium",
+    url="https://example.com/login",
+    extra_args=[f"--load-extension={ublock_dir}"],
+)
+try:
+    await shadowdriver.wait_browser_window_exit(
+        browser="chromium",
+        grace_seconds=15,
+    )
+except shadowdriver.BrowserCrashedError as exc:
+    print(f"browser crashed: {exc}")
+finally:
+    await shadowdriver.kill(browser="chromium")
+```
+
 ## Error handling
 
 Three exception types are raised from the library:
@@ -332,6 +366,7 @@ Three exception types are raised from the library:
 | `shadowdriver.BackendError` | Browser binary not found, process failed to start, filesystem error |
 | `shadowdriver.BrowserInUseError` | Profile already locked by another session |
 | `shadowdriver.UblockError` | uBlock Origin download failed, checksum mismatch, cache error |
+| `shadowdriver.BrowserCrashedError` | Interactive browser window exited unexpectedly (crash, not a manual close) |
 
 All inherit from `Exception`.
 
