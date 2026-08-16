@@ -7,6 +7,7 @@ class ProtocolError(Exception): ...
 class BrowserInUseError(Exception): ...
 class BackendError(Exception): ...
 class UblockError(Exception): ...
+class BrowserCrashedError(Exception): ...
 
 class Browser:
     @property
@@ -110,6 +111,21 @@ def browser_log_tail(
 def kill(
     profile_dir: str | Path | None = None,
     browser: str = "chromium",
+) -> Awaitable[None]: ...
+def launch_browser_window(
+    browser: str = "chromium",
+    profile_dir: str | Path | None = None,
+    binary: str | Path | None = None,
+    url: str = "about:blank",
+    extra_args: list[str] | None = None,
+    activate: bool = True,
+) -> Awaitable[None]: ...
+def wait_browser_window_exit(
+    browser: str = "chromium",
+    profile_dir: str | Path | None = None,
+    grace_seconds: float = 15.0,
+    poll_interval: float = 1.0,
+    startup_timeout: float = 20.0,
 ) -> Awaitable[None]: ...
 def ensure_ublock_origin() -> Awaitable[Path]: ...
 def chromium_startup_environment(

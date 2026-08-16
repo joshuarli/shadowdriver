@@ -5,6 +5,7 @@ Tests exercise the full public API surface and error-conversion paths
 immediately.
 """
 
+import time
 from pathlib import Path
 from typing import ClassVar
 
@@ -22,6 +23,7 @@ class TestModule:
         "BrowserInUseError",
         "BackendError",
         "UblockError",
+        "BrowserCrashedError",
         # Classes
         "Browser",
         "Tab",
@@ -46,6 +48,8 @@ class TestModule:
         "firefox_log_tail",
         "browser_log_tail",
         "kill",
+        "launch_browser_window",
+        "wait_browser_window_exit",
     }
 
     def test_version_string(self) -> None:
@@ -78,6 +82,11 @@ class TestExceptions:
     def test_ublock_error(self) -> None:
         assert issubclass(shadowdriver.UblockError, Exception)
         exc = shadowdriver.UblockError("test message")
+        assert str(exc) == "test message"
+
+    def test_browser_crashed_error(self) -> None:
+        assert issubclass(shadowdriver.BrowserCrashedError, Exception)
+        exc = shadowdriver.BrowserCrashedError("test message")
         assert str(exc) == "test message"
 
 
@@ -213,3 +222,143 @@ class TestBrowserSessionAsync:
                 pass  # should not reach here
         msg = str(exc_info.value)
         assert len(msg) > 0, "BackendError message must not be empty"
+
+
+class TestBrowserWindowLifecycle:
+    """Crash detection for interactive browser windows.
+
+    wait_browser_window_exit() must distinguish a browser crash from a
+    manual window close. These tests fabricate the profile-directory
+    state shadowdriver relies on (the launch marker plus leftover
+    singleton lock files) instead of driving a real browser.
+    """
+
+    @staticmethod
+    def _write_marker(profile_dir: Path, age_seconds: float) -> None:
+        stamp = int(time.time()) - int(age_seconds)
+        (profile_dir / "browser-launched").write_text(str(stamp))
+
+    @pytest.mark.asyncio
+    async def test_clean_close_returns_normally(self, tmp_path: Path) -> None:
+        """A stale launch marker with no crash artifacts and no running
+        process is a manual close — returns without error and removes the
+        marker."""
+        self._write_marker(tmp_path, age_seconds=600)
+        await shadowdriver.wait_browser_window_exit(
+            browser="chromium",
+            profile_dir=tmp_path,
+            grace_seconds=15,
+            poll_interval=0.05,
+            startup_timeout=1,
+        )
+        assert not (tmp_path / "browser-launched").exists()
+
+    @pytest.mark.asyncio
+    async def test_never_started_raises_crash(self, tmp_path: Path) -> None:
+        """A fresh marker with no process appearing within the startup
+        window means the launch failed — raises BrowserCrashedError."""
+        self._write_marker(tmp_path, age_seconds=0)
+        with pytest.raises(shadowdriver.BrowserCrashedError) as exc_info:
+            await shadowdriver.wait_browser_window_exit(
+                browser="chromium",
+                profile_dir=tmp_path,
+                grace_seconds=15,
+                poll_interval=0.05,
+                startup_timeout=0.5,
+            )
+        msg = str(exc_info.value)
+        assert str(tmp_path) in msg
+        assert "log tail" in msg.lower() or "profile" in msg.lower()
+        assert not (tmp_path / "browser-launched").exists()
+
+    @pytest.mark.asyncio
+    async def test_leftover_singleton_lock_is_a_crash(self, tmp_path: Path) -> None:
+        """Even with a stale marker, leftover Chromium singleton lock
+        files mean the browser did not shut down cleanly — raises
+        BrowserCrashedError."""
+        self._write_marker(tmp_path, age_seconds=600)
+        (tmp_path / "SingletonLock").touch()
+        with pytest.raises(shadowdriver.BrowserCrashedError) as exc_info:
+            await shadowdriver.wait_browser_window_exit(
+                browser="chromium",
+                profile_dir=tmp_path,
+                grace_seconds=15,
+                poll_interval=0.05,
+                startup_timeout=1,
+            )
+        msg = str(exc_info.value)
+        assert "crash" in msg.lower()
+        assert "singleton lock" in msg.lower()
+        assert not (tmp_path / "browser-launched").exists()
+
+    @pytest.mark.asyncio
+    async def test_appeared_then_died_is_a_crash(self, tmp_path: Path) -> None:
+        """For backends without a clean-exit artifact signal (Firefox), a
+        browser that comes up and dies within the grace window is a crash.
+        Uses a fake short-lived process whose command line references the
+        profile dir as the stand-in browser."""
+        import subprocess
+        import sys
+
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import time; time.sleep(3)",
+                f"--user-data-dir={tmp_path}",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            self._write_marker(tmp_path, age_seconds=0)
+            with pytest.raises(shadowdriver.BrowserCrashedError) as exc_info:
+                await shadowdriver.wait_browser_window_exit(
+                    browser="firefox",
+                    profile_dir=tmp_path,
+                    grace_seconds=15,
+                    poll_interval=0.05,
+                    startup_timeout=5,
+                )
+            assert "grace" in str(exc_info.value).lower()
+        finally:
+            proc.wait()
+        assert not (tmp_path / "browser-launched").exists()
+
+    @pytest.mark.asyncio
+    async def test_chromium_quick_clean_close_is_not_a_crash(self, tmp_path: Path) -> None:
+        """Chromium that appears and exits quickly without leaving
+        singleton lock files behind is a clean close, not a crash — the
+        grace window does not apply when the clean-exit signal exists."""
+        import subprocess
+        import sys
+
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import time; time.sleep(2)",
+                f"--user-data-dir={tmp_path}",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            self._write_marker(tmp_path, age_seconds=0)
+            await shadowdriver.wait_browser_window_exit(
+                browser="chromium",
+                profile_dir=tmp_path,
+                grace_seconds=15,
+                poll_interval=0.05,
+                startup_timeout=5,
+            )
+        finally:
+            proc.wait()
+        assert not (tmp_path / "browser-launched").exists()
+
+    @pytest.mark.asyncio
+    async def test_invalid_backend_raises_value_error(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match=r"browser must be either"):
+            await shadowdriver.wait_browser_window_exit(
+                browser="nonexistent", profile_dir=tmp_path
+            )

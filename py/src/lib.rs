@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ::shadowdriver::{
     BlockPattern, ChromiumSessionOptions, ChromiumStartupOptions, CrawlerError, CrawlerSession,
@@ -22,6 +22,11 @@ pyo3::create_exception!(
 );
 pyo3::create_exception!(shadowdriver, BackendError, pyo3::exceptions::PyException);
 pyo3::create_exception!(shadowdriver, UblockError, pyo3::exceptions::PyException);
+pyo3::create_exception!(
+    shadowdriver,
+    BrowserCrashedError,
+    pyo3::exceptions::PyException
+);
 
 #[pyclass(name = "Browser", skip_from_py_object)]
 #[derive(Clone)]
@@ -482,6 +487,319 @@ async fn kill(profile_dir: Option<PathBuf>, browser: String) -> PyResult<()> {
     .await?
 }
 
+/// Name of the tracking file that records when an interactive browser
+/// window was launched. `wait_browser_window_exit()` uses its mtime to
+/// distinguish an instant crash from a manual window close.
+const LAUNCH_MARKER_FILE: &str = "browser-launched";
+
+#[pyfunction]
+#[pyo3(signature = (browser="chromium".to_string(), profile_dir=None, binary=None, url="about:blank".to_string(), extra_args=None, activate=true))]
+async fn launch_browser_window(
+    browser: String,
+    profile_dir: Option<PathBuf>,
+    binary: Option<PathBuf>,
+    url: String,
+    extra_args: Option<Vec<String>>,
+    activate: bool,
+) -> PyResult<()> {
+    let backend = parse_backend(&browser)?;
+    let profile_dir = profile_dir.unwrap_or_else(|| managed_profile_dir(backend));
+    let binary = binary.unwrap_or_else(|| default_binary(backend));
+    let extra_args = extra_args.unwrap_or_default();
+    let result = spawn_blocking(move || {
+        launch_browser_window_for(backend, &profile_dir, &binary, &url, &extra_args, activate)
+    })
+    .await?;
+    result.map_err(BackendError::new_err)
+}
+
+#[pyfunction]
+#[pyo3(signature = (browser="chromium".to_string(), profile_dir=None, grace_seconds=15.0, poll_interval=1.0, startup_timeout=20.0))]
+async fn wait_browser_window_exit(
+    browser: String,
+    profile_dir: Option<PathBuf>,
+    grace_seconds: f64,
+    poll_interval: f64,
+    startup_timeout: f64,
+) -> PyResult<()> {
+    let backend = parse_backend(&browser)?;
+    let profile_dir = profile_dir.unwrap_or_else(|| managed_profile_dir(backend));
+    let result = spawn_blocking(move || {
+        wait_browser_window_exit_for(
+            backend,
+            &profile_dir,
+            grace_seconds,
+            poll_interval,
+            startup_timeout,
+        )
+    })
+    .await?;
+    result.map_err(BrowserCrashedError::new_err)
+}
+
+fn launch_browser_window_for(
+    backend: BrowserBackend,
+    profile_dir: &Path,
+    binary: &Path,
+    url: &str,
+    extra_args: &[String],
+    activate: bool,
+) -> Result<(), String> {
+    kill_profile(profile_dir.to_path_buf(), backend);
+    std::fs::create_dir_all(profile_dir).map_err(|e| format!("create profile dir: {e}"))?;
+    let args = interactive_browser_args(backend, profile_dir, extra_args, url);
+    match (activate, derive_app_bundle(binary)) {
+        // LaunchServices hands off to the browser and exits immediately,
+        // so `open` becomes the foreground application and receives
+        // keyboard input.
+        (true, Some(app)) => {
+            let status = Command::new("open")
+                .arg("-a")
+                .arg(&app)
+                .arg("--args")
+                .args(&args)
+                .status()
+                .map_err(|e| format!("launch {} via LaunchServices: {e}", app.display()))?;
+            if !status.success() {
+                return Err(format!(
+                    "launch {} via LaunchServices failed: {status}",
+                    app.display()
+                ));
+            }
+        }
+        _ => spawn_interactive(binary, backend, profile_dir, &args)?,
+    }
+    let marker = profile_dir.join(LAUNCH_MARKER_FILE);
+    std::fs::write(&marker, now_seconds().to_string())
+        .map_err(|e| format!("write launch marker: {e}"))?;
+    Ok(())
+}
+
+fn spawn_interactive(
+    binary: &Path,
+    backend: BrowserBackend,
+    profile_dir: &Path,
+    args: &[String],
+) -> Result<(), String> {
+    let log_name = match backend {
+        BrowserBackend::Firefox => "firefox.log",
+        BrowserBackend::Chromium => "chromium.log",
+    };
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(profile_dir.join(log_name))
+        .map_err(|e| format!("open browser log: {e}"))?;
+    let _child = Command::new(binary)
+        .args(args)
+        .stdout(Stdio::from(
+            log.try_clone().map_err(|e| format!("clone log: {e}"))?,
+        ))
+        .stderr(Stdio::from(log))
+        .stdin(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("spawn {}: {e}", binary.display()))?;
+    Ok(())
+}
+
+fn derive_app_bundle(binary: &Path) -> Option<PathBuf> {
+    // /Applications/Chromium.app/Contents/MacOS/Chromium → /Applications/Chromium.app
+    let app = binary.ancestors().nth(2)?;
+    if app.is_dir() && app.extension().is_some_and(|ext| ext == "app") {
+        Some(app.to_path_buf())
+    } else {
+        None
+    }
+}
+
+fn interactive_browser_args(
+    backend: BrowserBackend,
+    profile_dir: &Path,
+    extra_args: &[String],
+    url: &str,
+) -> Vec<String> {
+    let mut args = Vec::new();
+    match backend {
+        BrowserBackend::Chromium => {
+            args.push(format!("--user-data-dir={}", profile_dir.display()));
+            args.extend([
+                "--no-first-run".to_string(),
+                "--no-default-browser-check".to_string(),
+                "--use-mock-keychain".to_string(),
+                "--disable-hang-monitor".to_string(),
+                "--disable-prompt-on-repost".to_string(),
+            ]);
+        }
+        BrowserBackend::Firefox => {
+            args.push("--profile".to_string());
+            args.push(profile_dir.to_string_lossy().to_string());
+            args.extend([
+                "--no-remote".to_string(),
+                "--new-instance".to_string(),
+                "--no-first-run".to_string(),
+            ]);
+        }
+    }
+    args.extend(extra_args.iter().cloned());
+    args.push(url.to_string());
+    args
+}
+
+fn wait_browser_window_exit_for(
+    backend: BrowserBackend,
+    profile_dir: &Path,
+    grace_seconds: f64,
+    poll_interval: f64,
+    startup_timeout: f64,
+) -> Result<(), String> {
+    let marker = profile_dir.join(LAUNCH_MARKER_FILE);
+    let launched_at = read_marker_seconds(&marker);
+    let poll = Duration::from_secs_f64(poll_interval.max(0.05));
+    let startup_budget = Duration::from_secs_f64(startup_timeout.max(0.0));
+    let marker_fresh =
+        launched_at.is_some_and(|t| (now_seconds().saturating_sub(t) as f64) < startup_timeout);
+
+    // Single poll loop that tracks whether the browser was ever seen
+    // running. A freshly launched browser may not appear in the process
+    // table yet (LaunchServices handoff), so keep polling for it up to
+    // the startup budget. Chromium writes its singleton lock files on
+    // startup; if they exist but no process is alive, the browser
+    // started and then died without a clean shutdown.
+    let mut appeared = false;
+    let deadline = Instant::now() + startup_budget;
+    loop {
+        let running = !profile_process_commands_for(profile_dir).is_empty();
+        if running {
+            appeared = true;
+            std::thread::sleep(poll);
+            continue;
+        }
+        let artifact_crash = browser_crash_artifacts_present(backend, profile_dir);
+        if artifact_crash {
+            let marker_age = launched_at.and_then(|t| now_seconds().checked_sub(t));
+            let msg = crash_message(backend, profile_dir, marker_age, false, true, grace_seconds);
+            let _ = std::fs::remove_file(&marker);
+            return Err(msg);
+        }
+        if appeared {
+            break;
+        }
+        if !marker_fresh || Instant::now() > deadline {
+            if marker_fresh && Instant::now() > deadline {
+                let _ = std::fs::remove_file(&marker);
+                return Err(never_started_message(backend, profile_dir, startup_timeout));
+            }
+            break;
+        }
+        std::thread::sleep(poll);
+    }
+
+    let marker_age = launched_at.and_then(|t| now_seconds().checked_sub(t));
+    let too_fast = marker_age.is_some_and(|age| (age as f64) < grace_seconds);
+    // Chromium's crash signal was already handled in the loop (leftover
+    // singleton lock files). Only backends without that signal fall back
+    // to the grace window.
+    let crashed = match backend {
+        BrowserBackend::Chromium => false,
+        BrowserBackend::Firefox => too_fast,
+    };
+    if crashed {
+        let msg = crash_message(backend, profile_dir, marker_age, true, false, grace_seconds);
+        let _ = std::fs::remove_file(&marker);
+        return Err(msg);
+    }
+    let _ = std::fs::remove_file(&marker);
+    Ok(())
+}
+
+fn browser_crash_artifacts_present(backend: BrowserBackend, profile_dir: &Path) -> bool {
+    match backend {
+        // Chromium removes its SingletonLock/SingletonSocket files on a
+        // clean exit; a crash leaves them behind.
+        BrowserBackend::Chromium => ["SingletonLock", "SingletonSocket", "SingletonCookie"]
+            .iter()
+            .any(|name| profile_dir.join(name).exists()),
+        BrowserBackend::Firefox => false,
+    }
+}
+
+fn browser_label(backend: BrowserBackend) -> &'static str {
+    match backend {
+        BrowserBackend::Firefox => "Firefox",
+        BrowserBackend::Chromium => "Chromium",
+    }
+}
+
+fn crash_message(
+    backend: BrowserBackend,
+    profile_dir: &Path,
+    marker_age: Option<u64>,
+    too_fast: bool,
+    artifact_crash: bool,
+    grace_seconds: f64,
+) -> String {
+    let mut lines = vec![
+        format!(
+            "{} exited unexpectedly — this looks like a crash rather than a manual window close.",
+            browser_label(backend)
+        ),
+        format!("Profile: {}", profile_dir.display()),
+        String::new(),
+        "Evidence:".to_string(),
+    ];
+    if let Some(age) = marker_age {
+        lines.push(format!("- exited {age}s after launch"));
+    }
+    if too_fast {
+        lines.push(format!(
+            "- exit happened inside the {grace_seconds:.0}s grace window, too fast for a manual close"
+        ));
+    }
+    if artifact_crash {
+        lines.push("- leftover singleton lock files (a clean exit removes these)".to_string());
+    }
+    lines.push(String::new());
+    lines.push(
+        "A corrupted browser profile or incompatible browser build can cause instant crashes."
+            .to_string(),
+    );
+    lines.push(format!(
+        "If this recurs, remove {} and log in again.",
+        profile_dir.display()
+    ));
+    lines.push(String::new());
+    lines.push(browser_log_tail_for(40, profile_dir.to_path_buf(), backend));
+    lines.join("\n")
+}
+
+fn never_started_message(
+    backend: BrowserBackend,
+    profile_dir: &Path,
+    startup_timeout: f64,
+) -> String {
+    format!(
+        "{browser} never came up after launch (waited {startup_timeout:.0}s).\n\
+         Profile: {profile}\n\n\
+         The binary may be missing, the profile may be corrupted, or the app failed to activate.\n\
+         If this recurs, remove {profile} and log in again.\n\n\
+         {tail}",
+        browser = browser_label(backend),
+        profile = profile_dir.display(),
+        tail = browser_log_tail_for(40, profile_dir.to_path_buf(), backend),
+    )
+}
+
+fn now_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn read_marker_seconds(marker: &Path) -> Option<u64> {
+    std::fs::read_to_string(marker).ok()?.trim().parse().ok()
+}
+
 #[pymodule]
 fn shadowdriver(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
@@ -489,6 +807,7 @@ fn shadowdriver(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("BrowserInUseError", _py.get_type::<BrowserInUseError>())?;
     m.add("BackendError", _py.get_type::<BackendError>())?;
     m.add("UblockError", _py.get_type::<UblockError>())?;
+    m.add("BrowserCrashedError", _py.get_type::<BrowserCrashedError>())?;
     m.add("UBLOCK_ORIGIN_VERSION", UBLOCK_ORIGIN_VERSION)?;
     m.add_class::<PyBrowser>()?;
     m.add_class::<PyTab>()?;
@@ -511,6 +830,8 @@ fn shadowdriver(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(firefox_log_tail, m)?)?;
     m.add_function(wrap_pyfunction!(browser_log_tail, m)?)?;
     m.add_function(wrap_pyfunction!(kill, m)?)?;
+    m.add_function(wrap_pyfunction!(launch_browser_window, m)?)?;
+    m.add_function(wrap_pyfunction!(wait_browser_window_exit, m)?)?;
     Ok(())
 }
 
