@@ -16,7 +16,7 @@ async-lock = "3"
 futures-lite = "2"
 async-io = "2"
 async-executor = "1"
-fastwebsockets = { path = "../fastwebsockets-futures-lite", default-features = false }
+fastwebsockets = { package = "laputa-fastwebsockets-futures-lite", version = "0.10", default-features = false }
 url = "2"
 miniserde = "0.1"
 tracing = "0.1"
