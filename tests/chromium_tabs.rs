@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use shadowdriver::{
-    BackendOptions, BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions,
+    BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions,
     DEFAULT_CHROMIUM_BINARY, Pool,
 };
 
@@ -82,7 +82,7 @@ async fn chromium_options(profile_dir: PathBuf) -> Result<BrowserOptions, String
             visual_stability: shadowdriver::VisualStabilityMode::StrictScreenshot,
             visual_stability_tolerance_bytes: 0,
         },
-        backend: BackendOptions::Chromium(ChromiumBackendOptions {
+        backend: ChromiumBackendOptions {
             binary: PathBuf::from(DEFAULT_CHROMIUM_BINARY),
             profile_dir,
             control_url: None,
@@ -92,6 +92,6 @@ async fn chromium_options(profile_dir: PathBuf) -> Result<BrowserOptions, String
             debug_trace_dir: None,
             user_agent: "shadowdriver-test/1.0".to_string(),
             startup_environment: Some(startup_environment),
-        }),
+        },
     })
 }

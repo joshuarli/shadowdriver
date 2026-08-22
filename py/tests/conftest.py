@@ -42,7 +42,7 @@ def _managed_profile_dirs() -> list[Path]:
 def _walk(root: Path, depth: int, out: list[Path]) -> None:
     if depth <= 0 or not root.is_dir():
         return
-    if (root / "browser-pid").exists() or (root / "bidi-port").exists() or (root / "devtools-port").exists():
+    if (root / "browser-pid").exists() or (root / "devtools-port").exists():
         out.append(root)
         return
     try:
@@ -119,8 +119,6 @@ def _terminate_profile(profile_dir: Path) -> None:
         return
 
     pid_file.unlink(missing_ok=True)
-    (profile_dir / "bidi-port").unlink(missing_ok=True)
-    (profile_dir / "WebDriverBiDiServer.json").unlink(missing_ok=True)
     (profile_dir / "devtools-port").unlink(missing_ok=True)
 
 

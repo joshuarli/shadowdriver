@@ -4,7 +4,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use shadowdriver::{
-    BackendOptions, BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions,
+    BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions,
     ChromiumStartupEnvironment, ChromiumStartupOptions, DEFAULT_CHROMIUM_BINARY, Pool,
     VisualStabilityMode,
 };
@@ -83,7 +83,7 @@ pub async fn render_pool(
             visual_stability,
             visual_stability_tolerance_bytes: 0,
         },
-        backend: BackendOptions::Chromium(ChromiumBackendOptions {
+        backend: ChromiumBackendOptions {
             binary: environment.binary.clone(),
             profile_dir: environment.profile_dir.clone(),
             control_url: None,
@@ -93,7 +93,7 @@ pub async fn render_pool(
             debug_trace_dir: None,
             user_agent: "shadowdriver-coverage/1.0".to_owned(),
             startup_environment: Some(environment),
-        }),
+        },
     })
     .await
 }

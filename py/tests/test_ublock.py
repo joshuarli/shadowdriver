@@ -37,21 +37,12 @@ class TestUblockOriginDownload:
 
 class TestExtensionsParam:
     @pytest.mark.asyncio
-    async def test_extensions_with_firefox_raises_value_error(self, tmp_path: Path) -> None:
-        with pytest.raises(ValueError, match="only supported with Chromium"):
-            await shadowdriver.ensure_browser(
-                browser="firefox",
-                extensions=[Path("/tmp/mock-extension")],
-            )
-
-    @pytest.mark.asyncio
     async def test_extensions_set_on_chromium_option(self) -> None:
         opts = shadowdriver.browser_session(
-            browser="chromium",
             extensions=[Path("/tmp/mock-extension")],
         )
         assert opts is not None
 
     def test_browser_session_without_extensions_defaults_to_none(self) -> None:
-        opts = shadowdriver.browser_session(browser="chromium")
+        opts = shadowdriver.browser_session()
         assert opts is not None

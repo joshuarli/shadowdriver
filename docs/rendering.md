@@ -1,6 +1,6 @@
 # Rendering and capture contract
 
-shadowdriver renders a page in a real Chromium or Firefox tab and returns a
+shadowdriver renders a page in a real Chromium tab and returns a
 final HTML snapshot together with browser-collected responses and readiness
 diagnostics. It is a bounded capture of the browser state; there is no
 general browser signal that proves an arbitrary site is finished. Timers,
@@ -12,7 +12,7 @@ external state can continue changing a page indefinitely.
 Each render installs document-start instrumentation before page scripts run,
 then follows this sequence:
 
-1. Navigate and wait for the backend's document-ready condition.
+1. Navigate and wait for the document-ready condition.
 2. Force deferred content and track lazy-load observers, generated images,
    dynamic stylesheets, fonts, and other resources.
 3. Wait for activity-aware DOM and application settling. The host owns the
@@ -31,9 +31,8 @@ then follows this sequence:
 8. Return `RenderResult` with HTML, collected response bodies, canvas data
    URIs, and a `ReadinessSnapshot`.
 
-The same contract is implemented by both backends. Protocol-specific behavior
-belongs in the backend; callers should use `BrowserCommonOptions` and the
-typed result instead of reconstructing readiness from logs.
+Callers should use `BrowserCommonOptions` and the typed result instead of
+reconstructing readiness from logs.
 
 ## Readiness and diagnostics
 
@@ -70,7 +69,5 @@ held only while checking or replacing a connection; they are never held across
 an await. If a protocol connection dies, the pool reconnects to the same
 browser process before relaunching and cleans up orphaned page targets.
 
-Firefox response-body drains are globally serialized because they share one
-BiDi connection. Chromium and Firefox both use split WebSocket read/write
-tasks so a canceled read cannot corrupt the next protocol frame. Every
-protocol command has a timeout.
+Split WebSocket read/write tasks ensure a canceled read cannot corrupt the
+next protocol frame. Every CDP command has a timeout.

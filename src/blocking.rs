@@ -4,7 +4,7 @@ use futures_lite::future::block_on;
 
 use crate::crawler::{CrawlerError, CrawlerSession, CrawlerTab, TabOptions};
 use crate::ublock::UblockError;
-use crate::{BrowserError, ChromiumSessionOptions, FirefoxSessionOptions, Pool, RenderResult};
+use crate::{BrowserError, ChromiumSessionOptions, Pool, RenderResult};
 use miniserde::json;
 
 pub use crate::crawler::{BlockPattern, CrawlerEventHandlerGuard, SegmentCapture};
@@ -24,10 +24,6 @@ impl Pool {
 }
 
 impl CrawlerSession {
-    pub fn ensure_firefox_blocking(opts: FirefoxSessionOptions) -> Result<Self, CrawlerError> {
-        block_on(CrawlerSession::ensure_firefox(opts))
-    }
-
     pub fn ensure_chromium_blocking(opts: ChromiumSessionOptions) -> Result<Self, CrawlerError> {
         block_on(CrawlerSession::ensure_chromium(opts))
     }

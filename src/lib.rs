@@ -1,10 +1,7 @@
-pub mod bidi;
 pub mod blocking;
 pub mod chromium;
 mod cookies;
 pub mod crawler;
-pub mod firefox;
-pub mod prefs;
 pub mod process;
 pub mod rt;
 pub mod ublock;
@@ -14,15 +11,14 @@ pub use chromium::{
 };
 pub use crawler::{
     BackendError, BackendErrorKind, BlockPattern, BrowserInUseError, ChromiumSessionOptions,
-    CrawlerError, CrawlerEventHandlerGuard, CrawlerSession, CrawlerTab, FirefoxSessionOptions,
-    ProtocolError, ProtocolErrorKind, SegmentCapture, TabOptions,
+    CrawlerError, CrawlerEventHandlerGuard, CrawlerSession, CrawlerTab, ProtocolError,
+    ProtocolErrorKind, SegmentCapture, TabOptions,
 };
 pub use ublock::{UBLOCK_ORIGIN_VERSION, UblockError, ensure_ublock_origin};
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub const DEFAULT_FIREFOX_BINARY: &str = "/Applications/Firefox.app/Contents/MacOS/firefox";
 pub const DEFAULT_CHROMIUM_BINARY: &str = "/Applications/Chromium.app/Contents/MacOS/Chromium";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -84,22 +80,7 @@ impl BrowserCommonOptions {
 #[derive(Debug, Clone)]
 pub struct BrowserOptions {
     pub common: BrowserCommonOptions,
-    pub backend: BackendOptions,
-}
-
-#[derive(Debug, Clone)]
-pub enum BackendOptions {
-    Firefox(FirefoxBackendOptions),
-    Chromium(ChromiumBackendOptions),
-}
-
-#[derive(Debug, Clone)]
-pub struct FirefoxBackendOptions {
-    pub binary: PathBuf,
-    pub profile_dir: PathBuf,
-    pub stealth: bool,
-    pub debug_trace_dir: Option<PathBuf>,
-    pub user_agent: String,
+    pub backend: ChromiumBackendOptions,
 }
 
 #[derive(Debug, Clone)]
@@ -470,79 +451,35 @@ impl std::fmt::Display for BrowserError {
 
 impl std::error::Error for BrowserError {}
 
-impl From<bidi::BidiError> for BrowserError {
-    fn from(value: bidi::BidiError) -> Self {
-        let message = value.message;
-        match value.kind {
-            bidi::BidiErrorKind::Protocol => BrowserError::Protocol {
-                backend: "firefox",
-                message,
-                code: value.code,
-            },
-            bidi::BidiErrorKind::ConnectionDead
-            | bidi::BidiErrorKind::ChannelClosed
-            | bidi::BidiErrorKind::CommandTimeout => BrowserError::ConnectionDead {
-                backend: "firefox",
-                message,
-            },
-        }
-    }
-}
-
-pub enum Pool {
-    Firefox(firefox::Pool),
-    Chromium(chromium::Pool),
+pub struct Pool {
+    inner: chromium::Pool,
 }
 
 impl Pool {
     pub async fn new(opts: BrowserOptions) -> Result<Self, BrowserError> {
-        match opts.backend {
-            BackendOptions::Firefox(backend) => {
-                let opts = firefox::Options {
-                    common: opts.common,
-                    binary: backend.binary,
-                    profile_dir: backend.profile_dir,
-                    stealth: backend.stealth,
-                    debug_trace_dir: backend.debug_trace_dir,
-                    user_agent: backend.user_agent,
-                };
-                firefox::Pool::new(opts)
-                    .await
-                    .map(Pool::Firefox)
-                    .map_err(|message| BrowserError::Backend {
-                        backend: "firefox",
-                        message,
-                    })
-            }
-            BackendOptions::Chromium(backend) => {
-                let opts = chromium::Options {
-                    common: opts.common,
-                    binary: backend.binary,
-                    profile_dir: backend.profile_dir,
-                    control_url: backend.control_url,
-                    fresh_browser: backend.fresh_browser,
-                    extensions: backend.extensions,
-                    stealth: backend.stealth,
-                    debug_trace_dir: backend.debug_trace_dir,
-                    user_agent: backend.user_agent,
-                    startup_environment: backend.startup_environment,
-                };
-                chromium::Pool::new(opts)
-                    .await
-                    .map(Pool::Chromium)
-                    .map_err(|message| BrowserError::Backend {
-                        backend: "chromium",
-                        message,
-                    })
-            }
-        }
+        let opts = chromium::Options {
+            common: opts.common,
+            binary: opts.backend.binary,
+            profile_dir: opts.backend.profile_dir,
+            control_url: opts.backend.control_url,
+            fresh_browser: opts.backend.fresh_browser,
+            extensions: opts.backend.extensions,
+            stealth: opts.backend.stealth,
+            debug_trace_dir: opts.backend.debug_trace_dir,
+            user_agent: opts.backend.user_agent,
+            startup_environment: opts.backend.startup_environment,
+        };
+        chromium::Pool::new(opts)
+            .await
+            .map(|inner| Pool { inner })
+            .map_err(|message| BrowserError::Backend {
+                backend: "chromium",
+                message,
+            })
     }
 
     pub async fn render(&self, url: &str) -> Result<RenderResult, BrowserError> {
-        match self {
-            Pool::Firefox(pool) => pool.render(url).await,
-            Pool::Chromium(pool) => pool.render(url).await,
-        }
+        self.inner.render(url).await
     }
 
     /// Install cookies from a JSON or Netscape cookie export before rendering.
@@ -556,37 +493,23 @@ impl Pool {
 
     /// Install cookie parameters in the browser's shared cookie store.
     pub async fn set_cookies(&self, cookies: miniserde::json::Value) -> Result<(), BrowserError> {
-        match self {
-            Pool::Firefox(pool) => pool.set_cookies(cookies).await,
-            Pool::Chromium(pool) => pool.set_cookies(cookies).await,
-        }
+        self.inner.set_cookies(cookies).await
     }
 
     pub async fn chromium_stats(&self) -> Result<Option<ChromiumStats>, BrowserError> {
-        match self {
-            Pool::Firefox(_) => Ok(None),
-            Pool::Chromium(pool) => pool.stats().await.map(Some),
-        }
+        self.inner.stats().await.map(Some)
     }
 
     pub async fn terminate(&self) {
-        let terminated = rt::timeout(Duration::from_secs(10), async {
-            match self {
-                Pool::Firefox(pool) => pool.terminate().await,
-                Pool::Chromium(pool) => pool.terminate().await,
-            }
-        })
-        .await;
+        let terminated =
+            rt::timeout(Duration::from_secs(10), async { self.inner.terminate().await }).await;
         if terminated.is_err() {
             tracing::warn!("browser termination timed out; exiting without graceful cleanup");
         }
     }
 
     pub fn force_terminate(&self) {
-        match self {
-            Pool::Firefox(_) => {}
-            Pool::Chromium(pool) => pool.force_terminate(),
-        }
+        self.inner.force_terminate();
     }
 }
 
