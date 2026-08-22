@@ -1,9 +1,8 @@
 # shadowdriver
 
-Python bindings for headless browser automation via WebDriver BiDi and CDP.
+Python bindings for headless Chromium automation via CDP.
 
-Supports **Chromium** and **Firefox** backends with a unified API. Built on
-[PyO3](https://pyo3.rs/) — the Python layer is a thin wrapper around a
+Built on [PyO3](https://pyo3.rs/) — the Python layer is a thin wrapper around a
 native Rust driver with no intermediate Selenium or WebDriver server.
 
 ## Installation
@@ -14,7 +13,7 @@ uv add /path/to/crates/shadowdriver-py
 pip install /path/to/crates/shadowdriver-py
 ```
 
-Requires Python ≥ 3.13. Chromium or Firefox must be installed on the host.
+Requires Python ≥ 3.13. Chromium must be installed on the host.
 
 ## Quick start
 
@@ -26,7 +25,6 @@ import shadowdriver
 
 async def main():
     browser, tab = await shadowdriver.ensure_browser(
-        browser="chromium",      # or "firefox"
         headless=True,           # omit for headed debugging
         persistent=True,         # reuse profile across restarts
         stealth=True,            # apply anti-detection measures
@@ -53,7 +51,6 @@ to the existing browser and provides a new tab.
 
 ```python
 browser, tab = await shadowdriver.ensure_browser(
-    browser="chromium",
     binary=None,               # auto-detect from default install location
     profile_dir=None,          # use managed profile directory
     headless=True,
@@ -68,7 +65,7 @@ browser, tab = await shadowdriver.ensure_browser(
 Context manager that handles setup and teardown automatically:
 
 ```python
-async with shadowdriver.browser_session(browser="chromium") as (browser, tab):
+async with shadowdriver.browser_session() as (browser, tab):
     await tab.navigate("https://example.com")
     # ...scrape...
 # tab is closed, browser is terminated on exit
@@ -145,18 +142,11 @@ tab3 = await browser.new_tab(preload_script="window.__custom = 1")
 
 ## Raw commands
 
-Send arbitrary WebDriver BiDi or CDP commands. This is the escape hatch for
-protocol operations not yet wrapped by higher-level methods.
+Send arbitrary CDP commands. This is the escape hatch for protocol operations
+not yet wrapped by higher-level methods.
 
 ```python
-# BiDi (works with both backends)
 result = await tab.command(
-    "browsingContext.navigate",
-    {"url": "https://example.com", "wait": "complete"},
-)
-
-# CDP (Chromium only)
-result = await browser.command(
     "Page.navigate",
     {"url": "https://example.com"},
 )
@@ -188,10 +178,13 @@ To unsubscribe, call `tab.clear_handlers()` or close the tab.
 | `network.responseStarted` | Response headers received |
 | `network.responseCompleted` | Response body complete |
 | `network.fetchError` | Network-level error (DNS, TCP, TLS) |
-| `browsingContext.navigationStarted` | Navigation begins |
-| `browsingContext.domContentLoaded` | DOM ready |
-| `browsingContext.load` | Full page load |
-| `log.entryAdded` | Console messages |
+
+Event names follow the WebDriver BiDi vocabulary; payloads are mapped from
+CDP internally.
+
+The following BiDi-era event names are no longer emitted:
+`browsingContext.navigationStarted`, `browsingContext.domContentLoaded`,
+`browsingContext.load`, `log.entryAdded`.
 
 ### Network observation pattern
 
@@ -244,7 +237,6 @@ import shadowdriver
 ublock_dir = await shadowdriver.ensure_ublock_origin()
 
 browser, tab = await shadowdriver.ensure_browser(
-    browser="chromium",
     extensions=[ublock_dir],
     persistent=True,
 )
@@ -282,13 +274,8 @@ You can also pass any unpacked Chrome extension directory directly:
 
 ```python
 browser, tab = await shadowdriver.ensure_browser(
-    browser="chromium",
     extensions=[Path("/path/to/extension")],
-)
-```
-
-Extensions are Chromium-only. Passing `extensions` with `browser="firefox"`
-raises `ValueError`.
+)```
 
 ## Human-like interaction
 
@@ -312,14 +299,12 @@ await shadowdriver.sleep(250)         # sleep 250ms
 
 ```python
 path = await shadowdriver.default_chromium_binary()
-path = await shadowdriver.default_firefox_binary()
-path = await shadowdriver.default_browser_binary(browser="chromium")
-path = await shadowdriver.default_profile_dir(browser="chromium")
+path = await shadowdriver.default_profile_dir()
 
-commands = await shadowdriver.profile_process_commands(browser="chromium")
-log = await shadowdriver.browser_log_tail(lines=40, browser="chromium")
+commands = await shadowdriver.profile_process_commands()
+log = await shadowdriver.browser_log_tail(lines=40)
 
-await shadowdriver.kill(browser="chromium")
+await shadowdriver.kill()
 ```
 
 ## Interactive login windows
@@ -332,28 +317,22 @@ so it becomes the foreground application and receives keyboard input.
 `wait_browser_window_exit()` distinguishes a manual window close from a
 crash and raises `BrowserCrashedError` with diagnostics (launch age, leftover
 singleton lock files, log tail) when it detects the latter. A browser that
-never comes up is always a crash. For Chromium, leftover singleton lock files
-are the crash signal — Chromium removes them on a clean exit, so this catches
-both instant crashes and crashes that happen minutes after launch. For
-backends without that signal (Firefox), an exit inside the `grace_seconds`
-window after launch is treated as a crash. An exit without crash artifacts
-after the grace window is a normal close.
+never comes up is always a crash. Leftover singleton lock files are the crash
+signal — Chromium removes them on a clean exit, so this catches both instant
+crashes and crashes that happen minutes after launch. An exit without crash
+artifacts is a normal close.
 
 ```python
 await shadowdriver.launch_browser_window(
-    browser="chromium",
     url="https://example.com/login",
     extra_args=[f"--load-extension={ublock_dir}"],
 )
 try:
-    await shadowdriver.wait_browser_window_exit(
-        browser="chromium",
-        grace_seconds=15,
-    )
+    await shadowdriver.wait_browser_window_exit()
 except shadowdriver.BrowserCrashedError as exc:
     print(f"browser crashed: {exc}")
 finally:
-    await shadowdriver.kill(browser="chromium")
+    await shadowdriver.kill()
 ```
 
 ## Error handling
@@ -362,7 +341,7 @@ Three exception types are raised from the library:
 
 | Exception | When |
 |---|---|
-| `shadowdriver.ProtocolError` | Invalid BiDi/CDP command, connection dead, decode error |
+| `shadowdriver.ProtocolError` | Invalid CDP command, connection dead, decode error |
 | `shadowdriver.BackendError` | Browser binary not found, process failed to start, filesystem error |
 | `shadowdriver.BrowserInUseError` | Profile already locked by another session |
 | `shadowdriver.UblockError` | uBlock Origin download failed, checksum mismatch, cache error |
@@ -389,7 +368,6 @@ specify a custom profile:
 
 ```python
 browser, tab = await shadowdriver.ensure_browser(
-    browser="chromium",
     profile_dir=Path("/path/to/custom/profile"),
     persistent=True,
 )
@@ -407,7 +385,6 @@ from shadowdriver import ProtocolError
 
 async def scrape():
     async with shadowdriver.browser_session(
-        browser="chromium",
         headless=True,
         terminate=True,
     ) as (browser, tab):

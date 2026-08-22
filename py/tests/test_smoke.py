@@ -40,12 +40,9 @@ class TestModule:
         "human_scroll",
         "think",
         "sleep",
-        "default_firefox_binary",
         "default_chromium_binary",
-        "default_browser_binary",
         "default_profile_dir",
         "profile_process_commands",
-        "firefox_log_tail",
         "browser_log_tail",
         "kill",
         "launch_browser_window",
@@ -106,46 +103,21 @@ class TestUtilityFunctions:
         await shadowdriver.sleep(10)
 
     @pytest.mark.asyncio
-    async def test_default_firefox_binary_returns_path(self) -> None:
-        path = await shadowdriver.default_firefox_binary()
-        assert isinstance(path, Path)
-
-    @pytest.mark.asyncio
     async def test_default_chromium_binary_returns_path(self) -> None:
         path = await shadowdriver.default_chromium_binary()
         assert isinstance(path, Path)
 
     @pytest.mark.asyncio
-    async def test_default_browser_binary_firefox(self) -> None:
-        path = await shadowdriver.default_browser_binary(browser="firefox")
-        assert isinstance(path, Path)
-
-    @pytest.mark.asyncio
-    async def test_default_browser_binary_chromium(self) -> None:
-        path = await shadowdriver.default_browser_binary(browser="chromium")
-        assert isinstance(path, Path)
-
-    @pytest.mark.asyncio
-    async def test_default_browser_binary_invalid(self) -> None:
-        with pytest.raises(ValueError, match=r"browser must be either"):
-            await shadowdriver.default_browser_binary(browser="nonexistent")
-
-    @pytest.mark.asyncio
     async def test_default_profile_dir(self) -> None:
-        path = await shadowdriver.default_profile_dir(browser="firefox")
+        path = await shadowdriver.default_profile_dir()
         assert isinstance(path, Path)
-
-    @pytest.mark.asyncio
-    async def test_default_profile_dir_invalid(self) -> None:
-        with pytest.raises(ValueError, match=r"browser must be either"):
-            await shadowdriver.default_profile_dir(browser="nonexistent")
 
 
 class TestBrowserSessionContext:
     """browser_session() returns a usable async context manager."""
 
     def test_has_async_context_methods(self) -> None:
-        ctx = shadowdriver.browser_session(browser="firefox")
+        ctx = shadowdriver.browser_session()
         assert hasattr(ctx, "__aenter__")
         assert hasattr(ctx, "__aexit__")
 
@@ -169,8 +141,7 @@ class TestErrorPaths:
         a descriptive message — not a TypeError or empty str."""
         with pytest.raises(shadowdriver.BackendError) as exc_info:
             await shadowdriver.ensure_browser(
-                browser="firefox",
-                binary=Path("/nonexistent/path/to/firefox"),
+                binary=Path("/nonexistent/path/to/chromium"),
                 profile_dir=tmp_path / "profile",
             )
         msg = str(exc_info.value)
@@ -180,24 +151,6 @@ class TestErrorPaths:
         assert "nonexistent" in msg.lower() or "not found" in msg.lower() or "no such" in msg.lower(), (
             f"BackendError message should reference the problem: {msg!r}"
         )
-
-    @pytest.mark.asyncio
-    async def test_nonexistent_chromium_binary_raises_backend_error(self, tmp_path: Path) -> None:
-        """Same as above but for chromium backend."""
-        with pytest.raises(shadowdriver.BackendError) as exc_info:
-            await shadowdriver.ensure_browser(
-                browser="chromium",
-                binary=Path("/nonexistent/path/to/chromium"),
-                profile_dir=tmp_path / "profile",
-            )
-        msg = str(exc_info.value)
-        assert len(msg) > 0, "BackendError message must not be empty"
-
-    @pytest.mark.asyncio
-    async def test_invalid_browser_backend_raises_value_error(self) -> None:
-        """ensure_browser with an unknown backend name raises ValueError."""
-        with pytest.raises(ValueError, match=r"browser must be either"):
-            await shadowdriver.ensure_browser(browser="nonexistent_browser")
 
 
 class TestBrowserSessionAsync:
@@ -213,8 +166,7 @@ class TestBrowserSessionAsync:
         """Using browser_session with a bad binary raises BackendError on
         __aenter__, with a meaningful message."""
         ctx = shadowdriver.browser_session(
-            browser="firefox",
-            binary=Path("/nonexistent/path/to/firefox"),
+            binary=Path("/nonexistent/path/to/chromium"),
             profile_dir=tmp_path / "profile",
         )
         with pytest.raises(shadowdriver.BackendError) as exc_info:
@@ -245,9 +197,7 @@ class TestBrowserWindowLifecycle:
         marker."""
         self._write_marker(tmp_path, age_seconds=600)
         await shadowdriver.wait_browser_window_exit(
-            browser="chromium",
             profile_dir=tmp_path,
-            grace_seconds=15,
             poll_interval=0.05,
             startup_timeout=1,
         )
@@ -260,9 +210,7 @@ class TestBrowserWindowLifecycle:
         self._write_marker(tmp_path, age_seconds=0)
         with pytest.raises(shadowdriver.BrowserCrashedError) as exc_info:
             await shadowdriver.wait_browser_window_exit(
-                browser="chromium",
                 profile_dir=tmp_path,
-                grace_seconds=15,
                 poll_interval=0.05,
                 startup_timeout=0.5,
             )
@@ -280,9 +228,7 @@ class TestBrowserWindowLifecycle:
         (tmp_path / "SingletonLock").touch()
         with pytest.raises(shadowdriver.BrowserCrashedError) as exc_info:
             await shadowdriver.wait_browser_window_exit(
-                browser="chromium",
                 profile_dir=tmp_path,
-                grace_seconds=15,
                 poll_interval=0.05,
                 startup_timeout=1,
             )
@@ -292,44 +238,9 @@ class TestBrowserWindowLifecycle:
         assert not (tmp_path / "browser-launched").exists()
 
     @pytest.mark.asyncio
-    async def test_appeared_then_died_is_a_crash(self, tmp_path: Path) -> None:
-        """For backends without a clean-exit artifact signal (Firefox), a
-        browser that comes up and dies within the grace window is a crash.
-        Uses a fake short-lived process whose command line references the
-        profile dir as the stand-in browser."""
-        import subprocess
-        import sys
-
-        proc = subprocess.Popen(
-            [
-                sys.executable,
-                "-c",
-                "import time; time.sleep(3)",
-                f"--user-data-dir={tmp_path}",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        try:
-            self._write_marker(tmp_path, age_seconds=0)
-            with pytest.raises(shadowdriver.BrowserCrashedError) as exc_info:
-                await shadowdriver.wait_browser_window_exit(
-                    browser="firefox",
-                    profile_dir=tmp_path,
-                    grace_seconds=15,
-                    poll_interval=0.05,
-                    startup_timeout=5,
-                )
-            assert "grace" in str(exc_info.value).lower()
-        finally:
-            proc.wait()
-        assert not (tmp_path / "browser-launched").exists()
-
-    @pytest.mark.asyncio
-    async def test_chromium_quick_clean_close_is_not_a_crash(self, tmp_path: Path) -> None:
+    async def test_quick_clean_close_is_not_a_crash(self, tmp_path: Path) -> None:
         """Chromium that appears and exits quickly without leaving
-        singleton lock files behind is a clean close, not a crash — the
-        grace window does not apply when the clean-exit signal exists."""
+        singleton lock files behind is a clean close, not a crash."""
         import subprocess
         import sys
 
@@ -346,19 +257,10 @@ class TestBrowserWindowLifecycle:
         try:
             self._write_marker(tmp_path, age_seconds=0)
             await shadowdriver.wait_browser_window_exit(
-                browser="chromium",
                 profile_dir=tmp_path,
-                grace_seconds=15,
                 poll_interval=0.05,
                 startup_timeout=5,
             )
         finally:
             proc.wait()
         assert not (tmp_path / "browser-launched").exists()
-
-    @pytest.mark.asyncio
-    async def test_invalid_backend_raises_value_error(self, tmp_path: Path) -> None:
-        with pytest.raises(ValueError, match=r"browser must be either"):
-            await shadowdriver.wait_browser_window_exit(
-                browser="nonexistent", profile_dir=tmp_path
-            )

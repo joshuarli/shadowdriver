@@ -58,7 +58,6 @@ class BrowserSessionContext:
 
 def ensure_browser(
     *,
-    browser: str = "chromium",
     binary: str | Path | None = None,
     profile_dir: str | Path | None = None,
     headless: bool = True,
@@ -68,7 +67,6 @@ def ensure_browser(
 ) -> Awaitable[tuple[Browser, Tab]]: ...
 def browser_session(
     *,
-    browser: str = "chromium",
     binary: str | Path | None = None,
     profile_dir: str | Path | None = None,
     headless: bool = True,
@@ -86,34 +84,19 @@ def think(
     max_s: float | None = None,
 ) -> Awaitable[None]: ...
 def sleep(ms: float) -> Awaitable[None]: ...
-def default_firefox_binary() -> Awaitable[Path]: ...
 def default_chromium_binary() -> Awaitable[Path]: ...
-def default_browser_binary(
-    browser: str = "chromium",
-) -> Awaitable[Path]: ...
-def default_profile_dir(
-    browser: str = "chromium",
-) -> Awaitable[Path]: ...
+def default_profile_dir() -> Awaitable[Path]: ...
 def profile_process_commands(
     profile_dir: str | Path | None = None,
-    browser: str = "chromium",
 ) -> Awaitable[list[str]]: ...
-def firefox_log_tail(
-    lines: int = 40,
-    profile_dir: str | Path | None = None,
-    browser: str = "chromium",
-) -> Awaitable[str]: ...
 def browser_log_tail(
     lines: int = 40,
     profile_dir: str | Path | None = None,
-    browser: str = "chromium",
 ) -> Awaitable[str]: ...
 def kill(
     profile_dir: str | Path | None = None,
-    browser: str = "chromium",
 ) -> Awaitable[None]: ...
 def launch_browser_window(
-    browser: str = "chromium",
     profile_dir: str | Path | None = None,
     binary: str | Path | None = None,
     url: str = "about:blank",
@@ -121,9 +104,7 @@ def launch_browser_window(
     activate: bool = True,
 ) -> Awaitable[None]: ...
 def wait_browser_window_exit(
-    browser: str = "chromium",
     profile_dir: str | Path | None = None,
-    grace_seconds: float = 15.0,
     poll_interval: float = 1.0,
     startup_timeout: float = 20.0,
 ) -> Awaitable[None]: ...

@@ -1,6 +1,6 @@
 // Viewport override + IntersectionObserver + lazy-load tricks.
 // Adapted from SingleFile's loadDeferredImagesStart.
-// Shared across Chromium and Firefox backends.
+// Shared by every backend.
 (() => {
     try {
         const se = document.scrollingElement || document.documentElement;
