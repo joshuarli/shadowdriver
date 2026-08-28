@@ -1,5 +1,6 @@
 from collections.abc import Awaitable
 from pathlib import Path
+from typing import TypedDict
 
 __version__: str
 
@@ -9,9 +10,38 @@ class BackendError(Exception): ...
 class UblockError(Exception): ...
 class BrowserCrashedError(Exception): ...
 
+class ExtensionProvenance(TypedDict):
+    manifest_version: int
+    name: str
+    version: str
+    content_hash: str
+
+class CaptureComponentProvenance(TypedDict):
+    name: str
+    content_hash: str
+
+class BrowserProvenance(TypedDict):
+    generation: int
+    product: str
+    revision: str
+    protocol_version: str
+    user_agent: str
+    js_version: str
+    headless: bool
+    viewport_width: int
+    viewport_height: int
+    locale: str | None
+    timezone: str | None
+    launch_policy_hash: str
+    capture_build_hash: str
+    observed_extension_ids: list[str]
+    extensions: list[ExtensionProvenance]
+    capture_components: list[CaptureComponentProvenance]
+
 class Browser:
     @property
     def profile_dir(self) -> Path: ...
+    def provenance(self) -> Awaitable[BrowserProvenance]: ...
     def new_tab(self, preload_script: str | None = None, apply_stealth: bool | None = None) -> Awaitable[Tab]: ...
     def command(
         self,
