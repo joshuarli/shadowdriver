@@ -5,13 +5,14 @@ use std::time::{Duration, Instant};
 
 use ::shadowdriver::{
     BlockPattern, ChromiumSessionOptions, ChromiumStartupOptions, CrawlerError, CrawlerSession,
-    CrawlerTab, TabOptions, UBLOCK_ORIGIN_VERSION, chromium_startup_environment as chromium_startup_environment_impl,
+    CrawlerTab, TabOptions, UBLOCK_ORIGIN_VERSION,
+    chromium_startup_environment as chromium_startup_environment_impl,
     ensure_ublock_origin as ensure_ublock_origin_impl,
 };
 use miniserde::json;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::types::{PyBytes, PyDict, PyList};
 
 pyo3::create_exception!(shadowdriver, ProtocolError, pyo3::exceptions::PyException);
 pyo3::create_exception!(
@@ -61,6 +62,14 @@ impl PyBrowser {
     #[getter]
     fn profile_dir(&self) -> PathBuf {
         self.inner.profile_dir().to_path_buf()
+    }
+
+    /// Immutable non-secret identity for the Chromium generation backing this
+    /// async browser session. It is returned as plain Python data rather than
+    /// a second binding-side object hierarchy.
+    async fn provenance(&self) -> PyResult<Py<PyAny>> {
+        let provenance = self.inner.provenance().await.map_err(to_py_err)?;
+        with_gil(|py| provenance_to_py(py, &provenance))
     }
 
     #[pyo3(signature = (preload_script=None, apply_stealth=None))]
@@ -516,11 +525,7 @@ fn launch_browser_window_for(
     Ok(())
 }
 
-fn spawn_interactive(
-    binary: &Path,
-    profile_dir: &Path,
-    args: &[String],
-) -> Result<(), String> {
+fn spawn_interactive(binary: &Path, profile_dir: &Path, args: &[String]) -> Result<(), String> {
     let log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -548,11 +553,7 @@ fn derive_app_bundle(binary: &Path) -> Option<PathBuf> {
     }
 }
 
-fn interactive_browser_args(
-    profile_dir: &Path,
-    extra_args: &[String],
-    url: &str,
-) -> Vec<String> {
+fn interactive_browser_args(profile_dir: &Path, extra_args: &[String], url: &str) -> Vec<String> {
     let mut args = Vec::new();
     args.push(format!("--user-data-dir={}", profile_dir.display()));
     args.extend([
@@ -626,11 +627,7 @@ fn browser_crash_artifacts_present(profile_dir: &Path) -> bool {
         .any(|name| profile_dir.join(name).exists())
 }
 
-fn crash_message(
-    profile_dir: &Path,
-    marker_age: Option<u64>,
-    artifact_crash: bool,
-) -> String {
+fn crash_message(profile_dir: &Path, marker_age: Option<u64>, artifact_crash: bool) -> String {
     let mut lines = vec![
         "Chromium exited unexpectedly — this looks like a crash rather than a manual window close."
             .to_string(),
@@ -751,6 +748,48 @@ fn py_tab(tab: CrawlerTab) -> PyTab {
         inner: tab,
         handlers: Mutex::new(Vec::new()),
     }
+}
+
+fn provenance_to_py(
+    py: Python<'_>,
+    provenance: &::shadowdriver::BrowserSessionProvenance,
+) -> PyResult<Py<PyAny>> {
+    let value = PyDict::new(py);
+    value.set_item("generation", provenance.generation)?;
+    value.set_item("product", &provenance.product)?;
+    value.set_item("revision", &provenance.revision)?;
+    value.set_item("protocol_version", &provenance.protocol_version)?;
+    value.set_item("user_agent", &provenance.user_agent)?;
+    value.set_item("js_version", &provenance.js_version)?;
+    value.set_item("headless", provenance.headless)?;
+    value.set_item("viewport_width", provenance.viewport_width)?;
+    value.set_item("viewport_height", provenance.viewport_height)?;
+    value.set_item("locale", &provenance.locale)?;
+    value.set_item("timezone", &provenance.timezone)?;
+    value.set_item("launch_policy_hash", &provenance.launch_policy_hash)?;
+    value.set_item("capture_build_hash", &provenance.capture_build_hash)?;
+    value.set_item("observed_extension_ids", &provenance.observed_extension_ids)?;
+
+    let extensions = PyList::empty(py);
+    for extension in &provenance.extensions {
+        let item = PyDict::new(py);
+        item.set_item("name", &extension.name)?;
+        item.set_item("version", &extension.version)?;
+        item.set_item("manifest_version", extension.manifest_version)?;
+        item.set_item("content_hash", &extension.content_hash)?;
+        extensions.append(item)?;
+    }
+    value.set_item("extensions", extensions)?;
+
+    let components = PyList::empty(py);
+    for component in &provenance.capture_components {
+        let item = PyDict::new(py);
+        item.set_item("name", &component.name)?;
+        item.set_item("content_hash", &component.content_hash)?;
+        components.append(item)?;
+    }
+    value.set_item("capture_components", components)?;
+    Ok(value.into_any().unbind())
 }
 
 fn options(

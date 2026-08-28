@@ -3,6 +3,7 @@ pub mod chromium;
 mod cookies;
 pub mod crawler;
 pub mod process;
+pub mod provenance;
 pub mod rt;
 pub mod ublock;
 
@@ -13,6 +14,10 @@ pub use crawler::{
     BackendError, BackendErrorKind, BlockPattern, BrowserInUseError, ChromiumSessionOptions,
     CrawlerError, CrawlerEventHandlerGuard, CrawlerSession, CrawlerTab, ProtocolError,
     ProtocolErrorKind, SegmentCapture, TabOptions,
+};
+pub use provenance::{
+    BrowserLaunchPolicy, BrowserSessionProvenance, CaptureComponentProvenance, ExtensionProvenance,
+    ProvenanceError, sha256_hex,
 };
 pub use ublock::{UBLOCK_ORIGIN_VERSION, UblockError, ensure_ublock_origin};
 
@@ -29,6 +34,322 @@ pub enum VisualStabilityMode {
     Disabled,
 }
 
+/// Stable execution points for application-supplied browser hooks. The small
+/// set is intentional: it makes a capture policy inspectable without turning
+/// shadowdriver into a site-specific scripting framework.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum HookPhase {
+    DocumentStart,
+    AfterInitialSettle,
+    BeforeCapture,
+}
+
+impl HookPhase {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::DocumentStart => "document_start",
+            Self::AfterInitialSettle => "after_initial_settle",
+            Self::BeforeCapture => "before_capture",
+        }
+    }
+}
+
+/// Whether an unsuccessful hook is diagnostic-only or invalidates this render.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HookFailurePolicy {
+    Continue,
+    FailRender,
+}
+
+impl HookFailurePolicy {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Continue => "continue",
+            Self::FailRender => "fail_render",
+        }
+    }
+}
+
+/// A provenance-carrying hook supplied as part of a per-render policy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptHook {
+    pub id: String,
+    pub phase: HookPhase,
+    pub source: String,
+    pub failure_policy: HookFailurePolicy,
+}
+
+impl ScriptHook {
+    pub fn source_hash(&self) -> String {
+        provenance::sha256_hex(self.source.as_bytes())
+    }
+}
+
+/// Generic HTTP(S) request control for one render. The browser backend owns
+/// interception; consumers supply only origin or bounded URL/path-prefix
+/// policy. Non-network URLs such as `data:` and `blob:` are intentionally
+/// outside this policy.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NetworkAccessPolicy {
+    /// When true, abort HTTP(S) requests whose normalized origin is absent
+    /// from `allowed_http_origins` and record them as failed observations.
+    pub block_unmatched_http: bool,
+    /// Exact `scheme://host[:port]` origins permitted while blocking is on.
+    pub allowed_http_origins: Vec<String>,
+    /// Full HTTP(S) URL or URL-path prefixes that are always aborted. This is
+    /// an intentionally narrow declarative primitive for consumers that need
+    /// to suppress a known runtime request without owning CDP interception.
+    pub blocked_http_url_prefixes: Vec<String>,
+}
+
+/// Per-page capture behavior. Process identity and concurrency stay in the
+/// pool options; this object is safe to resolve from a grab policy for one
+/// URL without relaunching Chromium.
+#[derive(Debug, Clone)]
+pub struct RenderPolicy {
+    pub settle: Duration,
+    pub render_timeout: Duration,
+    pub scroll: bool,
+    pub load_deferred_before_frames: bool,
+    pub collect_assets: bool,
+    /// URL or path prefixes that do not keep the generic readiness network
+    /// inventory active. This remains a bounded, caller-selected exception;
+    /// the response is still reported in network diagnostics.
+    pub ignored_target_url_prefixes: Vec<String>,
+    pub network_access: NetworkAccessPolicy,
+    pub visual_stability: VisualStabilityMode,
+    pub visual_stability_tolerance_bytes: u64,
+    pub hooks: Vec<ScriptHook>,
+}
+
+impl RenderPolicy {
+    /// Convert the legacy pool-wide capture fields into an explicit request
+    /// policy. Legacy anonymous sources receive deterministic IDs so their
+    /// execution remains visible during the compatibility transition.
+    pub fn from_common(common: &BrowserCommonOptions) -> Self {
+        let document_hooks =
+            common
+                .document_start_hooks
+                .iter()
+                .enumerate()
+                .map(|(index, source)| ScriptHook {
+                    id: format!("legacy-document-start-{index}"),
+                    phase: HookPhase::DocumentStart,
+                    source: source.clone(),
+                    failure_policy: HookFailurePolicy::Continue,
+                });
+        let pre_capture_hooks =
+            common
+                .pre_capture_hooks
+                .iter()
+                .enumerate()
+                .map(|(index, source)| ScriptHook {
+                    id: format!("legacy-before-capture-{index}"),
+                    phase: HookPhase::BeforeCapture,
+                    source: source.clone(),
+                    failure_policy: HookFailurePolicy::Continue,
+                });
+        Self {
+            settle: common.settle,
+            render_timeout: common.render_timeout,
+            scroll: common.scroll,
+            load_deferred_before_frames: common.load_deferred_before_frames,
+            collect_assets: common.collect_assets,
+            ignored_target_url_prefixes: common.ignored_target_url_prefixes.clone(),
+            network_access: NetworkAccessPolicy::default(),
+            visual_stability: common.visual_stability,
+            visual_stability_tolerance_bytes: common.visual_stability_tolerance_bytes,
+            hooks: document_hooks.chain(pre_capture_hooks).collect(),
+        }
+    }
+
+    /// Semantic identity of the exact per-render policy. Hook order is
+    /// retained because it is execution order, while URL-prefix inputs are
+    /// sorted because their order does not alter matching behavior.
+    pub fn stable_hash(&self) -> String {
+        let mut prefixes = self.ignored_target_url_prefixes.clone();
+        prefixes.sort_unstable();
+        let mut allowed_origins = self.network_access.allowed_http_origins.clone();
+        allowed_origins.sort_unstable();
+        let mut blocked_prefixes = self.network_access.blocked_http_url_prefixes.clone();
+        blocked_prefixes.sort_unstable();
+        let mut source = format!(
+            "schema=shadowdriver-render-policy-v1\\nsettle_ms={}\\nrender_timeout_ms={}\\nscroll={}\\nload_deferred_before_frames={}\\ncollect_assets={}\\nblock_unmatched_http={}\\nvisual_stability={:?}\\nvisual_stability_tolerance_bytes={}",
+            self.settle.as_millis(),
+            self.render_timeout.as_millis(),
+            self.scroll,
+            self.load_deferred_before_frames,
+            self.collect_assets,
+            self.network_access.block_unmatched_http,
+            self.visual_stability,
+            self.visual_stability_tolerance_bytes,
+        );
+        for prefix in prefixes {
+            source.push_str("\\nprefix=");
+            source.push_str(&prefix);
+        }
+        for origin in allowed_origins {
+            source.push_str("\\nallowed_http_origin=");
+            source.push_str(&origin);
+        }
+        for prefix in blocked_prefixes {
+            source.push_str("\\nblocked_http_url_prefix=");
+            source.push_str(&prefix);
+        }
+        for hook in &self.hooks {
+            source.push_str("\\nhook=");
+            source.push_str(&hook.id);
+            source.push('|');
+            source.push_str(hook.phase.as_str());
+            source.push('|');
+            source.push_str(hook.failure_policy.as_str());
+            source.push('|');
+            source.push_str(&hook.source_hash());
+        }
+        provenance::sha256_hex(source.as_bytes())
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RenderRequest {
+    pub url: String,
+    pub policy: RenderPolicy,
+}
+
+impl RenderRequest {
+    pub fn new(url: impl Into<String>, policy: RenderPolicy) -> Self {
+        Self {
+            url: url.into(),
+            policy,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderStage {
+    BrowserAcquisition,
+    TargetCreation,
+    Instrumentation,
+    Navigation,
+    InitialSettle,
+    DeferredHydration,
+    Scroll,
+    ResourcePreload,
+    FinalReadiness,
+    PreCaptureHooks,
+    Fingerprint,
+    Serialization,
+    NetworkDrain,
+    TargetTeardown,
+}
+
+impl RenderStage {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::BrowserAcquisition => "browser_acquisition",
+            Self::TargetCreation => "target_creation",
+            Self::Instrumentation => "instrumentation",
+            Self::Navigation => "navigation",
+            Self::InitialSettle => "initial_settle",
+            Self::DeferredHydration => "deferred_hydration",
+            Self::Scroll => "scroll",
+            Self::ResourcePreload => "resource_preload",
+            Self::FinalReadiness => "final_readiness",
+            Self::PreCaptureHooks => "pre_capture_hooks",
+            Self::Fingerprint => "fingerprint",
+            Self::Serialization => "serialization",
+            Self::NetworkDrain => "network_drain",
+            Self::TargetTeardown => "target_teardown",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StageTiming {
+    pub stage: RenderStage,
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HookResult {
+    pub id: String,
+    pub phase: HookPhase,
+    pub source_hash: String,
+    pub elapsed_ms: u64,
+    pub outcome: String,
+    pub result: String,
+    pub result_truncated: bool,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RenderDiagnostics {
+    pub render_policy_hash: String,
+    pub stage_timings: Vec<StageTiming>,
+    pub hook_results: Vec<HookResult>,
+    pub network_observations: Vec<NetworkObservation>,
+    pub network_observations_truncated: bool,
+    pub total_network_observation_count: u64,
+    pub fingerprint: Option<PageFingerprint>,
+}
+
+/// Bounded metadata inventory from Chromium's network layer. It deliberately
+/// excludes headers and bodies because those can contain secrets or duplicate
+/// the mirror's response storage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetworkObservation {
+    pub url: String,
+    pub resource_type: String,
+    pub status: Option<u16>,
+    pub failed: bool,
+    pub failure_reason: String,
+    pub from_cache: bool,
+    pub body_collected: bool,
+}
+
+/// Compact browser-observed page shape used for replay comparisons. Raw
+/// visible text never leaves the renderer as evidence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageFingerprint {
+    pub visible_text_sha256: String,
+    pub visible_text_simhash: u64,
+    pub visible_text_bytes: u64,
+    pub visible_text_words: u64,
+    pub element_count: u64,
+    pub link_count: u64,
+    pub image_count: u64,
+    pub loaded_image_count: u64,
+    pub stylesheet_count: u64,
+    pub control_count: u64,
+    pub document_width: u64,
+    pub document_height: u64,
+    pub viewport_width: u64,
+    pub viewport_height: u64,
+    pub text_truncated: bool,
+}
+
+/// A detailed failure keeps the exact generation reference and work already
+/// observed. Callers resolve `browser_generation` through `Pool`'s immutable
+/// startup snapshot; no browser identity query occurs on the failure path.
+#[derive(Debug, Clone)]
+pub struct RenderFailure {
+    pub error: BrowserError,
+    pub browser_generation: Option<u64>,
+    pub diagnostics: RenderDiagnostics,
+}
+
+impl std::fmt::Display for RenderFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.error.fmt(f)
+    }
+}
+
+impl std::error::Error for RenderFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.error)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct BrowserCommonOptions {
     pub headless: bool,
@@ -43,8 +364,6 @@ pub struct BrowserCommonOptions {
     /// Pause newly attached targets until document-start instrumentation has
     /// been installed. This makes frame ordering an explicit capture policy.
     pub load_deferred_before_frames: bool,
-    /// Apply JavaScript-free reveal/component finalization before serialization.
-    pub finalize_reveals: bool,
     /// Additional JavaScript functions installed before every document script.
     /// These hooks are scoped to the renderer tab and are best-effort.
     pub document_start_hooks: Vec<String>,
@@ -141,6 +460,10 @@ pub struct CollectedResponse {
 
 #[derive(Debug, Clone)]
 pub struct RenderResult {
+    /// Logical Chromium-process identity captured with this render. Full
+    /// provenance is queried once when the generation starts and remains
+    /// available from the pool by this stable key.
+    pub browser_generation: u64,
     pub html: String,
     pub final_url: String,
     pub title: String,
@@ -149,6 +472,7 @@ pub struct RenderResult {
     /// Data URIs from canvas elements (indexed by data-grab-canvas attribute).
     pub canvas_data_uris: Vec<String>,
     pub readiness: ReadinessSnapshot,
+    pub diagnostics: RenderDiagnostics,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -483,7 +807,36 @@ impl Pool {
     }
 
     pub async fn render(&self, url: &str) -> Result<RenderResult, BrowserError> {
-        self.inner.render(url).await
+        let request = RenderRequest::new(url, self.default_render_policy());
+        self.render_with(request)
+            .await
+            .map_err(|failure| failure.error)
+    }
+
+    /// The compatibility policy derived from the pool options. Applications
+    /// may clone and adjust this before calling `render_with`.
+    pub fn default_render_policy(&self) -> RenderPolicy {
+        self.inner.default_render_policy()
+    }
+
+    /// Render one URL with explicit, typed page-capture policy. The simple
+    /// `render` convenience method continues to use the pool's legacy default
+    /// policy for callers that have not migrated yet.
+    pub async fn render_with(&self, request: RenderRequest) -> Result<RenderResult, RenderFailure> {
+        self.inner.render_with(request).await
+    }
+
+    /// Return the provenance for the browser generation currently attached to
+    /// this pool. Chromium is queried only at generation startup/replacement.
+    pub async fn provenance(&self) -> Result<BrowserSessionProvenance, BrowserError> {
+        self.inner.provenance().await
+    }
+
+    /// Resolve the immutable provenance captured at the start of a specific
+    /// render generation. This never makes a browser/CDP query, so it remains
+    /// safe to call after a later generation has replaced the current browser.
+    pub fn provenance_for_generation(&self, generation: u64) -> Option<BrowserSessionProvenance> {
+        self.inner.provenance_for_generation(generation)
     }
 
     /// Install cookies from a JSON or Netscape cookie export before rendering.
@@ -505,8 +858,10 @@ impl Pool {
     }
 
     pub async fn terminate(&self) {
-        let terminated =
-            rt::timeout(Duration::from_secs(10), async { self.inner.terminate().await }).await;
+        let terminated = rt::timeout(Duration::from_secs(10), async {
+            self.inner.terminate().await
+        })
+        .await;
         if terminated.is_err() {
             tracing::warn!("browser termination timed out; exiting without graceful cleanup");
         }

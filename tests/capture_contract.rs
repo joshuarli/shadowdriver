@@ -2,13 +2,151 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use shadowdriver::{ReadinessReason, RenderResult, VisualStabilityMode};
+use shadowdriver::{
+    HookFailurePolicy, HookPhase, NetworkAccessPolicy, ReadinessReason, RenderRequest,
+    RenderResult, ScriptHook, VisualStabilityMode,
+};
 
 mod support;
 use support::chromium::{browser_test_lock, render_pool, temp_profile_dir};
 use support::http::{LocalHttpServer, Request, Response};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+
+#[test]
+#[ignore = "requires local Chromium"]
+fn typed_render_policy_records_hook_stage_network_and_fingerprint_evidence()
+-> Result<(), Box<dyn std::error::Error>> {
+    let _browser_lock = browser_test_lock();
+    let server = LocalHttpServer::serve_dir(Path::new(FIXTURES).join("document-start"));
+    let pool = async_io::block_on(render_pool(
+        temp_profile_dir("shadowdriver-typed-render-policy"),
+        Duration::from_millis(100),
+        false,
+        VisualStabilityMode::Disabled,
+    ))?;
+    let mut policy = pool.default_render_policy();
+    policy.hooks.push(ScriptHook {
+        id: "fixture-mark-before-capture".to_owned(),
+        phase: HookPhase::BeforeCapture,
+        source: "document.documentElement.dataset.typedPolicyHook = 'yes'; 'fixture-result'"
+            .to_owned(),
+        failure_policy: HookFailurePolicy::FailRender,
+    });
+    let result = async_io::block_on(
+        pool.render_with(RenderRequest::new(server.url("/index.html"), policy)),
+    )?;
+    assert!(result.html.contains("data-typed-policy-hook=\"yes\""));
+    assert!(!result.diagnostics.render_policy_hash.is_empty());
+    assert!(
+        result
+            .diagnostics
+            .stage_timings
+            .iter()
+            .any(|timing| timing.stage.as_str() == "serialization")
+    );
+    assert!(
+        result
+            .diagnostics
+            .hook_results
+            .iter()
+            .any(|hook| hook.id == "fixture-mark-before-capture" && hook.outcome == "success")
+    );
+    assert!(result.diagnostics.fingerprint.is_some());
+    assert!(
+        result
+            .diagnostics
+            .network_observations
+            .iter()
+            .any(|observation| observation.url.ends_with("/index.html"))
+    );
+    async_io::block_on(pool.terminate());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local Chromium"]
+fn render_network_access_policy_blocks_and_records_unapproved_http_egress()
+-> Result<(), Box<dyn std::error::Error>> {
+    let _browser_lock = browser_test_lock();
+    let server = LocalHttpServer::bind_handler(|request| {
+        if request.target == "/" {
+            Response::ok(
+                "text/html; charset=utf-8",
+                "<!doctype html><html><body><p>offline replay fixture with enough ordinary text to make the capture contract unambiguous.</p><img src=\"https://outside.example.invalid/image.png\"></body></html>",
+            )
+        } else {
+            Response::not_found()
+        }
+    });
+    let pool = async_io::block_on(render_pool(
+        temp_profile_dir("shadowdriver-render-network-access"),
+        Duration::from_millis(100),
+        false,
+        VisualStabilityMode::Disabled,
+    ))?;
+    let mut policy = pool.default_render_policy();
+    policy.network_access = NetworkAccessPolicy {
+        block_unmatched_http: true,
+        allowed_http_origins: vec![server.base_url()],
+        blocked_http_url_prefixes: Vec::new(),
+    };
+    let result = async_io::block_on(pool.render_with(RenderRequest::new(server.url("/"), policy)))?;
+    assert!(
+        result
+            .diagnostics
+            .network_observations
+            .iter()
+            .any(|observation| {
+                observation.url == "https://outside.example.invalid/image.png"
+                    && observation.failed
+                    && observation.failure_reason == "blocked by render network policy"
+            })
+    );
+    async_io::block_on(pool.terminate());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local Chromium"]
+fn render_network_access_policy_blocks_explicit_http_prefix_without_blocking_origin()
+-> Result<(), Box<dyn std::error::Error>> {
+    let _browser_lock = browser_test_lock();
+    let server = LocalHttpServer::bind_handler(|request| match request.target.as_str() {
+        "/" => Response::ok(
+            "text/html; charset=utf-8",
+            "<!doctype html><html><body><p>generic request-rule fixture</p><img src=\"/runtime/tracker.png\"></body></html>",
+        ),
+        "/runtime/tracker.png" => Response::ok("image/png", "not-an-image"),
+        _ => Response::not_found(),
+    });
+    let pool = async_io::block_on(render_pool(
+        temp_profile_dir("shadowdriver-render-network-prefix"),
+        Duration::from_millis(100),
+        false,
+        VisualStabilityMode::Disabled,
+    ))?;
+    let mut policy = pool.default_render_policy();
+    policy.network_access = NetworkAccessPolicy {
+        block_unmatched_http: false,
+        allowed_http_origins: Vec::new(),
+        blocked_http_url_prefixes: vec![server.url("/runtime/")],
+    };
+    let result = async_io::block_on(pool.render_with(RenderRequest::new(server.url("/"), policy)))?;
+    assert!(
+        result
+            .diagnostics
+            .network_observations
+            .iter()
+            .any(|observation| {
+                observation.url == server.url("/runtime/tracker.png")
+                    && observation.failed
+                    && observation.failure_reason == "blocked by render network policy"
+            })
+    );
+    async_io::block_on(pool.terminate());
+    Ok(())
+}
 
 #[test]
 #[ignore = "requires local Chromium"]
@@ -417,9 +555,26 @@ fn browser_termination_is_recovered_by_pool_relaunch() -> Result<(), Box<dyn std
     ))?;
     let first = async_io::block_on(pool.render(&server.url("/")))?;
     assert!(first.html.contains("startup observer content"));
+    let first_generation = first.browser_generation;
+    let first_browser = pool
+        .provenance_for_generation(first_generation)
+        .expect("first render generation has startup provenance");
+    assert_eq!(first_browser.generation, first_generation);
+    assert!(!first_browser.product.is_empty());
+    assert!(!first_browser.capture_build_hash.is_empty());
     pool.force_terminate();
     let second = async_io::block_on(pool.render(&server.url("/")))?;
     assert!(second.html.contains("startup observer content"));
+    assert!(
+        second.browser_generation > first_generation,
+        "process relaunch must create a new browser generation"
+    );
+    assert_eq!(
+        pool.provenance_for_generation(first_generation)
+            .expect("replacement preserves prior generation provenance")
+            .capture_build_hash,
+        first_browser.capture_build_hash
+    );
     async_io::block_on(pool.terminate());
     Ok(())
 }

@@ -17,9 +17,15 @@
     shifts += 1;
     if (shifts < 12) setTimeout(shiftLayout, 30);
   }
-  function waitForCapture() {
-    if (window.__grabCaptureOptions) setTimeout(shiftLayout, 50);
-    else setTimeout(waitForCapture, 10);
+  // The generic pre-capture stage records its completed serialization pass
+  // immediately before final readiness installs its layout observer. Start
+  // shortly afterward without relying on a consumer-specific renderer global.
+  function waitForFinalReadiness() {
+    if (window.__grabReadinessState?.policyChanges?.includes('temporary-mutations:restored')) {
+      setTimeout(shiftLayout, 50);
+    } else {
+      setTimeout(waitForFinalReadiness, 10);
+    }
   }
-  waitForCapture();
+  waitForFinalReadiness();
 </script>

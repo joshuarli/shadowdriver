@@ -9,6 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::chromium::{CdpConnection, CdpError, CdpErrorKind, CdpEvent, HandlerGuard};
 use crate::process;
 use crate::rt;
+use crate::{BrowserLaunchPolicy, BrowserSessionProvenance, ExtensionProvenance};
 
 /// Handler callback for generic browser events. Event names and payload
 /// shapes follow the WebDriver BiDi network-event vocabulary
@@ -226,6 +227,45 @@ struct ChromiumSessionInner {
     internal_handlers: Mutex<Vec<HandlerGuard>>,
     persistent: bool,
     control_url: Option<String>,
+    provenance_config: CrawlerProvenanceConfig,
+    provenance: Mutex<Option<BrowserSessionProvenance>>,
+}
+
+#[derive(Clone)]
+struct CrawlerProvenanceConfig {
+    launch_policy: BrowserLaunchPolicy,
+    extensions: Vec<ExtensionProvenance>,
+}
+
+impl CrawlerProvenanceConfig {
+    fn from_options(opts: &ChromiumSessionOptions) -> Result<Self, CrawlerError> {
+        let extensions = opts
+            .extensions
+            .iter()
+            .map(ExtensionProvenance::from_directory)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| {
+                CrawlerError::backend(
+                    BackendErrorKind::Filesystem,
+                    format!("configured extension provenance: {error}"),
+                )
+            })?;
+        Ok(Self {
+            launch_policy: BrowserLaunchPolicy {
+                headless: opts.headless,
+                http_only: false,
+                stealth: opts.stealth,
+                user_agent: String::new(),
+                locale: String::new(),
+                timezone_id: String::new(),
+                load_deferred_before_frames: false,
+                collect_assets: false,
+                viewport_width: opts.viewport_width,
+                viewport_height: opts.viewport_height,
+            },
+            extensions,
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -241,6 +281,28 @@ pub struct CrawlerEventHandlerGuard {
 impl CrawlerSession {
     pub fn profile_dir(&self) -> &std::path::Path {
         &self.inner.profile_dir
+    }
+
+    /// Obtain stable browser provenance for this low-level session. The
+    /// session API has no high-level capture pipeline, so its component list
+    /// is intentionally empty; browser identity and configured extension
+    /// content identities remain available to consumers.
+    pub async fn provenance(&self) -> Result<BrowserSessionProvenance, CrawlerError> {
+        if let Some(provenance) = self.inner.provenance.lock().unwrap().clone() {
+            return Ok(provenance);
+        }
+        let config = self.inner.provenance_config.clone();
+        let provenance = crate::chromium::browser_provenance_for_connection(
+            &self.inner.conn,
+            1,
+            &config.launch_policy,
+            config.extensions,
+            Vec::new(),
+        )
+        .await
+        .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
+        *self.inner.provenance.lock().unwrap() = Some(provenance.clone());
+        Ok(provenance)
     }
 
     /// Install Chromium cookie parameters before creating or navigating tabs.
@@ -259,6 +321,7 @@ impl CrawlerSession {
     }
 
     pub async fn ensure_chromium(opts: ChromiumSessionOptions) -> Result<Self, CrawlerError> {
+        let provenance_config = CrawlerProvenanceConfig::from_options(&opts)?;
         if let Some(control_url) = &opts.control_url {
             let browser_ws_url = crate::chromium::resolve_browser_ws_url(control_url)
                 .await
@@ -274,6 +337,7 @@ impl CrawlerSession {
                 None,
                 opts.persistent,
                 opts.control_url.clone(),
+                provenance_config,
             ));
         }
 
@@ -309,6 +373,7 @@ impl CrawlerSession {
                                 None,
                                 opts.persistent,
                                 None,
+                                provenance_config,
                             ));
                         }
                     }
@@ -387,6 +452,7 @@ impl CrawlerSession {
             Some(child),
             opts.persistent,
             None,
+            provenance_config,
         ))
     }
 
@@ -591,8 +657,9 @@ impl CrawlerTab {
         let conn = inner.conn.clone();
         let guard = inner.conn.add_handler("Fetch.requestPaused", move |event| {
             let conn = conn.clone();
-            let request_id =
-                field_str(&event.params, "requestId").unwrap_or("").to_string();
+            let request_id = field_str(&event.params, "requestId")
+                .unwrap_or("")
+                .to_string();
             if request_id.is_empty() {
                 return;
             }
@@ -779,6 +846,7 @@ fn connect_chromium(
     child: Option<std::process::Child>,
     persistent: bool,
     control_url: Option<String>,
+    provenance_config: CrawlerProvenanceConfig,
 ) -> CrawlerSession {
     CrawlerSession {
         inner: Arc::new(ChromiumSessionInner {
@@ -790,6 +858,8 @@ fn connect_chromium(
             internal_handlers: Mutex::new(Vec::new()),
             persistent,
             control_url,
+            provenance_config,
+            provenance: Mutex::new(None),
         }),
     }
 }
@@ -1191,7 +1261,6 @@ fn strv(s: &str) -> json::Value {
 fn num(n: u64) -> json::Value {
     json::Value::Number(json::Number::U64(n))
 }
-
 
 fn get_field<'a>(v: &'a json::Value, key: &str) -> &'a json::Value {
     match v {
