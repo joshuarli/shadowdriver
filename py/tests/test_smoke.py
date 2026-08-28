@@ -176,9 +176,7 @@ class TestBrowserSessionAsync:
         assert len(msg) > 0, "BackendError message must not be empty"
 
     @pytest.mark.asyncio
-    async def test_browser_provenance_is_typed_non_secret_python_data(
-        self, tmp_path: Path
-    ) -> None:
+    async def test_browser_provenance_is_typed_non_secret_python_data(self, tmp_path: Path) -> None:
         """The public async binding exposes the startup provenance snapshot.
 
         This deliberately checks the returned immutable data contract rather

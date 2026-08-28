@@ -25,9 +25,9 @@ import shadowdriver
 
 async def main():
     browser, tab = await shadowdriver.ensure_browser(
-        headless=True,           # omit for headed debugging
-        persistent=True,         # reuse profile across restarts
-        stealth=True,            # apply anti-detection measures
+        headless=True,  # omit for headed debugging
+        persistent=True,  # reuse profile across restarts
+        stealth=True,  # apply anti-detection measures
     )
     try:
         await tab.navigate("https://example.com")
@@ -51,12 +51,12 @@ to the existing browser and provides a new tab.
 
 ```python
 browser, tab = await shadowdriver.ensure_browser(
-    binary=None,               # auto-detect from default install location
-    profile_dir=None,          # use managed profile directory
+    binary=None,  # auto-detect from default install location
+    profile_dir=None,  # use managed profile directory
     headless=True,
     persistent=True,
     stealth=True,
-    extensions=None,           # optional list of unpacked extension dirs
+    extensions=None,  # optional list of unpacked extension dirs
 )
 ```
 
@@ -78,8 +78,8 @@ for the next `browser_session()` call with `persistent=True`.
 ### Manual close
 
 ```python
-await tab.close()              # close one tab
-await browser.close()          # close browser session (non-destructive)
+await tab.close()  # close one tab
+await browser.close()  # close browser session (non-destructive)
 await browser.close(terminate=True)  # kill browser process
 ```
 
@@ -114,9 +114,7 @@ includes the cached uBlock Origin extension and `--use-mock-keychain`.
 ```python
 title = await tab.evaluate("document.title")
 scroll_y = await tab.evaluate("window.scrollY")
-hrefs = await tab.evaluate(
-    "Array.from(document.querySelectorAll('a')).map(a => a.href)"
-)
+hrefs = await tab.evaluate("Array.from(document.querySelectorAll('a')).map(a => a.href)")
 ```
 
 Returns deserialized JSON values (strings, numbers, booleans, lists, dicts).
@@ -162,6 +160,7 @@ def on_navigation(params):
     context = params.get("context")
     print(f"[{context}] navigated to {url}")
 
+
 tab.add_handler("browsingContext.navigationStarted", on_navigation)
 ```
 
@@ -196,6 +195,7 @@ def capture(params):
     status = response.get("status")
     if status and status >= 400:
         print(f"HTTP {status} {url}")
+
 
 tab.add_handler("network.responseStarted", capture)
 ```
@@ -290,9 +290,9 @@ with variable velocity.
 ## Timing helpers
 
 ```python
-await shadowdriver.think()            # random 1.5–5.0 second pause
+await shadowdriver.think()  # random 1.5–5.0 second pause
 await shadowdriver.think(min_s=0.5, max_s=2.0)
-await shadowdriver.sleep(250)         # sleep 250ms
+await shadowdriver.sleep(250)  # sleep 250ms
 ```
 
 ## Utility functions
@@ -390,9 +390,7 @@ async def scrape():
     ) as (browser, tab):
         await tab.navigate("https://httpbin.org/links/10")
 
-        links = await tab.evaluate(
-            "Array.from(document.querySelectorAll('a')).map(a => a.href)"
-        )
+        links = await tab.evaluate("Array.from(document.querySelectorAll('a')).map(a => a.href)")
         print(f"Found {len(links)} links")
 
         for i, url in enumerate(links[:3]):
