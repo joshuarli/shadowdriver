@@ -3,8 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use shadowdriver::{
-    BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions,
-    DEFAULT_CHROMIUM_BINARY, Pool,
+    BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, DEFAULT_CHROMIUM_BINARY, Pool,
 };
 
 mod support;
@@ -28,8 +27,14 @@ fn concurrent_chromium_renders_use_independent_tabs() -> Result<(), Box<dyn std:
         }))
         .await;
 
+        let mut generation = None;
         for (tab, result) in results.into_iter().enumerate() {
             let result = result?;
+            if let Some(generation) = generation {
+                assert_eq!(result.browser_generation, generation);
+            } else {
+                generation = Some(result.browser_generation);
+            }
             assert!(result.html.contains("shadowdriver tab fixture"));
             assert!(result.html.contains(&format!("data-tab=\"{tab}\"")));
             assert_eq!(result.title, "tab fixture");
@@ -52,6 +57,14 @@ fn concurrent_chromium_renders_use_independent_tabs() -> Result<(), Box<dyn std:
             assert!(result.readiness.frame_target_count >= 1);
         }
 
+        let generation = generation.expect("concurrent renders returned results");
+        assert_eq!(
+            pool.provenance_for_generation(generation)
+                .expect("render generation has stored provenance")
+                .generation,
+            generation
+        );
+
         pool.terminate().await;
         Ok(())
     })
@@ -70,7 +83,6 @@ async fn chromium_options(profile_dir: PathBuf) -> Result<BrowserOptions, String
             locale: "en-US".to_string(),
             timezone_id: "America/Los_Angeles".to_string(),
             load_deferred_before_frames: true,
-            finalize_reveals: true,
             document_start_hooks: vec![
                 "(() => { window.__shadowdriverHook = 'document-start'; })()".to_string(),
             ],

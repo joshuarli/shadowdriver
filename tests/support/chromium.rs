@@ -4,9 +4,8 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use shadowdriver::{
-    BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions,
-    ChromiumStartupEnvironment, ChromiumStartupOptions, DEFAULT_CHROMIUM_BINARY, Pool,
-    VisualStabilityMode,
+    BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, ChromiumStartupEnvironment,
+    ChromiumStartupOptions, DEFAULT_CHROMIUM_BINARY, Pool, VisualStabilityMode,
 };
 
 static BROWSER_TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -75,7 +74,6 @@ pub async fn render_pool(
             locale: "en-US".to_string(),
             timezone_id: "America/Los_Angeles".to_string(),
             load_deferred_before_frames: true,
-            finalize_reveals: true,
             document_start_hooks: Vec::new(),
             pre_capture_hooks: Vec::new(),
             http_only: true,

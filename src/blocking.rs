@@ -18,6 +18,10 @@ impl Pool {
         block_on(self.render(url))
     }
 
+    pub fn provenance_blocking(&self) -> Result<crate::BrowserSessionProvenance, BrowserError> {
+        block_on(self.provenance())
+    }
+
     pub fn terminate_blocking(&self) {
         block_on(self.terminate())
     }
@@ -46,6 +50,10 @@ impl CrawlerSession {
 
     pub fn profile_dir_blocking(&self) -> &std::path::Path {
         self.profile_dir()
+    }
+
+    pub fn provenance_blocking(&self) -> Result<crate::BrowserSessionProvenance, CrawlerError> {
+        block_on(self.provenance())
     }
 }
 

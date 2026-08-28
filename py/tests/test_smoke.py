@@ -175,6 +175,34 @@ class TestBrowserSessionAsync:
         msg = str(exc_info.value)
         assert len(msg) > 0, "BackendError message must not be empty"
 
+    @pytest.mark.asyncio
+    async def test_browser_provenance_is_typed_non_secret_python_data(
+        self, tmp_path: Path
+    ) -> None:
+        """The public async binding exposes the startup provenance snapshot.
+
+        This deliberately checks the returned immutable data contract rather
+        than implementation details such as a profile path or a CDP port.
+        """
+        browser, tab = await shadowdriver.ensure_browser(
+            profile_dir=tmp_path / "profile",
+            persistent=False,
+        )
+        try:
+            provenance = await browser.provenance()
+            assert isinstance(provenance, dict)
+            assert provenance["generation"] >= 1
+            assert provenance["product"]
+            assert provenance["protocol_version"]
+            assert provenance["launch_policy_hash"]
+            assert provenance["capture_build_hash"]
+            assert isinstance(provenance["extensions"], list)
+            assert isinstance(provenance["capture_components"], list)
+            assert "profile_dir" not in provenance
+        finally:
+            await tab.close()
+            await browser.close(terminate=True)
+
 
 class TestBrowserWindowLifecycle:
     """Crash detection for interactive browser windows.

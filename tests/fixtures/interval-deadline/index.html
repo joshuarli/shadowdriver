@@ -4,11 +4,16 @@
 <div id="deadline-shift" style="height:40px">shift</div>
 <script>
   setInterval(() => {}, 100);
+  // The generic pre-capture marker lets this test align with final readiness
+  // without depending on a consumer-specific renderer global.
   const scheduleShift = () => {
-    if (window.__grabCaptureOptions) setTimeout(() => {
-      document.querySelector('#deadline-shift').style.height = '2000px';
-    }, 50);
-    else setTimeout(scheduleShift, 10);
+    if (window.__grabReadinessState?.policyChanges?.includes('temporary-mutations:restored')) {
+      setTimeout(() => {
+        document.querySelector('#deadline-shift').style.height = '2000px';
+      }, 50);
+    } else {
+      setTimeout(scheduleShift, 10);
+    }
   };
   scheduleShift();
 </script>

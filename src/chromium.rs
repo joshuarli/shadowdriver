@@ -15,9 +15,12 @@ use url::Url;
 
 use crate::process;
 use crate::{
-    ActiveNetworkSnapshot, BrowserCommonOptions, BrowserError, ChromiumProcessStats, ChromiumStats,
-    ChromiumTabStats, CollectedResponse, HiddenContentBounds, ReadinessReason, ReadinessSnapshot,
-    RenderResult, ResponseHeader, ResponseMetadata, StylesheetSnapshot, VisualStabilityMode,
+    ActiveNetworkSnapshot, BrowserCommonOptions, BrowserError, BrowserLaunchPolicy,
+    BrowserSessionProvenance, CaptureComponentProvenance, ChromiumProcessStats, ChromiumStats,
+    ChromiumTabStats, CollectedResponse, ExtensionProvenance, HiddenContentBounds, HookPhase,
+    NetworkObservation, PageFingerprint, ReadinessReason, ReadinessSnapshot, RenderDiagnostics,
+    RenderFailure, RenderPolicy, RenderRequest, RenderResult, RenderStage, ResponseHeader,
+    ResponseMetadata, ScriptHook, StageTiming, StylesheetSnapshot, VisualStabilityMode,
 };
 
 type WsRead = fastwebsockets::WebSocketRead<crate::rt::net::TcpStream>;
@@ -37,6 +40,199 @@ const NETWORK_IDLE_MAX_WAIT: Duration = Duration::from_secs(5);
 const NETWORK_REQUEST_MAX_AGE: Duration = Duration::from_secs(10);
 const MAX_TRACE_EVENTS: usize = 1000;
 const LOCK_WARN_AFTER: Duration = Duration::from_millis(50);
+const MAX_HOOK_RESULT_BYTES: usize = 16 * 1024;
+const MAX_NETWORK_OBSERVATIONS: usize = 4096;
+const MAX_FINGERPRINT_TEXT_BYTES: usize = 256 * 1024;
+
+/// Per-render bookkeeping for HTTP(S) requests aborted by a caller-supplied
+/// generic network policy. We retain a bounded sample and a total so an
+/// offline verifier can make blocked egress a hard failure without risking
+/// unbounded memory on an adversarial page.
+#[derive(Default)]
+struct BlockedNetworkRequests {
+    observations: Mutex<Vec<NetworkObservation>>,
+    total: AtomicUsize,
+    truncated: AtomicBool,
+}
+
+impl BlockedNetworkRequests {
+    fn record(&self, url: String, resource_type: String) {
+        let index = self.total.fetch_add(1, Ordering::Relaxed);
+        if index >= MAX_NETWORK_OBSERVATIONS {
+            self.truncated.store(true, Ordering::Relaxed);
+            return;
+        }
+        lock_named(&self.observations, "render.blocked_network_requests").push(
+            NetworkObservation {
+                url,
+                resource_type,
+                status: None,
+                failed: true,
+                failure_reason: "blocked by render network policy".to_owned(),
+                from_cache: false,
+                body_collected: false,
+            },
+        );
+    }
+}
+
+fn normalized_http_origin(value: &str) -> Option<String> {
+    let url = Url::parse(value).ok()?;
+    matches!(url.scheme(), "http" | "https").then(|| url.origin().ascii_serialization())
+}
+
+async fn enable_http_request_interception(
+    conn: &CdpConnection,
+    session_id: &str,
+) -> Result<(), BrowserError> {
+    let patterns = vec![
+        obj(&[
+            ("urlPattern", str("http://*/*")),
+            ("requestStage", str("Request")),
+        ]),
+        obj(&[
+            ("urlPattern", str("https://*/*")),
+            ("requestStage", str("Request")),
+        ]),
+    ];
+    conn.command(
+        Some(session_id),
+        "Fetch.enable",
+        obj(&[("patterns", json_array(patterns))]),
+    )
+    .await
+    .map(|_| ())
+    .map_err(chromium_protocol_error)
+}
+
+fn record_stage(diagnostics: &mut RenderDiagnostics, stage: RenderStage, started: Instant) {
+    diagnostics.stage_timings.push(StageTiming {
+        stage,
+        elapsed_ms: started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+    });
+}
+
+fn hooks_for_phase(hooks: &[ScriptHook], phase: HookPhase) -> Vec<ScriptHook> {
+    hooks
+        .iter()
+        .filter(|hook| hook.phase == phase)
+        .cloned()
+        .collect()
+}
+
+async fn execute_hook(
+    conn: &CdpConnection,
+    session_id: &str,
+    hook: &ScriptHook,
+    diagnostics: &mut RenderDiagnostics,
+) -> Result<(), BrowserError> {
+    let started = Instant::now();
+    let source_hash = hook.source_hash();
+    let result = eval_string_await(conn, session_id, &hook.source).await;
+    match result {
+        Ok(value) => {
+            let (result, result_truncated) = bounded_diagnostic_text(&value, MAX_HOOK_RESULT_BYTES);
+            diagnostics.hook_results.push(crate::HookResult {
+                id: hook.id.clone(),
+                phase: hook.phase,
+                source_hash,
+                elapsed_ms: started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+                outcome: "success".to_owned(),
+                result,
+                result_truncated,
+                error: String::new(),
+            });
+            Ok(())
+        }
+        Err(error) => {
+            let browser_error = chromium_protocol_error(error);
+            diagnostics.hook_results.push(crate::HookResult {
+                id: hook.id.clone(),
+                phase: hook.phase,
+                source_hash,
+                elapsed_ms: started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+                outcome: if hook.failure_policy == crate::HookFailurePolicy::FailRender {
+                    "failed_render".to_owned()
+                } else {
+                    "continued".to_owned()
+                },
+                result: String::new(),
+                result_truncated: false,
+                error: browser_error.to_string(),
+            });
+            if hook.failure_policy == crate::HookFailurePolicy::FailRender {
+                Err(browser_error)
+            } else {
+                Ok(())
+            }
+        }
+    }
+}
+
+async fn install_document_start_hook(
+    conn: &CdpConnection,
+    session_id: &str,
+    hook: &ScriptHook,
+    diagnostics: &mut RenderDiagnostics,
+) -> Result<(), BrowserError> {
+    let started = Instant::now();
+    let source_hash = hook.source_hash();
+    let result = conn
+        .command(
+            Some(session_id),
+            "Page.addScriptToEvaluateOnNewDocument",
+            obj(&[("source", str(&hook.source))]),
+        )
+        .await;
+    match result {
+        Ok(_) => {
+            diagnostics.hook_results.push(crate::HookResult {
+                id: hook.id.clone(),
+                phase: hook.phase,
+                source_hash,
+                elapsed_ms: started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+                outcome: "installed".to_owned(),
+                result: String::new(),
+                result_truncated: false,
+                error: String::new(),
+            });
+            Ok(())
+        }
+        Err(error) => {
+            let browser_error = chromium_protocol_error(error);
+            diagnostics.hook_results.push(crate::HookResult {
+                id: hook.id.clone(),
+                phase: hook.phase,
+                source_hash,
+                elapsed_ms: started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+                outcome: if hook.failure_policy == crate::HookFailurePolicy::FailRender {
+                    "failed_render".to_owned()
+                } else {
+                    "continued".to_owned()
+                },
+                result: String::new(),
+                result_truncated: false,
+                error: browser_error.to_string(),
+            });
+            if hook.failure_policy == crate::HookFailurePolicy::FailRender {
+                Err(browser_error)
+            } else {
+                Ok(())
+            }
+        }
+    }
+}
+
+fn bounded_diagnostic_text(value: &str, limit: usize) -> (String, bool) {
+    if value.len() <= limit {
+        return (value.to_owned(), false);
+    }
+    let mut end = limit;
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    (format!("{}…[truncated]", &value[..end]), true)
+}
 
 fn lock_named<'a, T>(mutex: &'a Mutex<T>, name: &str) -> MutexGuard<'a, T> {
     let started = Instant::now();
@@ -175,12 +371,176 @@ pub async fn chromium_startup_environment(
     })
 }
 
+const CAPTURE_VIEWPORT_WIDTH: u64 = 1920;
+
+async fn populate_browser_provenance(
+    state: &mut BrowserState,
+    opts: &Options,
+    generation: u64,
+) -> Result<(), String> {
+    let conn = state
+        .conn
+        .as_ref()
+        .ok_or_else(|| "browser provenance requested without a CDP connection".to_owned())?;
+    let viewport_height = if opts.common.headless { 947 } else { 1080 };
+    let launch_policy = BrowserLaunchPolicy {
+        headless: opts.common.headless,
+        http_only: opts.common.http_only,
+        stealth: opts.stealth,
+        user_agent: opts.user_agent.clone(),
+        locale: opts.common.locale.clone(),
+        timezone_id: opts.common.timezone_id.clone(),
+        load_deferred_before_frames: opts.common.load_deferred_before_frames,
+        collect_assets: opts.common.collect_assets,
+        viewport_width: CAPTURE_VIEWPORT_WIDTH,
+        viewport_height,
+    };
+    let extensions = opts
+        .extensions
+        .iter()
+        .map(ExtensionProvenance::from_directory)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("configured extension provenance: {error}"))?;
+    state.provenance = Some(
+        browser_provenance_for_connection(
+            conn,
+            generation,
+            &launch_policy,
+            extensions,
+            capture_component_provenance(opts),
+        )
+        .await?,
+    );
+    state.generation = generation;
+    Ok(())
+}
+
+pub(crate) async fn browser_provenance_for_connection(
+    conn: &CdpConnection,
+    generation: u64,
+    launch_policy: &BrowserLaunchPolicy,
+    mut extensions: Vec<ExtensionProvenance>,
+    mut capture_components: Vec<CaptureComponentProvenance>,
+) -> Result<BrowserSessionProvenance, String> {
+    let version = conn
+        .command(None, "Browser.getVersion", obj(&[]))
+        .await
+        .map_err(|error| format!("Browser.getVersion for provenance: {error}"))?;
+    let product = required_browser_version_field(&version, "product")?;
+    let revision = required_browser_version_field(&version, "revision")?;
+    let protocol_version = required_browser_version_field(&version, "protocolVersion")?;
+    let user_agent = required_browser_version_field(&version, "userAgent")?;
+    let js_version = required_browser_version_field(&version, "jsVersion")?;
+
+    extensions.sort_by(|left, right| {
+        (&left.name, &left.version, &left.content_hash).cmp(&(
+            &right.name,
+            &right.version,
+            &right.content_hash,
+        ))
+    });
+
+    capture_components.sort_by(|left, right| left.name.cmp(&right.name));
+    let observed_extension_ids = observed_extension_ids(conn).await?;
+    let launch_policy_hash = launch_policy.stable_hash();
+    let capture_build_hash = BrowserSessionProvenance::capture_build_hash_for(
+        launch_policy,
+        &extensions,
+        &capture_components,
+    );
+    Ok(BrowserSessionProvenance {
+        generation,
+        product,
+        revision,
+        protocol_version,
+        user_agent,
+        js_version,
+        headless: launch_policy.headless,
+        viewport_width: launch_policy.viewport_width,
+        viewport_height: launch_policy.viewport_height,
+        locale: (!launch_policy.locale.is_empty()).then(|| launch_policy.locale.clone()),
+        timezone: (!launch_policy.timezone_id.is_empty())
+            .then(|| launch_policy.timezone_id.clone()),
+        launch_policy_hash,
+        capture_build_hash,
+        extensions,
+        capture_components,
+        observed_extension_ids,
+    })
+}
+
+fn required_browser_version_field(value: &json::Value, field: &str) -> Result<String, String> {
+    field_str(value, field)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| format!("Browser.getVersion missing non-empty {field}"))
+}
+
+fn capture_component_provenance(opts: &Options) -> Vec<CaptureComponentProvenance> {
+    let mut components = vec![
+        CaptureComponentProvenance::from_bytes(
+            "document-start",
+            crate::document_start_js().as_bytes(),
+        ),
+        CaptureComponentProvenance::from_bytes(
+            "force-lazy-load",
+            crate::force_lazy_load_js().as_bytes(),
+        ),
+        CaptureComponentProvenance::from_bytes("preload-assets", preload_assets_js().as_bytes()),
+        CaptureComponentProvenance::from_bytes(
+            "pre-capture-fixups",
+            crate::pre_capture_fixups_js().as_bytes(),
+        ),
+        CaptureComponentProvenance::from_bytes(
+            "final-readiness",
+            crate::final_readiness_js().as_bytes(),
+        ),
+        CaptureComponentProvenance::from_bytes("auto-scroll", auto_scroll_js().as_bytes()),
+    ];
+    if opts.stealth {
+        components.push(CaptureComponentProvenance::from_bytes(
+            "chromium-stealth",
+            chromium_stealth_js().as_bytes(),
+        ));
+    }
+    components.sort_by(|left, right| left.name.cmp(&right.name));
+    components
+}
+
+async fn observed_extension_ids(conn: &CdpConnection) -> Result<Vec<String>, String> {
+    let targets = conn
+        .command(None, "Target.getTargets", obj(&[]))
+        .await
+        .map_err(|error| format!("Target.getTargets for extension provenance: {error}"))?;
+    let mut ids = FxHashSet::default();
+    for target in value_array(get_field(&targets, "targetInfos")) {
+        let Some(url) = field_str(target, "url") else {
+            continue;
+        };
+        let Ok(url) = Url::parse(url) else {
+            continue;
+        };
+        if url.scheme() == "chrome-extension"
+            && let Some(host) = url.host_str()
+        {
+            ids.insert(host.to_owned());
+        }
+    }
+    let mut ids = ids.into_iter().collect::<Vec<_>>();
+    ids.sort_unstable();
+    Ok(ids)
+}
+
 pub struct Pool {
     opts: Options,
     sem: Arc<Semaphore>,
     get_body_sem: Arc<Semaphore>,
     active_tabs: Arc<crate::rt::sync::AsyncMutex<Vec<TabHandle>>>,
     state: crate::rt::sync::AsyncMutex<BrowserState>,
+    /// Immutable snapshots, recorded once per process generation. Renders
+    /// retain only the generation number to avoid copying provenance vectors
+    /// on every page.
+    provenance_by_generation: Mutex<FxHashMap<u64, BrowserSessionProvenance>>,
     active: AtomicUsize,
     terminated: AtomicBool,
     emergency: Arc<EmergencyTermination>,
@@ -213,11 +573,16 @@ struct BrowserState {
     /// or multi-process sharing). Only the owner terminates the process on
     /// shutdown.
     owns_browser: bool,
+    /// Logical Chromium-process identity scoped to this pool. This remains
+    /// stable across a WebSocket reconnect and advances only when we attach
+    /// to a different DevTools browser endpoint or launch a replacement.
+    generation: u64,
+    provenance: Option<BrowserSessionProvenance>,
 }
 
 impl Pool {
     pub async fn new(mut opts: Options) -> Result<Self, String> {
-        let state = if let Some(control_url) = &opts.control_url {
+        let mut state = if let Some(control_url) = &opts.control_url {
             let browser_ws_url = resolve_browser_ws_url(control_url).await?;
             let conn = CdpConnection::connect(&browser_ws_url).await?;
             BrowserState {
@@ -226,6 +591,8 @@ impl Pool {
                 child: None,
                 control_url: control_url.clone(),
                 owns_browser: false,
+                generation: 0,
+                provenance: None,
             }
         } else {
             if let Some(environment) = &opts.startup_environment {
@@ -283,6 +650,7 @@ impl Pool {
                 }
             }
         };
+        populate_browser_provenance(&mut state, &opts, 1).await?;
 
         let emergency_pid = state
             .child
@@ -290,11 +658,18 @@ impl Pool {
             .map(std::process::Child::id)
             .unwrap_or_default();
         let emergency_owns_browser = state.owns_browser;
+        let initial_provenance = state
+            .provenance
+            .clone()
+            .ok_or_else(|| "initial Chromium provenance was not recorded".to_owned())?;
+        let mut provenance_by_generation = FxHashMap::default();
+        provenance_by_generation.insert(initial_provenance.generation, initial_provenance);
         let pool = Pool {
             sem: Arc::new(Semaphore::new(opts.common.workers)),
             get_body_sem: Arc::new(Semaphore::new(opts.common.workers)),
             active_tabs: Arc::new(crate::rt::sync::AsyncMutex::new(Vec::new())),
             state: crate::rt::sync::AsyncMutex::new(state),
+            provenance_by_generation: Mutex::new(provenance_by_generation),
             active: AtomicUsize::new(0),
             terminated: AtomicBool::new(false),
             emergency: Arc::new(EmergencyTermination {
@@ -307,20 +682,91 @@ impl Pool {
         Ok(pool)
     }
 
+    pub(crate) fn default_render_policy(&self) -> RenderPolicy {
+        RenderPolicy::from_common(&self.opts.common)
+    }
+
     pub async fn render(&self, url: &str) -> Result<RenderResult, BrowserError> {
-        let timeout = self.opts.common.render_timeout;
-        match rt::timeout(timeout, self.render_inner(url)).await {
-            Ok(result) => result,
-            Err(_) => Err(BrowserError::Timeout {
-                backend: "chromium",
-                timeout,
+        let request = RenderRequest::new(url, self.default_render_policy());
+        self.render_with(request)
+            .await
+            .map_err(|failure| failure.error)
+    }
+
+    pub async fn render_with(&self, request: RenderRequest) -> Result<RenderResult, RenderFailure> {
+        let timeout = request.policy.render_timeout;
+        let mut diagnostics = RenderDiagnostics {
+            render_policy_hash: request.policy.stable_hash(),
+            ..RenderDiagnostics::default()
+        };
+        let mut browser_generation = None;
+        match rt::timeout(
+            timeout,
+            self.render_inner(
+                &request.url,
+                &request.policy,
+                &mut diagnostics,
+                &mut browser_generation,
+            ),
+        )
+        .await
+        {
+            Ok(Ok(mut result)) => {
+                result.diagnostics = diagnostics;
+                Ok(result)
+            }
+            Ok(Err(error)) => Err(RenderFailure {
+                error,
+                browser_generation,
+                diagnostics,
             }),
+            Err(_) => Err(RenderFailure {
+                error: BrowserError::Timeout {
+                    backend: "chromium",
+                    timeout,
+                },
+                browser_generation,
+                diagnostics,
+            }),
+        }
+    }
+
+    pub async fn provenance(&self) -> Result<BrowserSessionProvenance, BrowserError> {
+        let _ = self.connection().await?;
+        let state = lock_async_named(&self.state, "pool.state").await;
+        state
+            .provenance
+            .clone()
+            .ok_or_else(|| BrowserError::Backend {
+                backend: "chromium",
+                message: "connected Chromium has no provenance snapshot".into(),
+            })
+    }
+
+    pub fn provenance_for_generation(&self, generation: u64) -> Option<BrowserSessionProvenance> {
+        lock_named(
+            &self.provenance_by_generation,
+            "pool.provenance_by_generation",
+        )
+        .get(&generation)
+        .cloned()
+    }
+
+    fn remember_browser_provenance(&self, state: &BrowserState) {
+        if let Some(provenance) = state.provenance.clone() {
+            lock_named(
+                &self.provenance_by_generation,
+                "pool.provenance_by_generation",
+            )
+            .insert(provenance.generation, provenance);
         }
     }
 
     pub async fn set_cookies(&self, cookies: json::Value) -> Result<(), BrowserError> {
         let conn = self.connection().await?;
-        let tab = self.create_tab(&conn).await?;
+        let policy = self.default_render_policy();
+        let mut diagnostics = RenderDiagnostics::default();
+        let tab = self.create_tab(&conn, &policy, &mut diagnostics).await?;
         let cleanup =
             TabCleanupGuard::new(Arc::clone(&self.active_tabs), conn, tab.target_id.clone());
         let result = tab
@@ -424,28 +870,52 @@ impl Pool {
         })
     }
 
-    async fn render_inner(&self, url: &str) -> Result<RenderResult, BrowserError> {
+    async fn render_inner(
+        &self,
+        url: &str,
+        policy: &RenderPolicy,
+        diagnostics: &mut RenderDiagnostics,
+        observed_generation: &mut Option<u64>,
+    ) -> Result<RenderResult, BrowserError> {
         let jitter_ms = self.opts.common.tab_jitter.as_millis();
         if jitter_ms > 0 {
             rt::sleep(Duration::from_millis(fastrand::u64(..=jitter_ms as u64))).await;
         }
 
+        let acquisition_started = Instant::now();
         let _permit = self
             .sem
             .acquire()
             .await
             .map_err(|_| BrowserError::PoolClosed)?;
         let _active = ActiveRenderGuard::new(&self.active, url);
-        let conn = self.connection().await?;
+        let (conn, browser_generation) = self.connection_with_provenance().await?;
+        *observed_generation = Some(browser_generation);
+        record_stage(
+            diagnostics,
+            RenderStage::BrowserAcquisition,
+            acquisition_started,
+        );
 
-        let tab = self.create_tab(&conn).await?;
+        let creation_started = Instant::now();
+        let tab = self.create_tab(&conn, policy, diagnostics).await?;
+        record_stage(diagnostics, RenderStage::TargetCreation, creation_started);
         let cleanup = TabCleanupGuard::new(
             Arc::clone(&self.active_tabs),
             conn.clone(),
             tab.target_id.clone(),
         );
         let tab_conn = &tab.conn;
-        let result = self.render_target(tab_conn, &tab.session_id, url).await;
+        let result = self
+            .render_target(
+                tab_conn,
+                &tab.session_id,
+                url,
+                browser_generation,
+                policy,
+                diagnostics,
+            )
+            .await;
         if !tab_conn.is_dead() {
             let metrics = match tab_conn
                 .command(Some(&tab.session_id), "Runtime.getHeapUsage", obj(&[]))
@@ -491,11 +961,18 @@ impl Pool {
         {
             tracing::warn!(%error, "Chromium JavaScript memory purge failed");
         }
+        let teardown_started = Instant::now();
         cleanup.cleanup().await;
+        record_stage(diagnostics, RenderStage::TargetTeardown, teardown_started);
         result
     }
 
-    async fn create_tab(&self, conn: &CdpConnection) -> Result<TabHandle, BrowserError> {
+    async fn create_tab(
+        &self,
+        conn: &CdpConnection,
+        policy: &RenderPolicy,
+        diagnostics: &mut RenderDiagnostics,
+    ) -> Result<TabHandle, BrowserError> {
         let target = conn
             .command(
                 None,
@@ -534,7 +1011,9 @@ impl Pool {
                     code: None,
                 }
             })?;
-        let tab = self.attach_target(&tab_conn, &target_id).await?;
+        let tab = self
+            .attach_target(&tab_conn, &target_id, policy, diagnostics)
+            .await?;
         lock_async_named(&self.active_tabs, "pool.active_tabs")
             .await
             .push(tab.clone());
@@ -548,6 +1027,8 @@ impl Pool {
         &self,
         conn: &CdpConnection,
         target_id: &str,
+        policy: &RenderPolicy,
+        diagnostics: &mut RenderDiagnostics,
     ) -> Result<TabHandle, BrowserError> {
         let attach = conn
             .command(
@@ -586,7 +1067,10 @@ impl Pool {
                 });
             }
         };
-        if let Err(error) = self.prepare_target(conn, &session_id).await {
+        if let Err(error) = self
+            .prepare_target(conn, &session_id, policy, diagnostics)
+            .await
+        {
             let _ = conn
                 .command(
                     None,
@@ -608,6 +1092,8 @@ impl Pool {
         &self,
         conn: &CdpConnection,
         session_id: &str,
+        policy: &RenderPolicy,
+        diagnostics: &mut RenderDiagnostics,
     ) -> Result<(), BrowserError> {
         // Set up each fresh target before navigation so every render starts
         // with the same protocol and browser-impersonation state.
@@ -626,7 +1112,11 @@ impl Pool {
                 ("autoAttach", boolv(true)),
                 (
                     "waitForDebuggerOnStart",
-                    boolv(self.opts.common.load_deferred_before_frames),
+                    boolv(
+                        policy.load_deferred_before_frames
+                            || policy.network_access.block_unmatched_http
+                            || !policy.network_access.blocked_http_url_prefixes.is_empty(),
+                    ),
                 ),
                 ("flatten", boolv(true)),
             ]),
@@ -682,14 +1172,8 @@ impl Pool {
         document_start_setup
             .await
             .map_err(chromium_protocol_error)?;
-        for source in &self.opts.common.document_start_hooks {
-            conn.command(
-                Some(session_id),
-                "Page.addScriptToEvaluateOnNewDocument",
-                obj(&[("source", str(source))]),
-            )
-            .await
-            .map_err(chromium_protocol_error)?;
+        for hook in hooks_for_phase(&policy.hooks, HookPhase::DocumentStart) {
+            install_document_start_hook(conn, session_id, &hook, diagnostics).await?;
         }
         if let Some(fut) = stealth_setup {
             fut.await.map_err(chromium_protocol_error)?;
@@ -709,10 +1193,21 @@ impl Pool {
         conn: &CdpConnection,
         session_id: &str,
         url: &str,
+        browser_generation: u64,
+        policy: &RenderPolicy,
+        diagnostics: &mut RenderDiagnostics,
     ) -> Result<RenderResult, BrowserError> {
         let trace = DebugTrace::new(url, self.opts.debug_trace_dir.clone());
         match self
-            .render_target_inner(conn, session_id, url, &trace)
+            .render_target_inner(
+                conn,
+                session_id,
+                url,
+                &trace,
+                browser_generation,
+                policy,
+                diagnostics,
+            )
             .await
         {
             Ok(result) => Ok(result),
@@ -729,7 +1224,11 @@ impl Pool {
         session_id: &str,
         url: &str,
         trace: &DebugTrace,
+        browser_generation: u64,
+        policy: &RenderPolicy,
+        diagnostics: &mut RenderDiagnostics,
     ) -> Result<RenderResult, BrowserError> {
+        let instrumentation_started = Instant::now();
         let sessions: Arc<Mutex<FxHashSet<String>>> = Arc::new(Mutex::new(FxHashSet::default()));
         lock_named(&sessions, "render.sessions").insert(session_id.to_string());
         let target_contexts = Arc::new(Mutex::new({
@@ -745,9 +1244,15 @@ impl Pool {
             contexts
         }));
         let detached_targets = Arc::new(AtomicU64::new(0));
-        let load_deferred_before_frames = self.opts.common.load_deferred_before_frames;
-        let ignored_target_url_prefixes = self.opts.common.ignored_target_url_prefixes.clone();
+        let load_deferred_before_frames = policy.load_deferred_before_frames;
+        let block_unmatched_http = policy.network_access.block_unmatched_http;
+        let blocked_http_url_prefixes = policy.network_access.blocked_http_url_prefixes.clone();
+        let has_network_request_policy =
+            block_unmatched_http || !blocked_http_url_prefixes.is_empty();
+        let ignored_target_url_prefixes = policy.ignored_target_url_prefixes.clone();
         let responses: Arc<Mutex<FxHashMap<ResponseKey, ResponseMeta>>> =
+            Arc::new(Mutex::new(FxHashMap::default()));
+        let failures: Arc<Mutex<FxHashMap<ResponseKey, NetworkFailure>>> =
             Arc::new(Mutex::new(FxHashMap::default()));
         let active: Arc<Mutex<FxHashMap<ResponseKey, ActiveRequest>>> =
             Arc::new(Mutex::new(FxHashMap::default()));
@@ -755,6 +1260,71 @@ impl Pool {
         let body_capture = Arc::new(BodyCapture::default());
         let main_document: Arc<Mutex<Option<(String, String, ResponseMetadata)>>> =
             Arc::new(Mutex::new(None));
+        let blocked_requests = Arc::new(BlockedNetworkRequests::default());
+        let _network_access_handler = if has_network_request_policy {
+            let handler_conn = conn.clone();
+            let sessions = Arc::clone(&sessions);
+            let blocked_requests = Arc::clone(&blocked_requests);
+            let allowed_origins = policy
+                .network_access
+                .allowed_http_origins
+                .iter()
+                .filter_map(|origin| normalized_http_origin(origin))
+                .collect::<Vec<_>>();
+            let blocked_http_url_prefixes = blocked_http_url_prefixes.clone();
+            Some(conn.add_handler("Fetch.requestPaused", move |event| {
+                if !tracked_session(&sessions, event.session_id.as_deref()) {
+                    return;
+                }
+                let request_id = field_str(&event.params, "requestId").unwrap_or("");
+                if request_id.is_empty() {
+                    return;
+                }
+                let request_url = field_str(get_field(&event.params, "request"), "url")
+                    .unwrap_or("")
+                    .to_string();
+                let explicitly_blocked =
+                    blocked_http_request(&request_url, &blocked_http_url_prefixes);
+                let permitted = !explicitly_blocked
+                    && (!block_unmatched_http
+                        || normalized_http_origin(&request_url).is_some_and(|origin| {
+                            allowed_origins.iter().any(|allowed| allowed == &origin)
+                        }));
+                let conn = handler_conn.clone();
+                let session_id = event.session_id.clone();
+                let request_id = request_id.to_string();
+                if permitted {
+                    rt::spawn(async move {
+                        let _ = conn
+                            .command(
+                                session_id.as_deref(),
+                                "Fetch.continueRequest",
+                                obj(&[("requestId", str(&request_id))]),
+                            )
+                            .await;
+                    });
+                } else {
+                    let resource_type = field_str(&event.params, "resourceType")
+                        .unwrap_or("Other")
+                        .to_string();
+                    blocked_requests.record(request_url, resource_type);
+                    rt::spawn(async move {
+                        let _ = conn
+                            .command(
+                                session_id.as_deref(),
+                                "Fetch.failRequest",
+                                obj(&[
+                                    ("requestId", str(&request_id)),
+                                    ("errorReason", str("Aborted")),
+                                ]),
+                            )
+                            .await;
+                    });
+                }
+            }))
+        } else {
+            None
+        };
         let _target_handler = {
             let handler_conn = conn.clone();
             let sessions = Arc::clone(&sessions);
@@ -763,7 +1333,9 @@ impl Pool {
             let user_agent = self.opts.user_agent.clone();
             let locale = self.opts.common.locale.clone();
             let timezone_id = self.opts.common.timezone_id.clone();
-            let common_document_start_hooks = self.opts.common.document_start_hooks.clone();
+            let has_network_request_policy = has_network_request_policy;
+            let common_document_start_hooks =
+                hooks_for_phase(&policy.hooks, HookPhase::DocumentStart);
             let target_contexts = Arc::clone(&target_contexts);
             handler_conn
                 .clone()
@@ -808,6 +1380,9 @@ impl Pool {
                         let _ = conn
                             .command(Some(&child_session), "Network.enable", obj(&[]))
                             .await;
+                        if has_network_request_policy {
+                            let _ = enable_http_request_interception(&conn, &child_session).await;
+                        }
                         // Network.setUserAgentOverride is scoped to the session.
                         // Child sessions (iframes, workers) don't inherit the
                         // override from their parent, so apply it here too.
@@ -844,7 +1419,13 @@ impl Pool {
                                 "Target.setAutoAttach",
                                 obj(&[
                                     ("autoAttach", boolv(true)),
-                                    ("waitForDebuggerOnStart", boolv(load_deferred_before_frames)),
+                                    (
+                                        "waitForDebuggerOnStart",
+                                        boolv(
+                                            load_deferred_before_frames
+                                                || has_network_request_policy,
+                                        ),
+                                    ),
                                     ("flatten", boolv(true)),
                                 ]),
                             )
@@ -856,12 +1437,12 @@ impl Pool {
                                 obj(&[("source", str(crate::document_start_js()))]),
                             )
                             .await;
-                        for source in &common_document_start_hooks {
+                        for hook in &common_document_start_hooks {
                             let _ = conn
                                 .command(
                                     Some(&child_session),
                                     "Page.addScriptToEvaluateOnNewDocument",
-                                    obj(&[("source", str(source))]),
+                                    obj(&[("source", str(&hook.source))]),
                                 )
                                 .await;
                         }
@@ -931,6 +1512,7 @@ impl Pool {
             let sessions = Arc::clone(&sessions);
             let trace = trace.clone();
             let network_counters = Arc::clone(&network_counters);
+            let ignored_target_url_prefixes = ignored_target_url_prefixes.clone();
             conn.add_handler("Network.requestWillBeSent", move |event| {
                 if !tracked_session(&sessions, event.session_id.as_deref()) {
                     return;
@@ -950,22 +1532,25 @@ impl Pool {
                 ) {
                     network_counters.redirects.fetch_add(1, Ordering::Relaxed);
                 }
-                lock_named(&active, "render.active").insert(
-                    ResponseKey::new(session_id, request_id),
-                    ActiveRequest {
-                        url,
-                        resource_type,
-                        started: Instant::now(),
-                        frame_id: field_str(&event.params, "frameId").map(str::to_string),
-                        loader_id: field_str(&event.params, "loaderId").map(str::to_string),
-                        document_url: field_str(&event.params, "documentURL").map(str::to_string),
-                        initiator: {
-                            let initiator = get_field(&event.params, "initiator");
-                            (!matches!(initiator, json::Value::Null))
-                                .then(|| json::to_string(initiator))
+                if !ignored_readiness_request(&url, &ignored_target_url_prefixes) {
+                    lock_named(&active, "render.active").insert(
+                        ResponseKey::new(session_id, request_id),
+                        ActiveRequest {
+                            url,
+                            resource_type,
+                            started: Instant::now(),
+                            frame_id: field_str(&event.params, "frameId").map(str::to_string),
+                            loader_id: field_str(&event.params, "loaderId").map(str::to_string),
+                            document_url: field_str(&event.params, "documentURL")
+                                .map(str::to_string),
+                            initiator: {
+                                let initiator = get_field(&event.params, "initiator");
+                                (!matches!(initiator, json::Value::Null))
+                                    .then(|| json::to_string(initiator))
+                            },
                         },
-                    },
-                );
+                    );
+                }
             })
         };
         let _response_handler = {
@@ -1152,6 +1737,7 @@ impl Pool {
         };
         let _failed_handler = {
             let active = Arc::clone(&active);
+            let failures = Arc::clone(&failures);
             let sessions = Arc::clone(&sessions);
             let trace = trace.clone();
             let network_counters = Arc::clone(&network_counters);
@@ -1162,10 +1748,20 @@ impl Pool {
                 trace.record_network("Network.loadingFailed", &event);
                 let session_id = event.session_id.as_deref().unwrap_or("");
                 if let Some(request_id) = field_str(&event.params, "requestId") {
-                    lock_named(&active, "render.active")
-                        .remove(&ResponseKey::new(session_id, request_id));
+                    let key = ResponseKey::new(session_id, request_id);
+                    let active_request = lock_named(&active, "render.active").remove(&key);
                     network_counters.failed.fetch_add(1, Ordering::Relaxed);
                     let error_text = field_str(&event.params, "errorText").unwrap_or("");
+                    if let Some(request) = active_request {
+                        lock_named(&failures, "render.failures").insert(
+                            key,
+                            NetworkFailure {
+                                url: request.url,
+                                resource_type: request.resource_type,
+                                reason: error_text.to_string(),
+                            },
+                        );
+                    }
                     if field_bool(&event.params, "canceled").unwrap_or(false)
                         || error_text.eq_ignore_ascii_case("net::ERR_ABORTED")
                         || error_text.eq_ignore_ascii_case("net::ERR_CANCELED")
@@ -1215,6 +1811,15 @@ impl Pool {
             })
         };
 
+        if has_network_request_policy {
+            enable_http_request_interception(conn, session_id).await?;
+        }
+        record_stage(
+            diagnostics,
+            RenderStage::Instrumentation,
+            instrumentation_started,
+        );
+        let navigation_started = Instant::now();
         lock_named(&active, "render.active").clear();
         lock_named(&responses, "render.responses").clear();
         lock_named(&main_document, "render.main_document").take();
@@ -1226,10 +1831,10 @@ impl Pool {
         // polling loop AND the fixed settle sleep. loadEventFired means all
         // initial resources (images, CSS, fonts) are loaded — no sleep needed.
         // Any post-load JS activity is caught by wait_for_network_idle below.
-        let ready_timeout = Duration::from_secs(
-            (self.opts.common.render_timeout.as_secs().saturating_sub(30)).max(10),
-        );
+        let ready_timeout =
+            Duration::from_secs((policy.render_timeout.as_secs().saturating_sub(30)).max(10));
         let _ = rt::timeout(ready_timeout, load_rx).await;
+        record_stage(diagnostics, RenderStage::Navigation, navigation_started);
 
         if conn.is_dead() {
             return Err(BrowserError::ConnectionDead {
@@ -1281,39 +1886,51 @@ impl Pool {
         // into thinking the viewport covers the entire scroll height, and
         // synthetically firing all IntersectionObserver callbacks. This
         // replaces the need for --scroll on most pages.
+        let hydration_started = Instant::now();
         eval_await(conn, session_id, crate::force_lazy_load_js())
             .await
             .ok();
         trace.record_phase("lazy_forced");
+        record_stage(
+            diagnostics,
+            RenderStage::DeferredHydration,
+            hydration_started,
+        );
 
         // Wait for the DOM to settle after load when requested. A zero settle
         // duration is useful for static benchmark fixtures and skips the
         // browser-side MutationObserver entirely.
-        wait_for_dom_settled(conn, session_id, self.opts.common.settle).await;
+        let settle_started = Instant::now();
+        wait_for_dom_settled(conn, session_id, policy.settle).await;
         trace.record_phase("initial_settle");
+        record_stage(diagnostics, RenderStage::InitialSettle, settle_started);
 
-        if self.opts.common.scroll {
-            eval_await(conn, session_id, auto_scroll_js()).await?;
-            wait_for_dom_settled(conn, session_id, self.opts.common.settle).await;
-            trace.record_phase("scroll_settled");
+        for hook in hooks_for_phase(&policy.hooks, HookPhase::AfterInitialSettle) {
+            execute_hook(conn, session_id, &hook, diagnostics).await?;
         }
 
+        if policy.scroll {
+            let scroll_started = Instant::now();
+            eval_await(conn, session_id, auto_scroll_js()).await?;
+            wait_for_dom_settled(conn, session_id, policy.settle).await;
+            trace.record_phase("scroll_settled");
+            record_stage(diagnostics, RenderStage::Scroll, scroll_started);
+        }
+
+        let preload_started = Instant::now();
         eval_await(conn, session_id, preload_assets_js()).await?;
         trace.record_phase("preload_complete");
         wait_for_network_idle(conn, &active).await;
+        record_stage(diagnostics, RenderStage::ResourcePreload, preload_started);
 
         // Apply capture-only serialization fixups before the final readiness
         // pass so shadow roots, adopted styles, canvas replacements, and
         // temporary-mutation cleanup participate in the stability decision.
+        let readiness_started = Instant::now();
         eval_await(conn, session_id, crate::pre_capture_fixups_js())
             .await
             .ok();
 
-        let capture_options = format!(
-            "window.__grabCaptureOptions = {{finalizeReveals:{}}};",
-            self.opts.common.finalize_reveals
-        );
-        eval_await(conn, session_id, &capture_options).await.ok();
         eval_await(conn, session_id, crate::final_readiness_js())
             .await
             .ok();
@@ -1322,26 +1939,22 @@ impl Pool {
         // has finished its browser-side readiness pass, not only before it.
         wait_for_network_idle(conn, &active).await;
         trace.record_phase("finalization_complete");
+        record_stage(diagnostics, RenderStage::FinalReadiness, readiness_started);
 
         // Client hooks remain immediately before HTML capture.
-        for source in &self.opts.common.pre_capture_hooks {
-            eval_await(conn, session_id, source).await.ok();
+        let hook_started = Instant::now();
+        for hook in hooks_for_phase(&policy.hooks, HookPhase::BeforeCapture) {
+            execute_hook(conn, session_id, &hook, diagnostics).await?;
         }
+        record_stage(diagnostics, RenderStage::PreCaptureHooks, hook_started);
 
-        let visual = match self.opts.common.visual_stability {
+        let visual = match policy.visual_stability {
             VisualStabilityMode::StrictScreenshot => {
-                capture_visual_stability(
-                    conn,
-                    session_id,
-                    self.opts.common.visual_stability_tolerance_bytes,
-                )
-                .await
+                capture_visual_stability(conn, session_id, policy.visual_stability_tolerance_bytes)
+                    .await
             }
             VisualStabilityMode::LayoutOnly | VisualStabilityMode::Disabled => VisualSnapshot {
-                stable: matches!(
-                    self.opts.common.visual_stability,
-                    VisualStabilityMode::LayoutOnly
-                ),
+                stable: matches!(policy.visual_stability, VisualStabilityMode::LayoutOnly),
                 ..VisualSnapshot::default()
             },
         };
@@ -1350,8 +1963,13 @@ impl Pool {
             trace.write_artifact(&format!("screenshot-{index}.png"), image);
         }
 
+        let fingerprint_started = Instant::now();
+        diagnostics.fingerprint = capture_page_fingerprint(conn, session_id).await;
+        record_stage(diagnostics, RenderStage::Fingerprint, fingerprint_started);
+
         // Capture HTML + page info in a single CDP round-trip instead of two
         // sequential eval_string calls.
+        let serialization_started = Instant::now();
         let combined_json = eval_string(
             conn,
             session_id,
@@ -1359,6 +1977,11 @@ impl Pool {
         )
         .await?;
         trace.record_phase("html_captured");
+        record_stage(
+            diagnostics,
+            RenderStage::Serialization,
+            serialization_started,
+        );
         let (html, final_url, title, canvas_data_uris, mut readiness) =
             parse_combined_page_info(&combined_json, url);
         let (active_requests, open_streams, seen_requests, request_types) =
@@ -1391,14 +2014,22 @@ impl Pool {
         readiness.visual_layout_width = visual.layout_width;
         readiness.visual_layout_height = visual.layout_height;
         trace.record_readiness(&readiness);
-        let collected = if self.opts.common.collect_assets {
+        let drain_started = Instant::now();
+        let collected = if policy.collect_assets {
             self.drain_bodies(conn, &active, &body_capture).await?
         } else {
             Vec::new()
         };
+        record_stage(diagnostics, RenderStage::NetworkDrain, drain_started);
+        let (observations, observations_truncated, total_observation_count) =
+            network_observations(&responses, &failures, &collected, &blocked_requests);
+        diagnostics.network_observations = observations;
+        diagnostics.network_observations_truncated = observations_truncated;
+        diagnostics.total_network_observation_count = total_observation_count;
 
         trace.write("ok");
         Ok(RenderResult {
+            browser_generation,
             html,
             final_url,
             title,
@@ -1409,6 +2040,7 @@ impl Pool {
                 .unwrap_or_default(),
             canvas_data_uris,
             readiness,
+            diagnostics: RenderDiagnostics::default(),
         })
     }
 
@@ -1450,6 +2082,25 @@ impl Pool {
         ))
     }
 
+    /// Clone the currently usable connection together with its generation
+    /// while the pool state lock is held. The full provenance is retained once
+    /// in `provenance_by_generation`, so a render carries only this scalar ID.
+    async fn connection_with_provenance(&self) -> Result<(CdpConnection, u64), BrowserError> {
+        let conn = self.connection().await?;
+        let state = lock_async_named(&self.state, "pool.state").await;
+        let matches_active = state
+            .conn
+            .as_ref()
+            .is_some_and(|active| active.same_connection(&conn));
+        match (matches_active, state.provenance.as_ref()) {
+            (true, Some(_)) => Ok((conn, state.generation)),
+            _ => Err(BrowserError::ConnectionDead {
+                backend: "chromium",
+                message: "browser replaced while acquiring render provenance".into(),
+            }),
+        }
+    }
+
     async fn connection(&self) -> Result<CdpConnection, BrowserError> {
         // Fast path: if the pool is tearing down, don't contend on the state
         // lock — and don't reconnect/relaunch a browser we're shutting down.
@@ -1472,8 +2123,24 @@ impl Pool {
             // process. Only fall back to a full relaunch if reconnection
             // fails AND we own the browser (we launched it ourselves).
             match self.try_reconnect(&mut state).await {
-                Ok(()) => {
+                Ok(false) => {
                     tracing::info!("CDP WebSocket reconnected to existing Chromium");
+                }
+                Ok(true) => {
+                    let generation = state.generation.saturating_add(1).max(1);
+                    populate_browser_provenance(&mut state, &self.opts, generation)
+                        .await
+                        .map_err(|message| BrowserError::Backend {
+                            backend: "chromium",
+                            message: format!(
+                                "refresh browser provenance after replacement: {message}"
+                            ),
+                        })?;
+                    self.remember_browser_provenance(&state);
+                    tracing::info!(
+                        generation,
+                        "CDP endpoint changed; recorded replacement Chromium generation"
+                    );
                 }
                 Err(e) => {
                     // terminate() may have fired while we held the lock (e.g.
@@ -1491,21 +2158,30 @@ impl Pool {
                     // Before launching, check if another process already
                     // started a browser. This avoids the cascade where
                     // every process kills the previous one's launch.
-                    if let Some(s) = try_connect_existing(
+                    let generation = state.generation.saturating_add(1).max(1);
+                    let mut replacement = if let Some(s) = try_connect_existing(
                         &self.opts.profile_dir,
                         !self.opts.extensions.is_empty(),
                     )
                     .await
                     {
-                        *state = s;
+                        s
                     } else {
-                        *state = launch_managed_browser(&self.opts)
+                        launch_managed_browser(&self.opts)
                             .await
                             .map_err(|message| BrowserError::BrowserCrashed {
                                 backend: "chromium",
                                 message,
-                            })?;
-                    }
+                            })?
+                    };
+                    populate_browser_provenance(&mut replacement, &self.opts, generation)
+                        .await
+                        .map_err(|message| BrowserError::Backend {
+                            backend: "chromium",
+                            message: format!("record replacement browser provenance: {message}"),
+                        })?;
+                    self.remember_browser_provenance(&replacement);
+                    *state = replacement;
                 }
             }
             if let Some(conn) = &state.conn {
@@ -1532,7 +2208,7 @@ impl Pool {
     /// Attempt to reconnect the WebSocket to the still-running browser
     /// without relaunching the process. Existing page targets are left
     /// alone because a shared browser may contain another grab process's tabs.
-    async fn try_reconnect(&self, state: &mut BrowserState) -> Result<(), String> {
+    async fn try_reconnect(&self, state: &mut BrowserState) -> Result<bool, String> {
         // If the child process has exited, reconnection won't work.
         if let Some(child) = &mut state.child
             && let Ok(Some(_status)) = child.try_wait()
@@ -1547,9 +2223,10 @@ impl Pool {
             .map_err(|_| format!("reconnect timed out after {reconnect_timeout:?}"))??;
 
         let conn = CdpConnection::connect(&ws_url).await?;
+        let browser_replaced = ws_url != state.browser_ws_url;
         state.conn = Some(conn);
         state.browser_ws_url = ws_url;
-        Ok(())
+        Ok(browser_replaced)
     }
 
     async fn deny_downloads(&self) {
@@ -1666,6 +2343,12 @@ struct ResponseMeta {
     from_disk_cache: Option<bool>,
     from_service_worker: Option<bool>,
     initiator: Option<String>,
+}
+
+struct NetworkFailure {
+    url: String,
+    resource_type: String,
+    reason: String,
 }
 
 enum BodyReadResult {
@@ -1787,7 +2470,28 @@ fn ignored_auxiliary_target(context: &TargetContext, prefixes: &[String]) -> boo
     let Ok(url) = Url::parse(&context.url) else {
         return false;
     };
-    prefixes.iter().any(|prefix| url.path().starts_with(prefix))
+    ignored_readiness_request(url.as_str(), prefixes)
+}
+
+/// Prefixes may be full URLs or path prefixes. Consumers normally use a path
+/// rule for a known long-lived endpoint; accepting a full URL keeps an exact
+/// exception available without exposing raw protocol interception.
+fn matches_http_or_path_prefix(url: &str, prefixes: &[String]) -> bool {
+    let parsed = Url::parse(url).ok();
+    prefixes.iter().any(|prefix| {
+        url.starts_with(prefix)
+            || parsed
+                .as_ref()
+                .is_some_and(|parsed| parsed.path().starts_with(prefix))
+    })
+}
+
+fn blocked_http_request(url: &str, prefixes: &[String]) -> bool {
+    matches_http_or_path_prefix(url, prefixes)
+}
+
+fn ignored_readiness_request(url: &str, prefixes: &[String]) -> bool {
+    matches_http_or_path_prefix(url, prefixes)
 }
 
 async fn wait_for_network_idle(
@@ -1864,6 +2568,80 @@ fn network_diagnostics(
         (responses.len() + active.len()) as u64,
         types,
     )
+}
+
+fn network_observations(
+    responses: &Mutex<FxHashMap<ResponseKey, ResponseMeta>>,
+    failures: &Mutex<FxHashMap<ResponseKey, NetworkFailure>>,
+    collected: &[CollectedResponse],
+    blocked_requests: &BlockedNetworkRequests,
+) -> (Vec<NetworkObservation>, bool, u64) {
+    let collected_urls: FxHashSet<&str> = collected
+        .iter()
+        .map(|response| response.url.as_str())
+        .collect();
+    let mut observations = Vec::new();
+    for response in lock_named(responses, "render.responses").values() {
+        observations.push(NetworkObservation {
+            url: response.url.clone(),
+            resource_type: response.resource_type.clone(),
+            status: response
+                .status
+                .and_then(|status| u16::try_from(status).ok()),
+            failed: false,
+            failure_reason: String::new(),
+            from_cache: response.from_disk_cache.unwrap_or(false)
+                || response.from_service_worker.unwrap_or(false),
+            body_collected: collected_urls.contains(response.url.as_str()),
+        });
+    }
+    for failure in lock_named(failures, "render.failures").values() {
+        observations.push(NetworkObservation {
+            url: failure.url.clone(),
+            resource_type: failure.resource_type.clone(),
+            status: None,
+            failed: true,
+            failure_reason: failure.reason.clone(),
+            from_cache: false,
+            body_collected: false,
+        });
+    }
+    let blocked = lock_named(
+        &blocked_requests.observations,
+        "render.blocked_network_requests",
+    );
+    observations.extend(blocked.iter().cloned());
+    let omitted_blocked = blocked_requests
+        .total
+        .load(Ordering::Relaxed)
+        .saturating_sub(blocked.len());
+    drop(blocked);
+    observations.sort_unstable_by(|left, right| {
+        (
+            &left.url,
+            &left.resource_type,
+            left.status,
+            left.failed,
+            &left.failure_reason,
+            left.from_cache,
+            left.body_collected,
+        )
+            .cmp(&(
+                &right.url,
+                &right.resource_type,
+                right.status,
+                right.failed,
+                &right.failure_reason,
+                right.from_cache,
+                right.body_collected,
+            ))
+    });
+    observations.dedup();
+    let total = observations.len() as u64 + omitted_blocked as u64;
+    let truncated = observations.len() > MAX_NETWORK_OBSERVATIONS
+        || blocked_requests.truncated.load(Ordering::Relaxed);
+    observations.truncate(MAX_NETWORK_OBSERVATIONS);
+    (observations, truncated, total)
 }
 
 fn target_diagnostics(
@@ -2319,6 +3097,8 @@ async fn try_connect_existing(
         child: None,
         control_url,
         owns_browser: false,
+        generation: 0,
+        provenance: None,
     })
 }
 
@@ -2436,6 +3216,8 @@ async fn launch_managed_browser(opts: &Options) -> Result<BrowserState, String> 
             child: Some(child),
             control_url: format!("http://127.0.0.1:{port}"),
             owns_browser: true,
+            generation: 0,
+            provenance: None,
         });
     }
     Err(last_error.unwrap_or_else(|| "failed to launch Chromium".into()))
@@ -2878,6 +3660,10 @@ impl Drop for HandlerGuard {
 }
 
 impl CdpConnection {
+    fn same_connection(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
+
     pub(crate) async fn connect(ws_url: &str) -> Result<Self, String> {
         let (read_ws, mut write_ws) = connect_ws(ws_url).await?;
         write_ws.set_writev(true);
@@ -3383,6 +4169,85 @@ async fn eval_string(
         .to_string())
 }
 
+async fn eval_string_await(
+    conn: &CdpConnection,
+    session_id: &str,
+    expression: &str,
+) -> Result<String, CdpError> {
+    let result = conn
+        .command(
+            Some(session_id),
+            "Runtime.evaluate",
+            obj(&[
+                ("expression", str(expression)),
+                ("awaitPromise", boolv(true)),
+                ("returnByValue", boolv(true)),
+            ]),
+        )
+        .await?;
+    Ok(val_str(get_field(get_field(&result, "result"), "value"))
+        .unwrap_or("")
+        .to_string())
+}
+
+async fn capture_page_fingerprint(
+    conn: &CdpConnection,
+    session_id: &str,
+) -> Option<PageFingerprint> {
+    let expression = format!(
+        "(() => {{ const raw = document.body ? document.body.innerText : ''; const text = raw.replace(/\\s+/g, ' ').trim(); const limit = {MAX_FINGERPRINT_TEXT_BYTES}; return JSON.stringify({{text:text.slice(0, limit),textTruncated:text.length > limit,elementCount:document.getElementsByTagName('*').length,linkCount:document.links.length,imageCount:document.images.length,loadedImageCount:Array.from(document.images).filter((image) => image.complete && image.naturalWidth > 0).length,stylesheetCount:document.styleSheets.length,controlCount:document.querySelectorAll('input,select,textarea,button').length,documentWidth:Math.max(document.documentElement.scrollWidth, document.body ? document.body.scrollWidth : 0),documentHeight:Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0),viewportWidth:window.innerWidth,viewportHeight:window.innerHeight}}); }})()"
+    );
+    let raw = eval_string(conn, session_id, &expression).await.ok()?;
+    let value = json::from_str::<json::Value>(&raw).ok()?;
+    let text = field_str(&value, "text").unwrap_or("");
+    let (text, bounded) = bounded_diagnostic_text(text, MAX_FINGERPRINT_TEXT_BYTES);
+    Some(PageFingerprint {
+        visible_text_sha256: crate::provenance::sha256_hex(text.as_bytes()),
+        visible_text_simhash: visible_text_simhash(&text),
+        visible_text_bytes: text.len() as u64,
+        visible_text_words: text.split_whitespace().count() as u64,
+        element_count: get_field(&value, "elementCount").as_u64().unwrap_or(0),
+        link_count: get_field(&value, "linkCount").as_u64().unwrap_or(0),
+        image_count: get_field(&value, "imageCount").as_u64().unwrap_or(0),
+        loaded_image_count: get_field(&value, "loadedImageCount").as_u64().unwrap_or(0),
+        stylesheet_count: get_field(&value, "stylesheetCount").as_u64().unwrap_or(0),
+        control_count: get_field(&value, "controlCount").as_u64().unwrap_or(0),
+        document_width: get_field(&value, "documentWidth").as_u64().unwrap_or(0),
+        document_height: get_field(&value, "documentHeight").as_u64().unwrap_or(0),
+        viewport_width: get_field(&value, "viewportWidth").as_u64().unwrap_or(0),
+        viewport_height: get_field(&value, "viewportHeight").as_u64().unwrap_or(0),
+        text_truncated: get_field(&value, "textTruncated").as_bool() || bounded,
+    })
+}
+
+fn visible_text_simhash(text: &str) -> u64 {
+    let mut weights = [0_i64; 64];
+    for token in text.split_whitespace() {
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        for byte in token.as_bytes() {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        for (bit, weight) in weights.iter_mut().enumerate() {
+            if hash & (1_u64 << bit) == 0 {
+                *weight -= 1;
+            } else {
+                *weight += 1;
+            }
+        }
+    }
+    weights
+        .iter()
+        .enumerate()
+        .fold(0_u64, |value, (bit, weight)| {
+            if *weight > 0 {
+                value | (1_u64 << bit)
+            } else {
+                value
+            }
+        })
+}
+
 fn parse_combined_page_info(
     json_str: &str,
     fallback_url: &str,
@@ -3688,6 +4553,14 @@ fn obj(pairs: &[(&str, json::Value)]) -> json::Value {
         m.insert(k.to_string(), v.clone());
     }
     json::Value::Object(m)
+}
+
+fn json_array(values: Vec<json::Value>) -> json::Value {
+    let mut array = json::Array::new();
+    for value in values {
+        array.push(value);
+    }
+    json::Value::Array(array)
 }
 
 fn get_field<'a>(v: &'a json::Value, key: &str) -> &'a json::Value {
@@ -4134,6 +5007,54 @@ mod tests {
     }
 
     #[test]
+    fn readiness_ignore_rules_match_full_urls_or_paths() {
+        let prefixes = vec![
+            "/events/stream".to_owned(),
+            "https://api.example.test/slow".to_owned(),
+        ];
+        assert!(ignored_readiness_request(
+            "https://site.example.test/events/stream?session=1",
+            &prefixes,
+        ));
+        assert!(ignored_readiness_request(
+            "https://api.example.test/slow/poll",
+            &prefixes,
+        ));
+        assert!(!ignored_readiness_request(
+            "https://site.example.test/article",
+            &prefixes,
+        ));
+    }
+
+    #[test]
+    fn request_block_rules_match_full_urls_or_paths() {
+        let prefixes = vec![
+            "/analytics/pixel".to_owned(),
+            "https://api.example.test/runtime/tracker".to_owned(),
+        ];
+        assert!(blocked_http_request(
+            "https://site.example.test/analytics/pixel?session=1",
+            &prefixes,
+        ));
+        assert!(blocked_http_request(
+            "https://api.example.test/runtime/tracker.gif",
+            &prefixes,
+        ));
+        assert!(!blocked_http_request(
+            "https://site.example.test/article",
+            &prefixes,
+        ));
+    }
+
+    #[test]
+    fn final_readiness_stays_generic_and_excludes_mirror_policy() {
+        let source = crate::final_readiness_js();
+        assert!(!source.contains("__grabCaptureOptions"));
+        assert!(!source.contains("data-grab-reveal-finalized"));
+        assert!(!source.contains("data-grab-static-carousel"));
+    }
+
+    #[test]
     fn test_stealth_js_includes_canvas_noise_defense() {
         let js = chromium_stealth_js();
         // Canvas noise: the _noiseCanvas helper must be present.
@@ -4188,7 +5109,6 @@ mod tests {
                 locale: "en-US".to_string(),
                 timezone_id: "America/Los_Angeles".to_string(),
                 load_deferred_before_frames: true,
-                finalize_reveals: true,
                 document_start_hooks: Vec::new(),
                 pre_capture_hooks: Vec::new(),
                 http_only: false,

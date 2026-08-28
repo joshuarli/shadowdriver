@@ -55,6 +55,22 @@ one-shot response channels.
 On a dead connection, the backend attempts WebSocket reconnect to the same
 browser process before falling back to a relaunch.
 
+### Provenance and render policy
+
+`Pool` assigns a monotonic browser generation to each managed Chromium
+process. A CDP WebSocket reconnect retains that generation; a real process
+replacement advances it. The immutable `BrowserSessionProvenance` snapshot is
+captured once when a generation starts and can be resolved later through
+`Pool::provenance_for_generation()`. Render results retain only the generation
+reference, so capture callers never need a per-page `Browser.getVersion` call.
+
+Use `Pool::render_with(RenderRequest)` for per-page capture behavior. A
+`RenderPolicy` carries its stable hash, named hooks, generic network access
+rules, and capture toggles. `RenderDiagnostics` contains bounded stage timing,
+hook, network, readiness, and fingerprint evidence. Shadowdriver executes only
+generic browser mechanisms; consumer policy decides site or offline behavior.
+See `docs/rendering.md` for the detailed public contract and bounds.
+
 ### Error types
 
 ```
@@ -222,6 +238,7 @@ Interpretation notes:
 | `src/chromium.rs` | CDP implementation, Chromium launch args, stealth JS with canvas noise, reconnect logic, orphaned tab cleanup. |
 | `src/crawler.rs` | `CrawlerSession`, `CrawlerTab`, navigation, evaluate, network events, CDP-to-generic event mapping. |
 | `src/lib.rs` | Public API, `BrowserError`, JS `include_str!` entry points, default binary path. |
+| `src/provenance.rs` | Stable browser, extension, launch-policy, and embedded capture-component provenance hashing. |
 | `src/process.rs` | Port discovery, PID tracking, process-group termination, managed-profile cleanup walk. |
 | `src/ublock.rs` | Downloads and caches uBlock Origin for Chromium. SHA-256 verification, unzip, versioned cache dir. |
 | `py/src/lib.rs` | PyO3 wrappers: `Browser`, `Tab`, `BrowserSessionContext`, all free functions, error mapping (`to_py_err`). |

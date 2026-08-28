@@ -29,10 +29,32 @@ then follows this sequence:
    snapshot. Temporary markers and transforms are removed before HTML is
    returned.
 8. Return `RenderResult` with HTML, collected response bodies, canvas data
-   URIs, and a `ReadinessSnapshot`.
+   URIs, a `ReadinessSnapshot`, and bounded render diagnostics.
 
 Callers should use `BrowserCommonOptions` and the typed result instead of
 reconstructing readiness from logs.
+
+## Provenance and typed render policies
+
+`Pool` captures `BrowserSessionProvenance` once when Chromium starts and again
+only if the browser process is actually replaced. A recovered CDP WebSocket to
+the same process retains its generation. Every `RenderResult` carries that
+small `browser_generation` reference; callers resolve the immutable snapshot
+with `Pool::provenance_for_generation()` without making another CDP query.
+
+Use `Pool::render_with(RenderRequest)` for per-page behavior. Its
+`RenderPolicy` has a stable hash and named `ScriptHook`s with a phase and
+failure policy. `RenderDiagnostics` records bounded hook outcomes, stage
+timings, a metadata-only network inventory, and a compact visible-text/page
+fingerprint. `Pool::render(url)` remains a compatibility convenience using the
+pool's default policy.
+
+`RenderPolicy::network_access` can make a replay render loopback-only: when
+`block_unmatched_http` is set, Chromium aborts HTTP(S) requests outside the
+explicit normalized-origin allowlist and records each as a failed network
+observation. Consumers may also block an explicit HTTP(S) URL prefix while
+leaving its origin otherwise permitted. `data:` and `blob:` URLs are not
+network egress and remain outside that control.
 
 ## Readiness and diagnostics
 
@@ -58,8 +80,9 @@ but it does not implement a site's interactive behavior. A consumer that
 removes JavaScript must apply its own offline policy: preserve content-bearing
 visible state, normalize runtime-only component geometry, and keep dialogs,
 drawers, menus, cookie prompts, and other intentionally closed overlays closed.
-The policy should be narrow, reported as diagnostics, and kept in the
-consumer rather than embedded as site-specific rules in shadowdriver.
+The policy should be a narrow named `BeforeCapture` hook, reported as hook
+diagnostics, and kept in the consumer rather than embedded as a shadowdriver
+capture toggle or site-specific rule.
 
 ## Reliability
 
