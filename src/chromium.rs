@@ -647,14 +647,19 @@ impl Pool {
             "Network.setUserAgentOverride",
             obj(&[
                 ("userAgent", str(&self.opts.user_agent)),
-                ("acceptLanguage", str("en-US,en;q=0.9")),
+                ("acceptLanguage", str(&self.opts.common.locale)),
                 ("platform", str("MacIntel")),
             ]),
         );
         let tz_override = conn.command(
             Some(session_id),
             "Emulation.setTimezoneOverride",
-            obj(&[("timezoneId", str("America/Los_Angeles"))]),
+            obj(&[("timezoneId", str(&self.opts.common.timezone_id))]),
+        );
+        let locale_override = conn.command(
+            Some(session_id),
+            "Emulation.setLocaleOverride",
+            obj(&[("locale", str(&self.opts.common.locale))]),
         );
         let document_start_setup = conn.command(
             Some(session_id),
@@ -673,6 +678,7 @@ impl Pool {
         let (_, _, _, _) = rt::try_join4(auto_attach, metrics, ua_override, tz_override)
             .await
             .map_err(chromium_protocol_error)?;
+        locale_override.await.map_err(chromium_protocol_error)?;
         document_start_setup
             .await
             .map_err(chromium_protocol_error)?;
@@ -755,6 +761,8 @@ impl Pool {
             let trace = trace.clone();
             let stealth = self.opts.stealth;
             let user_agent = self.opts.user_agent.clone();
+            let locale = self.opts.common.locale.clone();
+            let timezone_id = self.opts.common.timezone_id.clone();
             let common_document_start_hooks = self.opts.common.document_start_hooks.clone();
             let target_contexts = Arc::clone(&target_contexts);
             handler_conn
@@ -788,6 +796,8 @@ impl Pool {
                     }
                     let conn = handler_conn.clone();
                     let user_agent = user_agent.clone();
+                    let locale = locale.clone();
+                    let timezone_id = timezone_id.clone();
                     rt::spawn(async move {
                         let _ = conn
                             .command(Some(&child_session), "Page.enable", obj(&[]))
@@ -809,9 +819,23 @@ impl Pool {
                                 "Network.setUserAgentOverride",
                                 obj(&[
                                     ("userAgent", str(&user_agent)),
-                                    ("acceptLanguage", str("en-US,en;q=0.9")),
+                                    ("acceptLanguage", str(&locale)),
                                     ("platform", str("MacIntel")),
                                 ]),
+                            )
+                            .await;
+                        let _ = conn
+                            .command(
+                                Some(&child_session),
+                                "Emulation.setTimezoneOverride",
+                                obj(&[("timezoneId", str(&timezone_id))]),
+                            )
+                            .await;
+                        let _ = conn
+                            .command(
+                                Some(&child_session),
+                                "Emulation.setLocaleOverride",
+                                obj(&[("locale", str(&locale))]),
                             )
                             .await;
                         let _ = conn
@@ -4161,6 +4185,8 @@ mod tests {
                 settle: Duration::from_secs(1),
                 render_timeout: Duration::from_secs(30),
                 scroll: false,
+                locale: "en-US".to_string(),
+                timezone_id: "America/Los_Angeles".to_string(),
                 load_deferred_before_frames: true,
                 finalize_reveals: true,
                 document_start_hooks: Vec::new(),

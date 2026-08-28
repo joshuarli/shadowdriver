@@ -72,6 +72,8 @@ pub async fn render_pool(
             settle,
             render_timeout: std::time::Duration::from_secs(30),
             scroll,
+            locale: "en-US".to_string(),
+            timezone_id: "America/Los_Angeles".to_string(),
             load_deferred_before_frames: true,
             finalize_reveals: true,
             document_start_hooks: Vec::new(),

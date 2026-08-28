@@ -67,6 +67,8 @@ async fn chromium_options(profile_dir: PathBuf) -> Result<BrowserOptions, String
             settle: Duration::ZERO,
             render_timeout: Duration::from_secs(60),
             scroll: false,
+            locale: "en-US".to_string(),
+            timezone_id: "America/Los_Angeles".to_string(),
             load_deferred_before_frames: true,
             finalize_reveals: true,
             document_start_hooks: vec![
