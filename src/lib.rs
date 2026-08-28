@@ -36,6 +36,10 @@ pub struct BrowserCommonOptions {
     pub settle: Duration,
     pub render_timeout: Duration,
     pub scroll: bool,
+    /// Browser locale applied through CDP before navigation.
+    pub locale: String,
+    /// Browser timezone identifier applied through CDP before navigation.
+    pub timezone_id: String,
     /// Pause newly attached targets until document-start instrumentation has
     /// been installed. This makes frame ordering an explicit capture policy.
     pub load_deferred_before_frames: bool,
