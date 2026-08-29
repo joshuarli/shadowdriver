@@ -37,3 +37,21 @@ The wakeup regression test in `src/rt.rs` verifies that a `smol::block_on`
 caller is woken by the timer used by background shadowdriver tasks. Response
 oneshots and reader/writer queues remain behind the local facade so their
 cancellation and channel-closed behavior stays consistent.
+
+## CDP transport invariants
+
+One Chromium process has one browser-control CDP transport. Each active page
+render opens its own dedicated tab transport, so browser page concurrency and
+CDP transport concurrency are related but deliberately not identical. Command
+IDs are unique only within their `CdpConnection`.
+
+Pending command state is sharded and the shard lock is released before its
+waiter is woken. A response that arrives after its command timeout is an
+expected late response; it is never delivered to another command. Valid CDP
+responses and events are never discarded because an application mutex is
+contended. Event callbacks run after a snapshot of the matching handlers has
+been taken, outside the handler-registry lock.
+
+`Network.getResponseBody` is constrained by the pool-wide body limiter and a
+small tab-local limiter. This keeps bulk response traffic from a single tab
+from monopolizing the global budget shared by unrelated renders.

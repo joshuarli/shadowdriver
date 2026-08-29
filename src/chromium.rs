@@ -35,6 +35,11 @@ enum WriteItem {
 }
 
 const MAX_CDP_BODY_BYTES: u64 = 512 * 1024 * 1024;
+// Chromium handles many independent page targets well, but a large burst of
+// Network.getResponseBody commands can starve its DevTools response loop.
+// Keep page concurrency independent from this bounded byte-extraction stage.
+const MAX_CONCURRENT_RESPONSE_BODY_READS: usize = 4;
+const BODY_DRAIN_MAX_WAIT: Duration = Duration::from_secs(60);
 const NETWORK_IDLE: Duration = Duration::from_millis(200);
 const NETWORK_IDLE_MAX_WAIT: Duration = Duration::from_secs(5);
 const NETWORK_REQUEST_MAX_AGE: Duration = Duration::from_secs(10);
@@ -43,6 +48,192 @@ const LOCK_WARN_AFTER: Duration = Duration::from_millis(50);
 const MAX_HOOK_RESULT_BYTES: usize = 16 * 1024;
 const MAX_NETWORK_OBSERVATIONS: usize = 4096;
 const MAX_FINGERPRINT_TEXT_BYTES: usize = 256 * 1024;
+const CDP_PENDING_SHARDS: usize = 32;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CdpConnectionRole {
+    BrowserControl,
+    Tab,
+}
+
+impl CdpConnectionRole {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::BrowserControl => "browser_control",
+            Self::Tab => "tab",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CdpCommandClass {
+    ResponseBody,
+    Other,
+}
+
+impl CdpCommandClass {
+    fn for_method(method: &str) -> Self {
+        if method == "Network.getResponseBody" {
+            Self::ResponseBody
+        } else {
+            Self::Other
+        }
+    }
+}
+
+fn atomic_high_water(counter: &AtomicU64, value: u64) {
+    let mut current = counter.load(Ordering::Relaxed);
+    while value > current {
+        match counter.compare_exchange_weak(current, value, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return,
+            Err(observed) => current = observed,
+        }
+    }
+}
+
+fn atomic_usize_high_water(counter: &AtomicUsize, value: usize) {
+    let mut current = counter.load(Ordering::Relaxed);
+    while value > current {
+        match counter.compare_exchange_weak(current, value, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return,
+            Err(observed) => current = observed,
+        }
+    }
+}
+
+#[derive(Default)]
+struct CdpMetricsRegistry {
+    connections: Mutex<Vec<Arc<CdpTransportMetrics>>>,
+    live_connections: AtomicU64,
+    live_connections_high_water: AtomicU64,
+    response_body_in_flight: AtomicU64,
+    response_body_in_flight_high_water: AtomicU64,
+}
+
+impl CdpMetricsRegistry {
+    fn create_connection(&self, role: CdpConnectionRole) -> Arc<CdpTransportMetrics> {
+        let metrics = Arc::new(CdpTransportMetrics::new(role));
+        lock_named(&self.connections, "cdp.metrics.connections").push(Arc::clone(&metrics));
+        let live = self.live_connections.fetch_add(1, Ordering::AcqRel) + 1;
+        atomic_high_water(&self.live_connections_high_water, live);
+        metrics
+    }
+
+    fn body_started(&self) {
+        let in_flight = self.response_body_in_flight.fetch_add(1, Ordering::AcqRel) + 1;
+        atomic_high_water(&self.response_body_in_flight_high_water, in_flight);
+    }
+
+    fn body_finished(&self) {
+        self.response_body_in_flight.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    fn snapshot(&self) -> crate::CdpStats {
+        let connections = lock_named(&self.connections, "cdp.metrics.connections").clone();
+        let mut aggregate = crate::CdpStats::default();
+        for metrics in connections {
+            metrics.add_to(&mut aggregate);
+        }
+        aggregate.response_body_in_flight = self.response_body_in_flight.load(Ordering::Acquire);
+        aggregate.response_body_in_flight_high_water = self
+            .response_body_in_flight_high_water
+            .load(Ordering::Acquire);
+        aggregate.live_connections = self.live_connections.load(Ordering::Acquire);
+        aggregate.live_connections_high_water = self.live_connections_high_water.load(Ordering::Acquire);
+        aggregate
+    }
+}
+
+struct CdpTransportMetrics {
+    role: CdpConnectionRole,
+    connection_id: u64,
+    connections_created: AtomicU64,
+    live_connections: AtomicU64,
+    live_connections_high_water: AtomicU64,
+    commands_started: AtomicU64,
+    commands_completed: AtomicU64,
+    commands_timed_out: AtomicU64,
+    pending_commands: AtomicU64,
+    pending_commands_high_water: AtomicU64,
+    pending_lock_contentions: AtomicU64,
+    pending_lock_wait_ns: AtomicU64,
+    pending_lock_max_wait_ns: AtomicU64,
+    handler_lock_contentions: AtomicU64,
+    handler_lock_wait_ns: AtomicU64,
+    handler_lock_max_wait_ns: AtomicU64,
+    messages_sent: AtomicU64,
+    messages_received: AtomicU64,
+    bytes_sent: AtomicU64,
+    bytes_received: AtomicU64,
+    largest_received_message_bytes: AtomicU64,
+    write_queue_depth: AtomicU64,
+    write_queue_high_water: AtomicU64,
+    response_body_commands: AtomicU64,
+    response_body_bytes: AtomicU64,
+    response_body_in_flight: AtomicU64,
+    response_body_in_flight_high_water: AtomicU64,
+    json_parse_ns: AtomicU64,
+    json_parse_max_ns: AtomicU64,
+    late_responses: AtomicU64,
+}
+
+impl CdpTransportMetrics {
+    fn new(role: CdpConnectionRole) -> Self {
+        static NEXT_CONNECTION_ID: AtomicU64 = AtomicU64::new(1);
+        Self {
+            role,
+            connection_id: NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed),
+            connections_created: AtomicU64::new(1),
+            live_connections: AtomicU64::new(1),
+            live_connections_high_water: AtomicU64::new(1),
+            commands_started: AtomicU64::new(0), commands_completed: AtomicU64::new(0),
+            commands_timed_out: AtomicU64::new(0), pending_commands: AtomicU64::new(0),
+            pending_commands_high_water: AtomicU64::new(0), pending_lock_contentions: AtomicU64::new(0),
+            pending_lock_wait_ns: AtomicU64::new(0), pending_lock_max_wait_ns: AtomicU64::new(0),
+            handler_lock_contentions: AtomicU64::new(0), handler_lock_wait_ns: AtomicU64::new(0),
+            handler_lock_max_wait_ns: AtomicU64::new(0), messages_sent: AtomicU64::new(0),
+            messages_received: AtomicU64::new(0), bytes_sent: AtomicU64::new(0), bytes_received: AtomicU64::new(0),
+            largest_received_message_bytes: AtomicU64::new(0), write_queue_depth: AtomicU64::new(0),
+            write_queue_high_water: AtomicU64::new(0), response_body_commands: AtomicU64::new(0),
+            response_body_bytes: AtomicU64::new(0), response_body_in_flight: AtomicU64::new(0),
+            response_body_in_flight_high_water: AtomicU64::new(0), json_parse_ns: AtomicU64::new(0),
+            json_parse_max_ns: AtomicU64::new(0), late_responses: AtomicU64::new(0),
+        }
+    }
+
+    fn add_to(&self, output: &mut crate::CdpStats) {
+        macro_rules! add { ($field:ident) => { output.$field += self.$field.load(Ordering::Acquire) }; }
+        add!(connections_created); add!(live_connections); add!(commands_started); add!(commands_completed);
+        add!(commands_timed_out); add!(pending_commands); add!(pending_lock_contentions);
+        add!(pending_lock_wait_ns); add!(handler_lock_contentions); add!(handler_lock_wait_ns);
+        add!(messages_sent); add!(messages_received); add!(bytes_sent); add!(bytes_received);
+        add!(response_body_commands); add!(response_body_bytes); add!(json_parse_ns); add!(late_responses);
+        output.live_connections_high_water += self.live_connections_high_water.load(Ordering::Acquire);
+        output.pending_commands_high_water += self.pending_commands_high_water.load(Ordering::Acquire);
+        output.pending_lock_max_wait_ns = output.pending_lock_max_wait_ns.max(self.pending_lock_max_wait_ns.load(Ordering::Acquire));
+        output.handler_lock_max_wait_ns = output.handler_lock_max_wait_ns.max(self.handler_lock_max_wait_ns.load(Ordering::Acquire));
+        output.largest_received_message_bytes = output.largest_received_message_bytes.max(self.largest_received_message_bytes.load(Ordering::Acquire));
+        output.write_queue_depth += self.write_queue_depth.load(Ordering::Acquire);
+        output.write_queue_high_water += self.write_queue_high_water.load(Ordering::Acquire);
+        output.per_tab_body_in_flight_high_water = output.per_tab_body_in_flight_high_water.max(self.response_body_in_flight_high_water.load(Ordering::Acquire));
+        output.json_parse_max_ns = output.json_parse_max_ns.max(self.json_parse_max_ns.load(Ordering::Acquire));
+        if self.role == CdpConnectionRole::Tab { output.tab_connections_created += self.connections_created.load(Ordering::Acquire); }
+    }
+
+    fn record_pending_lock(&self, started: Instant, contended: bool) {
+        let elapsed = started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
+        if contended { self.pending_lock_contentions.fetch_add(1, Ordering::Relaxed); }
+        self.pending_lock_wait_ns.fetch_add(elapsed, Ordering::Relaxed);
+        atomic_high_water(&self.pending_lock_max_wait_ns, elapsed);
+    }
+
+    fn record_handler_lock(&self, started: Instant, contended: bool) {
+        let elapsed = started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
+        if contended { self.handler_lock_contentions.fetch_add(1, Ordering::Relaxed); }
+        self.handler_lock_wait_ns.fetch_add(elapsed, Ordering::Relaxed);
+        atomic_high_water(&self.handler_lock_max_wait_ns, elapsed);
+    }
+}
 
 /// Per-render bookkeeping for HTTP(S) requests aborted by a caller-supplied
 /// generic network policy. We retain a bounded sample and a total so an
@@ -535,7 +726,10 @@ pub struct Pool {
     opts: Options,
     sem: Arc<Semaphore>,
     get_body_sem: Arc<Semaphore>,
+    tab_connect_sem: Arc<Semaphore>,
+    cdp_metrics: Arc<CdpMetricsRegistry>,
     active_tabs: Arc<crate::rt::sync::AsyncMutex<Vec<TabHandle>>>,
+    active_tab_high_water: Arc<AtomicUsize>,
     state: crate::rt::sync::AsyncMutex<BrowserState>,
     /// Immutable snapshots, recorded once per process generation. Renders
     /// retain only the generation number to avoid copying provenance vectors
@@ -582,9 +776,14 @@ struct BrowserState {
 
 impl Pool {
     pub async fn new(mut opts: Options) -> Result<Self, String> {
+        let cdp_metrics = Arc::new(CdpMetricsRegistry::default());
         let mut state = if let Some(control_url) = &opts.control_url {
             let browser_ws_url = resolve_browser_ws_url(control_url).await?;
-            let conn = CdpConnection::connect(&browser_ws_url).await?;
+            let conn = CdpConnection::connect_with_metrics(
+                &browser_ws_url,
+                Arc::clone(&cdp_metrics),
+                CdpConnectionRole::BrowserControl,
+            ).await?;
             BrowserState {
                 conn: Some(conn),
                 browser_ws_url,
@@ -603,7 +802,7 @@ impl Pool {
                 opts.profile_dir = managed_profile_dir(&opts.profile_dir)?;
             }
             if opts.fresh_browser {
-                launch_managed_browser(&opts).await?
+                launch_managed_browser(&opts, &cdp_metrics).await?
             } else {
                 // Try to connect to an already-running browser. Retry a few
                 // times to handle the race where another process is mid-launch
@@ -614,7 +813,7 @@ impl Pool {
                         rt::sleep(Duration::from_millis(800)).await;
                     }
                     if let Some(s) =
-                        try_connect_existing(&opts.profile_dir, !opts.extensions.is_empty()).await
+                        try_connect_existing(&opts.profile_dir, !opts.extensions.is_empty(), &cdp_metrics).await
                     {
                         state_opt = Some(s);
                         break;
@@ -626,7 +825,7 @@ impl Pool {
                         // No existing browser found after retries. Clean up any
                         // stale processes and launch our own.
                         process::terminate_profile_processes(&opts.profile_dir);
-                        match launch_managed_browser(&opts).await {
+                        match launch_managed_browser(&opts, &cdp_metrics).await {
                             Ok(state) => state,
                             Err(e) => {
                                 // Final fallback: another process may have
@@ -634,6 +833,7 @@ impl Pool {
                                 if let Some(state) = try_connect_existing(
                                     &opts.profile_dir,
                                     !opts.extensions.is_empty(),
+                                    &cdp_metrics,
                                 )
                                 .await
                                 {
@@ -666,8 +866,17 @@ impl Pool {
         provenance_by_generation.insert(initial_provenance.generation, initial_provenance);
         let pool = Pool {
             sem: Arc::new(Semaphore::new(opts.common.workers)),
-            get_body_sem: Arc::new(Semaphore::new(opts.common.workers)),
+            get_body_sem: Arc::new(Semaphore::new(
+                opts.common.workers.min(MAX_CONCURRENT_RESPONSE_BODY_READS).max(1),
+            )),
+            // Chromium can render many independent targets concurrently, but
+            // its target creation and DevTools attach sequence is not safe to
+            // burst. Serialize that short setup phase; every successful tab
+            // retains an independent transport for its full render.
+            tab_connect_sem: Arc::new(Semaphore::new(1)),
+            cdp_metrics,
             active_tabs: Arc::new(crate::rt::sync::AsyncMutex::new(Vec::new())),
+            active_tab_high_water: Arc::new(AtomicUsize::new(0)),
             state: crate::rt::sync::AsyncMutex::new(state),
             provenance_by_generation: Mutex::new(provenance_by_generation),
             active: AtomicUsize::new(0),
@@ -864,6 +1073,8 @@ impl Pool {
             page_target_count,
             worker_target_count,
             active_tab_count: active_tabs.len(),
+            active_tab_high_water: self.active_tab_high_water.load(Ordering::Acquire),
+            cdp: self.cdp_metrics.snapshot(),
             open_fd_count: process::open_fd_count(),
             processes: process_stats,
             tabs,
@@ -973,6 +1184,14 @@ impl Pool {
         policy: &RenderPolicy,
         diagnostics: &mut RenderDiagnostics,
     ) -> Result<TabHandle, BrowserError> {
+        // Bound the full target + transport startup sequence. Chromium can
+        // create targets faster than its DevTools and network subsystems can
+        // initialize them under a 32/64-tab burst.
+        let _connect_permit = self
+            .tab_connect_sem
+            .acquire()
+            .await
+            .map_err(|_| BrowserError::PoolClosed)?;
         let target = conn
             .command(
                 None,
@@ -992,7 +1211,11 @@ impl Pool {
             state.browser_ws_url.clone()
         };
         let cleanup_target_id = target_id.clone();
-        let tab_conn = CdpConnection::connect(&browser_ws_url)
+        let tab_conn = CdpConnection::connect_with_metrics(
+            &browser_ws_url,
+            Arc::clone(&self.cdp_metrics),
+            CdpConnectionRole::Tab,
+        )
             .await
             .map_err(|message| {
                 let cleanup = conn.clone();
@@ -1014,9 +1237,9 @@ impl Pool {
         let tab = self
             .attach_target(&tab_conn, &target_id, policy, diagnostics)
             .await?;
-        lock_async_named(&self.active_tabs, "pool.active_tabs")
-            .await
-            .push(tab.clone());
+        let mut active_tabs = lock_async_named(&self.active_tabs, "pool.active_tabs").await;
+        active_tabs.push(tab.clone());
+        atomic_usize_high_water(&self.active_tab_high_water, active_tabs.len());
         Ok(TabHandle {
             conn: tab_conn,
             ..tab
@@ -1229,6 +1452,13 @@ impl Pool {
         diagnostics: &mut RenderDiagnostics,
     ) -> Result<RenderResult, BrowserError> {
         let instrumentation_started = Instant::now();
+        // A tab owns one ordered WebSocket stream. Keep body extraction
+        // bounded locally as well as by the pool-wide limiter so one image
+        // heavy page cannot occupy every global body-read permit.
+        let tab_body_sem = Arc::new(Semaphore::new(
+            self.opts.common.body_concurrency_per_tab.max(1),
+        ));
+        let cdp_metrics = Arc::clone(&self.cdp_metrics);
         let sessions: Arc<Mutex<FxHashSet<String>>> = Arc::new(Mutex::new(FxHashSet::default()));
         lock_named(&sessions, "render.sessions").insert(session_id.to_string());
         let target_contexts = Arc::new(Mutex::new({
@@ -1559,6 +1789,7 @@ impl Pool {
             let sessions = Arc::clone(&sessions);
             let active = Arc::clone(&active);
             let trace = trace.clone();
+            let root_session_id = session_id.to_string();
             conn.add_handler("Network.responseReceived", move |event| {
                 if !tracked_session(&sessions, event.session_id.as_deref()) {
                     return;
@@ -1597,7 +1828,9 @@ impl Pool {
                         initiator: request.as_ref().and_then(|r| r.initiator.clone()),
                     },
                 );
-                if resource_type == "Document" {
+                if resource_type == "Document"
+                    && is_root_session(&root_session_id, event.session_id.as_deref())
+                {
                     let mut doc = lock_named(&main_document, "render.main_document");
                     if doc.is_none() {
                         *doc = Some((response_url, mime, response_metadata(response)));
@@ -1611,6 +1844,8 @@ impl Pool {
             let sessions = Arc::clone(&sessions);
             let body_capture = Arc::clone(&body_capture);
             let body_sem = Arc::clone(&self.get_body_sem);
+            let tab_body_sem = Arc::clone(&tab_body_sem);
+            let cdp_metrics = Arc::clone(&cdp_metrics);
             let body_conn = conn.clone();
             let target_contexts = Arc::clone(&target_contexts);
             let ignored_target_url_prefixes = ignored_target_url_prefixes.clone();
@@ -1642,10 +1877,19 @@ impl Pool {
                         body_capture.in_flight.fetch_add(1, Ordering::AcqRel);
                         let body_capture = Arc::clone(&body_capture);
                         let body_sem = Arc::clone(&body_sem);
+                        let tab_body_sem = Arc::clone(&tab_body_sem);
+                        let cdp_metrics = Arc::clone(&cdp_metrics);
                         let conn = body_conn.clone();
                         let target_contexts = Arc::clone(&target_contexts);
                         rt::spawn(async move {
-                            let result = read_response_body(&conn, &body_sem, &key, &meta).await;
+                            let result = read_response_body(
+                                &conn,
+                                &body_sem,
+                                &tab_body_sem,
+                                &cdp_metrics,
+                                &key,
+                                &meta,
+                            ).await;
                             match result {
                                 Ok(BodyReadResult::Captured(body)) => {
                                     body_capture.captured.fetch_add(1, Ordering::Relaxed);
@@ -1780,7 +2024,11 @@ impl Pool {
         // real navigation.
         let (load_tx, load_rx) = crate::rt::sync::oneshot::channel::<()>();
         let load_tx = Arc::new(Mutex::new(Some(load_tx)));
-        let _load_handler = conn.add_handler("Page.loadEventFired", move |_event| {
+        let root_session_id = session_id.to_string();
+        let _load_handler = conn.add_handler("Page.loadEventFired", move |event| {
+            if !is_root_session(&root_session_id, event.session_id.as_deref()) {
+                return;
+            }
             if let Some(tx) = lock_named(&load_tx, "render.load_event").take() {
                 let _ = tx.send(());
             }
@@ -1844,6 +2092,17 @@ impl Pool {
         }
         trace.record_phase("navigation_loaded");
 
+        // CDP can deliver the root load event just before its corresponding
+        // Network.responseReceived callback runs under a large tab burst.
+        // Give the already-registered root-response handler a short bounded
+        // chance to publish its metadata before inspecting the rendered tab.
+        let document_deadline = Instant::now() + NETWORK_IDLE_MAX_WAIT;
+        while lock_named(&main_document, "render.main_document").is_none()
+            && Instant::now() < document_deadline
+        {
+            rt::sleep(Duration::from_millis(25)).await;
+        }
+
         if let Some((doc_url, content_type, _metadata)) =
             lock_named(&main_document, "render.main_document").clone()
             && !is_html(&content_type)
@@ -1866,20 +2125,39 @@ impl Pool {
             });
         }
 
-        // If no Document network response was ever received for this
-        // navigation, the browser's network stack is broken.  The CDP
-        // commands succeed — navigate returned OK, loadEventFired fired,
-        // JS evaluates fine — but the page content never arrived.
-        // Mark the connection as dead so the pool restarts the browser
-        // instead of handing a zombie connection to the next caller.
+        // Missing Document telemetry alone is not sufficient evidence of a
+        // dead tab: Chromium may publish the page lifecycle event before the
+        // network event reaches this connection during a high-tab burst.
+        // Check the tab's actual location before declaring the connection
+        // unusable. The later HTML capture remains the authoritative content
+        // check, and asset collection still relies on network events.
         if lock_named(&main_document, "render.main_document").is_none() && url != "about:blank" {
-            conn.inner.dead.store(true, Ordering::Release);
-            return Err(BrowserError::ConnectionDead {
-                backend: "chromium",
-                message:
-                    "no Document network response received — browser network stack may be dead"
-                        .into(),
-            });
+            let rendered_deadline = Instant::now() + ready_timeout;
+            let mut rendered_url = String::new();
+            while Instant::now() < rendered_deadline {
+                // A stale about:blank load event is possible while the real
+                // navigation is still in flight. Only proceed once the tab
+                // has a completed HTTP(S) document to serialize.
+                rendered_url = eval_string(
+                    conn,
+                    session_id,
+                    "document.readyState === 'complete' && /^https?:/.test(location.href) ? location.href : ''",
+                )
+                .await
+                .unwrap_or_default();
+                if !rendered_url.is_empty() {
+                    break;
+                }
+                rt::sleep(Duration::from_millis(100)).await;
+            }
+            if rendered_url.is_empty() {
+                conn.inner.dead.store(true, Ordering::Release);
+                return Err(BrowserError::ConnectionDead {
+                    backend: "chromium",
+                    message: "page did not reach a complete HTTP document after navigation".into(),
+                });
+            }
+            tracing::debug!(%url, %rendered_url, "missing root Document network telemetry after navigation");
         }
 
         // Force lazy-loaded content to appear instantly by tricking the page
@@ -2050,7 +2328,12 @@ impl Pool {
         active: &Mutex<FxHashMap<ResponseKey, ActiveRequest>>,
         body_capture: &Arc<BodyCapture>,
     ) -> Result<Vec<CollectedResponse>, BrowserError> {
-        let deadline = rt::Instant::now() + Duration::from_secs(10);
+        // Large, concurrent browser-captured assets can legitimately queue
+        // behind the shared body limiter. Ten seconds made a render publish
+        // before its own already-started body reads had a chance to acquire a
+        // permit, silently losing otherwise valid capture results.
+        let deadline = rt::Instant::now() + BODY_DRAIN_MAX_WAIT;
+        let mut idle_since = None;
         loop {
             if conn.is_dead() {
                 break;
@@ -2059,7 +2342,19 @@ impl Pool {
             let has_active = !lock_named(active, "render.active").is_empty();
             let has_body_reads = body_capture.in_flight.load(Ordering::Acquire) != 0;
             if !has_active && !has_body_reads {
-                break;
+                // `Network.loadingFinished` spawns its body task from the
+                // CDP reader. Leave one quiet interval after the observed
+                // state is empty so a trailing event cannot arrive between
+                // this check and returning the collected responses.
+                match idle_since {
+                    Some(since) if rt::Instant::now().duration_since(since) >= NETWORK_IDLE => {
+                        break;
+                    }
+                    Some(_) => {}
+                    None => idle_since = Some(rt::Instant::now()),
+                }
+            } else {
+                idle_since = None;
             }
 
             if rt::Instant::now() >= deadline {
@@ -2162,12 +2457,13 @@ impl Pool {
                     let mut replacement = if let Some(s) = try_connect_existing(
                         &self.opts.profile_dir,
                         !self.opts.extensions.is_empty(),
+                        &self.cdp_metrics,
                     )
                     .await
                     {
                         s
                     } else {
-                        launch_managed_browser(&self.opts)
+                        launch_managed_browser(&self.opts, &self.cdp_metrics)
                             .await
                             .map_err(|message| BrowserError::BrowserCrashed {
                                 backend: "chromium",
@@ -2222,7 +2518,11 @@ impl Pool {
             .await
             .map_err(|_| format!("reconnect timed out after {reconnect_timeout:?}"))??;
 
-        let conn = CdpConnection::connect(&ws_url).await?;
+        let conn = CdpConnection::connect_with_metrics(
+            &ws_url,
+            Arc::clone(&self.cdp_metrics),
+            CdpConnectionRole::BrowserControl,
+        ).await?;
         let browser_replaced = ws_url != state.browser_ws_url;
         state.conn = Some(conn);
         state.browser_ws_url = ws_url;
@@ -2393,6 +2693,8 @@ impl Default for BodyCapture {
 async fn read_response_body(
     conn: &CdpConnection,
     body_sem: &Arc<Semaphore>,
+    tab_body_sem: &Arc<Semaphore>,
+    metrics: &Arc<CdpMetricsRegistry>,
     request_id: &ResponseKey,
     meta: &ResponseMeta,
 ) -> Result<BodyReadResult, BrowserError> {
@@ -2400,8 +2702,20 @@ async fn read_response_body(
         .acquire_owned()
         .await
         .map_err(|_| BrowserError::PoolClosed)?;
+    let _tab_permit = Arc::clone(tab_body_sem)
+        .acquire_owned()
+        .await
+        .map_err(|_| BrowserError::PoolClosed)?;
+    metrics.body_started();
+    let tab_in_flight = conn
+        .inner
+        .metrics
+        .response_body_in_flight
+        .fetch_add(1, Ordering::AcqRel)
+        + 1;
+    atomic_high_water(&conn.inner.metrics.response_body_in_flight_high_water, tab_in_flight);
     let params = obj(&[("requestId", str(&request_id.request_id))]);
-    match conn
+    let result = match conn
         .command(
             Some(&request_id.session_id),
             "Network.getResponseBody",
@@ -2429,7 +2743,10 @@ async fn read_response_body(
             mime_type: meta.mime_type.clone(),
             error: error.to_string(),
         }),
-    }
+    };
+    conn.inner.metrics.response_body_in_flight.fetch_sub(1, Ordering::AcqRel);
+    metrics.body_finished();
+    result
 }
 
 #[derive(Clone)]
@@ -2461,6 +2778,10 @@ struct TargetContext {
 fn tracked_session(sessions: &Mutex<FxHashSet<String>>, session_id: Option<&str>) -> bool {
     session_id
         .is_some_and(|session_id| lock_named(sessions, "render.sessions").contains(session_id))
+}
+
+fn is_root_session(root_session_id: &str, event_session_id: Option<&str>) -> bool {
+    event_session_id == Some(root_session_id)
 }
 
 fn ignored_auxiliary_target(context: &TargetContext, prefixes: &[String]) -> bool {
@@ -3075,6 +3396,7 @@ impl DebugTrace {
 async fn try_connect_existing(
     profile_dir: &Path,
     require_extensions: bool,
+    cdp_metrics: &Arc<CdpMetricsRegistry>,
 ) -> Option<BrowserState> {
     let port = read_devtools_port(profile_dir)?;
     if !process::browser_pid_alive(profile_dir) {
@@ -3082,7 +3404,11 @@ async fn try_connect_existing(
     }
     let control_url = format!("http://127.0.0.1:{port}");
     let ws_url = resolve_browser_ws_url(&control_url).await.ok()?;
-    let conn = CdpConnection::connect(&ws_url).await.ok()?;
+    let conn = CdpConnection::connect_with_metrics(
+        &ws_url,
+        Arc::clone(cdp_metrics),
+        CdpConnectionRole::BrowserControl,
+    ).await.ok()?;
     if require_extensions && !chromium_has_extension_target(&conn).await.ok()? {
         return None;
     }
@@ -3107,7 +3433,10 @@ async fn chromium_has_extension_target(conn: &CdpConnection) -> Result<bool, Cdp
     Ok(format!("{result:?}").contains("chrome-extension://"))
 }
 
-async fn launch_managed_browser(opts: &Options) -> Result<BrowserState, String> {
+async fn launch_managed_browser(
+    opts: &Options,
+    cdp_metrics: &Arc<CdpMetricsRegistry>,
+) -> Result<BrowserState, String> {
     // Move the blocking process termination off the async runtime so the
     // caller (connection()) doesn't hold the state lock across a multi-
     // second std::thread::sleep.
@@ -3189,7 +3518,11 @@ async fn launch_managed_browser(opts: &Options) -> Result<BrowserState, String> 
             .ok();
             continue;
         }
-        let conn = match CdpConnection::connect(&browser_ws_url).await {
+        let conn = match CdpConnection::connect_with_metrics(
+            &browser_ws_url,
+            Arc::clone(cdp_metrics),
+            CdpConnectionRole::BrowserControl,
+        ).await {
             Ok(conn) => conn,
             Err(e) => {
                 last_error = Some(e);
@@ -3621,13 +3954,82 @@ pub(crate) struct CdpConnection {
 struct CdpInner {
     next_id: AtomicU64,
     next_handler_id: AtomicU64,
-    pending: Mutex<FxHashMap<u64, Pending>>,
+    pending: PendingRegistry,
     handlers: Mutex<FxHashMap<String, Vec<RegisteredHandler>>>,
     dead: AtomicBool,
+    metrics: Arc<CdpTransportMetrics>,
+    metrics_registry: Arc<CdpMetricsRegistry>,
 }
 
 struct Pending {
     tx: oneshot::Sender<Result<json::Value, CdpError>>,
+    class: CdpCommandClass,
+    started: Instant,
+}
+
+struct PendingRegistry {
+    shards: [Mutex<FxHashMap<u64, Pending>>; CDP_PENDING_SHARDS],
+}
+
+impl PendingRegistry {
+    fn new() -> Self {
+        assert!(CDP_PENDING_SHARDS.is_power_of_two());
+        Self { shards: std::array::from_fn(|_| Mutex::new(FxHashMap::default())) }
+    }
+
+    fn shard(&self, id: u64) -> &Mutex<FxHashMap<u64, Pending>> {
+        &self.shards[id as usize & (CDP_PENDING_SHARDS - 1)]
+    }
+
+    fn insert(&self, id: u64, pending: Pending, metrics: &CdpTransportMetrics) {
+        let started = Instant::now();
+        let mut guard = match self.shard(id).try_lock() {
+            Ok(guard) => { metrics.record_pending_lock(started, false); guard }
+            Err(std::sync::TryLockError::WouldBlock) => {
+                let guard = self.shard(id).lock().unwrap();
+                metrics.record_pending_lock(started, true);
+                guard
+            }
+            Err(std::sync::TryLockError::Poisoned(_)) => self.shard(id).lock().unwrap(),
+        };
+        guard.insert(id, pending);
+    }
+
+    fn take(&self, id: u64, metrics: &CdpTransportMetrics) -> Option<Pending> {
+        let started = Instant::now();
+        let mut guard = match self.shard(id).try_lock() {
+            Ok(guard) => { metrics.record_pending_lock(started, false); guard }
+            Err(std::sync::TryLockError::WouldBlock) => {
+                let guard = self.shard(id).lock().unwrap();
+                metrics.record_pending_lock(started, true);
+                guard
+            }
+            Err(std::sync::TryLockError::Poisoned(_)) => self.shard(id).lock().unwrap(),
+        };
+        guard.remove(&id)
+    }
+
+    fn drain(&self, metrics: &CdpTransportMetrics) -> Vec<Pending> {
+        let mut all = Vec::new();
+        for shard in &self.shards {
+            let started = Instant::now();
+            let mut guard = match shard.try_lock() {
+                Ok(guard) => { metrics.record_pending_lock(started, false); guard }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    let guard = shard.lock().unwrap();
+                    metrics.record_pending_lock(started, true);
+                    guard
+                }
+                Err(std::sync::TryLockError::Poisoned(_)) => shard.lock().unwrap(),
+            };
+            all.extend(guard.drain().map(|(_, pending)| pending));
+        }
+        all
+    }
+
+    fn len(&self) -> usize {
+        self.shards.iter().map(|shard| lock_named(shard, "cdp.pending.shard").len()).sum()
+    }
 }
 
 struct RegisteredHandler {
@@ -3659,20 +4061,65 @@ impl Drop for HandlerGuard {
     }
 }
 
+impl Drop for CdpInner {
+    fn drop(&mut self) {
+        self.metrics.live_connections.fetch_sub(1, Ordering::AcqRel);
+        self.metrics_registry.live_connections.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 impl CdpConnection {
     fn same_connection(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.inner, &other.inner)
     }
 
     pub(crate) async fn connect(ws_url: &str) -> Result<Self, String> {
-        let (read_ws, mut write_ws) = connect_ws(ws_url).await?;
+        Self::connect_with_metrics(
+            ws_url,
+            Arc::new(CdpMetricsRegistry::default()),
+            CdpConnectionRole::BrowserControl,
+        )
+        .await
+    }
+
+    async fn connect_with_metrics(
+        ws_url: &str,
+        registry: Arc<CdpMetricsRegistry>,
+        role: CdpConnectionRole,
+    ) -> Result<Self, String> {
+        // Chromium can accept a burst of target creation before all of the
+        // corresponding DevTools endpoints are ready to complete upgrades.
+        // Retry only transient upgrade pressure; each individual handshake
+        // remains bounded by `WS_HANDSHAKE_TIMEOUT` in `connect_ws_blocking`.
+        let mut last_error = None;
+        let mut connection = None;
+        for attempt in 0..3 {
+            match connect_ws(ws_url).await {
+                Ok(value) => {
+                    connection = Some(value);
+                    break;
+                }
+                Err(error) if is_transient_ws_upgrade_error(&error) && attempt < 2 => {
+                    last_error = Some(error);
+                    rt::sleep(Duration::from_millis(100 * (attempt + 1))).await;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let (read_ws, mut write_ws) = connection.ok_or_else(|| {
+            last_error.unwrap_or_else(|| "CDP WebSocket connection did not complete".to_owned())
+        })?;
         write_ws.set_writev(true);
+        let metrics = registry.create_connection(role);
+        tracing::debug!(connection_id = metrics.connection_id, role = role.as_str(), "CDP connection created");
         let inner = Arc::new(CdpInner {
             next_id: AtomicU64::new(1),
             next_handler_id: AtomicU64::new(1),
-            pending: Mutex::new(FxHashMap::default()),
+            pending: PendingRegistry::new(),
             handlers: Mutex::new(FxHashMap::default()),
             dead: AtomicBool::new(false),
+            metrics: Arc::clone(&metrics),
+            metrics_registry: registry,
         });
         let (write_tx, write_rx) = crate::rt::sync::mpsc::unbounded_channel::<WriteItem>();
         let write_tx = Arc::new(write_tx);
@@ -3687,7 +4134,7 @@ impl CdpConnection {
             Arc::downgrade(&write_tx),
             Arc::clone(&inner),
         ));
-        rt::spawn(writer_loop(write_ws, write_rx));
+        rt::spawn(writer_loop(write_ws, write_rx, metrics));
         Ok(CdpConnection { inner, write_tx })
     }
 
@@ -3708,14 +4155,27 @@ impl CdpConnection {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let msg = build_command(id, session_id, method, &params);
         let (tx, rx) = oneshot::channel();
-        lock_named(&self.inner.pending, "cdp.pending").insert(id, Pending { tx });
-        self.write_tx
-            .send(WriteItem::Text(msg))
-            .map_err(|e| CdpError {
+        let class = CdpCommandClass::for_method(method);
+        self.inner.pending.insert(id, Pending { tx, class, started: Instant::now() }, &self.inner.metrics);
+        let pending = self.inner.metrics.pending_commands.fetch_add(1, Ordering::AcqRel) + 1;
+        atomic_high_water(&self.inner.metrics.pending_commands_high_water, pending);
+        self.inner.metrics.commands_started.fetch_add(1, Ordering::Relaxed);
+        if class == CdpCommandClass::ResponseBody {
+            self.inner.metrics.response_body_commands.fetch_add(1, Ordering::Relaxed);
+        }
+        let queue_depth = self.inner.metrics.write_queue_depth.fetch_add(1, Ordering::AcqRel) + 1;
+        atomic_high_water(&self.inner.metrics.write_queue_high_water, queue_depth);
+        if let Err(e) = self.write_tx.send(WriteItem::Text(msg)) {
+            self.inner.metrics.write_queue_depth.fetch_sub(1, Ordering::AcqRel);
+            if self.inner.pending.take(id, &self.inner.metrics).is_some() {
+                self.inner.metrics.pending_commands.fetch_sub(1, Ordering::AcqRel);
+            }
+            return Err(CdpError {
                 kind: CdpErrorKind::ChannelClosed,
                 message: format!("write channel closed: {e}"),
                 code: None,
-            })?;
+            });
+        }
 
         match rt::timeout(Duration::from_secs(60), rx).await {
             Ok(Ok(result)) => result,
@@ -3725,7 +4185,10 @@ impl CdpConnection {
                 code: None,
             }),
             Err(_) => {
-                lock_named(&self.inner.pending, "cdp.pending").remove(&id);
+                if self.inner.pending.take(id, &self.inner.metrics).is_some() {
+                    self.inner.metrics.pending_commands.fetch_sub(1, Ordering::AcqRel);
+                    self.inner.metrics.commands_timed_out.fetch_add(1, Ordering::Relaxed);
+                }
                 Err(CdpError {
                     kind: CdpErrorKind::CommandTimeout,
                     message: "command timed out (60s)".into(),
@@ -3757,6 +4220,10 @@ impl CdpConnection {
     pub(crate) fn is_dead(&self) -> bool {
         self.inner.dead.load(Ordering::Acquire)
     }
+}
+
+fn is_transient_ws_upgrade_error(error: &str) -> bool {
+    error.contains("Resource temporarily unavailable") || error.contains("timed out")
 }
 
 fn generate_websocket_key() -> String {
@@ -3907,6 +4374,10 @@ async fn reader_loop(mut read_ws: WsRead, write_tx: Weak<CdpSender>, inner: Arc<
             match read_ws.read_frame(&mut noop).await {
                 Ok(frame) => match frame.opcode {
                     OpCode::Text => {
+                        inner.metrics.messages_received.fetch_add(1, Ordering::Relaxed);
+                        let bytes = frame.payload.len() as u64;
+                        inner.metrics.bytes_received.fetch_add(bytes, Ordering::Relaxed);
+                        atomic_high_water(&inner.metrics.largest_received_message_bytes, bytes);
                         let text = std::str::from_utf8(&frame.payload)
                             .map_err(|e| format!("utf8: {e}"))?;
                         handle_message(text, &inner);
@@ -3959,11 +4430,21 @@ async fn reader_loop(mut read_ws: WsRead, write_tx: Weak<CdpSender>, inner: Arc<
 async fn writer_loop(
     mut write_ws: WsWrite,
     mut write_rx: crate::rt::sync::mpsc::UnboundedReceiver<WriteItem>,
+    metrics: Arc<CdpTransportMetrics>,
 ) {
     while let Some(item) = write_rx.recv().await {
         let frame = match item {
-            WriteItem::Text(data) => fws::Frame::text(data.into()),
-            WriteItem::Pong(data) => fws::Frame::pong(data.into()),
+            WriteItem::Text(data) => {
+                metrics.write_queue_depth.fetch_sub(1, Ordering::AcqRel);
+                metrics.messages_sent.fetch_add(1, Ordering::Relaxed);
+                metrics.bytes_sent.fetch_add(data.len() as u64, Ordering::Relaxed);
+                fws::Frame::text(data.into())
+            }
+            WriteItem::Pong(data) => {
+                metrics.messages_sent.fetch_add(1, Ordering::Relaxed);
+                metrics.bytes_sent.fetch_add(data.len() as u64, Ordering::Relaxed);
+                fws::Frame::pong(data.into())
+            }
             WriteItem::Close => {
                 let _ = write_ws
                     .write_frame(fws::Frame::close_raw(vec![].into()))
@@ -3982,11 +4463,10 @@ async fn writer_loop(
 }
 
 fn fail_pending(inner: &CdpInner, message: String) {
-    let pending = {
-        let mut pending = lock_named(&inner.pending, "cdp.pending");
-        std::mem::take(&mut *pending)
-    };
-    for (_, pending) in pending {
+    let pending = inner.pending.drain(&inner.metrics);
+    debug_assert_eq!(inner.pending.len(), 0);
+    inner.metrics.pending_commands.fetch_sub(pending.len() as u64, Ordering::AcqRel);
+    for pending in pending {
         let _ = pending.tx.send(Err(CdpError {
             kind: CdpErrorKind::ConnectionDead,
             message: message.clone(),
@@ -3996,6 +4476,7 @@ fn fail_pending(inner: &CdpInner, message: String) {
 }
 
 fn handle_message(text: &str, inner: &Arc<CdpInner>) {
+    let parse_started = Instant::now();
     let value: json::Value = match json::from_str(text) {
         Ok(value) => value,
         Err(_) => {
@@ -4003,31 +4484,19 @@ fn handle_message(text: &str, inner: &Arc<CdpInner>) {
             return;
         }
     };
+    let parse_ns = parse_started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
+    inner.metrics.json_parse_ns.fetch_add(parse_ns, Ordering::Relaxed);
+    atomic_high_water(&inner.metrics.json_parse_max_ns, parse_ns);
 
     if let json::Value::Object(obj) = &value {
         if let Some(id) = obj.get("id").and_then(value_u64) {
-            if let Ok(mut pending) = inner.pending.try_lock() {
-                resolve_pending(&mut pending, id, obj);
+            if let Some(pending) = inner.pending.take(id, &inner.metrics) {
+                inner.metrics.pending_commands.fetch_sub(1, Ordering::AcqRel);
+                resolve_pending(pending, obj, &inner.metrics, text.len() as u64);
             } else {
-                let inner = Arc::clone(inner);
-                let response = obj.clone();
-                rt::spawn(async move {
-                    let deadline = Instant::now() + Duration::from_millis(100);
-                    loop {
-                        if let Ok(mut pending) = inner.pending.try_lock() {
-                            resolve_pending(&mut pending, id, &response);
-                            break;
-                        }
-                        if Instant::now() >= deadline {
-                            tracing::warn!(
-                                id,
-                                "dropping delayed CDP response after bounded lock wait"
-                            );
-                            break;
-                        }
-                        rt::sleep(Duration::from_millis(1)).await;
-                    }
-                });
+                // A timeout may have won the race with this response. This is
+                // an expected orphan, never an internally dropped response.
+                inner.metrics.late_responses.fetch_add(1, Ordering::Relaxed);
             }
             return;
         }
@@ -4036,36 +4505,28 @@ fn handle_message(text: &str, inner: &Arc<CdpInner>) {
             let params = obj.get("params").cloned().unwrap_or(json::Value::Null);
             let session_id = obj.get("sessionId").and_then(val_str).map(str::to_string);
             let event = CdpEvent { session_id, params };
-            if let Ok(handlers) = inner.handlers.try_lock() {
-                dispatch_event_handlers(&handlers, method, event);
-            } else {
-                let inner = Arc::clone(inner);
-                let method = method.to_string();
-                rt::spawn(async move {
-                    let deadline = Instant::now() + Duration::from_millis(100);
-                    loop {
-                        if let Ok(handlers) = inner.handlers.try_lock() {
-                            dispatch_event_handlers(&handlers, &method, event);
-                            break;
-                        }
-                        if Instant::now() >= deadline {
-                            tracing::warn!(method = %method, "dropping delayed CDP event after bounded lock wait");
-                            break;
-                        }
-                        rt::sleep(Duration::from_millis(1)).await;
-                    }
-                });
-            }
+            let handlers = snapshot_handlers(&inner.handlers, method, &inner.metrics);
+            for handler in handlers { handler(event.clone()); }
         }
     }
 }
 
-fn dispatch_event_handlers(
-    handlers: &FxHashMap<String, Vec<RegisteredHandler>>,
+fn snapshot_handlers(
+    handlers: &Mutex<FxHashMap<String, Vec<RegisteredHandler>>>,
     method: &str,
-    event: CdpEvent,
-) {
-    let method_handlers = handlers
+    metrics: &CdpTransportMetrics,
+) -> Vec<Arc<dyn Fn(CdpEvent) + Send + Sync>> {
+    let started = Instant::now();
+    let guard = match handlers.try_lock() {
+        Ok(guard) => { metrics.record_handler_lock(started, false); guard }
+        Err(std::sync::TryLockError::WouldBlock) => {
+            let guard = handlers.lock().unwrap();
+            metrics.record_handler_lock(started, true);
+            guard
+        }
+        Err(std::sync::TryLockError::Poisoned(_)) => handlers.lock().unwrap(),
+    };
+    guard
         .get(method)
         .map(|handlers| {
             handlers
@@ -4073,15 +4534,16 @@ fn dispatch_event_handlers(
                 .map(|handler| Arc::clone(&handler.handler))
                 .collect::<Vec<_>>()
         })
-        .unwrap_or_default();
-    for handler in method_handlers {
-        handler(event.clone());
-    }
+        .unwrap_or_default()
 }
 
-fn resolve_pending(pending: &mut FxHashMap<u64, Pending>, id: u64, obj: &json::Object) {
-    if let Some(pending) = pending.remove(&id) {
-        if let Some(error) = obj.get("error") {
+fn resolve_pending(pending: Pending, obj: &json::Object, metrics: &CdpTransportMetrics, response_bytes: u64) {
+    let _elapsed = pending.started.elapsed();
+    metrics.commands_completed.fetch_add(1, Ordering::Relaxed);
+    if pending.class == CdpCommandClass::ResponseBody {
+        metrics.response_body_bytes.fetch_add(response_bytes, Ordering::Relaxed);
+    }
+    if let Some(error) = obj.get("error") {
             let message = field_str(error, "message").unwrap_or("unknown").to_string();
             let code = get_field(error, "code").as_i64();
             let _ = pending.tx.send(Err(CdpError {
@@ -4089,10 +4551,9 @@ fn resolve_pending(pending: &mut FxHashMap<u64, Pending>, id: u64, obj: &json::O
                 message,
                 code,
             }));
-        } else {
+    } else {
             let result = obj.get("result").cloned().unwrap_or(json::Value::Null);
             let _ = pending.tx.send(Ok(result));
-        }
     }
 }
 
@@ -4800,6 +5261,19 @@ impl Drop for ActiveRenderGuard<'_> {
 mod tests {
     use super::*;
 
+    fn test_inner() -> Arc<CdpInner> {
+        let registry = Arc::new(CdpMetricsRegistry::default());
+        Arc::new(CdpInner {
+            next_id: AtomicU64::new(1),
+            next_handler_id: AtomicU64::new(1),
+            pending: PendingRegistry::new(),
+            handlers: Mutex::new(FxHashMap::default()),
+            dead: AtomicBool::new(false),
+            metrics: Arc::new(CdpTransportMetrics::new(CdpConnectionRole::Tab)),
+            metrics_registry: registry,
+        })
+    }
+
     #[test]
     fn test_build_command_includes_session() {
         let params = obj(&[("url", str("https://example.com"))]);
@@ -4812,13 +5286,7 @@ mod tests {
 
     #[test]
     fn test_handle_message_routes_events_by_method_and_session() {
-        let inner = Arc::new(CdpInner {
-            next_id: AtomicU64::new(1),
-            next_handler_id: AtomicU64::new(1),
-            pending: Mutex::new(FxHashMap::default()),
-            handlers: Mutex::new(FxHashMap::default()),
-            dead: AtomicBool::new(false),
-        });
+        let inner = test_inner();
         let seen = Arc::new(Mutex::new(Vec::new()));
         inner
             .handlers
@@ -4850,19 +5318,53 @@ mod tests {
     }
 
     #[test]
+    fn root_session_only_accepts_its_own_events() {
+        let sessions = Mutex::new(FxHashSet::from_iter(["render-session".to_string()]));
+
+        assert!(tracked_session(&sessions, Some("render-session")));
+        assert!(!tracked_session(&sessions, Some("other-tab-session")));
+        assert!(!tracked_session(&sessions, None));
+        assert!(is_root_session("render-session", Some("render-session")));
+        assert!(!is_root_session("render-session", Some("child-session")));
+        assert!(!is_root_session("render-session", None));
+    }
+
+    #[test]
     fn test_handle_message_matches_command_response() {
-        let inner = Arc::new(CdpInner {
-            next_id: AtomicU64::new(1),
-            next_handler_id: AtomicU64::new(1),
-            pending: Mutex::new(FxHashMap::default()),
-            handlers: Mutex::new(FxHashMap::default()),
-            dead: AtomicBool::new(false),
-        });
+        let inner = test_inner();
         let (tx, rx) = oneshot::channel();
-        inner.pending.lock().unwrap().insert(9, Pending { tx });
+        inner.pending.insert(9, Pending {
+            tx,
+            class: CdpCommandClass::Other,
+            started: Instant::now(),
+        }, &inner.metrics);
+        inner.metrics.pending_commands.store(1, Ordering::Release);
         handle_message(r#"{"id":9,"result":{"sessionId":"abc"}}"#, &inner);
         let result = futures_lite::future::block_on(rx).unwrap().unwrap();
         assert_eq!(field_str(&result, "sessionId"), Some("abc"));
+    }
+
+    #[test]
+    fn event_callback_can_mutate_handler_registry() {
+        let inner = test_inner();
+        let weak_inner = Arc::downgrade(&inner);
+        inner.handlers.lock().unwrap().entry("Page.loadEventFired".into()).or_default().push(
+            RegisteredHandler {
+                id: 1,
+                handler: Arc::new(move |_| {
+                    weak_inner
+                        .upgrade()
+                        .unwrap()
+                        .handlers
+                        .lock()
+                        .unwrap()
+                        .entry("Page.loadEventFired".into())
+                        .or_default();
+                }),
+            },
+        );
+        handle_message(r#"{"method":"Page.loadEventFired","params":{}}"#, &inner);
+        assert_eq!(inner.metrics.handler_lock_contentions.load(Ordering::Acquire), 0);
     }
 
     #[test]
@@ -5113,6 +5615,7 @@ mod tests {
                 pre_capture_hooks: Vec::new(),
                 http_only: false,
                 collect_assets: true,
+                body_concurrency_per_tab: 2,
                 ignored_target_url_prefixes: Vec::new(),
                 tab_jitter: Duration::ZERO,
                 visual_stability: crate::VisualStabilityMode::LayoutOnly,

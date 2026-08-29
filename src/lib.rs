@@ -374,6 +374,9 @@ pub struct BrowserCommonOptions {
     /// Whether renderers should transfer captured response bodies over the
     /// browser protocol. Network metadata is still collected for rendering.
     pub collect_assets: bool,
+    /// Maximum simultaneous `Network.getResponseBody` commands on one tab
+    /// transport. A zero value is normalized to one by the Chromium backend.
+    pub body_concurrency_per_tab: usize,
     /// URL path prefixes whose iframe response bodies should not be drained.
     /// The browser backend treats these as caller-provided policy, not as
     /// built-in crawl rules.
@@ -675,12 +678,53 @@ pub struct ChromiumTabStats {
     pub js_event_listeners: Option<u64>,
 }
 
+/// Aggregate Chromium DevTools Protocol transport telemetry for one browser
+/// pool. The counters include retired dedicated tab transports so short-lived
+/// high-concurrency renders remain observable after their tabs have closed.
+#[derive(Debug, Clone, Default)]
+pub struct CdpStats {
+    pub connections_created: u64,
+    pub tab_connections_created: u64,
+    pub live_connections: u64,
+    pub live_connections_high_water: u64,
+    pub commands_started: u64,
+    pub commands_completed: u64,
+    pub commands_timed_out: u64,
+    pub pending_commands: u64,
+    pub pending_commands_high_water: u64,
+    pub pending_lock_contentions: u64,
+    pub pending_lock_wait_ns: u64,
+    pub pending_lock_max_wait_ns: u64,
+    pub handler_lock_contentions: u64,
+    pub handler_lock_wait_ns: u64,
+    pub handler_lock_max_wait_ns: u64,
+    pub messages_sent: u64,
+    pub messages_received: u64,
+    pub bytes_sent: u64,
+    pub bytes_received: u64,
+    pub largest_received_message_bytes: u64,
+    pub write_queue_depth: u64,
+    pub write_queue_high_water: u64,
+    pub response_body_commands: u64,
+    pub response_body_bytes: u64,
+    pub response_body_in_flight: u64,
+    pub response_body_in_flight_high_water: u64,
+    pub json_parse_ns: u64,
+    pub json_parse_max_ns: u64,
+    pub dropped_responses: u64,
+    pub dropped_events: u64,
+    pub late_responses: u64,
+    pub per_tab_body_in_flight_high_water: u64,
+}
+
 #[derive(Debug, Clone)]
 pub struct ChromiumStats {
     pub target_count: usize,
     pub page_target_count: usize,
     pub worker_target_count: usize,
     pub active_tab_count: usize,
+    pub active_tab_high_water: usize,
+    pub cdp: CdpStats,
     pub open_fd_count: Option<usize>,
     pub processes: Vec<ChromiumProcessStats>,
     pub tabs: Vec<ChromiumTabStats>,
