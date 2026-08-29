@@ -78,6 +78,7 @@ pub async fn render_pool(
             pre_capture_hooks: Vec::new(),
             http_only: true,
             collect_assets: true,
+            body_concurrency_per_tab: 2,
             ignored_target_url_prefixes: Vec::new(),
             tab_jitter: std::time::Duration::ZERO,
             visual_stability,
