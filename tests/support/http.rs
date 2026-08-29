@@ -3,7 +3,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -70,6 +70,11 @@ impl Response {
 
 type Handler = Arc<dyn Fn(&Request) -> Response + Send + Sync + 'static>;
 
+// Stress fixtures can open hundreds of short-lived browser connections. A
+// fixed pool keeps the local origin from becoming the bottleneck or exhausting
+// process thread resources while still serving independent delayed responses.
+const HTTP_SERVER_WORKERS: usize = 64;
+
 pub struct LocalHttpServer {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -101,24 +106,30 @@ impl LocalHttpServer {
         let changed = Arc::new(Condvar::new());
         let handler: Handler = Arc::new(handler);
         let stop_for_thread = Arc::clone(&stop);
-        let requests_for_thread = Arc::clone(&requests);
-        let changed_for_thread = Arc::clone(&changed);
-        let workers = Arc::new(Mutex::new(Vec::<JoinHandle<()>>::new()));
-        let workers_for_thread = Arc::clone(&workers);
+        let (stream_tx, stream_rx) = mpsc::channel::<TcpStream>();
+        let stream_rx = Arc::new(Mutex::new(stream_rx));
+        let workers = (0..HTTP_SERVER_WORKERS)
+            .map(|_| {
+                let handler = Arc::clone(&handler);
+                let requests = Arc::clone(&requests);
+                let changed = Arc::clone(&changed);
+                let stream_rx = Arc::clone(&stream_rx);
+                thread::spawn(move || loop {
+                    let stream = match stream_rx.lock().expect("lock HTTP stream queue").recv() {
+                        Ok(stream) => stream,
+                        Err(_) => return,
+                    };
+                    serve_connection(stream, Arc::clone(&handler), Arc::clone(&requests), Arc::clone(&changed));
+                })
+            })
+            .collect::<Vec<_>>();
         let thread = thread::spawn(move || {
             while !stop_for_thread.load(Ordering::Acquire) {
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        let handler = Arc::clone(&handler);
-                        let requests = Arc::clone(&requests_for_thread);
-                        let changed = Arc::clone(&changed_for_thread);
-                        let worker = thread::spawn(move || {
-                            serve_connection(stream, handler, requests, changed)
-                        });
-                        workers_for_thread
-                            .lock()
-                            .expect("lock HTTP workers")
-                            .push(worker);
+                        if stream_tx.send(stream).is_err() {
+                            return;
+                        }
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(2));
@@ -126,11 +137,7 @@ impl LocalHttpServer {
                     Err(error) => panic!("local HTTP accept failed: {error}"),
                 }
             }
-            let workers = workers_for_thread
-                .lock()
-                .expect("lock HTTP workers")
-                .drain(..)
-                .collect::<Vec<_>>();
+            drop(stream_tx);
             for worker in workers {
                 let _ = worker.join();
             }
@@ -249,8 +256,20 @@ fn serve_connection(
         });
     changed.notify_all();
     if !response.delay.is_zero() {
-        thread::sleep(response.delay);
+        // A delayed fixture response must not monopolize an origin worker:
+        // stress pages use it only to keep their browser tab alive. The
+        // bounded worker pool remains available to accept document and asset
+        // requests while this one connection waits.
+        thread::spawn(move || {
+            thread::sleep(response.delay);
+            write_response(stream, &request, response);
+        });
+        return;
     }
+    write_response(stream, &request, response);
+}
+
+fn write_response(mut stream: TcpStream, request: &Request, response: Response) {
     let reason = match response.status {
         200 => "OK",
         404 => "Not Found",

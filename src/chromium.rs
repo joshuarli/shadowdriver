@@ -79,6 +79,13 @@ impl CdpCommandClass {
             Self::Other
         }
     }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::ResponseBody => "response_body",
+            Self::Other => "other",
+        }
+    }
 }
 
 fn atomic_high_water(counter: &AtomicU64, value: u64) {
@@ -903,40 +910,35 @@ impl Pool {
     }
 
     pub async fn render_with(&self, request: RenderRequest) -> Result<RenderResult, RenderFailure> {
-        let timeout = request.policy.render_timeout;
+        let trace = DebugTrace::new(&request.url, self.opts.debug_trace_dir.clone());
+        trace.set_phase("render_queued");
         let mut diagnostics = RenderDiagnostics {
             render_policy_hash: request.policy.stable_hash(),
             ..RenderDiagnostics::default()
         };
         let mut browser_generation = None;
-        match rt::timeout(
-            timeout,
-            self.render_inner(
+        match self
+            .render_inner(
                 &request.url,
                 &request.policy,
                 &mut diagnostics,
                 &mut browser_generation,
-            ),
-        )
-        .await
+                &trace,
+            )
+            .await
         {
-            Ok(Ok(mut result)) => {
+            Ok(mut result) => {
                 result.diagnostics = diagnostics;
                 Ok(result)
             }
-            Ok(Err(error)) => Err(RenderFailure {
-                error,
-                browser_generation,
-                diagnostics,
-            }),
-            Err(_) => Err(RenderFailure {
-                error: BrowserError::Timeout {
-                    backend: "chromium",
-                    timeout,
-                },
-                browser_generation,
-                diagnostics,
-            }),
+            Err(error) => {
+                trace.write(&error.to_string());
+                Err(RenderFailure {
+                    error,
+                    browser_generation,
+                    diagnostics,
+                })
+            }
         }
     }
 
@@ -1087,6 +1089,7 @@ impl Pool {
         policy: &RenderPolicy,
         diagnostics: &mut RenderDiagnostics,
         observed_generation: &mut Option<u64>,
+        trace: &DebugTrace,
     ) -> Result<RenderResult, BrowserError> {
         let jitter_ms = self.opts.common.tab_jitter.as_millis();
         if jitter_ms > 0 {
@@ -1094,12 +1097,15 @@ impl Pool {
         }
 
         let acquisition_started = Instant::now();
+        trace.set_phase("browser_acquisition");
         let _permit = self
             .sem
             .acquire()
             .await
             .map_err(|_| BrowserError::PoolClosed)?;
         let _active = ActiveRenderGuard::new(&self.active, url);
+
+        let render = async {
         let (conn, browser_generation) = self.connection_with_provenance().await?;
         *observed_generation = Some(browser_generation);
         record_stage(
@@ -1109,7 +1115,9 @@ impl Pool {
         );
 
         let creation_started = Instant::now();
+        trace.set_phase("target_creation");
         let tab = self.create_tab(&conn, policy, diagnostics).await?;
+        trace.bind_tab(&tab);
         record_stage(diagnostics, RenderStage::TargetCreation, creation_started);
         let cleanup = TabCleanupGuard::new(
             Arc::clone(&self.active_tabs),
@@ -1125,6 +1133,7 @@ impl Pool {
                 browser_generation,
                 policy,
                 diagnostics,
+                trace,
             )
             .await;
         if !tab_conn.is_dead() {
@@ -1176,6 +1185,17 @@ impl Pool {
         cleanup.cleanup().await;
         record_stage(diagnostics, RenderStage::TargetTeardown, teardown_started);
         result
+        };
+        match rt::timeout(policy.render_timeout, render).await {
+            Ok(result) => result,
+            Err(_) => {
+                trace.record_timeout();
+                Err(BrowserError::Timeout {
+                    backend: "chromium",
+                    timeout: policy.render_timeout,
+                })
+            }
+        }
     }
 
     async fn create_tab(
@@ -1419,26 +1439,18 @@ impl Pool {
         browser_generation: u64,
         policy: &RenderPolicy,
         diagnostics: &mut RenderDiagnostics,
+        trace: &DebugTrace,
     ) -> Result<RenderResult, BrowserError> {
-        let trace = DebugTrace::new(url, self.opts.debug_trace_dir.clone());
-        match self
-            .render_target_inner(
-                conn,
-                session_id,
-                url,
-                &trace,
-                browser_generation,
-                policy,
-                diagnostics,
-            )
-            .await
-        {
-            Ok(result) => Ok(result),
-            Err(err) => {
-                trace.write(&err.to_string());
-                Err(err)
-            }
-        }
+        self.render_target_inner(
+            conn,
+            session_id,
+            url,
+            trace,
+            browser_generation,
+            policy,
+            diagnostics,
+        )
+        .await
     }
 
     async fn render_target_inner(
@@ -1452,6 +1464,7 @@ impl Pool {
         diagnostics: &mut RenderDiagnostics,
     ) -> Result<RenderResult, BrowserError> {
         let instrumentation_started = Instant::now();
+        trace.set_phase("instrumentation");
         // A tab owns one ordered WebSocket stream. Keep body extraction
         // bounded locally as well as by the pool-wide limiter so one image
         // heavy page cannot occupy every global body-read permit.
@@ -2025,10 +2038,12 @@ impl Pool {
         let (load_tx, load_rx) = crate::rt::sync::oneshot::channel::<()>();
         let load_tx = Arc::new(Mutex::new(Some(load_tx)));
         let root_session_id = session_id.to_string();
+        let load_trace = trace.clone();
         let _load_handler = conn.add_handler("Page.loadEventFired", move |event| {
             if !is_root_session(&root_session_id, event.session_id.as_deref()) {
                 return;
             }
+            load_trace.record_load_event(event.session_id.as_deref());
             if let Some(tx) = lock_named(&load_tx, "render.load_event").take() {
                 let _ = tx.send(());
             }
@@ -2043,6 +2058,10 @@ impl Pool {
                 }
                 let frame = get_field(&event.params, "frame");
                 network_counters.navigations.fetch_add(1, Ordering::Relaxed);
+                trace.record_frame_navigation(
+                    event.session_id.as_deref(),
+                    field_str(frame, "url"),
+                );
                 trace.record("Page.frameNavigated", event.session_id.as_deref(), {
                     let mut extra = json::Object::new();
                     if let Some(frame_id) = field_str(frame, "id") {
@@ -2068,6 +2087,7 @@ impl Pool {
             instrumentation_started,
         );
         let navigation_started = Instant::now();
+        trace.set_phase("navigation");
         lock_named(&active, "render.active").clear();
         lock_named(&responses, "render.responses").clear();
         lock_named(&main_document, "render.main_document").take();
@@ -2081,6 +2101,7 @@ impl Pool {
         // Any post-load JS activity is caught by wait_for_network_idle below.
         let ready_timeout =
             Duration::from_secs((policy.render_timeout.as_secs().saturating_sub(30)).max(10));
+        trace.set_phase("load_wait");
         let _ = rt::timeout(ready_timeout, load_rx).await;
         record_stage(diagnostics, RenderStage::Navigation, navigation_started);
 
@@ -2165,6 +2186,7 @@ impl Pool {
         // synthetically firing all IntersectionObserver callbacks. This
         // replaces the need for --scroll on most pages.
         let hydration_started = Instant::now();
+        trace.set_phase("deferred_hydration");
         eval_await(conn, session_id, crate::force_lazy_load_js())
             .await
             .ok();
@@ -2179,6 +2201,7 @@ impl Pool {
         // duration is useful for static benchmark fixtures and skips the
         // browser-side MutationObserver entirely.
         let settle_started = Instant::now();
+        trace.set_phase("initial_settle");
         wait_for_dom_settled(conn, session_id, policy.settle).await;
         trace.record_phase("initial_settle");
         record_stage(diagnostics, RenderStage::InitialSettle, settle_started);
@@ -2196,6 +2219,7 @@ impl Pool {
         }
 
         let preload_started = Instant::now();
+        trace.set_phase("resource_preload");
         eval_await(conn, session_id, preload_assets_js()).await?;
         trace.record_phase("preload_complete");
         wait_for_network_idle(conn, &active).await;
@@ -2205,6 +2229,7 @@ impl Pool {
         // pass so shadow roots, adopted styles, canvas replacements, and
         // temporary-mutation cleanup participate in the stability decision.
         let readiness_started = Instant::now();
+        trace.set_phase("final_readiness");
         eval_await(conn, session_id, crate::pre_capture_fixups_js())
             .await
             .ok();
@@ -2248,6 +2273,7 @@ impl Pool {
         // Capture HTML + page info in a single CDP round-trip instead of two
         // sequential eval_string calls.
         let serialization_started = Instant::now();
+        trace.set_phase("serialization");
         let combined_json = eval_string(
             conn,
             session_id,
@@ -2293,6 +2319,7 @@ impl Pool {
         readiness.visual_layout_height = visual.layout_height;
         trace.record_readiness(&readiness);
         let drain_started = Instant::now();
+        trace.set_phase("network_drain");
         let collected = if policy.collect_assets {
             self.drain_bodies(conn, &active, &body_capture).await?
         } else {
@@ -2305,7 +2332,6 @@ impl Pool {
         diagnostics.network_observations_truncated = observations_truncated;
         diagnostics.total_network_observation_count = total_observation_count;
 
-        trace.write("ok");
         Ok(RenderResult {
             browser_generation,
             html,
@@ -3196,6 +3222,19 @@ struct DebugTrace {
     url: String,
     started: Instant,
     events: Arc<Mutex<json::Array>>,
+    state: Arc<Mutex<DebugTraceState>>,
+    tab_conn: Arc<Mutex<Option<CdpConnection>>>,
+}
+
+#[derive(Default)]
+struct DebugTraceState {
+    phase: String,
+    target_id: String,
+    session_id: String,
+    last_frame_url: String,
+    load_events: u64,
+    root_document_seen: bool,
+    timed_out: bool,
 }
 
 impl DebugTrace {
@@ -3205,7 +3244,43 @@ impl DebugTrace {
             url: url.to_string(),
             started: Instant::now(),
             events: Arc::new(Mutex::new(json::Array::new())),
+            state: Arc::new(Mutex::new(DebugTraceState::default())),
+            tab_conn: Arc::new(Mutex::new(None)),
         }
+    }
+
+    fn set_phase(&self, phase: &str) {
+        lock_named(&self.state, "trace.state").phase = phase.to_string();
+        self.record(phase, None, json::Object::new());
+    }
+
+    fn record_timeout(&self) {
+        lock_named(&self.state, "trace.state").timed_out = true;
+        self.record("render_timeout", None, json::Object::new());
+    }
+
+    fn bind_tab(&self, tab: &TabHandle) {
+        let mut state = lock_named(&self.state, "trace.state");
+        state.target_id = tab.target_id.clone();
+        state.session_id = tab.session_id.clone();
+        drop(state);
+        *lock_named(&self.tab_conn, "trace.tab_conn") = Some(tab.conn.clone());
+    }
+
+    fn record_load_event(&self, session_id: Option<&str>) {
+        lock_named(&self.state, "trace.state").load_events += 1;
+        self.record("Page.loadEventFired", session_id, json::Object::new());
+    }
+
+    fn record_frame_navigation(&self, session_id: Option<&str>, url: Option<&str>) {
+        if let Some(url) = url {
+            lock_named(&self.state, "trace.state").last_frame_url = url.to_string();
+        }
+        let mut extra = json::Object::new();
+        if let Some(url) = url {
+            extra.insert("url".into(), str(url));
+        }
+        self.record("Page.frameNavigated", session_id, extra);
     }
 
     fn record_network(&self, method: &str, event: &CdpEvent) {
@@ -3240,11 +3315,15 @@ impl DebugTrace {
             extra.insert("status".into(), num(status));
         }
 
+        if field_str(&event.params, "type") == Some("Document") {
+            lock_named(&self.state, "trace.state").root_document_seen = true;
+        }
+
         self.record(method, event.session_id.as_deref(), extra);
     }
 
     fn record_phase(&self, phase: &str) {
-        self.record(phase, None, json::Object::new());
+        self.set_phase(phase);
     }
 
     fn record_readiness(&self, readiness: &ReadinessSnapshot) {
@@ -3377,6 +3456,20 @@ impl DebugTrace {
                 .unwrap_or(u64::MAX)),
         );
         root.insert("events".into(), json::Value::Array(events));
+        let state = lock_named(&self.state, "trace.state");
+        let mut context = json::Object::new();
+        context.insert("phase".into(), str(&state.phase));
+        context.insert("targetId".into(), str(&state.target_id));
+        context.insert("sessionId".into(), str(&state.session_id));
+        context.insert("lastFrameUrl".into(), str(&state.last_frame_url));
+        context.insert("loadEvents".into(), num(state.load_events));
+        context.insert("rootDocumentSeen".into(), boolv(state.root_document_seen));
+        context.insert("timedOut".into(), boolv(state.timed_out));
+        drop(state);
+        if let Some(conn) = lock_named(&self.tab_conn, "trace.tab_conn").as_ref() {
+            context.insert("cdp".into(), conn.debug_evidence());
+        }
+        root.insert("context".into(), json::Value::Object(context));
         let text = json::to_string(&json::Value::Object(root));
         if let Err(e) = std::fs::write(&path, text) {
             tracing::warn!(
@@ -3964,7 +4057,17 @@ struct CdpInner {
 struct Pending {
     tx: oneshot::Sender<Result<json::Value, CdpError>>,
     class: CdpCommandClass,
+    method: String,
+    session_id: Option<String>,
     started: Instant,
+}
+
+struct PendingEvidence {
+    id: u64,
+    class: CdpCommandClass,
+    method: String,
+    session_id: Option<String>,
+    age_ms: u64,
 }
 
 struct PendingRegistry {
@@ -4030,6 +4133,27 @@ impl PendingRegistry {
     fn len(&self) -> usize {
         self.shards.iter().map(|shard| lock_named(shard, "cdp.pending.shard").len()).sum()
     }
+
+    fn evidence(&self, limit: usize) -> Vec<PendingEvidence> {
+        let mut evidence = Vec::new();
+        for shard in &self.shards {
+            let pending = lock_named(shard, "cdp.pending.shard");
+            evidence.extend(pending.iter().map(|(id, pending)| PendingEvidence {
+                id: *id,
+                class: pending.class,
+                method: pending.method.clone(),
+                session_id: pending.session_id.clone(),
+                age_ms: pending
+                    .started
+                    .elapsed()
+                    .as_millis()
+                    .min(u128::from(u64::MAX)) as u64,
+            }));
+        }
+        evidence.sort_by(|left, right| right.age_ms.cmp(&left.age_ms));
+        evidence.truncate(limit);
+        evidence
+    }
 }
 
 struct RegisteredHandler {
@@ -4069,6 +4193,47 @@ impl Drop for CdpInner {
 }
 
 impl CdpConnection {
+    fn debug_evidence(&self) -> json::Value {
+        let mut evidence = json::Object::new();
+        evidence.insert("connectionId".into(), num(self.inner.metrics.connection_id));
+        evidence.insert("dead".into(), boolv(self.is_dead()));
+        evidence.insert(
+            "pendingCommands".into(),
+            num(self.inner.metrics.pending_commands.load(Ordering::Acquire)),
+        );
+        evidence.insert(
+            "writeQueueDepth".into(),
+            num(self.inner.metrics.write_queue_depth.load(Ordering::Acquire)),
+        );
+        evidence.insert(
+            "commandsTimedOut".into(),
+            num(self.inner.metrics.commands_timed_out.load(Ordering::Acquire)),
+        );
+        evidence.insert(
+            "lateResponses".into(),
+            num(self.inner.metrics.late_responses.load(Ordering::Acquire)),
+        );
+        let pending = self
+            .inner
+            .pending
+            .evidence(16)
+            .into_iter()
+            .map(|pending| {
+                let mut entry = json::Object::new();
+                entry.insert("id".into(), num(pending.id));
+                entry.insert("class".into(), str(pending.class.as_str()));
+                entry.insert("method".into(), str(&pending.method));
+                if let Some(session_id) = pending.session_id {
+                    entry.insert("sessionId".into(), str(&session_id));
+                }
+                entry.insert("ageMs".into(), num(pending.age_ms));
+                json::Value::Object(entry)
+            })
+            .collect();
+        evidence.insert("pending".into(), json::Value::Array(pending));
+        json::Value::Object(evidence)
+    }
+
     fn same_connection(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.inner, &other.inner)
     }
@@ -4156,7 +4321,13 @@ impl CdpConnection {
         let msg = build_command(id, session_id, method, &params);
         let (tx, rx) = oneshot::channel();
         let class = CdpCommandClass::for_method(method);
-        self.inner.pending.insert(id, Pending { tx, class, started: Instant::now() }, &self.inner.metrics);
+        self.inner.pending.insert(id, Pending {
+            tx,
+            class,
+            method: method.to_string(),
+            session_id: session_id.map(str::to_string),
+            started: Instant::now(),
+        }, &self.inner.metrics);
         let pending = self.inner.metrics.pending_commands.fetch_add(1, Ordering::AcqRel) + 1;
         atomic_high_water(&self.inner.metrics.pending_commands_high_water, pending);
         self.inner.metrics.commands_started.fetch_add(1, Ordering::Relaxed);
@@ -5336,8 +5507,14 @@ mod tests {
         inner.pending.insert(9, Pending {
             tx,
             class: CdpCommandClass::Other,
+            method: "Page.navigate".into(),
+            session_id: Some("render-session".into()),
             started: Instant::now(),
         }, &inner.metrics);
+        let evidence = inner.pending.evidence(16);
+        assert_eq!(evidence.len(), 1);
+        assert_eq!(evidence[0].method, "Page.navigate");
+        assert_eq!(evidence[0].session_id.as_deref(), Some("render-session"));
         inner.metrics.pending_commands.store(1, Ordering::Release);
         handle_message(r#"{"id":9,"result":{"sessionId":"abc"}}"#, &inner);
         let result = futures_lite::future::block_on(rx).unwrap().unwrap();

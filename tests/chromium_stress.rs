@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use shadowdriver::{
     BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, DEFAULT_CHROMIUM_BINARY, Pool,
+    RenderRequest,
 };
 
 mod support;
@@ -39,20 +40,19 @@ fn run_stress(tabs: usize) -> Result<(), Box<dyn std::error::Error>> {
                         r#"<!doctype html><title>CDP stress</title><main id="app">source marker absent</main><script>
 const id = new URL(location.href).searchParams.get('id');
 document.querySelector('#app').textContent = `Rendered stress page ${id}`;
-for (let slot = 0; slot < 2; slot += 1) {
-  const image = new Image(); image.src = `/payload.svg?page=${id}&slot=${slot}`; document.body.append(image);
-}
-fetch(`/hold?id=${id}`).then(() => { document.documentElement.dataset.stressHold = id; });
+document.write(`<img src="/payload.svg?page=${id}&slot=0" alt="stress ${id} slot 0"><img src="/payload.svg?page=${id}&slot=1" alt="stress ${id} slot 1">`);
+const holdUntil = performance.now() + 250;
+while (performance.now() < holdUntil) {}
+document.documentElement.dataset.stressHold = id;
 </script>"#,
                     ),
                     "/payload.svg" => Response::ok("image/svg+xml", payload.as_bytes().to_vec()),
-                    "/hold" => Response::ok("text/plain; charset=utf-8", "held")
-                        .with_delay(Duration::from_secs(5)),
                     _ => Response::not_found(),
                 }
             }
         });
         let profile = temp_profile_dir(&format!("shadowdriver-cdp-stress-{tabs}"));
+        let trace_dir = profile.join("failure-traces");
         let startup = startup_environment_with_http_only(profile.clone(), Vec::new(), false, true).await?;
         let pool = Arc::new(Pool::new(BrowserOptions {
             common: BrowserCommonOptions {
@@ -69,7 +69,7 @@ fetch(`/hold?id=${id}`).then(() => { document.documentElement.dataset.stressHold
             backend: ChromiumBackendOptions {
                 binary: PathBuf::from(DEFAULT_CHROMIUM_BINARY), profile_dir: profile,
                 control_url: None, fresh_browser: true, extensions: Vec::new(), stealth: false,
-                debug_trace_dir: None, user_agent: "shadowdriver-stress/1.0".to_string(),
+                debug_trace_dir: Some(trace_dir.clone()), user_agent: "shadowdriver-stress/1.0".to_string(),
                 startup_environment: Some(startup),
             },
         }).await?);
@@ -77,10 +77,35 @@ fetch(`/hold?id=${id}`).then(() => { document.documentElement.dataset.stressHold
         let results = shadowdriver::rt::join_all((0..128).map(|page| {
             let pool = Arc::clone(&pool);
             let url = format!("{}/page.html?id={page:03}", server.base_url());
-            async move { (page, pool.render(&url).await) }
+            async move {
+                let request = RenderRequest::new(url, pool.default_render_policy());
+                (page, pool.render_with(request).await)
+            }
         })).await;
         for (page, result) in results {
-            let result = result?;
+            let result = result.map_err(|failure| {
+                let target = format!("/page.html?id={page:03}");
+                let records = server.requests();
+                let matching = records
+                    .iter()
+                    .filter(|record| record.request.target == target)
+                    .map(|record| record.status)
+                    .collect::<Vec<_>>();
+                let recent = records
+                    .iter()
+                    .rev()
+                    .take(16)
+                    .map(|record| format!("{} {} {}", record.request.method, record.status, record.request.target))
+                    .collect::<Vec<_>>();
+                eprintln!(
+                    "failed_tab={page:03}\nerror={}\nbrowser_generation={:?}\ncompleted_stages={:?}\norigin_document_statuses={matching:?}\norigin_recent_requests={recent:?}\ntrace_dir={}",
+                    failure.error,
+                    failure.browser_generation,
+                    failure.diagnostics.stage_timings,
+                    trace_dir.display(),
+                );
+                failure
+            })?;
             assert!(result.html.contains(&format!("Rendered stress page {page:03}")));
             assert!(result.html.contains("payload.svg"));
             let captured_payloads = result
