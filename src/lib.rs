@@ -690,6 +690,8 @@ pub struct CdpStats {
     pub commands_started: u64,
     pub commands_completed: u64,
     pub commands_timed_out: u64,
+    pub response_body_commands_timed_out: u64,
+    pub other_commands_timed_out: u64,
     pub pending_commands: u64,
     pub pending_commands_high_water: u64,
     pub pending_lock_contentions: u64,
@@ -715,6 +717,14 @@ pub struct CdpStats {
     pub dropped_events: u64,
     pub late_responses: u64,
     pub per_tab_body_in_flight_high_water: u64,
+    pub command_timeouts: Vec<CdpCommandTimeout>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CdpCommandTimeout {
+    pub connection_id: u64,
+    pub method: String,
+    pub response_body: bool,
 }
 
 #[derive(Debug, Clone)]

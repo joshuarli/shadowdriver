@@ -18,6 +18,7 @@ pub struct Request {
 pub struct RequestRecord {
     pub request: Request,
     pub status: u16,
+    pub response_completed: bool,
 }
 
 pub struct Response {
@@ -215,93 +216,131 @@ fn serve_connection(
     changed: Arc<Condvar>,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     let mut bytes = Vec::new();
-    let mut buffer = [0u8; 1024];
     loop {
-        let Ok(count) = stream.read(&mut buffer) else {
+        let Some(request) = read_request(&mut stream, &mut bytes) else {
             return;
         };
-        if count == 0 {
+        let keep_alive = request_keeps_connection_alive(&request);
+        let response = handler(&request);
+        let status = response.status;
+        if !response.delay.is_zero() {
+            // Delayed stress responses should not monopolize an origin worker.
+            thread::spawn(move || {
+                thread::sleep(response.delay);
+                let response_completed =
+                    write_response(&mut stream, &request, response, keep_alive).is_ok();
+                record_request(requests, changed, request, status, response_completed);
+            });
             return;
         }
-        bytes.extend_from_slice(&buffer[..count]);
-        if bytes.windows(4).any(|window| window == b"\r\n\r\n") {
-            break;
-        }
-        if bytes.len() > 16 * 1024 {
+        let response_completed = write_response(&mut stream, &request, response, keep_alive).is_ok();
+        record_request(
+            Arc::clone(&requests),
+            Arc::clone(&changed),
+            request,
+            status,
+            response_completed,
+        );
+        if !response_completed || !keep_alive {
             return;
         }
     }
-    let mut lines = bytes.split(|byte| *byte == b'\r' || *byte == b'\n');
-    let request_line = String::from_utf8_lossy(lines.next().unwrap_or_default());
-    let mut fields = request_line.split_whitespace();
-    let request = Request {
-        method: fields.next().unwrap_or_default().to_owned(),
-        target: fields.next().unwrap_or("/").to_owned(),
-        headers: lines
-            .filter_map(|line| {
-                let line = String::from_utf8_lossy(line);
-                let (name, value) = line.split_once(':')?;
-                Some((name.trim().to_owned(), value.trim().to_owned()))
-            })
-            .collect(),
-    };
-    let response = handler(&request);
+}
+
+fn read_request(stream: &mut TcpStream, bytes: &mut Vec<u8>) -> Option<Request> {
+    let mut buffer = [0u8; 1024];
+    loop {
+        if let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
+            let request_bytes = bytes.drain(..end + 4).collect::<Vec<_>>();
+            let mut lines = request_bytes.split(|byte| *byte == b'\r' || *byte == b'\n');
+            let request_line = String::from_utf8_lossy(lines.next().unwrap_or_default());
+            let mut fields = request_line.split_whitespace();
+            return Some(Request {
+                method: fields.next().unwrap_or_default().to_owned(),
+                target: fields.next().unwrap_or("/").to_owned(),
+                headers: lines
+                    .filter_map(|line| {
+                        let line = String::from_utf8_lossy(line);
+                        let (name, value) = line.split_once(':')?;
+                        Some((name.trim().to_owned(), value.trim().to_owned()))
+                    })
+                    .collect(),
+            });
+        }
+        let Ok(count) = stream.read(&mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return None;
+        }
+        bytes.extend_from_slice(&buffer[..count]);
+        if bytes.len() > 16 * 1024 {
+            return None;
+        }
+    }
+}
+
+fn request_keeps_connection_alive(request: &Request) -> bool {
+    !request.headers.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("connection") && value.eq_ignore_ascii_case("close")
+    })
+}
+
+fn record_request(
+    requests: Arc<Mutex<Vec<RequestRecord>>>,
+    changed: Arc<Condvar>,
+    request: Request,
+    status: u16,
+    response_completed: bool,
+) {
     requests
         .lock()
         .expect("lock HTTP requests")
         .push(RequestRecord {
-            request: request.clone(),
-            status: response.status,
+            request,
+            status,
+            response_completed,
         });
     changed.notify_all();
-    if !response.delay.is_zero() {
-        // A delayed fixture response must not monopolize an origin worker:
-        // stress pages use it only to keep their browser tab alive. The
-        // bounded worker pool remains available to accept document and asset
-        // requests while this one connection waits.
-        thread::spawn(move || {
-            thread::sleep(response.delay);
-            write_response(stream, &request, response);
-        });
-        return;
-    }
-    write_response(stream, &request, response);
 }
 
-fn write_response(mut stream: TcpStream, request: &Request, response: Response) {
+fn write_response(
+    stream: &mut TcpStream,
+    request: &Request,
+    response: Response,
+    keep_alive: bool,
+) -> std::io::Result<()> {
     let reason = match response.status {
         200 => "OK",
         404 => "Not Found",
         500 => "Internal Server Error",
         _ => "Test Response",
     };
+    let connection = if keep_alive { "keep-alive" } else { "close" };
     let headers = format!(
-        "HTTP/1.1 {} {reason}\r\nContent-Length: {}\r\nContent-Type: {}\r\nConnection: close\r\n",
+        "HTTP/1.1 {} {reason}\r\nContent-Length: {}\r\nContent-Type: {}\r\nConnection: {connection}\r\n",
         response.status,
         response.body.len(),
         response.content_type,
     );
-    if stream.write_all(headers.as_bytes()).is_err() {
-        return;
-    }
+    stream.write_all(headers.as_bytes())?;
     for (name, value) in response.headers {
-        if writeln!(stream, "{name}: {value}\r").is_err() {
-            return;
-        }
+        writeln!(stream, "{name}: {value}\r")?;
     }
-    if stream.write_all(b"\r\n").is_err() || request.method == "HEAD" {
-        return;
+    stream.write_all(b"\r\n")?;
+    if request.method == "HEAD" {
+        return Ok(());
     }
     let chunks = response.body.chunks(4096);
     for (index, chunk) in chunks.enumerate() {
         if index > 0 && !response.chunk_delay.is_zero() {
             thread::sleep(response.chunk_delay);
         }
-        if stream.write_all(chunk).is_err() {
-            return;
-        }
+        stream.write_all(chunk)?;
     }
+    stream.flush()
 }
 
 fn file_response(root: &Path, request: &Request) -> Response {
@@ -363,7 +402,7 @@ mod tests {
         });
         let mut stream = TcpStream::connect(("127.0.0.1", server.port())).expect("connect server");
         stream
-            .write_all(b"HEAD /dynamic?case=one HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .write_all(b"HEAD /dynamic?case=one HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
             .expect("write HEAD request");
         let mut response = Vec::new();
         stream

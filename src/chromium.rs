@@ -39,6 +39,12 @@ const MAX_CDP_BODY_BYTES: u64 = 512 * 1024 * 1024;
 // Network.getResponseBody commands can starve its DevTools response loop.
 // Keep page concurrency independent from this bounded byte-extraction stage.
 const MAX_CONCURRENT_RESPONSE_BODY_READS: usize = 4;
+// Chromium's target and DevTools startup path is materially more burst-sensitive
+// than independent rendered tabs. Keep a bounded ramp rather than launching
+// every 32/64 transport at once, while allowing a full worker wave to become
+// live before short pages can drain it.
+const MAX_CONCURRENT_TAB_STARTUPS: usize = 32;
+const TRANSIENT_DOCUMENT_RENDER_ATTEMPTS: usize = 3;
 const BODY_DRAIN_MAX_WAIT: Duration = Duration::from_secs(60);
 const NETWORK_IDLE: Duration = Duration::from_millis(200);
 const NETWORK_IDLE_MAX_WAIT: Duration = Duration::from_secs(5);
@@ -115,6 +121,7 @@ struct CdpMetricsRegistry {
     live_connections_high_water: AtomicU64,
     response_body_in_flight: AtomicU64,
     response_body_in_flight_high_water: AtomicU64,
+    command_timeouts: Mutex<Vec<crate::CdpCommandTimeout>>,
 }
 
 impl CdpMetricsRegistry {
@@ -147,7 +154,19 @@ impl CdpMetricsRegistry {
             .load(Ordering::Acquire);
         aggregate.live_connections = self.live_connections.load(Ordering::Acquire);
         aggregate.live_connections_high_water = self.live_connections_high_water.load(Ordering::Acquire);
+        aggregate.command_timeouts = lock_named(&self.command_timeouts, "cdp.metrics.command_timeouts").clone();
         aggregate
+    }
+
+    fn record_command_timeout(&self, metrics: &CdpTransportMetrics, method: &str, class: CdpCommandClass) {
+        let mut timeouts = lock_named(&self.command_timeouts, "cdp.metrics.command_timeouts");
+        if timeouts.len() < 128 {
+            timeouts.push(crate::CdpCommandTimeout {
+                connection_id: metrics.connection_id,
+                method: method.to_string(),
+                response_body: class == CdpCommandClass::ResponseBody,
+            });
+        }
     }
 }
 
@@ -160,6 +179,8 @@ struct CdpTransportMetrics {
     commands_started: AtomicU64,
     commands_completed: AtomicU64,
     commands_timed_out: AtomicU64,
+    response_body_commands_timed_out: AtomicU64,
+    other_commands_timed_out: AtomicU64,
     pending_commands: AtomicU64,
     pending_commands_high_water: AtomicU64,
     pending_lock_contentions: AtomicU64,
@@ -194,7 +215,10 @@ impl CdpTransportMetrics {
             live_connections: AtomicU64::new(1),
             live_connections_high_water: AtomicU64::new(1),
             commands_started: AtomicU64::new(0), commands_completed: AtomicU64::new(0),
-            commands_timed_out: AtomicU64::new(0), pending_commands: AtomicU64::new(0),
+            commands_timed_out: AtomicU64::new(0),
+            response_body_commands_timed_out: AtomicU64::new(0),
+            other_commands_timed_out: AtomicU64::new(0),
+            pending_commands: AtomicU64::new(0),
             pending_commands_high_water: AtomicU64::new(0), pending_lock_contentions: AtomicU64::new(0),
             pending_lock_wait_ns: AtomicU64::new(0), pending_lock_max_wait_ns: AtomicU64::new(0),
             handler_lock_contentions: AtomicU64::new(0), handler_lock_wait_ns: AtomicU64::new(0),
@@ -211,7 +235,8 @@ impl CdpTransportMetrics {
     fn add_to(&self, output: &mut crate::CdpStats) {
         macro_rules! add { ($field:ident) => { output.$field += self.$field.load(Ordering::Acquire) }; }
         add!(connections_created); add!(live_connections); add!(commands_started); add!(commands_completed);
-        add!(commands_timed_out); add!(pending_commands); add!(pending_lock_contentions);
+        add!(commands_timed_out); add!(response_body_commands_timed_out); add!(other_commands_timed_out);
+        add!(pending_commands); add!(pending_lock_contentions);
         add!(pending_lock_wait_ns); add!(handler_lock_contentions); add!(handler_lock_wait_ns);
         add!(messages_sent); add!(messages_received); add!(bytes_sent); add!(bytes_received);
         add!(response_body_commands); add!(response_body_bytes); add!(json_parse_ns); add!(late_responses);
@@ -734,6 +759,7 @@ pub struct Pool {
     sem: Arc<Semaphore>,
     get_body_sem: Arc<Semaphore>,
     tab_connect_sem: Arc<Semaphore>,
+    tab_close_sem: Arc<Semaphore>,
     cdp_metrics: Arc<CdpMetricsRegistry>,
     active_tabs: Arc<crate::rt::sync::AsyncMutex<Vec<TabHandle>>>,
     active_tab_high_water: Arc<AtomicUsize>,
@@ -876,11 +902,10 @@ impl Pool {
             get_body_sem: Arc::new(Semaphore::new(
                 opts.common.workers.min(MAX_CONCURRENT_RESPONSE_BODY_READS).max(1),
             )),
-            // Chromium can render many independent targets concurrently, but
-            // its target creation and DevTools attach sequence is not safe to
-            // burst. Serialize that short setup phase; every successful tab
-            // retains an independent transport for its full render.
-            tab_connect_sem: Arc::new(Semaphore::new(1)),
+            tab_connect_sem: Arc::new(Semaphore::new(
+                opts.common.workers.min(MAX_CONCURRENT_TAB_STARTUPS).max(1),
+            )),
+            tab_close_sem: Arc::new(Semaphore::new(1)),
             cdp_metrics,
             active_tabs: Arc::new(crate::rt::sync::AsyncMutex::new(Vec::new())),
             active_tab_high_water: Arc::new(AtomicUsize::new(0)),
@@ -978,8 +1003,12 @@ impl Pool {
         let policy = self.default_render_policy();
         let mut diagnostics = RenderDiagnostics::default();
         let tab = self.create_tab(&conn, &policy, &mut diagnostics).await?;
-        let cleanup =
-            TabCleanupGuard::new(Arc::clone(&self.active_tabs), conn, tab.target_id.clone());
+        let cleanup = TabCleanupGuard::new(
+            Arc::clone(&self.active_tabs),
+            conn,
+            tab.target_id.clone(),
+            Arc::clone(&self.tab_close_sem),
+        );
         let result = tab
             .conn
             .command(
@@ -1114,29 +1143,31 @@ impl Pool {
             acquisition_started,
         );
 
-        let creation_started = Instant::now();
-        trace.set_phase("target_creation");
-        let tab = self.create_tab(&conn, policy, diagnostics).await?;
-        trace.bind_tab(&tab);
-        record_stage(diagnostics, RenderStage::TargetCreation, creation_started);
+        for attempt in 0..TRANSIENT_DOCUMENT_RENDER_ATTEMPTS {
+            let creation_started = Instant::now();
+            trace.set_phase("target_creation");
+            let tab = self.create_tab(&conn, policy, diagnostics).await?;
+            trace.bind_tab(&tab);
+            record_stage(diagnostics, RenderStage::TargetCreation, creation_started);
         let cleanup = TabCleanupGuard::new(
             Arc::clone(&self.active_tabs),
             conn.clone(),
             tab.target_id.clone(),
+            Arc::clone(&self.tab_close_sem),
         );
-        let tab_conn = &tab.conn;
-        let result = self
-            .render_target(
-                tab_conn,
-                &tab.session_id,
-                url,
-                browser_generation,
-                policy,
-                diagnostics,
-                trace,
-            )
-            .await;
-        if !tab_conn.is_dead() {
+            let tab_conn = &tab.conn;
+            let result = self
+                .render_target(
+                    tab_conn,
+                    &tab.session_id,
+                    url,
+                    browser_generation,
+                    policy,
+                    diagnostics,
+                    trace,
+                )
+                .await;
+            if !tab_conn.is_dead() {
             let metrics = match tab_conn
                 .command(Some(&tab.session_id), "Runtime.getHeapUsage", obj(&[]))
                 .await
@@ -1167,24 +1198,34 @@ impl Pool {
                     None
                 }
             };
-            *lock_named(&tab.metrics, "tab.metrics") = metrics;
-        }
-        if std::env::var_os("SHADOWDRIVER_PURGE_JAVASCRIPT_MEMORY").is_some()
-            && !tab_conn.is_dead()
-            && let Err(error) = tab_conn
+                *lock_named(&tab.metrics, "tab.metrics") = metrics;
+            }
+            if std::env::var_os("SHADOWDRIVER_PURGE_JAVASCRIPT_MEMORY").is_some()
+                && !tab_conn.is_dead()
+                && let Err(error) = tab_conn
                 .command(
                     Some(&tab.session_id),
                     "Memory.forciblyPurgeJavaScriptMemory",
                     obj(&[]),
                 )
                 .await
-        {
-            tracing::warn!(%error, "Chromium JavaScript memory purge failed");
+            {
+                tracing::warn!(%error, "Chromium JavaScript memory purge failed");
+            }
+            let teardown_started = Instant::now();
+            cleanup.cleanup().await;
+            record_stage(diagnostics, RenderStage::TargetTeardown, teardown_started);
+            if let Err(error) = &result
+                && is_transient_document_navigation_failure(error)
+                && attempt + 1 < TRANSIENT_DOCUMENT_RENDER_ATTEMPTS
+            {
+                trace.record_render_retry(attempt + 1, error);
+                rt::sleep(Duration::from_millis(100 * (attempt + 1) as u64)).await;
+                continue;
+            }
+            return result;
         }
-        let teardown_started = Instant::now();
-        cleanup.cleanup().await;
-        record_stage(diagnostics, RenderStage::TargetTeardown, teardown_started);
-        result
+        unreachable!("render attempt loop always returns")
         };
         match rt::timeout(policy.render_timeout, render).await {
             Ok(result) => result,
@@ -1497,6 +1538,19 @@ impl Pool {
             Arc::new(Mutex::new(FxHashMap::default()));
         let failures: Arc<Mutex<FxHashMap<ResponseKey, NetworkFailure>>> =
             Arc::new(Mutex::new(FxHashMap::default()));
+        let root_document_network_failed = Arc::new(AtomicBool::new(false));
+        // `Page.loadEventFired` is scoped to the root session but not to one
+        // navigation, and its protocol payload has no loaderId. A newly
+        // attached target can therefore emit a stale initial-document load.
+        // Keep the waiter armed until Page.navigate returns the loader that
+        // belongs to this navigation, then match it against lifecycle events.
+        // A root-document failure also wakes it so a retry does not spend the
+        // full ready timeout waiting for an event Chrome will never send.
+        let (load_tx, load_rx) = crate::rt::sync::oneshot::channel::<()>();
+        let load_tx = Arc::new(Mutex::new(Some(load_tx)));
+        let expected_load_loader: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let early_root_loaders: Arc<Mutex<FxHashSet<String>>> =
+            Arc::new(Mutex::new(FxHashSet::default()));
         let active: Arc<Mutex<FxHashMap<ResponseKey, ActiveRequest>>> =
             Arc::new(Mutex::new(FxHashMap::default()));
         let network_counters = Arc::new(NetworkCounters::default());
@@ -1996,6 +2050,9 @@ impl Pool {
             let active = Arc::clone(&active);
             let failures = Arc::clone(&failures);
             let sessions = Arc::clone(&sessions);
+            let root_document_network_failed = Arc::clone(&root_document_network_failed);
+            let load_tx = Arc::clone(&load_tx);
+            let root_session_id = session_id.to_string();
             let trace = trace.clone();
             let network_counters = Arc::clone(&network_counters);
             conn.add_handler("Network.loadingFailed", move |event| {
@@ -2004,6 +2061,14 @@ impl Pool {
                 }
                 trace.record_network("Network.loadingFailed", &event);
                 let session_id = event.session_id.as_deref().unwrap_or("");
+                if session_id == root_session_id
+                    && field_str(&event.params, "type") == Some("Document")
+                {
+                    root_document_network_failed.store(true, Ordering::Release);
+                    if let Some(tx) = lock_named(&load_tx, "render.load_event").take() {
+                        let _ = tx.send(());
+                    }
+                }
                 if let Some(request_id) = field_str(&event.params, "requestId") {
                     let key = ResponseKey::new(session_id, request_id);
                     let active_request = lock_named(&active, "render.active").remove(&key);
@@ -2029,23 +2094,50 @@ impl Pool {
             })
         };
 
-        // Register a Page.loadEventFired handler before navigating. This
-        // event fires when window.onload completes — the same signal as
-        // readyState === "complete", but event-driven instead of polled.
-        // about:blank's load event fires during Page.enable (before this
-        // handler is registered), so the next loadEventFired is for our
-        // real navigation.
-        let (load_tx, load_rx) = crate::rt::sync::oneshot::channel::<()>();
-        let load_tx = Arc::new(Mutex::new(Some(load_tx)));
+        // Keep Page.loadEventFired as diagnostic evidence, but use the
+        // loader-bearing Page.lifecycleEvent { name: "load" } to release
+        // capture. Recording lifecycle loaders received before Page.navigate
+        // replies closes the command/event race without accepting a stale
+        // initial-document load.
         let root_session_id = session_id.to_string();
         let load_trace = trace.clone();
         let _load_handler = conn.add_handler("Page.loadEventFired", move |event| {
+            if is_root_session(&root_session_id, event.session_id.as_deref()) {
+                load_trace.record_load_event(event.session_id.as_deref());
+            }
+        });
+        let root_session_id = session_id.to_string();
+        let lifecycle_trace = trace.clone();
+        let load_handler_expected_loader = Arc::clone(&expected_load_loader);
+        let load_handler_early_loaders = Arc::clone(&early_root_loaders);
+        let load_handler_tx = Arc::clone(&load_tx);
+        let _lifecycle_handler = conn.add_handler("Page.lifecycleEvent", move |event| {
             if !is_root_session(&root_session_id, event.session_id.as_deref()) {
                 return;
             }
-            load_trace.record_load_event(event.session_id.as_deref());
-            if let Some(tx) = lock_named(&load_tx, "render.load_event").take() {
-                let _ = tx.send(());
+            if field_str(&event.params, "name") != Some("load") {
+                return;
+            }
+            lifecycle_trace.record("Page.lifecycleEvent.load", event.session_id.as_deref(), {
+                let mut extra = json::Object::new();
+                if let Some(loader_id) = field_str(&event.params, "loaderId") {
+                    extra.insert("loaderId".into(), str(loader_id));
+                }
+                extra
+            });
+            let Some(loader_id) = field_str(&event.params, "loaderId") else {
+                return;
+            };
+            let matches_navigation = lock_named(&load_handler_expected_loader, "render.load_loader")
+                .as_deref()
+                == Some(loader_id);
+            if matches_navigation {
+                if let Some(tx) = lock_named(&load_handler_tx, "render.load_event").take() {
+                    let _ = tx.send(());
+                }
+            } else {
+                lock_named(&load_handler_early_loaders, "render.early_loaders")
+                    .insert(loader_id.to_string());
             }
         });
         let _frame_navigation_handler = {
@@ -2081,6 +2173,12 @@ impl Pool {
         if has_network_request_policy {
             enable_http_request_interception(conn, session_id).await?;
         }
+        conn.command(
+            Some(session_id),
+            "Page.setLifecycleEventsEnabled",
+            obj(&[("enabled", json::Value::Bool(true))]),
+        )
+        .await?;
         record_stage(
             diagnostics,
             RenderStage::Instrumentation,
@@ -2091,8 +2189,25 @@ impl Pool {
         lock_named(&active, "render.active").clear();
         lock_named(&responses, "render.responses").clear();
         lock_named(&main_document, "render.main_document").take();
-        conn.command(Some(session_id), "Page.navigate", obj(&[("url", str(url))]))
+        let navigation = conn
+            .command(Some(session_id), "Page.navigate", obj(&[("url", str(url))]))
             .await?;
+        let Some(loader_id) = field_str(&navigation, "loaderId") else {
+            conn.inner.dead.store(true, Ordering::Release);
+            return Err(BrowserError::ConnectionDead {
+                backend: "chromium",
+                message: "page navigation did not return a document loader".into(),
+            });
+        };
+        let already_loaded = {
+            *lock_named(&expected_load_loader, "render.load_loader") = Some(loader_id.to_string());
+            lock_named(&early_root_loaders, "render.early_loaders").remove(loader_id)
+        };
+        if already_loaded {
+            if let Some(tx) = lock_named(&load_tx, "render.load_event").take() {
+                let _ = tx.send(());
+            }
+        }
         trace.record_phase("navigation_started");
 
         // Wait for the load event. This replaces both the old readyState
@@ -2146,39 +2261,34 @@ impl Pool {
             });
         }
 
-        // Missing Document telemetry alone is not sufficient evidence of a
-        // dead tab: Chromium may publish the page lifecycle event before the
-        // network event reaches this connection during a high-tab burst.
-        // Check the tab's actual location before declaring the connection
-        // unusable. The later HTML capture remains the authoritative content
-        // check, and asset collection still relies on network events.
+        // A root-document network failure produces Chrome's internal error
+        // page. Probing it with Runtime.evaluate only waits for a command
+        // response that the failed tab may never deliver; return the typed
+        // transient error so render_inner can close this tab and retry once
+        // on a fresh dedicated transport instead.
+        let root_document_failed = root_document_network_failed.load(Ordering::Acquire)
+            || lock_named(&failures, "render.failures")
+                .values()
+                .any(|failure| failure.resource_type == "Document" && failure.url == url);
+        if root_document_failed {
+            conn.inner.dead.store(true, Ordering::Release);
+            return Err(BrowserError::ConnectionDead {
+                backend: "chromium",
+                message: "page did not reach a complete HTTP document after navigation".into(),
+            });
+        }
+
+        // A completed HTTP document is required for both correct HTML capture
+        // and browser-network asset provenance. Rather than issue a 60-second
+        // Runtime.evaluate probe against a tab that may already be on
+        // chrome-error://chromewebdata/, let render_inner retry this one
+        // transient startup failure on a fresh dedicated tab transport.
         if lock_named(&main_document, "render.main_document").is_none() && url != "about:blank" {
-            let rendered_deadline = Instant::now() + ready_timeout;
-            let mut rendered_url = String::new();
-            while Instant::now() < rendered_deadline {
-                // A stale about:blank load event is possible while the real
-                // navigation is still in flight. Only proceed once the tab
-                // has a completed HTTP(S) document to serialize.
-                rendered_url = eval_string(
-                    conn,
-                    session_id,
-                    "document.readyState === 'complete' && /^https?:/.test(location.href) ? location.href : ''",
-                )
-                .await
-                .unwrap_or_default();
-                if !rendered_url.is_empty() {
-                    break;
-                }
-                rt::sleep(Duration::from_millis(100)).await;
-            }
-            if rendered_url.is_empty() {
-                conn.inner.dead.store(true, Ordering::Release);
-                return Err(BrowserError::ConnectionDead {
-                    backend: "chromium",
-                    message: "page did not reach a complete HTTP document after navigation".into(),
-                });
-            }
-            tracing::debug!(%url, %rendered_url, "missing root Document network telemetry after navigation");
+            conn.inner.dead.store(true, Ordering::Release);
+            return Err(BrowserError::ConnectionDead {
+                backend: "chromium",
+                message: "page did not reach a complete HTTP document after navigation".into(),
+            });
         }
 
         // Force lazy-loaded content to appear instantly by tricking the page
@@ -2187,9 +2297,14 @@ impl Pool {
         // replaces the need for --scroll on most pages.
         let hydration_started = Instant::now();
         trace.set_phase("deferred_hydration");
-        eval_await(conn, session_id, crate::force_lazy_load_js())
-            .await
-            .ok();
+        eval_optional(
+            conn,
+            session_id,
+            crate::force_lazy_load_js(),
+            trace,
+            "force_lazy_load",
+        )
+        .await;
         trace.record_phase("lazy_forced");
         record_stage(
             diagnostics,
@@ -2230,13 +2345,23 @@ impl Pool {
         // temporary-mutation cleanup participate in the stability decision.
         let readiness_started = Instant::now();
         trace.set_phase("final_readiness");
-        eval_await(conn, session_id, crate::pre_capture_fixups_js())
-            .await
-            .ok();
+        eval_optional(
+            conn,
+            session_id,
+            crate::pre_capture_fixups_js(),
+            trace,
+            "pre_capture_fixups",
+        )
+        .await;
 
-        eval_await(conn, session_id, crate::final_readiness_js())
-            .await
-            .ok();
+        eval_optional(
+            conn,
+            session_id,
+            crate::final_readiness_js(),
+            trace,
+            "final_readiness",
+        )
+        .await;
         // Finalization may start fetches (for example, reconstructed video
         // sources). Reconcile the protocol-level request set after the page
         // has finished its browser-side readiness pass, not only before it.
@@ -3216,6 +3341,14 @@ async fn deny_downloads(conn: &CdpConnection) {
         .await;
 }
 
+fn is_transient_document_navigation_failure(error: &BrowserError) -> bool {
+    matches!(
+        error,
+        BrowserError::ConnectionDead { message, .. }
+            if message == "page did not reach a complete HTTP document after navigation"
+    )
+}
+
 #[derive(Clone)]
 struct DebugTrace {
     dir: Option<PathBuf>,
@@ -3257,6 +3390,13 @@ impl DebugTrace {
     fn record_timeout(&self) {
         lock_named(&self.state, "trace.state").timed_out = true;
         self.record("render_timeout", None, json::Object::new());
+    }
+
+    fn record_render_retry(&self, attempt: usize, error: &BrowserError) {
+        let mut extra = json::Object::new();
+        extra.insert("attempt".into(), num(attempt as u64));
+        extra.insert("error".into(), str(&error.to_string()));
+        self.record("transient_document_retry", None, extra);
     }
 
     fn bind_tab(&self, tab: &TabHandle) {
@@ -4359,6 +4499,23 @@ impl CdpConnection {
                 if self.inner.pending.take(id, &self.inner.metrics).is_some() {
                     self.inner.metrics.pending_commands.fetch_sub(1, Ordering::AcqRel);
                     self.inner.metrics.commands_timed_out.fetch_add(1, Ordering::Relaxed);
+                    match class {
+                        CdpCommandClass::ResponseBody => self
+                            .inner
+                            .metrics
+                            .response_body_commands_timed_out
+                            .fetch_add(1, Ordering::Relaxed),
+                        CdpCommandClass::Other => self
+                            .inner
+                            .metrics
+                            .other_commands_timed_out
+                            .fetch_add(1, Ordering::Relaxed),
+                    };
+                    self.inner.metrics_registry.record_command_timeout(
+                        &self.inner.metrics,
+                        method,
+                        class,
+                    );
                 }
                 Err(CdpError {
                     kind: CdpErrorKind::CommandTimeout,
@@ -4755,6 +4912,28 @@ async fn eval_await(
     )
     .await
     .map(|_| ())
+}
+
+/// Optional capture fixups must never make an otherwise renderable page fail,
+/// but a timed-out CDP evaluation is still actionable transport evidence. In
+/// particular, retaining the phase in a trace prevents a best-effort `.ok()`
+/// from hiding which browser-side script exhausted its command budget.
+async fn eval_optional(
+    conn: &CdpConnection,
+    session_id: &str,
+    expression: &str,
+    trace: &DebugTrace,
+    phase: &str,
+) {
+    if let Err(error) = eval_await(conn, session_id, expression).await {
+        let mut extra = json::Object::new();
+        extra.insert("phase".into(), str(phase));
+        extra.insert("error".into(), str(&error.to_string()));
+        trace.record("Runtime.evaluate.optional_failed", Some(session_id), extra);
+        if error.kind == CdpErrorKind::CommandTimeout {
+            trace.write(&format!("optional Runtime.evaluate timed out during {phase}"));
+        }
+    }
 }
 
 /// Wait for the DOM to stop mutating. Injects a MutationObserver that resolves
@@ -5348,6 +5527,7 @@ struct TabCleanupGuard {
     active_tabs: Arc<crate::rt::sync::AsyncMutex<Vec<TabHandle>>>,
     browser_conn: CdpConnection,
     target_id: String,
+    close_sem: Arc<Semaphore>,
     disarmed: bool,
 }
 
@@ -5356,11 +5536,13 @@ impl TabCleanupGuard {
         active_tabs: Arc<crate::rt::sync::AsyncMutex<Vec<TabHandle>>>,
         browser_conn: CdpConnection,
         target_id: String,
+        close_sem: Arc<Semaphore>,
     ) -> Self {
         Self {
             active_tabs,
             browser_conn,
             target_id,
+            close_sem,
             disarmed: false,
         }
     }
@@ -5369,14 +5551,21 @@ impl TabCleanupGuard {
         lock_async_named(&self.active_tabs, "cleanup.active_tabs")
             .await
             .retain(|active| active.target_id != self.target_id);
-        let _ = self
-            .browser_conn
-            .command(
-                None,
-                "Target.closeTarget",
-                obj(&[("targetId", str(&self.target_id))]),
-            )
-            .await;
+        let browser_conn = self.browser_conn.clone();
+        let target_id = self.target_id.clone();
+        let close_sem = Arc::clone(&self.close_sem);
+        rt::spawn(async move {
+            let Ok(_permit) = close_sem.acquire().await else {
+                return;
+            };
+            let _ = browser_conn
+                .command(
+                    None,
+                    "Target.closeTarget",
+                    obj(&[("targetId", str(&target_id))]),
+                )
+                .await;
+        });
         self.disarmed = true;
     }
 }
@@ -5389,10 +5578,14 @@ impl Drop for TabCleanupGuard {
         let active_tabs = Arc::clone(&self.active_tabs);
         let browser_conn = self.browser_conn.clone();
         let target_id = self.target_id.clone();
+        let close_sem = Arc::clone(&self.close_sem);
         rt::spawn(async move {
             lock_async_named(&active_tabs, "cleanup.active_tabs")
                 .await
                 .retain(|active| active.target_id != target_id);
+            let Ok(_permit) = close_sem.acquire().await else {
+                return;
+            };
             let _ = browser_conn
                 .command(
                     None,
@@ -5731,6 +5924,10 @@ mod tests {
         assert!(!source.contains("__grabCaptureOptions"));
         assert!(!source.contains("data-grab-reveal-finalized"));
         assert!(!source.contains("data-grab-static-carousel"));
+        assert!(
+            source.contains("setTimeout(resolve, 100)"),
+            "final readiness must bound requestAnimationFrame for background tabs"
+        );
     }
 
     #[test]

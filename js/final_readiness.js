@@ -14,7 +14,14 @@
         }
     } catch (_) {}
     const wait = (promise, ms) => Promise.race([promise, new Promise(resolve => setTimeout(resolve, ms))]);
-    const raf = () => new Promise(resolve => requestAnimationFrame(resolve));
+    // Chromium can defer requestAnimationFrame indefinitely for background
+    // targets during a high-tab headless capture. Layout sampling still gains
+    // a frame when one is available, but must make bounded progress when this
+    // tab is not scheduled for painting.
+    const raf = () => Promise.race([
+        new Promise(resolve => requestAnimationFrame(resolve)),
+        new Promise(resolve => setTimeout(resolve, 100)),
+    ]);
     const waitFonts = async () => {
         try { if (document.fonts) await wait(document.fonts.ready, 5000); } catch (_) {}
         const deadline = performance.now() + 5000;
