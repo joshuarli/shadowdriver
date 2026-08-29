@@ -1,4 +1,4 @@
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import TypedDict
 
@@ -67,11 +67,7 @@ class Tab:
     def close(self) -> Awaitable[None]: ...
     def fetch_bytes(self, url: str) -> Awaitable[bytes]: ...
     def get_cookies(self) -> Awaitable[list[dict[str, object]]]: ...
-    def add_handler(
-        self,
-        method: str,
-        callback: Awaitable[object],
-    ) -> None: ...
+    def add_handler(self, method: str, callback: Callable[[object], object]) -> None: ...
     def clear_handlers(self) -> None: ...
     def block_requests(self, patterns: list[dict[str, str]]) -> Awaitable[None]: ...
     def human_click(self, x: float, y: float) -> Awaitable[None]: ...
@@ -93,7 +89,7 @@ def ensure_browser(
     headless: bool = True,
     persistent: bool = True,
     stealth: bool = True,
-    extensions: list[str | Path] | None = None,
+    extensions: Sequence[str | Path] | None = None,
 ) -> Awaitable[tuple[Browser, Tab]]: ...
 def browser_session(
     *,
@@ -103,7 +99,7 @@ def browser_session(
     persistent: bool = True,
     stealth: bool = True,
     terminate: bool = True,
-    extensions: list[str | Path] | None = None,
+    extensions: Sequence[str | Path] | None = None,
 ) -> BrowserSessionContext: ...
 def navigate(tab: Tab, url: str, timeout: float | None = None) -> Awaitable[None]: ...
 def fetch_bytes(tab: Tab, url: str) -> Awaitable[bytes]: ...
@@ -130,7 +126,7 @@ def launch_browser_window(
     profile_dir: str | Path | None = None,
     binary: str | Path | None = None,
     url: str = "about:blank",
-    extra_args: list[str] | None = None,
+    extra_args: Sequence[str] | None = None,
     activate: bool = True,
 ) -> Awaitable[None]: ...
 def wait_browser_window_exit(
@@ -145,7 +141,7 @@ def chromium_startup_environment(
     headless: bool = True,
     http_only: bool = False,
     ublock: bool = True,
-    extensions: list[str | Path] | None = None,
+    extensions: Sequence[str | Path] | None = None,
 ) -> Awaitable[dict[str, object]]: ...
 
 UBLOCK_ORIGIN_VERSION: str
