@@ -158,6 +158,17 @@ fn descendant_pids(root_pid: u32) -> Vec<u32> {
     all
 }
 
+/// Return a browser process and every observable descendant PID.
+///
+/// macOS exposes Chromium's process tree through libproc. Other platforms
+/// currently return only the supplied root, which keeps callers portable
+/// while making the reporting limitation explicit.
+pub fn process_tree_pids(root_pid: u32) -> Vec<u32> {
+    let mut pids = vec![root_pid];
+    pids.extend(descendant_pids(root_pid));
+    pids
+}
+
 /// Check whether the tracked browser PID is still alive (signal-0 probe).
 pub fn browser_pid_alive(profile_dir: &Path) -> bool {
     if let Some(pid) = read_browser_pid(profile_dir) {

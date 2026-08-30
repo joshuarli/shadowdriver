@@ -16,8 +16,9 @@ use url::Url;
 use crate::process;
 use crate::{
     ActiveNetworkSnapshot, BrowserCommonOptions, BrowserError, BrowserLaunchPolicy,
-    BrowserSessionProvenance, CaptureComponentProvenance, ChromiumProcessStats, ChromiumStats,
-    ChromiumTabStats, CollectedResponse, ExtensionProvenance, HiddenContentBounds, HookPhase,
+    BrowserSessionProvenance, CaptureComponentProvenance, ChromiumLiveStats,
+    ChromiumProcessStats, ChromiumStats, ChromiumTabStartupStats, ChromiumTabStats, CollectedResponse,
+    ExtensionProvenance, HiddenContentBounds, HookPhase,
     NetworkObservation, PageFingerprint, ReadinessReason, ReadinessSnapshot, RenderDiagnostics,
     RenderFailure, RenderPolicy, RenderRequest, RenderResult, RenderStage, ResponseHeader,
     ResponseMetadata, ScriptHook, StageTiming, StylesheetSnapshot, VisualStabilityMode,
@@ -55,6 +56,16 @@ const MAX_HOOK_RESULT_BYTES: usize = 16 * 1024;
 const MAX_NETWORK_OBSERVATIONS: usize = 4096;
 const MAX_FINGERPRINT_TEXT_BYTES: usize = 256 * 1024;
 const CDP_PENDING_SHARDS: usize = 32;
+
+fn tab_startup_concurrency(workers: usize) -> usize {
+    let default = workers.min(MAX_CONCURRENT_TAB_STARTUPS).max(1);
+    std::env::var("SHADOWDRIVER_TAB_STARTUP_CONCURRENCY")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|value| *value > 0)
+        .map(|value| value.min(workers.max(1)))
+        .unwrap_or(default)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CdpConnectionRole {
@@ -122,6 +133,132 @@ struct CdpMetricsRegistry {
     response_body_in_flight: AtomicU64,
     response_body_in_flight_high_water: AtomicU64,
     command_timeouts: Mutex<Vec<crate::CdpCommandTimeout>>,
+}
+
+struct TabStartupMetrics {
+    concurrency_limit: usize,
+    started: AtomicU64,
+    completed: AtomicU64,
+    failed: AtomicU64,
+    in_flight: AtomicU64,
+    in_flight_high_water: AtomicU64,
+    queue_wait_ns: AtomicU64,
+    queue_wait_max_ns: AtomicU64,
+    queue_wait_count: AtomicU64,
+    target_create_ns: AtomicU64,
+    target_create_max_ns: AtomicU64,
+    target_create_count: AtomicU64,
+    websocket_connect_ns: AtomicU64,
+    websocket_connect_max_ns: AtomicU64,
+    websocket_connect_count: AtomicU64,
+    target_attach_ns: AtomicU64,
+    target_attach_max_ns: AtomicU64,
+    target_attach_count: AtomicU64,
+    target_preparation_ns: AtomicU64,
+    target_preparation_max_ns: AtomicU64,
+    target_preparation_count: AtomicU64,
+}
+
+impl TabStartupMetrics {
+    fn new(concurrency_limit: usize) -> Self {
+        Self {
+            concurrency_limit,
+            started: AtomicU64::new(0), completed: AtomicU64::new(0), failed: AtomicU64::new(0),
+            in_flight: AtomicU64::new(0), in_flight_high_water: AtomicU64::new(0),
+            queue_wait_ns: AtomicU64::new(0), queue_wait_max_ns: AtomicU64::new(0),
+            queue_wait_count: AtomicU64::new(0),
+            target_create_ns: AtomicU64::new(0), target_create_max_ns: AtomicU64::new(0),
+            target_create_count: AtomicU64::new(0),
+            websocket_connect_ns: AtomicU64::new(0), websocket_connect_max_ns: AtomicU64::new(0),
+            websocket_connect_count: AtomicU64::new(0),
+            target_attach_ns: AtomicU64::new(0), target_attach_max_ns: AtomicU64::new(0),
+            target_attach_count: AtomicU64::new(0),
+            target_preparation_ns: AtomicU64::new(0), target_preparation_max_ns: AtomicU64::new(0),
+            target_preparation_count: AtomicU64::new(0),
+        }
+    }
+
+    fn start(self: &Arc<Self>) -> TabStartupGuard {
+        self.started.fetch_add(1, Ordering::Relaxed);
+        let in_flight = self.in_flight.fetch_add(1, Ordering::AcqRel) + 1;
+        atomic_high_water(&self.in_flight_high_water, in_flight);
+        TabStartupGuard { metrics: Arc::clone(self), completed: false }
+    }
+
+    fn record(elapsed: Duration, total: &AtomicU64, max: &AtomicU64, count: &AtomicU64) {
+        let elapsed = elapsed.as_nanos().min(u128::from(u64::MAX)) as u64;
+        total.fetch_add(elapsed, Ordering::Relaxed);
+        atomic_high_water(max, elapsed);
+        count.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn snapshot(&self) -> ChromiumTabStartupStats {
+        ChromiumTabStartupStats {
+            concurrency_limit: self.concurrency_limit,
+            started: self.started.load(Ordering::Acquire),
+            completed: self.completed.load(Ordering::Acquire),
+            failed: self.failed.load(Ordering::Acquire),
+            in_flight: self.in_flight.load(Ordering::Acquire),
+            in_flight_high_water: self.in_flight_high_water.load(Ordering::Acquire),
+            queue_wait_ns: self.queue_wait_ns.load(Ordering::Acquire),
+            queue_wait_max_ns: self.queue_wait_max_ns.load(Ordering::Acquire),
+            queue_wait_count: self.queue_wait_count.load(Ordering::Acquire),
+            target_create_ns: self.target_create_ns.load(Ordering::Acquire),
+            target_create_max_ns: self.target_create_max_ns.load(Ordering::Acquire),
+            target_create_count: self.target_create_count.load(Ordering::Acquire),
+            websocket_connect_ns: self.websocket_connect_ns.load(Ordering::Acquire),
+            websocket_connect_max_ns: self.websocket_connect_max_ns.load(Ordering::Acquire),
+            websocket_connect_count: self.websocket_connect_count.load(Ordering::Acquire),
+            target_attach_ns: self.target_attach_ns.load(Ordering::Acquire),
+            target_attach_max_ns: self.target_attach_max_ns.load(Ordering::Acquire),
+            target_attach_count: self.target_attach_count.load(Ordering::Acquire),
+            target_preparation_ns: self.target_preparation_ns.load(Ordering::Acquire),
+            target_preparation_max_ns: self.target_preparation_max_ns.load(Ordering::Acquire),
+            target_preparation_count: self.target_preparation_count.load(Ordering::Acquire),
+        }
+    }
+}
+
+struct TabStartupGuard {
+    metrics: Arc<TabStartupMetrics>,
+    completed: bool,
+}
+
+impl TabStartupGuard {
+    fn complete(&mut self) {
+        self.completed = true;
+    }
+
+    fn queue_wait(&self, elapsed: Duration) {
+        TabStartupMetrics::record(elapsed, &self.metrics.queue_wait_ns, &self.metrics.queue_wait_max_ns, &self.metrics.queue_wait_count);
+    }
+
+    fn target_create(&self, elapsed: Duration) {
+        TabStartupMetrics::record(elapsed, &self.metrics.target_create_ns, &self.metrics.target_create_max_ns, &self.metrics.target_create_count);
+    }
+
+    fn websocket_connect(&self, elapsed: Duration) {
+        TabStartupMetrics::record(elapsed, &self.metrics.websocket_connect_ns, &self.metrics.websocket_connect_max_ns, &self.metrics.websocket_connect_count);
+    }
+
+    fn target_attach(&self, elapsed: Duration) {
+        TabStartupMetrics::record(elapsed, &self.metrics.target_attach_ns, &self.metrics.target_attach_max_ns, &self.metrics.target_attach_count);
+    }
+
+    fn target_preparation(&self, elapsed: Duration) {
+        TabStartupMetrics::record(elapsed, &self.metrics.target_preparation_ns, &self.metrics.target_preparation_max_ns, &self.metrics.target_preparation_count);
+    }
+}
+
+impl Drop for TabStartupGuard {
+    fn drop(&mut self) {
+        self.metrics.in_flight.fetch_sub(1, Ordering::AcqRel);
+        if self.completed {
+            self.metrics.completed.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.metrics.failed.fetch_add(1, Ordering::Relaxed);
+        }
+    }
 }
 
 impl CdpMetricsRegistry {
@@ -760,6 +897,7 @@ pub struct Pool {
     get_body_sem: Arc<Semaphore>,
     tab_connect_sem: Arc<Semaphore>,
     tab_close_sem: Arc<Semaphore>,
+    tab_startup_metrics: Arc<TabStartupMetrics>,
     cdp_metrics: Arc<CdpMetricsRegistry>,
     active_tabs: Arc<crate::rt::sync::AsyncMutex<Vec<TabHandle>>>,
     active_tab_high_water: Arc<AtomicUsize>,
@@ -897,15 +1035,17 @@ impl Pool {
             .ok_or_else(|| "initial Chromium provenance was not recorded".to_owned())?;
         let mut provenance_by_generation = FxHashMap::default();
         provenance_by_generation.insert(initial_provenance.generation, initial_provenance);
+        let tab_startup_concurrency = tab_startup_concurrency(opts.common.workers);
         let pool = Pool {
             sem: Arc::new(Semaphore::new(opts.common.workers)),
             get_body_sem: Arc::new(Semaphore::new(
                 opts.common.workers.min(MAX_CONCURRENT_RESPONSE_BODY_READS).max(1),
             )),
             tab_connect_sem: Arc::new(Semaphore::new(
-                opts.common.workers.min(MAX_CONCURRENT_TAB_STARTUPS).max(1),
+                tab_startup_concurrency,
             )),
             tab_close_sem: Arc::new(Semaphore::new(1)),
+            tab_startup_metrics: Arc::new(TabStartupMetrics::new(tab_startup_concurrency)),
             cdp_metrics,
             active_tabs: Arc::new(crate::rt::sync::AsyncMutex::new(Vec::new())),
             active_tab_high_water: Arc::new(AtomicUsize::new(0)),
@@ -1105,11 +1245,47 @@ impl Pool {
             worker_target_count,
             active_tab_count: active_tabs.len(),
             active_tab_high_water: self.active_tab_high_water.load(Ordering::Acquire),
+            tab_startup: self.tab_startup_metrics.snapshot(),
             cdp: self.cdp_metrics.snapshot(),
             open_fd_count: process::open_fd_count(),
             processes: process_stats,
             tabs,
         })
+    }
+
+    pub(crate) async fn live_stats(&self) -> ChromiumLiveStats {
+        let active_tab_count = lock_async_named(&self.active_tabs, "pool.active_tabs")
+            .await
+            .len();
+        let browser_pid = {
+            let state = lock_async_named(&self.state, "pool.state").await;
+            state.child.as_ref().map(std::process::Child::id)
+        };
+        let browser_pids = browser_pid
+            .map(process::process_tree_pids)
+            .unwrap_or_default();
+        let browser_process_cpu = browser_pids
+            .iter()
+            .filter_map(|pid| process::process_cpu_time_seconds(*pid))
+            .collect::<Vec<_>>();
+        let browser_process_rss = browser_pids
+            .iter()
+            .filter_map(|pid| process::process_rss_bytes(*pid))
+            .collect::<Vec<_>>();
+        ChromiumLiveStats {
+            active_tab_count,
+            active_tab_high_water: self.active_tab_high_water.load(Ordering::Acquire),
+            tab_startup: self.tab_startup_metrics.snapshot(),
+            cdp: self.cdp_metrics.snapshot(),
+            browser_pid,
+            browser_cpu_seconds: browser_pid.and_then(process::process_cpu_time_seconds),
+            browser_rss_bytes: browser_pid.and_then(process::process_rss_bytes),
+            browser_process_count: browser_pids.len(),
+            browser_process_cpu_seconds: (!browser_process_cpu.is_empty())
+                .then(|| browser_process_cpu.into_iter().sum()),
+            browser_process_rss_bytes: (!browser_process_rss.is_empty())
+                .then(|| browser_process_rss.into_iter().sum()),
+        }
     }
 
     async fn render_inner(
@@ -1146,9 +1322,10 @@ impl Pool {
         for attempt in 0..TRANSIENT_DOCUMENT_RENDER_ATTEMPTS {
             let creation_started = Instant::now();
             trace.set_phase("target_creation");
-            let tab = self.create_tab(&conn, policy, diagnostics).await?;
-            trace.bind_tab(&tab);
+            let tab = self.create_tab(&conn, policy, diagnostics).await;
             record_stage(diagnostics, RenderStage::TargetCreation, creation_started);
+            let tab = tab?;
+            trace.bind_tab(&tab);
         let cleanup = TabCleanupGuard::new(
             Arc::clone(&self.active_tabs),
             conn.clone(),
@@ -1248,18 +1425,26 @@ impl Pool {
         // Bound the full target + transport startup sequence. Chromium can
         // create targets faster than its DevTools and network subsystems can
         // initialize them under a 32/64-tab burst.
-        let _connect_permit = self
+        let mut startup = self.tab_startup_metrics.start();
+        let queue_started = Instant::now();
+        let connect_permit = self
             .tab_connect_sem
             .acquire()
-            .await
-            .map_err(|_| BrowserError::PoolClosed)?;
+            .await;
+        startup.queue_wait(queue_started.elapsed());
+        let _connect_permit = connect_permit.map_err(|_| BrowserError::PoolClosed)?;
+        record_stage(diagnostics, RenderStage::TabStartupQueue, queue_started);
+        let target_create_started = Instant::now();
         let target = conn
             .command(
                 None,
                 "Target.createTarget",
                 obj(&[("url", str("about:blank"))]),
             )
-            .await?;
+            .await;
+        startup.target_create(target_create_started.elapsed());
+        record_stage(diagnostics, RenderStage::TargetCreate, target_create_started);
+        let target = target?;
         let target_id = field_str(&target, "targetId")
             .ok_or_else(|| BrowserError::Protocol {
                 backend: "chromium",
@@ -1272,12 +1457,20 @@ impl Pool {
             state.browser_ws_url.clone()
         };
         let cleanup_target_id = target_id.clone();
+        let websocket_connect_started = Instant::now();
         let tab_conn = CdpConnection::connect_with_metrics(
             &browser_ws_url,
             Arc::clone(&self.cdp_metrics),
             CdpConnectionRole::Tab,
         )
-            .await
+            .await;
+        startup.websocket_connect(websocket_connect_started.elapsed());
+        record_stage(
+            diagnostics,
+            RenderStage::TabWebSocketConnect,
+            websocket_connect_started,
+        );
+        let tab_conn = tab_conn
             .map_err(|message| {
                 let cleanup = conn.clone();
                 rt::spawn(async move {
@@ -1296,11 +1489,12 @@ impl Pool {
                 }
             })?;
         let tab = self
-            .attach_target(&tab_conn, &target_id, policy, diagnostics)
+            .attach_target(&tab_conn, &target_id, policy, diagnostics, &startup)
             .await?;
         let mut active_tabs = lock_async_named(&self.active_tabs, "pool.active_tabs").await;
         active_tabs.push(tab.clone());
         atomic_usize_high_water(&self.active_tab_high_water, active_tabs.len());
+        startup.complete();
         Ok(TabHandle {
             conn: tab_conn,
             ..tab
@@ -1313,7 +1507,9 @@ impl Pool {
         target_id: &str,
         policy: &RenderPolicy,
         diagnostics: &mut RenderDiagnostics,
+        startup: &TabStartupGuard,
     ) -> Result<TabHandle, BrowserError> {
+        let attach_started = Instant::now();
         let attach = conn
             .command(
                 None,
@@ -1321,6 +1517,8 @@ impl Pool {
                 obj(&[("targetId", str(target_id)), ("flatten", boolv(true))]),
             )
             .await;
+        startup.target_attach(attach_started.elapsed());
+        record_stage(diagnostics, RenderStage::TargetAttach, attach_started);
         let attach = match attach {
             Ok(attach) => attach,
             Err(error) => {
@@ -1351,10 +1549,13 @@ impl Pool {
                 });
             }
         };
-        if let Err(error) = self
+        let preparation_started = Instant::now();
+        let preparation = self
             .prepare_target(conn, &session_id, policy, diagnostics)
-            .await
-        {
+            .await;
+        startup.target_preparation(preparation_started.elapsed());
+        record_stage(diagnostics, RenderStage::TargetPreparation, preparation_started);
+        if let Err(error) = preparation {
             let _ = conn
                 .command(
                     None,
@@ -2722,7 +2923,12 @@ impl Pool {
             let mut state = lock_async_named(&self.state, "pool.state").await;
             (state.conn.take(), state.child.take(), state.owns_browser)
         };
-        if let Some(conn) = &conn {
+        // A managed browser is about to be terminated below. Closing a large
+        // active set one Target.closeTarget command at a time can itself hang
+        // teardown behind the saturated control transport, and has no effect
+        // on the final browser state. An externally controlled browser must
+        // retain the graceful per-target close behavior.
+        if !owns_browser && let Some(conn) = &conn {
             for tab in active_tabs {
                 let _ = conn
                     .command(
@@ -3892,6 +4098,16 @@ fn chromium_args(
             .collect::<Vec<_>>()
             .join(",");
         args.push(format!("--load-extension={extension_arg}"));
+    }
+    if let Some(limit) = std::env::var("SHADOWDRIVER_RENDERER_PROCESS_LIMIT")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|limit| *limit > 0)
+    {
+        // Chromium otherwise derives a renderer cap from host heuristics.
+        // The opt-in setting exists for high-cardinality test/benchmark runs;
+        // ordinary managed crawls retain Chromium's resource policy.
+        args.push(format!("--renderer-process-limit={limit}"));
     }
     args
 }
