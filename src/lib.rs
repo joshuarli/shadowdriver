@@ -229,6 +229,11 @@ impl RenderRequest {
 pub enum RenderStage {
     BrowserAcquisition,
     TargetCreation,
+    TabStartupQueue,
+    TargetCreate,
+    TabWebSocketConnect,
+    TargetAttach,
+    TargetPreparation,
     Instrumentation,
     Navigation,
     InitialSettle,
@@ -248,6 +253,11 @@ impl RenderStage {
         match self {
             Self::BrowserAcquisition => "browser_acquisition",
             Self::TargetCreation => "target_creation",
+            Self::TabStartupQueue => "tab_startup_queue",
+            Self::TargetCreate => "target_create",
+            Self::TabWebSocketConnect => "tab_websocket_connect",
+            Self::TargetAttach => "target_attach",
+            Self::TargetPreparation => "target_preparation",
             Self::Instrumentation => "instrumentation",
             Self::Navigation => "navigation",
             Self::InitialSettle => "initial_settle",
@@ -734,10 +744,58 @@ pub struct ChromiumStats {
     pub worker_target_count: usize,
     pub active_tab_count: usize,
     pub active_tab_high_water: usize,
+    pub tab_startup: ChromiumTabStartupStats,
     pub cdp: CdpStats,
     pub open_fd_count: Option<usize>,
     pub processes: Vec<ChromiumProcessStats>,
     pub tabs: Vec<ChromiumTabStats>,
+}
+
+/// Aggregate timing and occupancy for Chromium target startup. Each stage is
+/// measured around the concrete operation, so a slow target create, DevTools
+/// WebSocket upgrade, attach, or protocol preparation remains distinguishable.
+#[derive(Debug, Clone, Default)]
+pub struct ChromiumTabStartupStats {
+    pub concurrency_limit: usize,
+    pub started: u64,
+    pub completed: u64,
+    pub failed: u64,
+    pub in_flight: u64,
+    pub in_flight_high_water: u64,
+    pub queue_wait_ns: u64,
+    pub queue_wait_max_ns: u64,
+    pub queue_wait_count: u64,
+    pub target_create_ns: u64,
+    pub target_create_max_ns: u64,
+    pub target_create_count: u64,
+    pub websocket_connect_ns: u64,
+    pub websocket_connect_max_ns: u64,
+    pub websocket_connect_count: u64,
+    pub target_attach_ns: u64,
+    pub target_attach_max_ns: u64,
+    pub target_attach_count: u64,
+    pub target_preparation_ns: u64,
+    pub target_preparation_max_ns: u64,
+    pub target_preparation_count: u64,
+}
+
+/// CDP-free pool telemetry suitable for a saturated browser.
+///
+/// `ChromiumStats` asks Chromium for target and process information. This
+/// smaller snapshot reads Shadowdriver-owned state only, so stress harnesses
+/// can report startup progress when the browser control connection is busy.
+#[derive(Debug, Clone)]
+pub struct ChromiumLiveStats {
+    pub active_tab_count: usize,
+    pub active_tab_high_water: usize,
+    pub tab_startup: ChromiumTabStartupStats,
+    pub cdp: CdpStats,
+    pub browser_pid: Option<u32>,
+    pub browser_cpu_seconds: Option<f64>,
+    pub browser_rss_bytes: Option<u64>,
+    pub browser_process_count: usize,
+    pub browser_process_cpu_seconds: Option<f64>,
+    pub browser_process_rss_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -908,7 +966,20 @@ impl Pool {
     }
 
     pub async fn chromium_stats(&self) -> Result<Option<ChromiumStats>, BrowserError> {
-        self.inner.stats().await.map(Some)
+        rt::timeout(Duration::from_secs(5), self.inner.stats())
+            .await
+            .map_err(|_| BrowserError::Timeout {
+                backend: "chromium telemetry",
+                timeout: Duration::from_secs(5),
+            })?
+            .map(Some)
+    }
+
+    /// Return local pool/CDP telemetry without issuing a Chromium command.
+    /// Use `chromium_stats()` after a capture for Chromium-reported targets
+    /// and all browser-process details.
+    pub async fn chromium_live_stats(&self) -> ChromiumLiveStats {
+        self.inner.live_stats().await
     }
 
     pub async fn terminate(&self) {

@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Ipv6Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
@@ -80,6 +80,7 @@ pub struct LocalHttpServer {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     port: u16,
+    host: &'static str,
     requests: Arc<Mutex<Vec<RequestRecord>>>,
     changed: Arc<Condvar>,
 }
@@ -94,7 +95,39 @@ impl LocalHttpServer {
     where
         F: Fn(&Request) -> Response + Send + Sync + 'static,
     {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind local HTTP server");
+        Self::bind_handler_with_listener(
+            TcpListener::bind(("127.0.0.1", 0)).expect("bind local HTTP server"),
+            "127.0.0.1",
+            HTTP_SERVER_WORKERS,
+            handler,
+        )
+    }
+
+    /// Binds an IPv6 loopback fixture with an explicit worker bound. This is
+    /// used by high-tab Chromium tests whose virtual `*.localhost` hosts
+    /// resolve to `::1`; normal tests retain the inexpensive IPv4 default.
+    pub fn bind_ipv6_handler_with_workers<F>(workers: usize, handler: F) -> Self
+    where
+        F: Fn(&Request) -> Response + Send + Sync + 'static,
+    {
+        assert!(workers > 0, "HTTP fixture requires at least one worker");
+        Self::bind_handler_with_listener(
+            TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).expect("bind IPv6 local HTTP server"),
+            "[::1]",
+            workers,
+            handler,
+        )
+    }
+
+    fn bind_handler_with_listener<F>(
+        listener: TcpListener,
+        host: &'static str,
+        workers: usize,
+        handler: F,
+    ) -> Self
+    where
+        F: Fn(&Request) -> Response + Send + Sync + 'static,
+    {
         listener
             .set_nonblocking(true)
             .expect("make local HTTP listener nonblocking");
@@ -109,7 +142,7 @@ impl LocalHttpServer {
         let stop_for_thread = Arc::clone(&stop);
         let (stream_tx, stream_rx) = mpsc::channel::<TcpStream>();
         let stream_rx = Arc::new(Mutex::new(stream_rx));
-        let workers = (0..HTTP_SERVER_WORKERS)
+        let workers = (0..workers)
             .map(|_| {
                 let handler = Arc::clone(&handler);
                 let requests = Arc::clone(&requests);
@@ -147,6 +180,7 @@ impl LocalHttpServer {
             stop,
             thread: Some(thread),
             port,
+            host,
             requests,
             changed,
         }
@@ -157,7 +191,7 @@ impl LocalHttpServer {
     }
 
     pub fn base_url(&self) -> String {
-        format!("http://127.0.0.1:{}", self.port)
+        format!("http://{}:{}", self.host, self.port)
     }
 
     pub fn url(&self, path: &str) -> String {
