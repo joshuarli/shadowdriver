@@ -1,6 +1,6 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 
 use shadowdriver::{
@@ -104,6 +104,18 @@ fn stress_probe_window(default: Duration) -> Duration {
         .unwrap_or(default)
 }
 
+/// The normal acceptance hold is deliberately generous for a full 256-tab
+/// wave. A test-only override lets a smaller exact run prove its high-water
+/// contract without paying the 256-tab hold duration.
+fn stress_hold(default: Duration) -> Duration {
+    std::env::var("SHADOWDRIVER_STRESS_HOLD_SECONDS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|seconds| *seconds > 0)
+        .map(Duration::from_secs)
+        .unwrap_or(default)
+}
+
 fn run_stress(tabs: usize) -> Result<(), Box<dyn std::error::Error>> {
     run_stress_inner(tabs, None)
 }
@@ -130,11 +142,7 @@ fn run_stress_inner(
             std::env::set_var("GRAB_THREADS", tabs.to_string());
         }
     }
-    if std::env::var_os("SHADOWDRIVER_RENDERER_PROCESS_LIMIT").is_none() {
-        unsafe {
-            std::env::set_var("SHADOWDRIVER_RENDERER_PROCESS_LIMIT", "512");
-        }
-    }
+    let hold = stress_hold(Duration::from_secs(240));
     async_io::block_on(async move {
         let payload = Arc::new(format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\"><desc>{}</desc><rect width=\"64\" height=\"64\" fill=\"#246\"/></svg>",
@@ -171,12 +179,15 @@ fn run_stress_inner(
                             .target
                             .split('?')
                             .nth(1)
-                            .and_then(|query| query.split('&').find_map(|part| part.strip_prefix("id=")))
+                            .and_then(|query| {
+                                query.split('&').find_map(|part| part.strip_prefix("id="))
+                            })
                             .unwrap_or_default();
                         let port = hold_port.load(Ordering::Acquire);
                         Response::ok(
-                        "text/html; charset=utf-8",
-                        format!(r#"<!doctype html><title>CDP stress</title><main id="app">source marker absent</main><img src="{payload_a_url}?page={id}&slot=0" alt="stress {id} slot 0"><img src="{payload_b_url}?page={id}&slot=1" alt="stress {id} slot 1"><script>
+                            "text/html; charset=utf-8",
+                            format!(
+                                r#"<!doctype html><title>CDP stress</title><main id="app">source marker absent</main><img src="{payload_a_url}?page={id}&slot=0" alt="stress {id} slot 0"><img src="{payload_b_url}?page={id}&slot=1" alt="stress {id} slot 1"><script>
 const id = new URL(location.href).searchParams.get('id');
 document.querySelector('#app').textContent = `Rendered stress page ${{id}}`;
 setTimeout(() => {{ document.documentElement.dataset.stressHold = id; }}, 250);
@@ -188,46 +199,68 @@ Promise.all([
   const response = await fetch(asset, {{mode: 'cors', cache: 'reload'}});
   await response.arrayBuffer();
 }})).then(() => {{ document.documentElement.dataset.stressAssets = 'reloaded'; }});
-</script>"#),
-                    )
+</script>"#
+                            ),
+                        )
                     }
                     "/_grab/stress-hold.js" => Response::ok(
                         "application/javascript; charset=utf-8",
                         "/* deterministic per-tab stress hold */",
                     )
-                    .with_delay(Duration::from_secs(240)),
+                    .with_delay(hold),
                     _ => Response::not_found(),
                 }
             }
         });
         hold_port.store(server.port(), Ordering::Release);
-        // A fixed 128-page corpus cannot establish a 256-tab high-water mark,
-        // and it would strand every tab at the rendezvous waiting for
-        // impossible arrivals. One complete page per tab keeps the body-heavy
-        // fixture bounded while preserving the exact high-water assertion.
-        let pages = tabs.max(128);
+        // Exact correctness runs need one page per requested tab: otherwise a
+        // 32-tab test silently turns into four hold waves. The bounded probe
+        // deliberately keeps a 128-page corpus so every ramp point sees the
+        // same queue pressure without waiting for those pages to complete.
+        let pages = if observation_window.is_some() {
+            tabs.max(128)
+        } else {
+            tabs
+        };
         let profile = temp_profile_dir(&format!("shadowdriver-cdp-stress-{tabs}"));
         let trace_dir = profile.join("failure-traces");
-        let startup = startup_environment_with_http_only(profile.clone(), Vec::new(), false, true).await?;
-        let pool = Arc::new(Pool::new(BrowserOptions {
-            common: BrowserCommonOptions {
-                headless: true, workers: tabs, settle: Duration::ZERO,
-                render_timeout: Duration::from_secs(480), scroll: false,
-                locale: "en-US".to_string(), timezone_id: "UTC".to_string(),
-                load_deferred_before_frames: true, document_start_hooks: Vec::new(),
-                pre_capture_hooks: Vec::new(), http_only: true, collect_assets: true,
-                body_concurrency_per_tab: 1,
-                ignored_target_url_prefixes: Vec::new(), tab_jitter: Duration::ZERO,
-                visual_stability: shadowdriver::VisualStabilityMode::LayoutOnly,
-                visual_stability_tolerance_bytes: 0,
-            },
-            backend: ChromiumBackendOptions {
-                binary: PathBuf::from(DEFAULT_CHROMIUM_BINARY), profile_dir: profile,
-                control_url: None, fresh_browser: true, extensions: Vec::new(), stealth: false,
-                debug_trace_dir: Some(trace_dir.clone()), user_agent: "shadowdriver-stress/1.0".to_string(),
-                startup_environment: Some(startup),
-            },
-        }).await?);
+        let startup =
+            startup_environment_with_http_only(profile.clone(), Vec::new(), false, true).await?;
+        let pool = Arc::new(
+            Pool::new(BrowserOptions {
+                common: BrowserCommonOptions {
+                    headless: true,
+                    workers: tabs,
+                    settle: Duration::ZERO,
+                    render_timeout: Duration::from_secs(480),
+                    scroll: false,
+                    locale: "en-US".to_string(),
+                    timezone_id: "UTC".to_string(),
+                    load_deferred_before_frames: true,
+                    document_start_hooks: Vec::new(),
+                    pre_capture_hooks: Vec::new(),
+                    http_only: true,
+                    collect_assets: true,
+                    body_concurrency_per_tab: 1,
+                    ignored_target_url_prefixes: Vec::new(),
+                    tab_jitter: Duration::ZERO,
+                    visual_stability: shadowdriver::VisualStabilityMode::LayoutOnly,
+                    visual_stability_tolerance_bytes: 0,
+                },
+                backend: ChromiumBackendOptions {
+                    binary: PathBuf::from(DEFAULT_CHROMIUM_BINARY),
+                    profile_dir: profile,
+                    control_url: None,
+                    fresh_browser: true,
+                    extensions: Vec::new(),
+                    stealth: false,
+                    debug_trace_dir: Some(trace_dir.clone()),
+                    user_agent: "shadowdriver-stress/1.0".to_string(),
+                    startup_environment: Some(startup),
+                },
+            })
+            .await?,
+        );
         let started = Instant::now();
         if let Some(observation_window) = observation_window {
             // Keep each render detached: `Pool::terminate()` tears down the
@@ -245,7 +278,7 @@ Promise.all([
             shadowdriver::rt::sleep(observation_window).await;
             let stats = pool.chromium_live_stats().await;
             eprintln!(
-                "256-tab capacity probe\nwindow_ms={}\nactive_tabs={}\nactive_tabs_high_water={}\npage_targets=unqueried\ntargets=unqueried\ntab_startup_concurrency={}\ntab_startups_started={}\ntab_startups_completed={}\ntab_startups_failed={}\ntab_startups_in_flight={}\ntab_startup_queue_wait_ms={:.3}\ntab_target_create_ms={:.3}\ntab_websocket_connect_ms={:.3}\ntab_target_attach_ms={:.3}\ntab_target_preparation_ms={:.3}\ncdp_live_connections={}\ncdp_live_connections_high_water={}\ncdp_tab_connections_created={}\ncdp_pending={}\ncdp_pending_high_water={}\ncdp_command_timeouts={}\ncdp_dropped_responses={}\ncdp_dropped_events={}\ncdp_late_responses={}\nbrowser_pid={}\nbrowser_processes={}\nbrowser_process_cpu_seconds={}\nbrowser_process_rss_bytes={}\nbrowser_process_rss_per_active_tab_bytes={}",
+                "{tabs}-tab capacity probe\nwindow_ms={}\nactive_tabs={}\nactive_tabs_high_water={}\npage_targets=unqueried\ntargets=unqueried\ntab_startup_concurrency={}\ntab_startups_started={}\ntab_startups_completed={}\ntab_startups_failed={}\ntab_startups_in_flight={}\ntab_startup_queue_wait_ms={:.3}\ntab_target_create_ms={:.3}\ntab_websocket_connect_ms={:.3}\ntab_target_attach_ms={:.3}\ntab_target_preparation_ms={:.3}\ncdp_live_connections={}\ncdp_live_connections_high_water={}\ncdp_tab_connections_created={}\ncdp_pending={}\ncdp_pending_high_water={}\ncdp_command_timeouts={}\ncdp_dropped_responses={}\ncdp_dropped_events={}\ncdp_late_responses={}\nbrowser_pid={}\nbrowser_processes={}\nbrowser_process_cpu_seconds={}\nbrowser_process_rss_bytes={}\nbrowser_process_rss_per_active_tab_bytes={}",
                 started.elapsed().as_millis(),
                 stats.active_tab_count,
                 stats.active_tab_high_water,
@@ -268,7 +301,9 @@ Promise.all([
                 stats.cdp.dropped_responses,
                 stats.cdp.dropped_events,
                 stats.cdp.late_responses,
-                stats.browser_pid.map_or("unavailable".to_owned(), |pid| pid.to_string()),
+                stats
+                    .browser_pid
+                    .map_or("unavailable".to_owned(), |pid| pid.to_string()),
                 stats.browser_process_count,
                 stats
                     .browser_process_cpu_seconds
@@ -279,7 +314,8 @@ Promise.all([
                 stats
                     .browser_process_rss_bytes
                     .zip((stats.active_tab_count > 0).then_some(stats.active_tab_count as u64))
-                    .map_or("unavailable".to_owned(), |(rss, active)| (rss / active).to_string()),
+                    .map_or("unavailable".to_owned(), |(rss, active)| (rss / active)
+                        .to_string()),
             );
             pool.terminate().await;
             return Ok(());
@@ -292,7 +328,8 @@ Promise.all([
                 let request = RenderRequest::new(url, policy);
                 (page, pool.render_with(request).await)
             }
-        })).await;
+        }))
+        .await;
         for (page, result) in results {
             let result = result.map_err(|failure| {
                 let target = format!("/page.html?id={page:03}");
@@ -317,7 +354,11 @@ Promise.all([
                 );
                 failure
             })?;
-            assert!(result.html.contains(&format!("Rendered stress page {page:03}")));
+            assert!(
+                result
+                    .html
+                    .contains(&format!("Rendered stress page {page:03}"))
+            );
             assert!(result.html.contains("payload.svg"));
             let captured_payloads = result
                 .collected_responses
@@ -330,8 +371,7 @@ Promise.all([
                 .into_iter()
                 .chain(payload_b.requests())
                 .filter(|record| {
-                    record.request.target.starts_with(&payload_target)
-                        && record.response_completed
+                    record.request.target.starts_with(&payload_target) && record.response_completed
                 })
                 .map(|record| record.request.target)
                 .collect::<Vec<_>>();
@@ -345,20 +385,34 @@ Promise.all([
                 result.html.matches("payload.svg").count(),
             );
         }
-        let stats = pool.chromium_stats().await?.expect("Chromium stats are available");
+        let stats = pool
+            .chromium_stats()
+            .await?
+            .expect("Chromium stats are available");
         eprintln!(
             "tabs={tabs}\npages={pages}\nelapsed_ms={}\npages_per_second={:.2}\nactive_tabs_high_water={}\ncdp_connections_high_water={}\ncommands={}\npending_high_water={}\npending_lock_contentions={}\npending_lock_wait_ms={:.3}\npending_lock_max_wait_us={:.3}\nbody_commands={}\nbody_bytes={}\nbody_inflight_high_water={}\nlargest_message_bytes={}\njson_parse_ms={:.3}\njson_parse_max_us={:.3}\ntimeouts={}\nbody_timeouts={}\nother_timeouts={}\ntimeout_commands={:?}\ndropped_responses={}\ndropped_events={}\nlate_responses={}",
-            started.elapsed().as_millis(), pages as f64 / started.elapsed().as_secs_f64(),
-            stats.active_tab_high_water, stats.cdp.live_connections_high_water,
-            stats.cdp.commands_started, stats.cdp.pending_commands_high_water,
-            stats.cdp.pending_lock_contentions, stats.cdp.pending_lock_wait_ns as f64 / 1_000_000.0,
-            stats.cdp.pending_lock_max_wait_ns as f64 / 1_000.0, stats.cdp.response_body_commands,
-            stats.cdp.response_body_bytes, stats.cdp.response_body_in_flight_high_water,
-            stats.cdp.largest_received_message_bytes, stats.cdp.json_parse_ns as f64 / 1_000_000.0,
-            stats.cdp.json_parse_max_ns as f64 / 1_000.0, stats.cdp.commands_timed_out,
-            stats.cdp.response_body_commands_timed_out, stats.cdp.other_commands_timed_out,
+            started.elapsed().as_millis(),
+            pages as f64 / started.elapsed().as_secs_f64(),
+            stats.active_tab_high_water,
+            stats.cdp.live_connections_high_water,
+            stats.cdp.commands_started,
+            stats.cdp.pending_commands_high_water,
+            stats.cdp.pending_lock_contentions,
+            stats.cdp.pending_lock_wait_ns as f64 / 1_000_000.0,
+            stats.cdp.pending_lock_max_wait_ns as f64 / 1_000.0,
+            stats.cdp.response_body_commands,
+            stats.cdp.response_body_bytes,
+            stats.cdp.response_body_in_flight_high_water,
+            stats.cdp.largest_received_message_bytes,
+            stats.cdp.json_parse_ns as f64 / 1_000_000.0,
+            stats.cdp.json_parse_max_ns as f64 / 1_000.0,
+            stats.cdp.commands_timed_out,
+            stats.cdp.response_body_commands_timed_out,
+            stats.cdp.other_commands_timed_out,
             stats.cdp.command_timeouts,
-            stats.cdp.dropped_responses, stats.cdp.dropped_events, stats.cdp.late_responses,
+            stats.cdp.dropped_responses,
+            stats.cdp.dropped_events,
+            stats.cdp.late_responses,
         );
         assert_eq!(stats.active_tab_high_water, tabs);
         assert!(stats.cdp.tab_connections_created >= tabs as u64);
