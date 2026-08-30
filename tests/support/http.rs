@@ -148,12 +148,20 @@ impl LocalHttpServer {
                 let requests = Arc::clone(&requests);
                 let changed = Arc::clone(&changed);
                 let stream_rx = Arc::clone(&stream_rx);
-                thread::spawn(move || loop {
-                    let stream = match stream_rx.lock().expect("lock HTTP stream queue").recv() {
-                        Ok(stream) => stream,
-                        Err(_) => return,
-                    };
-                    serve_connection(stream, Arc::clone(&handler), Arc::clone(&requests), Arc::clone(&changed));
+                thread::spawn(move || {
+                    loop {
+                        let stream = match stream_rx.lock().expect("lock HTTP stream queue").recv()
+                        {
+                            Ok(stream) => stream,
+                            Err(_) => return,
+                        };
+                        serve_connection(
+                            stream,
+                            Arc::clone(&handler),
+                            Arc::clone(&requests),
+                            Arc::clone(&changed),
+                        );
+                    }
                 })
             })
             .collect::<Vec<_>>();
@@ -269,7 +277,8 @@ fn serve_connection(
             });
             return;
         }
-        let response_completed = write_response(&mut stream, &request, response, keep_alive).is_ok();
+        let response_completed =
+            write_response(&mut stream, &request, response, keep_alive).is_ok();
         record_request(
             Arc::clone(&requests),
             Arc::clone(&changed),
@@ -436,7 +445,9 @@ mod tests {
         });
         let mut stream = TcpStream::connect(("127.0.0.1", server.port())).expect("connect server");
         stream
-            .write_all(b"HEAD /dynamic?case=one HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .write_all(
+                b"HEAD /dynamic?case=one HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+            )
             .expect("write HEAD request");
         let mut response = Vec::new();
         stream
