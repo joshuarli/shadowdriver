@@ -172,15 +172,19 @@ pub fn process_tree_pids(root_pid: u32) -> Vec<u32> {
 /// Check whether the tracked browser PID is still alive (signal-0 probe).
 pub fn browser_pid_alive(profile_dir: &Path) -> bool {
     if let Some(pid) = read_browser_pid(profile_dir) {
-        let Ok(pid) = i32::try_from(pid) else {
-            return false;
-        };
-        let Some(pid) = Pid::from_raw(pid) else {
-            return false;
-        };
-        return rustix::process::test_kill_process(pid).is_ok();
+        return process_alive(pid);
     }
     false
+}
+
+fn process_alive(pid: u32) -> bool {
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    let Some(pid) = Pid::from_raw(pid) else {
+        return false;
+    };
+    rustix::process::test_kill_process(pid).is_ok()
 }
 
 /// Kill a process and every subprocess spawned by it by signalling the
@@ -211,14 +215,57 @@ pub fn kill_process_group(leader_pid: u32) {
 /// caller, so this sends SIGKILL directly.
 fn kill_stragglers(root_pid: u32) {
     for pid in descendant_pids(root_pid) {
-        let Ok(pid_i32) = i32::try_from(pid) else {
-            continue;
-        };
-        let Some(pid_obj) = Pid::from_raw(pid_i32) else {
-            continue;
-        };
-        let _ = rustix::process::kill_process(pid_obj, Signal::KILL);
+        kill_process(pid);
     }
+}
+
+fn kill_process(pid: u32) {
+    let Ok(pid_i32) = i32::try_from(pid) else {
+        return;
+    };
+    let Some(pid_obj) = Pid::from_raw(pid_i32) else {
+        return;
+    };
+    let _ = rustix::process::kill_process(pid_obj, Signal::KILL);
+}
+
+/// Force-terminate a managed browser when the caller cannot run async
+/// teardown (for example, the Ctrl-C handler exits the process immediately).
+///
+/// The emergency PID is captured at pool creation, while the profile marker is
+/// the durable source of truth used by normal startup cleanup. Use both when
+/// available: a signal can arrive before `browser-pid` is written, or a stale
+/// marker can refer to an older process. Descendants are captured before the
+/// group kill because macOS can reap the root before `proc_listchildpids` can
+/// walk its tree.
+pub(crate) fn force_terminate_profile_processes(profile_dir: &Path, emergency_pid: u32) {
+    let tracked_pid = read_browser_pid(profile_dir);
+    let mut roots = Vec::with_capacity(2);
+    if let Some(pid) = tracked_pid {
+        roots.push(pid);
+    }
+    if emergency_pid != 0 && !roots.contains(&emergency_pid) {
+        roots.push(emergency_pid);
+    }
+
+    for root_pid in roots.iter().copied() {
+        let descendants = descendant_pids(root_pid);
+        kill_process_group(root_pid);
+        for pid in descendants {
+            kill_process(pid);
+        }
+        // Catch children created while the TERM grace period elapsed.
+        kill_stragglers(root_pid);
+    }
+
+    // This path is only used for a browser process that this pool owns and is
+    // about to exit for. A signal-0 probe can report a just-killed macOS root
+    // as alive while it is a zombie (there is no Child handle here to reap it),
+    // so retaining markers would make every subsequent launch look stale.
+    // The group/tree kill above is the authoritative termination attempt;
+    // clear the files synchronously before the caller exits.
+    clear_browser_pid(profile_dir);
+    let _ = fs::remove_file(profile_dir.join("devtools-port"));
 }
 
 /// Persist the browser PID so the next launch can kill a stale process

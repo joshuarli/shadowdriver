@@ -547,8 +547,10 @@ fn browser_termination_is_recovered_by_pool_relaunch() -> Result<(), Box<dyn std
     let _browser_lock = browser_test_lock();
     let fixture_dir = Path::new(FIXTURES).join("document-start");
     let server = LocalHttpServer::serve_dir(fixture_dir);
+    let profile_root = temp_profile_dir("shadowdriver-reconnect");
+    let profile_dir = profile_root.join("profile");
     let pool = async_io::block_on(render_pool(
-        temp_profile_dir("shadowdriver-reconnect"),
+        profile_root,
         Duration::from_millis(100),
         false,
         VisualStabilityMode::Disabled,
@@ -562,7 +564,11 @@ fn browser_termination_is_recovered_by_pool_relaunch() -> Result<(), Box<dyn std
     assert_eq!(first_browser.generation, first_generation);
     assert!(!first_browser.product.is_empty());
     assert!(!first_browser.capture_build_hash.is_empty());
+    assert!(profile_dir.join("browser-pid").exists());
+    assert!(profile_dir.join("devtools-port").exists());
     pool.force_terminate();
+    let browser_pid_cleared = !profile_dir.join("browser-pid").exists();
+    let devtools_port_cleared = !profile_dir.join("devtools-port").exists();
     let second = async_io::block_on(pool.render(&server.url("/")))?;
     assert!(second.html.contains("startup observer content"));
     assert!(
@@ -576,6 +582,14 @@ fn browser_termination_is_recovered_by_pool_relaunch() -> Result<(), Box<dyn std
         first_browser.capture_build_hash
     );
     async_io::block_on(pool.terminate());
+    assert!(
+        browser_pid_cleared,
+        "force termination must clear the browser-pid tracking marker"
+    );
+    assert!(
+        devtools_port_cleared,
+        "force termination must clear the devtools-port tracking marker"
+    );
     Ok(())
 }
 

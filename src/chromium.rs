@@ -1273,9 +1273,8 @@ impl Pool {
     pub fn force_terminate(&self) {
         if self.emergency.owns_browser.swap(false, Ordering::AcqRel) {
             let pid = self.emergency.pid.load(Ordering::Acquire);
-            if pid != 0 {
-                process::kill_process_group(pid);
-            }
+            process::force_terminate_profile_processes(&self.opts.profile_dir, pid);
+            cleanup_chromium_profile(&self.opts.profile_dir);
         }
     }
 
