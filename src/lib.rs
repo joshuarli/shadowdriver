@@ -432,13 +432,13 @@ pub struct ChromiumBackendOptions {
     pub startup_environment: Option<ChromiumStartupEnvironment>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResponseHeader {
     pub name: String,
     pub value: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResponseMetadata {
     pub status: u16,
     pub headers: Vec<ResponseHeader>,
@@ -807,6 +807,10 @@ pub enum BrowserError {
     HttpStatus {
         url: String,
         status: u16,
+        /// Generic main-document response metadata. Consumers own policy such
+        /// as Retry-After/backoff; the browser layer merely preserves what it
+        /// observed on the response that caused this render to stop.
+        response: ResponseMetadata,
     },
     Timeout {
         backend: &'static str,
@@ -860,7 +864,7 @@ impl std::fmt::Display for BrowserError {
             BrowserError::NotHtml { url, content_type } => {
                 write!(f, "non-HTML: {url} ({content_type})")
             }
-            BrowserError::HttpStatus { url, status } => write!(f, "HTTP {status}: {url}"),
+            BrowserError::HttpStatus { url, status, .. } => write!(f, "HTTP {status}: {url}"),
             BrowserError::Timeout { backend, timeout } => {
                 write!(f, "{backend} render timed out after {timeout:?}")
             }
