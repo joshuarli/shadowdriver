@@ -1015,6 +1015,9 @@ pub struct Pool {
 struct EmergencyTermination {
     pid: AtomicU32,
     owns_browser: AtomicBool,
+    /// An emergency browser kill cannot await normal pool teardown, but must
+    /// still prevent in-flight renders from replacing the killed process.
+    stopping: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -1163,6 +1166,7 @@ impl Pool {
             emergency: Arc::new(EmergencyTermination {
                 pid: AtomicU32::new(emergency_pid),
                 owns_browser: AtomicBool::new(emergency_owns_browser),
+                stopping: AtomicBool::new(false),
             }),
             opts,
         };
@@ -1271,6 +1275,7 @@ impl Pool {
     }
 
     pub fn force_terminate(&self) {
+        self.emergency.stopping.store(true, Ordering::SeqCst);
         if self.emergency.owns_browser.swap(false, Ordering::AcqRel) {
             let pid = self.emergency.pid.load(Ordering::Acquire);
             process::force_terminate_profile_processes(&self.opts.profile_dir, pid);
@@ -1868,6 +1873,8 @@ impl Pool {
         let body_capture = Arc::new(BodyCapture::default());
         let main_document: Arc<Mutex<Option<(String, String, ResponseMetadata)>>> =
             Arc::new(Mutex::new(None));
+        let main_document_request: Arc<Mutex<Option<ResponseKey>>> = Arc::new(Mutex::new(None));
+        let main_document_finished = Arc::new(AtomicBool::new(false));
         let blocked_requests = Arc::new(BlockedNetworkRequests::default());
         let _network_access_handler = if has_network_request_policy {
             let handler_conn = conn.clone();
@@ -2164,6 +2171,7 @@ impl Pool {
         let _response_handler = {
             let responses = Arc::clone(&responses);
             let main_document = Arc::clone(&main_document);
+            let main_document_request = Arc::clone(&main_document_request);
             let sessions = Arc::clone(&sessions);
             let active = Arc::clone(&active);
             let trace = trace.clone();
@@ -2212,12 +2220,16 @@ impl Pool {
                     let mut doc = lock_named(&main_document, "render.main_document");
                     if doc.is_none() {
                         *doc = Some((response_url, mime, response_metadata(response)));
+                        *lock_named(&main_document_request, "render.main_document_request") =
+                            Some(ResponseKey::new(session_id, request_id));
                     }
                 }
             })
         };
         let _finished_handler = {
             let responses = Arc::clone(&responses);
+            let main_document_request = Arc::clone(&main_document_request);
+            let main_document_finished = Arc::clone(&main_document_finished);
             let active = Arc::clone(&active);
             let sessions = Arc::clone(&sessions);
             let body_capture = Arc::clone(&body_capture);
@@ -2237,6 +2249,12 @@ impl Pool {
                 let session_id = event.session_id.as_deref().unwrap_or("");
                 if let Some(request_id) = field_str(&event.params, "requestId") {
                     let key = ResponseKey::new(session_id, request_id);
+                    if lock_named(&main_document_request, "render.main_document_request")
+                        .as_ref()
+                        .is_some_and(|main_request| main_request == &key)
+                    {
+                        main_document_finished.store(true, Ordering::Release);
+                    }
                     lock_named(&active, "render.active").remove(&key);
                     network_counters.completed.fetch_add(1, Ordering::Relaxed);
                     body_capture.completed.fetch_add(1, Ordering::Relaxed);
@@ -2497,6 +2515,8 @@ impl Pool {
         lock_named(&active, "render.active").clear();
         lock_named(&responses, "render.responses").clear();
         lock_named(&main_document, "render.main_document").take();
+        lock_named(&main_document_request, "render.main_document_request").take();
+        main_document_finished.store(false, Ordering::Release);
         let navigation = conn
             .command(Some(session_id), "Page.navigate", obj(&[("url", str(url))]))
             .await?;
@@ -2545,25 +2565,27 @@ impl Pool {
             rt::sleep(Duration::from_millis(25)).await;
         }
 
-        if let Some((doc_url, content_type, _metadata)) =
-            lock_named(&main_document, "render.main_document").clone()
-            && !is_html(&content_type)
+        let captured_main_document = lock_named(&main_document, "render.main_document").clone();
+        let captured_main_document_completed = main_document_finished.load(Ordering::Acquire);
+
+        if let Some((doc_url, content_type, _metadata)) = &captured_main_document
+            && !is_html(content_type)
         {
             return Err(BrowserError::NotHtml {
-                url: doc_url,
-                content_type,
+                url: doc_url.clone(),
+                content_type: content_type.clone(),
             });
         }
 
         // If the server responded with a transient HTTP error, surface it so
         // the cloner retries with backoff instead of permanently failing.
-        if let Some((doc_url, _content_type, metadata)) =
-            lock_named(&main_document, "render.main_document").clone()
+        if let Some((doc_url, _content_type, metadata)) = &captured_main_document
             && (matches!(metadata.status, 404 | 408 | 410 | 425 | 429) || metadata.status >= 500)
         {
             return Err(BrowserError::HttpStatus {
-                url: doc_url,
+                url: doc_url.clone(),
                 status: metadata.status,
+                response: metadata.clone(),
             });
         }
 
@@ -2576,7 +2598,7 @@ impl Pool {
             || lock_named(&failures, "render.failures")
                 .values()
                 .any(|failure| failure.resource_type == "Document" && failure.url == url);
-        if root_document_failed {
+        if document_navigation_failed(captured_main_document_completed, root_document_failed) {
             conn.inner.dead.store(true, Ordering::Release);
             return Err(BrowserError::ConnectionDead {
                 backend: "chromium",
@@ -2589,7 +2611,7 @@ impl Pool {
         // Runtime.evaluate probe against a tab that may already be on
         // chrome-error://chromewebdata/, let render_inner retry this one
         // transient startup failure on a fresh dedicated tab transport.
-        if lock_named(&main_document, "render.main_document").is_none() && url != "about:blank" {
+        if captured_main_document.is_none() && url != "about:blank" {
             conn.inner.dead.store(true, Ordering::Release);
             return Err(BrowserError::ConnectionDead {
                 backend: "chromium",
@@ -2859,14 +2881,18 @@ impl Pool {
         // Without this, a page worker calling connection() after ^C tore the
         // browser down would hit the reconnect-failure path and "restart
         // Chromium", racing the shutdown.
-        if self.terminated.load(Ordering::SeqCst) {
+        if self.terminated.load(Ordering::SeqCst)
+            || self.emergency.stopping.load(Ordering::SeqCst)
+        {
             return Err(BrowserError::PoolClosed);
         }
         let mut state = lock_async_named(&self.state, "pool.state").await;
         // terminate() sets this flag *before* acquiring the lock, so by the
         // time we hold it the teardown has either run or is waiting on us.
         // Re-check so we never hand out — or relaunch — a browser mid-shutdown.
-        if self.terminated.load(Ordering::SeqCst) {
+        if self.terminated.load(Ordering::SeqCst)
+            || self.emergency.stopping.load(Ordering::SeqCst)
+        {
             return Err(BrowserError::PoolClosed);
         }
         if state.conn.is_none() || state.conn.as_ref().is_some_and(CdpConnection::is_dead) {
@@ -2899,7 +2925,9 @@ impl Pool {
                     // ^C during try_reconnect). Don't relaunch a browser we're
                     // tearing down — that's how a Ctrl-C ended up "restarting
                     // Chromium" instead of just shutting down.
-                    if self.terminated.load(Ordering::SeqCst) {
+                    if self.terminated.load(Ordering::SeqCst)
+                        || self.emergency.stopping.load(Ordering::SeqCst)
+                    {
                         return Err(BrowserError::PoolClosed);
                     }
                     if !state.owns_browser {
@@ -3665,6 +3693,14 @@ fn is_transient_document_navigation_failure(error: &BrowserError) -> bool {
         BrowserError::ConnectionDead { message, .. }
             if message == "page did not reach a complete HTTP document after navigation"
     )
+}
+
+/// A `Network.loadingFailed` event is not sufficient to invalidate a render:
+/// modern pages can abort auxiliary or superseded document requests after the
+/// top-level document has already finished. A response header alone is not a
+/// capture: the root can still fail before `Network.loadingFinished`.
+fn document_navigation_failed(main_document_finished: bool, network_document_failed: bool) -> bool {
+    !main_document_finished && network_document_failed
 }
 
 #[derive(Clone)]
@@ -4797,7 +4833,7 @@ impl CdpConnection {
             Arc::downgrade(&write_tx),
             Arc::clone(&inner),
         ));
-        rt::spawn(writer_loop(write_ws, write_rx, metrics));
+        rt::spawn(writer_loop(write_ws, write_rx, Arc::clone(&inner)));
         Ok(CdpConnection { inner, write_tx })
     }
 
@@ -5135,8 +5171,7 @@ async fn reader_loop(mut read_ws: WsRead, write_tx: Weak<CdpSender>, inner: Arc<
     }
     .await;
 
-    inner.dead.store(true, Ordering::Release);
-    fail_pending(
+    mark_connection_dead(
         &inner,
         match &result {
             Ok(()) => "CDP reader closed".to_string(),
@@ -5154,21 +5189,26 @@ async fn reader_loop(mut read_ws: WsRead, write_tx: Weak<CdpSender>, inner: Arc<
 async fn writer_loop(
     mut write_ws: WsWrite,
     mut write_rx: crate::rt::sync::mpsc::UnboundedReceiver<WriteItem>,
-    metrics: Arc<CdpTransportMetrics>,
+    inner: Arc<CdpInner>,
 ) {
     while let Some(item) = write_rx.recv().await {
         let frame = match item {
             WriteItem::Text(data) => {
-                metrics.write_queue_depth.fetch_sub(1, Ordering::AcqRel);
-                metrics.messages_sent.fetch_add(1, Ordering::Relaxed);
-                metrics
+                inner
+                    .metrics
+                    .write_queue_depth
+                    .fetch_sub(1, Ordering::AcqRel);
+                inner.metrics.messages_sent.fetch_add(1, Ordering::Relaxed);
+                inner
+                    .metrics
                     .bytes_sent
                     .fetch_add(data.len() as u64, Ordering::Relaxed);
                 fws::Frame::text(data.into())
             }
             WriteItem::Pong(data) => {
-                metrics.messages_sent.fetch_add(1, Ordering::Relaxed);
-                metrics
+                inner.metrics.messages_sent.fetch_add(1, Ordering::Relaxed);
+                inner
+                    .metrics
                     .bytes_sent
                     .fetch_add(data.len() as u64, Ordering::Relaxed);
                 fws::Frame::pong(data.into())
@@ -5181,6 +5221,7 @@ async fn writer_loop(
             }
         };
         if let Err(e) = write_ws.write_frame(frame).await {
+            mark_connection_dead(&inner, format!("CDP writer exited: ws write: {e}"));
             tracing::debug!("CDP writer loop exited: ws write: {e}");
             return;
         }
@@ -5188,6 +5229,15 @@ async fn writer_loop(
     let _ = write_ws
         .write_frame(fws::Frame::close_raw(vec![].into()))
         .await;
+}
+
+/// One transport-half failure makes the connection unusable. Marking this
+/// once drains every command waiter immediately, so callers can reconnect
+/// rather than independently waiting through their command timeouts.
+fn mark_connection_dead(inner: &CdpInner, message: String) {
+    if !inner.dead.swap(true, Ordering::AcqRel) {
+        fail_pending(inner, message);
+    }
 }
 
 fn fail_pending(inner: &CdpInner, message: String) {
@@ -6072,6 +6122,13 @@ mod tests {
     }
 
     #[test]
+    fn completed_main_document_wins_over_later_document_failure() {
+        assert!(!document_navigation_failed(true, true));
+        assert!(document_navigation_failed(false, true));
+        assert!(!document_navigation_failed(false, false));
+    }
+
+    #[test]
     fn test_handle_message_routes_events_by_method_and_session() {
         let inner = test_inner();
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -6139,6 +6196,38 @@ mod tests {
         handle_message(r#"{"id":9,"result":{"sessionId":"abc"}}"#, &inner);
         let result = futures_lite::future::block_on(rx).unwrap().unwrap();
         assert_eq!(field_str(&result, "sessionId"), Some("abc"));
+    }
+
+    #[test]
+    fn writer_failure_marks_connection_dead_and_releases_pending_commands() {
+        let inner = test_inner();
+        let (tx, rx) = oneshot::channel();
+        inner.pending.insert(
+            7,
+            Pending {
+                tx,
+                class: CdpCommandClass::Other,
+                method: "Page.navigate".into(),
+                session_id: None,
+                started: Instant::now(),
+            },
+            &inner.metrics,
+        );
+        inner.metrics.pending_commands.store(1, Ordering::Release);
+
+        mark_connection_dead(&inner, "writer disconnected".to_string());
+        let error = futures_lite::future::block_on(rx)
+            .expect("pending sender must reply")
+            .expect_err("writer failure must fail pending command");
+        assert_eq!(error.kind, CdpErrorKind::ConnectionDead);
+        assert!(inner.dead.load(Ordering::Acquire));
+        assert_eq!(inner.pending.len(), 0);
+        assert_eq!(inner.metrics.pending_commands.load(Ordering::Acquire), 0);
+
+        // The reader can observe the same loss afterwards; the second state
+        // transition must be harmless and must not underflow metrics.
+        mark_connection_dead(&inner, "reader disconnected".to_string());
+        assert_eq!(inner.metrics.pending_commands.load(Ordering::Acquire), 0);
     }
 
     #[test]
