@@ -2512,11 +2512,10 @@ impl Pool {
             *lock_named(&expected_load_loader, "render.load_loader") = Some(loader_id.to_string());
             lock_named(&early_root_loaders, "render.early_loaders").remove(loader_id)
         };
-        if already_loaded {
-            if let Some(tx) = lock_named(&load_tx, "render.load_event").take() {
+        if already_loaded
+            && let Some(tx) = lock_named(&load_tx, "render.load_event").take() {
                 let _ = tx.send(());
             }
-        }
         trace.record_phase("navigation_started");
 
         // Wait for the load event. This replaces both the old readyState

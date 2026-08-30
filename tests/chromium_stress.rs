@@ -331,7 +331,7 @@ Promise.all([
         }))
         .await;
         for (page, result) in results {
-            let result = result.map_err(|failure| {
+            let result = result.inspect_err(|failure| {
                 let target = format!("/page.html?id={page:03}");
                 let records = server.requests();
                 let matching = records
@@ -352,7 +352,6 @@ Promise.all([
                     failure.diagnostics.stage_timings,
                     trace_dir.display(),
                 );
-                failure
             })?;
             assert!(
                 result
