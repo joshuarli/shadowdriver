@@ -243,9 +243,11 @@ browser, tab = await shadowdriver.ensure_browser(
 ```
 
 When extensions are provided, Chromium is launched with `--load-extension`
-instead of `--disable-extensions`. On reconnection to a persistent profile,
-shadowdriver verifies that an extension target is present before accepting
-the connection, preventing silent extension-free reuse.
+instead of `--disable-extensions`, and the managed profile is marked as using
+extension developer mode before launch. On startup and reconnection to a
+persistent profile, shadowdriver verifies that an extension background target
+is present before accepting the connection, preventing silent
+extension-free reuse.
 
 ### Version and cache
 

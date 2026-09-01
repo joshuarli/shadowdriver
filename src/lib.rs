@@ -9,6 +9,7 @@ pub mod ublock;
 
 pub use chromium::{
     ChromiumStartupEnvironment, ChromiumStartupOptions, chromium_startup_environment,
+    enable_extension_developer_mode,
 };
 pub use crawler::{
     BackendError, BackendErrorKind, BlockPattern, BrowserInUseError, ChromiumSessionOptions,

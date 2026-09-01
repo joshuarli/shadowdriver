@@ -7,6 +7,7 @@ use ::shadowdriver::{
     BlockPattern, ChromiumSessionOptions, ChromiumStartupOptions, CrawlerError, CrawlerSession,
     CrawlerTab, TabOptions, UBLOCK_ORIGIN_VERSION,
     chromium_startup_environment as chromium_startup_environment_impl,
+    enable_extension_developer_mode,
     ensure_ublock_origin as ensure_ublock_origin_impl,
 };
 use miniserde::json;
@@ -497,6 +498,12 @@ fn launch_browser_window_for(
 ) -> Result<(), String> {
     kill_profile(profile_dir.to_path_buf());
     std::fs::create_dir_all(profile_dir).map_err(|e| format!("create profile dir: {e}"))?;
+    if extra_args
+        .iter()
+        .any(|arg| arg == "--load-extension" || arg.starts_with("--load-extension="))
+    {
+        enable_extension_developer_mode(profile_dir);
+    }
     let args = interactive_browser_args(profile_dir, extra_args, url);
     match (activate, derive_app_bundle(binary)) {
         // LaunchServices hands off to the browser and exits immediately,

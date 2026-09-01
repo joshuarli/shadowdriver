@@ -791,6 +791,10 @@ impl ChromiumStartupEnvironment {
 
     pub async fn wait_for_devtools(&self, timeout: Duration) -> Result<String, String> {
         let websocket = poll_devtools(self.port, &self.profile_dir, timeout).await?;
+        if !self.extensions.is_empty() {
+            let conn = CdpConnection::connect(&websocket).await?;
+            require_extension_target(&conn, &self.profile_dir, &self.extensions).await?;
+        }
         save_devtools_port(&self.profile_dir, self.port);
         Ok(websocket)
     }
@@ -1060,6 +1064,9 @@ impl Pool {
                 CdpConnectionRole::BrowserControl,
             )
             .await?;
+            if !opts.extensions.is_empty() {
+                require_extension_target(&conn, &opts.profile_dir, &opts.extensions).await?;
+            }
             BrowserState {
                 conn: Some(conn),
                 browser_ws_url,
@@ -1090,7 +1097,7 @@ impl Pool {
                     }
                     if let Some(s) = try_connect_existing(
                         &opts.profile_dir,
-                        !opts.extensions.is_empty(),
+                        &opts.extensions,
                         &cdp_metrics,
                     )
                     .await
@@ -1112,7 +1119,7 @@ impl Pool {
                                 // beaten us to it despite our checks.
                                 if let Some(state) = try_connect_existing(
                                     &opts.profile_dir,
-                                    !opts.extensions.is_empty(),
+                                    &opts.extensions,
                                     &cdp_metrics,
                                 )
                                 .await
@@ -2941,7 +2948,7 @@ impl Pool {
                     let generation = state.generation.saturating_add(1).max(1);
                     let mut replacement = if let Some(s) = try_connect_existing(
                         &self.opts.profile_dir,
-                        !self.opts.extensions.is_empty(),
+                        &self.opts.extensions,
                         &self.cdp_metrics,
                     )
                     .await
@@ -3982,7 +3989,7 @@ impl DebugTrace {
 /// set to false — the browser process is not ours to terminate.
 async fn try_connect_existing(
     profile_dir: &Path,
-    require_extensions: bool,
+    extensions: &[PathBuf],
     cdp_metrics: &Arc<CdpMetricsRegistry>,
 ) -> Option<BrowserState> {
     let port = read_devtools_port(profile_dir)?;
@@ -3998,7 +4005,11 @@ async fn try_connect_existing(
     )
     .await
     .ok()?;
-    if require_extensions && !chromium_has_extension_target(&conn).await.ok()? {
+    if !extensions.is_empty()
+        && require_extension_target(&conn, profile_dir, extensions)
+            .await
+            .is_err()
+    {
         return None;
     }
     let alive = process::browser_pid_alive(profile_dir);
@@ -4017,9 +4028,75 @@ async fn try_connect_existing(
     })
 }
 
-async fn chromium_has_extension_target(conn: &CdpConnection) -> Result<bool, CdpError> {
+async fn extension_target_count(conn: &CdpConnection) -> Result<usize, CdpError> {
     let result = conn.command(None, "Target.getTargets", obj(&[])).await?;
-    Ok(format!("{result:?}").contains("chrome-extension://"))
+    Ok(value_array(get_field(&result, "targetInfos"))
+        .iter()
+        .filter(|target| {
+            field_str(target, "url")
+                .is_some_and(|url| url.starts_with("chrome-extension://"))
+        })
+        .count())
+}
+
+/// Verify that Chromium actually activated the unpacked extensions requested
+/// at launch. A directory and a `--load-extension` argument are not evidence
+/// of activation: a persistent profile can retain an extension's disabled
+/// state, so startup must fail before callers navigate without their policy.
+pub(crate) async fn require_extension_target(
+    conn: &CdpConnection,
+    profile_dir: &Path,
+    extensions: &[PathBuf],
+) -> Result<(), String> {
+    if !extensions_have_background_target(extensions)? {
+        return Ok(());
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut last_error = None;
+    loop {
+        match extension_target_count(conn).await {
+            Ok(count) if count > 0 => return Ok(()),
+            Ok(_) => {}
+            Err(error) => last_error = Some(error.to_string()),
+        }
+        if Instant::now() >= deadline {
+            let detail = last_error
+                .map(|error| format!(" ({error})"))
+                .unwrap_or_default();
+            return Err(format!(
+                "Chromium started with extensions, but no active chrome-extension target appeared for profile {}{detail}",
+                profile_dir.display()
+            ));
+        }
+        rt::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Return whether any configured extension declares a background page,
+/// service worker, or script. Content-script-only extensions do not create a
+/// target of their own, so they cannot be validated through Target.getTargets.
+fn extensions_have_background_target(extensions: &[PathBuf]) -> Result<bool, String> {
+    let mut has_background = false;
+    for path in extensions {
+        let manifest_path = path.join("manifest.json");
+        let manifest_text = std::fs::read_to_string(&manifest_path).map_err(|error| {
+            format!(
+                "read extension manifest {}: {error}",
+                manifest_path.display()
+            )
+        })?;
+        let manifest = json::from_str::<json::Value>(&manifest_text).map_err(|error| {
+            format!(
+                "parse extension manifest {}: {error}",
+                manifest_path.display()
+            )
+        })?;
+        let background = get_field(&manifest, "background");
+        has_background |= field_str(background, "page").is_some_and(|page| !page.is_empty())
+            || field_str(background, "service_worker").is_some_and(|worker| !worker.is_empty())
+            || !value_array(get_field(background, "scripts")).is_empty();
+    }
+    Ok(has_background)
 }
 
 async fn launch_managed_browser(
@@ -4133,6 +4210,26 @@ async fn launch_managed_browser(
                 continue;
             }
         };
+        if !opts.extensions.is_empty()
+            && let Err(error) =
+                require_extension_target(&conn, &opts.profile_dir, &opts.extensions).await
+        {
+            last_error = Some(error);
+            let pid = child.id();
+            rt::spawn_blocking(move || {
+                process::kill_process_group(pid);
+            })
+            .await
+            .ok();
+            let _ = child.wait();
+            let pd = opts.profile_dir.clone();
+            rt::spawn_blocking(move || {
+                process::terminate_profile_processes(&pd);
+            })
+            .await
+            .ok();
+            continue;
+        }
         save_devtools_port(&opts.profile_dir, port);
         return Ok(BrowserState {
             conn: Some(conn),
@@ -4215,6 +4312,11 @@ fn chromium_args(
     } else {
         "Translate,DialMediaRouteProvider,MediaRouter,OptimizationHints,GlobalMediaControls,PaintHolding,AvoidUnnecessaryBeforeUnloadCheckSync"
     };
+    let extension_disable_features = if extensions.is_empty() {
+        ",ExtensionManifestV2Disabled"
+    } else {
+        ",ExtensionManifestV2Disabled,ExtensionDisableUnsupportedDeveloper"
+    };
     args.extend([
         format!("--remote-debugging-port={port}"),
         format!("--user-data-dir={}", profile_dir.display()),
@@ -4222,7 +4324,7 @@ fn chromium_args(
         "--no-first-run".to_string(),
         "--no-default-browser-check".to_string(),
         "--use-mock-keychain".to_string(),
-        format!("--disable-features={disable_features},ExtensionManifestV2Disabled"),
+        format!("--disable-features={disable_features}{extension_disable_features}"),
         "--allow-running-insecure-content".to_string(),
         "--disable-hang-monitor".to_string(),
         "--disable-prompt-on-repost".to_string(),
@@ -4293,10 +4395,21 @@ pub(crate) async fn poll_devtools(
     }
 }
 
+/// Mark a managed profile as using extension developer mode before Chromium
+/// starts. Interactive launches use the same profile as crawler launches, so
+/// they must establish this preference too or Chromium can persist uBlock as a
+/// disabled unpacked extension.
+pub fn enable_extension_developer_mode(profile_dir: &Path) {
+    set_developer_mode_pref(profile_dir);
+}
+
 fn set_developer_mode_pref(profile_dir: &Path) {
     use std::io::Write;
 
-    let prefs_path = profile_dir.join("Preferences");
+    let prefs_path = profile_dir.join("Default").join("Preferences");
+    if let Some(parent) = prefs_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
     let mut prefs: json::Object = if prefs_path.exists() {
         match std::fs::read_to_string(&prefs_path) {
             Ok(text) => match json::from_str(&text) {
@@ -6300,6 +6413,34 @@ mod tests {
         );
         assert!(!args.iter().any(|arg| arg == "--disable-component-update"));
         assert!(args.contains(&"--load-extension=/tmp/ext-a,/tmp/ext-b".to_string()));
+        let disable_features = args
+            .iter()
+            .find_map(|arg| arg.strip_prefix("--disable-features="))
+            .expect("extension launch should include a disable-features argument");
+        assert!(disable_features
+            .split(',')
+            .any(|feature| feature == "ExtensionDisableUnsupportedDeveloper"));
+    }
+
+    #[test]
+    fn developer_mode_pref_is_written_to_default_profile() {
+        let root = std::env::temp_dir().join(format!(
+            "shadowdriver-developer-mode-{}-{}",
+            std::process::id(),
+            fastrand::u64(..)
+        ));
+        set_developer_mode_pref(&root);
+
+        assert!(!root.join("Preferences").exists());
+        let prefs: json::Value =
+            json::from_str(&std::fs::read_to_string(root.join("Default/Preferences")).unwrap())
+                .unwrap();
+        assert!(get_field(
+            get_field(&get_field(&prefs, "extensions"), "ui"),
+            "developer_mode"
+        )
+        .as_bool());
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[test]

@@ -331,6 +331,17 @@ impl CrawlerSession {
                 .map_err(|message| {
                     CrawlerError::protocol(ProtocolErrorKind::ConnectionDead, message)
                 })?;
+            if !opts.extensions.is_empty() {
+                crate::chromium::require_extension_target(
+                    &conn,
+                    &opts.profile_dir,
+                    &opts.extensions,
+                )
+                .await
+                .map_err(|message| {
+                    CrawlerError::backend(BackendErrorKind::Startup, message)
+                })?;
+            }
             return Ok(connect_chromium(
                 conn,
                 &opts.profile_dir,
@@ -362,7 +373,13 @@ impl CrawlerSession {
                         // it would silently skip uBlock, so require an
                         // extension target before accepting the connection.
                         if !opts.extensions.is_empty()
-                            && !chromium_has_extension_target(&conn).await.unwrap_or(false)
+                            && crate::chromium::require_extension_target(
+                                &conn,
+                                &opts.profile_dir,
+                                &opts.extensions,
+                            )
+                            .await
+                            .is_err()
                         {
                             process::terminate_profile_processes(&opts.profile_dir);
                             crate::chromium::cleanup_chromium_profile(&opts.profile_dir);
@@ -445,6 +462,18 @@ impl CrawlerSession {
             .map_err(|message| {
                 CrawlerError::protocol(ProtocolErrorKind::ConnectionDead, message)
             })?;
+        if !opts.extensions.is_empty()
+            && let Err(message) = crate::chromium::require_extension_target(
+                &conn,
+                &opts.profile_dir,
+                &opts.extensions,
+            )
+            .await
+        {
+            let _ = rt::spawn_blocking(move || process::kill_process_group(child.id())).await;
+            process::terminate_profile_processes(&opts.profile_dir);
+            return Err(CrawlerError::backend(BackendErrorKind::Startup, message));
+        }
         crate::chromium::save_devtools_port(&opts.profile_dir, port);
         Ok(connect_chromium(
             conn,
@@ -1000,13 +1029,6 @@ async fn try_attach_initial_target(
         return Some((target_id, session_id.to_string()));
     }
     None
-}
-
-async fn chromium_has_extension_target(
-    conn: &CdpConnection,
-) -> Result<bool, crate::chromium::CdpError> {
-    let result = conn.command(None, "Target.getTargets", obj(&[])).await?;
-    Ok(format!("{result:?}").contains("chrome-extension://"))
 }
 
 async fn chromium_tab_command(
