@@ -201,6 +201,25 @@ class TestBrowserSessionAsync:
             await tab.close()
             await browser.close(terminate=True)
 
+    @pytest.mark.asyncio
+    async def test_new_tabs_remain_independent_when_initially_blank(self, tmp_path: Path) -> None:
+        browser, startup = await shadowdriver.ensure_browser(
+            profile_dir=tmp_path / "profile",
+            persistent=False,
+        )
+        second = await browser.new_tab()
+        third = await browser.new_tab()
+        try:
+            await second.navigate("about:blank#second")
+            await third.navigate("about:blank#third")
+            assert await second.evaluate("location.href") == "about:blank#second"
+            assert await third.evaluate("location.href") == "about:blank#third"
+        finally:
+            await startup.close()
+            await second.close()
+            await third.close()
+            await browser.close(terminate=True)
+
 
 class TestBrowserWindowLifecycle:
     """Crash detection for interactive browser windows.
