@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use miniserde::json;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use crate::chromium::{CdpConnection, CdpError, CdpErrorKind, CdpEvent, HandlerGuard};
 use crate::process;
@@ -223,12 +223,19 @@ struct ChromiumSessionInner {
     profile_dir: PathBuf,
     child: Mutex<Option<std::process::Child>>,
     targets: Mutex<FxHashMap<String, String>>,
-    claimed_initial_targets: Mutex<FxHashSet<String>>,
+    tab_creation: crate::rt::sync::AsyncMutex<TabCreationState>,
     internal_handlers: Mutex<Vec<HandlerGuard>>,
     persistent: bool,
     control_url: Option<String>,
     provenance_config: CrawlerProvenanceConfig,
     provenance: Mutex<Option<BrowserSessionProvenance>>,
+}
+
+struct TabCreationState {
+    // Target allocation is serialized so only the first allocation can adopt
+    // Chromium's startup page; later allocations always create their own
+    // target, even when another tab is still at about:blank.
+    startup_target_claimed: bool,
 }
 
 #[derive(Clone)]
@@ -518,7 +525,6 @@ impl CrawlerSession {
             let mut targets = inner.targets.lock().unwrap();
             std::mem::take(&mut *targets)
         };
-        inner.claimed_initial_targets.lock().unwrap().clear();
         for (_, target_id) in targets {
             let _ = inner
                 .conn
@@ -609,11 +615,6 @@ impl CrawlerTab {
         let inner = &self.session.inner;
         let target_id = inner.targets.lock().unwrap().remove(&self.context);
         if let Some(target_id) = target_id {
-            inner
-                .claimed_initial_targets
-                .lock()
-                .unwrap()
-                .remove(&target_id);
             return inner
                 .conn
                 .command(
@@ -883,7 +884,9 @@ fn connect_chromium(
             profile_dir: profile_dir.to_path_buf(),
             child: Mutex::new(child),
             targets: Mutex::new(FxHashMap::default()),
-            claimed_initial_targets: Mutex::new(FxHashSet::default()),
+            tab_creation: crate::rt::sync::AsyncMutex::new(TabCreationState {
+                startup_target_claimed: false,
+            }),
             internal_handlers: Mutex::new(Vec::new()),
             persistent,
             control_url,
@@ -896,59 +899,63 @@ fn connect_chromium(
 impl CrawlerSession {
     async fn new_chromium_tab(&self, opts: TabOptions) -> Result<CrawlerTab, CrawlerError> {
         let inner = &self.inner;
-        // Try to reuse the initial about:blank target the browser opened at
-        // startup. Creating a second target via Target.createTarget leaves the
-        // initial tab orphaned, which on macOS can steal keyboard focus from
-        // the tab we actually navigate.
-        let (target_id, context) = if let Some((tid, sid)) =
-            try_attach_initial_target(&inner.conn, &inner.claimed_initial_targets).await
-        {
-            (tid, sid)
-        } else {
-            let target = inner
-                .conn
-                .command(
-                    None,
-                    "Target.createTarget",
-                    obj(&[("url", strv("about:blank"))]),
-                )
-                .await
-                .map_err(CrawlerError::from)?;
-            let tid = field_str(&target, "targetId")
-                .ok_or_else(|| {
-                    CrawlerError::protocol(
-                        ProtocolErrorKind::MissingField,
-                        "Target.createTarget missing targetId",
+        let context = {
+            let mut creation = inner.tab_creation.lock().await;
+            let startup_target = if !creation.startup_target_claimed {
+                creation.startup_target_claimed = true;
+                try_attach_initial_target(&inner.conn).await
+            } else {
+                None
+            };
+            let (target_id, context) = if let Some((tid, sid)) = startup_target {
+                (tid, sid)
+            } else {
+                let target = inner
+                    .conn
+                    .command(
+                        None,
+                        "Target.createTarget",
+                        obj(&[("url", strv("about:blank"))]),
                     )
-                })?
-                .to_string();
-            let attach = inner
-                .conn
-                .command(
-                    None,
-                    "Target.attachToTarget",
-                    obj(&[
-                        ("targetId", strv(&tid)),
-                        ("flatten", json::Value::Bool(true)),
-                    ]),
-                )
-                .await
-                .map_err(CrawlerError::from)?;
-            let sid = field_str(&attach, "sessionId")
-                .ok_or_else(|| {
-                    CrawlerError::protocol(
-                        ProtocolErrorKind::MissingField,
-                        "Target.attachToTarget missing sessionId",
+                    .await
+                    .map_err(CrawlerError::from)?;
+                let tid = field_str(&target, "targetId")
+                    .ok_or_else(|| {
+                        CrawlerError::protocol(
+                            ProtocolErrorKind::MissingField,
+                            "Target.createTarget missing targetId",
+                        )
+                    })?
+                    .to_string();
+                let attach = inner
+                    .conn
+                    .command(
+                        None,
+                        "Target.attachToTarget",
+                        obj(&[
+                            ("targetId", strv(&tid)),
+                            ("flatten", json::Value::Bool(true)),
+                        ]),
                     )
-                })?
-                .to_string();
-            (tid, sid)
+                    .await
+                    .map_err(CrawlerError::from)?;
+                let sid = field_str(&attach, "sessionId")
+                    .ok_or_else(|| {
+                        CrawlerError::protocol(
+                            ProtocolErrorKind::MissingField,
+                            "Target.attachToTarget missing sessionId",
+                        )
+                    })?
+                    .to_string();
+                (tid, sid)
+            };
+            inner
+                .targets
+                .lock()
+                .unwrap()
+                .insert(context.clone(), target_id);
+            context
         };
-        inner
-            .targets
-            .lock()
-            .unwrap()
-            .insert(context.clone(), target_id);
 
         for method in ["Page.enable", "Runtime.enable", "Network.enable"] {
             inner
@@ -981,10 +988,7 @@ impl CrawlerSession {
 /// at startup. Returns (targetId, sessionId) on success, None if no suitable
 /// target exists (e.g. attaching to an already-controlled browser that had
 /// its initial tab closed).
-async fn try_attach_initial_target(
-    conn: &CdpConnection,
-    claimed_targets: &Mutex<FxHashSet<String>>,
-) -> Option<(String, String)> {
+async fn try_attach_initial_target(conn: &CdpConnection) -> Option<(String, String)> {
     let result = conn
         .command(None, "Target.getTargets", obj(&[]))
         .await
@@ -1004,9 +1008,6 @@ async fn try_attach_initial_target(
             continue;
         }
         let target_id = field_str(target, "targetId")?.to_string();
-        if !claimed_targets.lock().unwrap().insert(target_id.clone()) {
-            continue;
-        }
         let attach = conn
             .command(
                 None,
@@ -1017,13 +1018,8 @@ async fn try_attach_initial_target(
                 ]),
             )
             .await
-            .ok();
-        let Some(attach) = attach else {
-            claimed_targets.lock().unwrap().remove(&target_id);
-            continue;
-        };
+            .ok()?;
         let Some(session_id) = field_str(&attach, "sessionId") else {
-            claimed_targets.lock().unwrap().remove(&target_id);
             continue;
         };
         return Some((target_id, session_id.to_string()));

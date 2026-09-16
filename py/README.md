@@ -138,6 +138,11 @@ tab2 = await browser.new_tab()
 tab3 = await browser.new_tab(preload_script="window.__custom = 1")
 ```
 
+Each call owns a distinct page target. The first tab may adopt Chromium's
+startup `about:blank` target; later calls always create a fresh target, even
+when an existing tab is still blank. This keeps tabs independent when they
+are allocated before concurrent workers begin navigating.
+
 ## Raw commands
 
 Send arbitrary CDP commands. This is the escape hatch for protocol operations
