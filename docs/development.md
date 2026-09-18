@@ -1,0 +1,49 @@
+# Development
+
+## Commands
+
+Run commands from the repository root unless noted otherwise.
+
+| Goal | Command |
+|---|---|
+| Debug build | `make build` |
+| Optimized build | `cargo build --profile dist` |
+| Rust tests | `cargo test` |
+| Python tests | `uv --directory py run pytest` |
+| Both test suites | `make test` |
+| Rebuild the Python extension | `uv --directory py sync --reinstall-package shadowdriver` |
+| Build a wheel | `uv --directory py run --with maturin maturin build` |
+| Maintainer lint/format pass | `make lint` |
+
+`make lint` runs auto-fixing formatters and linters. Agents must not run it;
+the repository workflow leaves formatting and lint verification to the user.
+
+The `dist` profile is the production profile: fat LTO, one codegen unit, and
+stripped output. Maturin selects it through `py/pyproject.toml`.
+
+## Code boundaries
+
+- Keep the core crate dependency-lean. Use the existing local runtime facade
+  and focused crates rather than adding a framework.
+- Use `FxHashMap`/`FxHashSet` from `rustc-hash`; plain `HashMap` and `HashSet`
+  are denied by `clippy.toml`.
+- Keep browser-side JavaScript in `js/` and embed it with `include_str!`; do
+  not add runtime file reads for those scripts.
+- Keep Python browser operations awaitable so callers remain on one event loop.
+- Preserve comments that explain constraints, workarounds, or ownership. Do
+  not add banner or separator comments.
+
+## Contract changes
+
+Changes to public APIs, types, schemas, permissions, state transitions,
+transaction boundaries, or dependencies require matching tests and updated
+documentation. Prefer precise types and narrow interfaces that make invalid
+states difficult to represent.
+
+## Repository layout
+
+The workspace root contains the Rust library. `py/` is the PyO3/maturin
+workspace member and contains the Python package, stubs, and pytest suite.
+`tests/` contains Rust integration tests and browser fixtures. The `docs/`
+guides own architecture and operational explanations; `py/README.md` owns the
+Python API reference.
