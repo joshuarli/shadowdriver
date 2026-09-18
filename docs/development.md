@@ -27,8 +27,10 @@ stripped output. Maturin selects it through `py/pyproject.toml`.
   and focused crates rather than adding a framework.
 - Use `FxHashMap`/`FxHashSet` from `rustc-hash`; plain `HashMap` and `HashSet`
   are denied by `clippy.toml`.
-- Keep browser-side JavaScript in `js/` and embed it with `include_str!`; do
-  not add runtime file reads for those scripts.
+- Keep all library-owned browser JavaScript in `js/` and embed it with
+  `include_str!`; Rust may only add narrowly scoped runtime substitutions for
+  values such as URLs or diagnostic limits. Do not add inline scripts or
+  runtime file reads for those assets.
 - Keep Python browser operations awaitable so callers remain on one event loop.
 - Preserve comments that explain constraints, workarounds, or ownership. Do
   not add banner or separator comments.

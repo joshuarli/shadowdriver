@@ -19,47 +19,6 @@ pub type EventHandler = Box<dyn Fn(json::Value) + Send + Sync>;
 
 const DEFAULT_WIDTH: u64 = 1920;
 const DEFAULT_HEIGHT: u64 = 1080;
-const DEFAULT_STEALTH_JS: &str = r#"function () {
-    const dg = (obj, prop, value) => {
-        try { Object.defineProperty(obj, prop, { get: () => value, configurable: true }); } catch (_) {}
-    };
-    const dgIf = (obj, prop, value) => {
-        try { if (obj[prop] !== value) dg(obj, prop, value); } catch (_) {}
-    };
-    try {
-        if (navigator.webdriver !== undefined) {
-            Object.defineProperty(Navigator.prototype, "webdriver", { get: () => undefined, configurable: true });
-            Object.defineProperty(navigator, "webdriver", { get: () => undefined, configurable: true });
-        }
-    } catch (_) {}
-    try {
-        if (Notification.permission !== "default") {
-            Object.defineProperty(Notification, "permission", { get: () => "default", configurable: true });
-            const orig = navigator.permissions.query.bind(navigator.permissions);
-            navigator.permissions.query = (p) =>
-                p && p.name === "notifications"
-                    ? Promise.resolve({ state: Notification.permission, onchange: null })
-                    : orig(p);
-        }
-    } catch (_) {}
-    try {
-        if (document.hidden !== false)
-            Object.defineProperty(document, "hidden", { get: () => false, configurable: true });
-        if (document.visibilityState !== "visible")
-            Object.defineProperty(document, "visibilityState", { get: () => "visible", configurable: true });
-    } catch (_) {}
-    dgIf(window, "outerWidth", 1920);
-    dgIf(window, "outerHeight", 1080);
-    dgIf(window, "screenX", 0);
-    dgIf(window, "screenY", 25);
-    dgIf(screen, "width", 1920);
-    dgIf(screen, "height", 1080);
-    dgIf(screen, "availWidth", 1920);
-    dgIf(screen, "availHeight", 1055);
-    dgIf(screen, "colorDepth", 24);
-    dgIf(screen, "pixelDepth", 24);
-}"#;
-
 #[derive(Debug, Clone)]
 pub struct ChromiumSessionOptions {
     pub binary: PathBuf,
@@ -589,7 +548,7 @@ impl CrawlerTab {
     pub async fn ready(&self, timeout: Duration) -> Result<(), CrawlerError> {
         let deadline = crate::rt::Instant::now() + timeout;
         while crate::rt::Instant::now() < deadline {
-            if tab_readiness_ready(&self.evaluate(TAB_READINESS_JS).await?) {
+            if tab_readiness_ready(&self.evaluate(tab_readiness_js()).await?) {
                 return Ok(());
             }
             crate::rt::sleep(Duration::from_millis(100)).await;
@@ -720,27 +679,7 @@ impl CrawlerTab {
     }
 
     pub async fn fetch_bytes(&self, url: &str) -> Result<Vec<u8>, CrawlerError> {
-        let js = format!(
-            r#"
-                (async function() {{
-                    const res = await fetch({}, {{
-                        cache: "force-cache",
-                        credentials: "omit",
-                        mode: "cors"
-                    }});
-                    if (!res.ok) throw new Error("HTTP " + res.status);
-                    const buf = await res.arrayBuffer();
-                    const bytes = new Uint8Array(buf);
-                    let binary = "";
-                    const chunk = 0x8000;
-                    for (let i = 0; i < bytes.length; i += chunk) {{
-                        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-                    }}
-                    return btoa(binary);
-                }})()
-            "#,
-            json::to_string(&strv(url))
-        );
+        let js = fetch_bytes_js(url);
         let value = self.evaluate(&js).await?;
         let encoded = match value {
             json::Value::String(s) => s,
@@ -798,7 +737,7 @@ impl CrawlerTab {
 
     pub async fn human_scroll(&self, target_y: f64) -> Result<(), CrawlerError> {
         let current = self
-            .evaluate("window.scrollY")
+            .evaluate(scroll_y_js())
             .await?
             .as_f64()
             .unwrap_or_default();
@@ -972,7 +911,7 @@ impl CrawlerSession {
             .await
             .ok();
         if opts.apply_stealth {
-            tab.add_preload_script(DEFAULT_STEALTH_JS).await.ok();
+            tab.add_preload_script(default_stealth_js()).await.ok();
         }
         if let Some(script) = opts.preload_script {
             tab.add_preload_script(&script).await.ok();
@@ -1088,18 +1027,6 @@ async fn chromium_evaluate(
     }
     Ok(get_field(get_field(&result, "result"), "value").clone())
 }
-
-const TAB_READINESS_JS: &str = r#"(() => {
-    const state = window.__grabReadinessSnapshot ? window.__grabReadinessSnapshot() : {};
-    return {
-        documentReady: document.readyState === "complete",
-        pendingTimers: state.pendingTimers || 0,
-        pendingAnimationFrames: state.pendingAnimationFrames || 0,
-        pendingNetwork: state.pendingNetwork || 0,
-        pendingXhr: state.pendingXhr || 0,
-        lastMutation: state.lastMutation || 0
-    };
-})()"#;
 
 fn tab_readiness_ready(value: &json::Value) -> bool {
     let document_ready = matches!(get_field(value, "documentReady"), json::Value::Bool(true));
@@ -1274,6 +1201,25 @@ fn array(values: Vec<json::Value>) -> json::Value {
 
 fn strv(s: &str) -> json::Value {
     json::Value::String(s.to_string())
+}
+
+fn default_stealth_js() -> &'static str {
+    include_str!("../js/crawler/stealth.js")
+}
+
+fn fetch_bytes_js(url: &str) -> String {
+    include_str!("../js/crawler/fetch_bytes.js").replace(
+        "__SHADOWDRIVER_FETCH_URL__",
+        &json::to_string(&strv(url)),
+    )
+}
+
+fn scroll_y_js() -> &'static str {
+    include_str!("../js/crawler/scroll_y.js")
+}
+
+fn tab_readiness_js() -> &'static str {
+    include_str!("../js/crawler/tab_readiness.js")
 }
 
 fn num(n: u64) -> json::Value {
