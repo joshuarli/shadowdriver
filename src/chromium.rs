@@ -2737,7 +2737,7 @@ impl Pool {
         let combined_json = eval_string(
             conn,
             session_id,
-            "JSON.stringify({html:document.documentElement.outerHTML,url:location.href,title:document.title,canvases:window._grabCanvases||[],readiness:window.__grabReadinessSnapshot?window.__grabReadinessSnapshot():{}})",
+            page_serialization_js(),
         )
         .await?;
         trace.record_phase("html_captured");
@@ -5591,9 +5591,7 @@ async fn capture_page_fingerprint(
     conn: &CdpConnection,
     session_id: &str,
 ) -> Option<PageFingerprint> {
-    let expression = format!(
-        "(() => {{ const raw = document.body ? document.body.innerText : ''; const text = raw.replace(/\\s+/g, ' ').trim(); const limit = {MAX_FINGERPRINT_TEXT_BYTES}; return JSON.stringify({{text:text.slice(0, limit),textTruncated:text.length > limit,elementCount:document.getElementsByTagName('*').length,linkCount:document.links.length,imageCount:document.images.length,loadedImageCount:Array.from(document.images).filter((image) => image.complete && image.naturalWidth > 0).length,stylesheetCount:document.styleSheets.length,controlCount:document.querySelectorAll('input,select,textarea,button').length,documentWidth:Math.max(document.documentElement.scrollWidth, document.body ? document.body.scrollWidth : 0),documentHeight:Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0),viewportWidth:window.innerWidth,viewportHeight:window.innerHeight}}); }})()"
-    );
+    let expression = page_fingerprint_js();
     let raw = eval_string(conn, session_id, &expression).await.ok()?;
     let value = json::from_str::<json::Value>(&raw).ok()?;
     let text = field_str(&value, "text").unwrap_or("");
@@ -5930,6 +5928,17 @@ fn auto_scroll_js() -> &'static str {
 
 fn preload_assets_js() -> &'static str {
     include_str!("../js/preload.js")
+}
+
+fn page_fingerprint_js() -> String {
+    include_str!("../js/chromium/page_fingerprint.js").replace(
+        "__SHADOWDRIVER_FINGERPRINT_LIMIT__",
+        &MAX_FINGERPRINT_TEXT_BYTES.to_string(),
+    )
+}
+
+fn page_serialization_js() -> &'static str {
+    include_str!("../js/chromium/serialize_page.js")
 }
 
 fn str(s: &str) -> json::Value {
