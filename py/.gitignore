@@ -3,3 +3,5 @@ __pycache__/
 .venv/
 dist/
 python/shadowdriver/_native*.so
+python/shadowdriver/_native*.dylib
+python/shadowdriver/_native*.pyd

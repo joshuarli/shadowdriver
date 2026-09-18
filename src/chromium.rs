@@ -755,7 +755,7 @@ pub struct ChromiumStartupOptions {
 impl ChromiumStartupOptions {
     pub fn new(profile_root: PathBuf) -> Self {
         ChromiumStartupOptions {
-            binary: PathBuf::from(crate::DEFAULT_CHROMIUM_BINARY),
+            binary: crate::default_chromium_binary(),
             profile_root,
             headless: true,
             http_only: false,
@@ -763,6 +763,86 @@ impl ChromiumStartupOptions {
             extensions: Vec::new(),
         }
     }
+}
+
+/// Resolve the Chromium executable without making callers know about the host
+/// operating system. An explicit environment override wins, followed by
+/// conventional application locations and finally a small PATH search.
+pub fn default_chromium_binary() -> PathBuf {
+    if let Some(path) = std::env::var_os("SHADOWDRIVER_CHROMIUM_BINARY")
+        .filter(|path| !path.is_empty())
+    {
+        return PathBuf::from(path);
+    }
+
+    #[cfg(target_os = "macos")]
+    let candidates = [
+        crate::DEFAULT_CHROMIUM_BINARY,
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    ];
+    #[cfg(target_os = "linux")]
+    let candidates = [
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+        "/usr/bin/google-chrome",
+        "/usr/bin/google-chrome-stable",
+        "/snap/bin/chromium",
+    ];
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let candidates = [crate::DEFAULT_CHROMIUM_BINARY];
+
+    for candidate in candidates {
+        let path = Path::new(candidate);
+        if is_executable_file(path) {
+            return path.to_path_buf();
+        }
+    }
+
+    for name in [
+        "chromium",
+        "chromium-browser",
+        "google-chrome",
+        "google-chrome-stable",
+        "chrome",
+        "microsoft-edge",
+    ] {
+        if let Some(path) = find_on_path(name) {
+            return path;
+        }
+    }
+
+    PathBuf::from(crate::DEFAULT_CHROMIUM_BINARY)
+}
+
+fn find_on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    for directory in std::env::split_paths(&path) {
+        if directory.as_os_str().is_empty() {
+            continue;
+        }
+        let candidate = directory.join(name);
+        if is_executable_file(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+#[cfg(unix)]
+fn is_executable_file(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    path.is_file()
+        && path
+            .metadata()
+            .is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable_file(path: &Path) -> bool {
+    path.is_file()
 }
 
 /// The fully resolved launch environment used by shadowdriver's Chromium

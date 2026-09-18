@@ -8,12 +8,25 @@ native Rust driver with no intermediate Selenium or WebDriver server.
 ## Installation
 
 ```bash
-uv add /path/to/crates/shadowdriver-py
+pip install shadowdriver
 # or
-pip install /path/to/crates/shadowdriver-py
+uv add shadowdriver
 ```
 
-Requires Python ≥ 3.13. Chromium must be installed on the host.
+ShadowDriver requires Python ≥ 3.13 and supports GIL-enabled CPython on macOS
+11 or newer, with arm64 and x86_64 wheels. Chromium is an external prerequisite
+and is not bundled into the package.
+
+Chromium is selected in this order:
+
+1. `SHADOWDRIVER_CHROMIUM_BINARY`, when set to an explicit executable path.
+2. Standard macOS Chromium, Google Chrome, and Microsoft Edge application paths.
+3. Executables named `chromium`, `chromium-browser`, `google-chrome`,
+   `google-chrome-stable`, `chrome`, or `microsoft-edge` on `PATH`.
+
+The same resolver is used by `ensure_browser()` and
+`default_chromium_binary()`. A missing or unusable executable raises
+`BackendError` when a browser operation starts.
 
 ## Quick start
 
@@ -161,12 +174,11 @@ Subscribe to browser events and run Python callbacks:
 
 ```python
 def on_navigation(params):
-    url = params.get("url")
-    context = params.get("context")
-    print(f"[{context}] navigated to {url}")
+    response = params.get("response") or {}
+    print(f"response started: {response.get('url')}")
 
 
-tab.add_handler("browsingContext.navigationStarted", on_navigation)
+tab.add_handler("network.responseStarted", on_navigation)
 ```
 
 Handlers can be async — the callback's return value is inspected and awaited
@@ -224,8 +236,7 @@ patterns = [
 await tab.block_requests(patterns)
 ```
 
-Pattern fields (`protocol`, `hostname`, `port`, `pathname`, `search`) are all
-optional — omitted fields match anything.
+Each pattern must provide `protocol`, `hostname`, and `pathname` string fields.
 
 ## Extensions (uBlock Origin)
 
@@ -282,7 +293,8 @@ You can also pass any unpacked Chrome extension directory directly:
 ```python
 browser, tab = await shadowdriver.ensure_browser(
     extensions=[Path("/path/to/extension")],
-)```
+)
+```
 
 ## Human-like interaction
 
@@ -344,7 +356,7 @@ finally:
 
 ## Error handling
 
-Three exception types are raised from the library:
+Five public exception types are raised from the library:
 
 | Exception | When |
 |---|---|

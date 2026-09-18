@@ -14,17 +14,17 @@ import argparse
 import email
 import sys
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 REQUIRED_PREFIXES = ("shadowdriver/__init__.py", "shadowdriver/py.typed", "shadowdriver/_native.pyi")
 
-FORBIDDEN_SUBSTRINGS = (
-    "node_modules/",
-    "/target/",
-    "__pycache__/",
-    ".pytest_cache/",
-    ".git/",
-)
+FORBIDDEN_COMPONENTS = {
+    ".git",
+    ".pytest_cache",
+    "__pycache__",
+    "node_modules",
+    "target",
+}
 
 FORBIDDEN_SUFFIXES = (
     ".rs",
@@ -37,6 +37,8 @@ FORBIDDEN_SUFFIXES = (
     ".oxlintrc.json",
     ".oxfmtrc.json",
 )
+
+NATIVE_SUFFIXES = (".so", ".pyd", ".dylib")
 
 
 def fail(message: str) -> int:
@@ -58,30 +60,34 @@ def verify_wheel(path: Path, expected_version: str | None) -> int:
             if required not in names:
                 return fail(f"{path}: missing required file {required}")
 
-        native = [n for n in names if n.startswith("shadowdriver/_native.") and n != "shadowdriver/_native.pyi"]
+        native = [n for n in names if n.startswith("shadowdriver/_native.") and n.endswith(NATIVE_SUFFIXES)]
         if len(native) != 1:
             return fail(f"{path}: expected exactly one native extension, found {native}")
-        if not native[0].endswith((".so", ".pyd", ".dylib")):
-            return fail(f"{path}: unexpected native suffix: {native[0]}")
 
-        if "shadowdriver.so" in names or "shadowdriver.pyd" in names:
-            return fail(f"{path}: legacy top-level native artifact must not ship alongside the package")
+        extra_native = [
+            name
+            for name in names
+            if name.endswith(NATIVE_SUFFIXES) and name != native[0]
+        ]
+        if extra_native:
+            return fail(f"{path}: unexpected native artifacts: {extra_native}")
 
         for name in names:
             lowered = name.lower()
-            if any(part in lowered for part in FORBIDDEN_SUBSTRINGS) or lowered.endswith(FORBIDDEN_SUFFIXES):
+            parts = {part.casefold() for part in PurePosixPath(name).parts}
+            if parts & FORBIDDEN_COMPONENTS or lowered.endswith(tuple(s.casefold() for s in FORBIDDEN_SUFFIXES)):
                 return fail(f"{path}: forbidden source/build artifact in wheel: {name}")
 
-        dist_info = next((n.split("/")[0] for n in names if n.endswith(".dist-info/METADATA")), None)
-        if dist_info is None:
+        dist_infos = {n.split("/", 1)[0] for n in names if n.endswith(".dist-info/METADATA")}
+        if len(dist_infos) != 1:
+            return fail(f"{path}: expected exactly one .dist-info/METADATA, found {sorted(dist_infos)}")
+        dist_info = next(iter(dist_infos))
+        if not any(n == f"{dist_info}/METADATA" for n in names):
             return fail(f"{path}: missing .dist-info/METADATA")
         if not any(n == f"{dist_info}/WHEEL" for n in names):
             return fail(f"{path}: missing .dist-info/WHEEL")
         if not any(n == f"{dist_info}/RECORD" for n in names):
             return fail(f"{path}: missing .dist-info/RECORD")
-        if not any(n.startswith(f"{dist_info}/licenses/") for n in names):
-            return fail(f"{path}: missing packaged license file under {dist_info}/licenses/")
-
         metadata = email.message_from_bytes(archive.read(f"{dist_info}/METADATA"))
         name = metadata.get("Name")
         version = metadata.get("Version")
@@ -91,26 +97,38 @@ def verify_wheel(path: Path, expected_version: str | None) -> int:
             return fail(f"{path}: empty Version metadata")
         if expected_version is not None and version != expected_version:
             return fail(f"{path}: version {version!r} != expected {expected_version!r}")
+        filename_parts = path.name[:-4].split("-")
+        if len(filename_parts) < 5 or filename_parts[0] != "shadowdriver":
+            return fail(f"{path}: filename is not a shadowdriver wheel")
+        if filename_parts[1] != version:
+            return fail(f"{path}: filename version {filename_parts[1]!r} != metadata {version!r}")
+        if dist_info != f"shadowdriver-{version}.dist-info":
+            return fail(f"{path}: dist-info directory {dist_info!r} does not match version {version!r}")
 
         requires_python = metadata.get("Requires-Python") or ""
-        if "3.13" not in requires_python:
-            return fail(f"{path}: Requires-Python {requires_python!r} does not pin >= 3.13")
+        if requires_python.replace(" ", "") != ">=3.13":
+            return fail(f"{path}: Requires-Python must be exactly '>=3.13', got {requires_python!r}")
         if metadata.get_all("Requires-Dist"):
             return fail(f"{path}: unexpected runtime dependencies: {metadata.get_all('Requires-Dist')}")
-        if not (metadata.get("License-Expression") or metadata.get("License")):
-            return fail(f"{path}: missing license metadata")
+        if metadata.get("License-Expression") != "MIT":
+            return fail(f"{path}: missing SPDX MIT license expression")
+        if not metadata.get_all("License-File"):
+            return fail(f"{path}: missing License-File metadata")
+        if not any(n.startswith(f"{dist_info}/licenses/") for n in names):
+            return fail(f"{path}: missing packaged license file under {dist_info}/licenses/")
 
         wheel_info = email.message_from_bytes(archive.read(f"{dist_info}/WHEEL"))
         tags = wheel_info.get_all("Tag") or []
         if not tags:
             return fail(f"{path}: no Tag entries in WHEEL")
-        if not any("-abi3-" in tag for tag in tags):
-            return fail(f"{path}: expected an abi3 tag, found {tags}")
+        if not all(tag.startswith("cp313-abi3-") for tag in tags):
+            return fail(f"{path}: expected only cp313-abi3 tags, found {tags}")
         for tag in tags:
-            parts = tag.split("-")
-            platform = parts[-1]
-            if platform.startswith("linux_") and not platform.startswith(("manylinux", "musllinux")):
-                return fail(f"{path}: non-portable Linux tag {platform!r}; build manylinux instead")
+            platform = tag.split("-", 2)[2]
+            if not platform.startswith("macosx_11_0_"):
+                return fail(f"{path}: unsupported platform tag {platform!r}; only macOS 11 wheels are released")
+            if not platform.endswith(("_arm64", "_x86_64", "_universal2")):
+                return fail(f"{path}: unsupported macOS architecture in tag {platform!r}")
 
     print(f"verify_wheel: ok: {path.name} ({native[0]}, version {version})")
     return 0
