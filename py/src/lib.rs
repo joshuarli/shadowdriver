@@ -1,3 +1,22 @@
+//! Python bindings for shadowdriver (`shadowdriver._native`).
+//!
+//! The compiled extension is private. The public package is `shadowdriver`
+//! (see `python/shadowdriver/__init__.py`), which re-exports the names
+//! defined here. Exception and class `__module__` metadata intentionally
+//! names the public `shadowdriver` package rather than this module.
+//!
+//! Async bridge: every `async fn` below uses PyO3's built-in
+//! `experimental-async` support, which polls the Rust future from the calling
+//! Python event loop while the underlying work runs on shadowdriver's own
+//! `async-executor`/`async-io` threads (`crate::rt`). The
+//! `pyo3-async-runtimes` generic adapter was investigated and deliberately
+//! rejected: it would add a new dependency subtree and require rewriting
+//! every method into a manual `future_into_py` wrapper with `'static` bounds,
+//! while the built-in bridge already preserves asyncio semantics,
+//! cancellation, contextvars-agnostic behavior, and error propagation (see
+//! `py/tests/test_async_boundary.py`). Never introduce Tokio or async-std
+//! merely for Python interop.
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -7,8 +26,7 @@ use ::shadowdriver::{
     BlockPattern, ChromiumSessionOptions, ChromiumStartupOptions, CrawlerError, CrawlerSession,
     CrawlerTab, TabOptions, UBLOCK_ORIGIN_VERSION,
     chromium_startup_environment as chromium_startup_environment_impl,
-    enable_extension_developer_mode,
-    ensure_ublock_origin as ensure_ublock_origin_impl,
+    enable_extension_developer_mode, ensure_ublock_origin as ensure_ublock_origin_impl,
 };
 use miniserde::json;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
@@ -16,6 +34,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList};
 
 pyo3::create_exception!(shadowdriver, ProtocolError, pyo3::exceptions::PyException);
+// `shadowdriver` (not `shadowdriver._native`) keeps the public `__module__`
+// stable across the mixed-layout migration; see the module docs above.
 pyo3::create_exception!(
     shadowdriver,
     BrowserInUseError,
@@ -29,19 +49,19 @@ pyo3::create_exception!(
     pyo3::exceptions::PyException
 );
 
-#[pyclass(name = "Browser", skip_from_py_object)]
+#[pyclass(name = "Browser", module = "shadowdriver", skip_from_py_object)]
 #[derive(Clone)]
 struct PyBrowser {
     inner: CrawlerSession,
 }
 
-#[pyclass(name = "Tab")]
+#[pyclass(name = "Tab", module = "shadowdriver")]
 struct PyTab {
     inner: CrawlerTab,
     handlers: Mutex<Vec<::shadowdriver::CrawlerEventHandlerGuard>>,
 }
 
-#[pyclass(name = "BrowserSessionContext")]
+#[pyclass(name = "BrowserSessionContext", module = "shadowdriver")]
 struct PyBrowserSessionContext {
     options: PyOptions,
     state: Arc<Mutex<Option<(CrawlerSession, CrawlerTab)>>>,
@@ -99,7 +119,7 @@ impl PyBrowser {
         params: Option<Py<PyAny>>,
         timeout: f64,
     ) -> PyResult<Py<PyAny>> {
-        let _ = timeout;
+        validate_timeout_secs(timeout, "timeout")?;
         let session = self.inner.clone();
         let params = match &params {
             Some(p) => with_gil(|py| py_to_json(py, &p.bind(py)))?,
@@ -132,7 +152,7 @@ impl PyTab {
         params: Option<Py<PyAny>>,
         timeout: f64,
     ) -> PyResult<Py<PyAny>> {
-        let _ = timeout;
+        validate_timeout_secs(timeout, "timeout")?;
         let tab = self.inner.clone();
         let params = match &params {
             Some(p) => with_gil(|py| py_to_json(py, &p.bind(py)))?,
@@ -686,6 +706,7 @@ fn read_marker_seconds(marker: &Path) -> Option<u64> {
 }
 
 #[pymodule]
+#[pyo3(name = "_native")]
 fn shadowdriver(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add("ProtocolError", _py.get_type::<ProtocolError>())?;
@@ -826,6 +847,11 @@ fn default_binary() -> PathBuf {
 }
 
 fn first_existing_chromium_binary() -> PathBuf {
+    // macOS bundle locations first: this preserves the long-standing macOS
+    // discovery order. PATH lookup follows so a user-installed `chromium`
+    // (e.g. Homebrew) is honored, then Linux executable names on any
+    // platform, then the default constant as a last resort.
+    #[cfg(target_os = "macos")]
     for path in [
         ::shadowdriver::DEFAULT_CHROMIUM_BINARY,
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -837,7 +863,61 @@ fn first_existing_chromium_binary() -> PathBuf {
             return path;
         }
     }
+    for name in [
+        "chromium",
+        "chromium-browser",
+        "google-chrome",
+        "google-chrome-stable",
+        "chrome",
+        "microsoft-edge",
+    ] {
+        if let Some(path) = find_on_path(name) {
+            return path;
+        }
+    }
     PathBuf::from(::shadowdriver::DEFAULT_CHROMIUM_BINARY)
+}
+
+/// Minimal `PATH` search for an executable file. This intentionally avoids a
+/// `which` dependency for a few lines of standard-library code.
+fn find_on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        let candidate = dir.join(name);
+        if is_executable_file(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+#[cfg(unix)]
+fn is_executable_file(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    path.is_file()
+        && path
+            .metadata()
+            .is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable_file(path: &Path) -> bool {
+    path.is_file()
+}
+
+/// CDP `command()` timeouts are enforced inside the Rust transport; the
+/// Python-side value is validated here so non-finite or negative durations
+/// fail fast with a Python-native error instead of being silently accepted.
+fn validate_timeout_secs(timeout: f64, what: &str) -> PyResult<()> {
+    if !timeout.is_finite() || timeout < 0.0 {
+        return Err(PyValueError::new_err(format!(
+            "{what} must be a finite duration in seconds >= 0"
+        )));
+    }
+    Ok(())
 }
 
 fn managed_profile_dir() -> PathBuf {

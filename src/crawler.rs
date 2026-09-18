@@ -304,9 +304,7 @@ impl CrawlerSession {
                     &opts.extensions,
                 )
                 .await
-                .map_err(|message| {
-                    CrawlerError::backend(BackendErrorKind::Startup, message)
-                })?;
+                .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
             }
             return Ok(connect_chromium(
                 conn,

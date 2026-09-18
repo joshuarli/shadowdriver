@@ -7,12 +7,22 @@ mod support;
 use support::chromium::{ManagedChromium, browser_test_lock, temp_profile_dir};
 use support::http::{LocalHttpServer, Response};
 
-fn generated_sources() -> [(&'static str, &'static str); 14] {    [
-        ("document_start", include_str!("../js/generated/document_start.js")),
+fn generated_sources() -> [(&'static str, &'static str); 14] {
+    [
+        (
+            "document_start",
+            include_str!("../js/generated/document_start.js"),
+        ),
         ("dom_settle", include_str!("../js/generated/dom_settle.js")),
-        ("final_readiness", include_str!("../js/generated/final_readiness.js")),
+        (
+            "final_readiness",
+            include_str!("../js/generated/final_readiness.js"),
+        ),
         ("force_lazy", include_str!("../js/generated/force_lazy.js")),
-        ("pre_capture", include_str!("../js/generated/pre_capture.js")),
+        (
+            "pre_capture",
+            include_str!("../js/generated/pre_capture.js"),
+        ),
         ("preload", include_str!("../js/generated/preload.js")),
         (
             "chromium/scroll",
@@ -112,8 +122,7 @@ fn fetch_bytes_expression(url: &str) -> String {
 async fn browser_session(
     profile: &str,
 ) -> Result<(ManagedChromium, CrawlerSession), Box<dyn std::error::Error>> {
-    let browser =
-        ManagedChromium::launch(temp_profile_dir(profile), Vec::new(), false).await?;
+    let browser = ManagedChromium::launch(temp_profile_dir(profile), Vec::new(), false).await?;
     let mut options = ChromiumSessionOptions::new(
         browser.environment.binary.clone(),
         browser.environment.profile_dir.clone(),
@@ -127,8 +136,10 @@ async fn new_tab_with_stealth(
     session: &CrawlerSession,
     stealth: bool,
 ) -> Result<shadowdriver::CrawlerTab, Box<dyn std::error::Error>> {
-    let mut options = TabOptions::default();
-    options.apply_stealth = stealth;
+    let options = TabOptions {
+        apply_stealth: stealth,
+        ..TabOptions::default()
+    };
     Ok(session.new_tab(options).await?)
 }
 
@@ -151,8 +162,8 @@ async fn install_document_start(
 
 #[test]
 #[ignore = "requires Chromium"]
-fn scroll_awaits_async_work_and_returns_completion_value(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn scroll_awaits_async_work_and_returns_completion_value() -> Result<(), Box<dyn std::error::Error>>
+{
     let _browser_lock = browser_test_lock();
     async_io::block_on(async {
         let server = LocalHttpServer::bind_handler(|request| match request.target.as_str() {
@@ -169,12 +180,13 @@ fn scroll_awaits_async_work_and_returns_completion_value(
         let value = tab
             .evaluate(include_str!("../js/generated/chromium/scroll.js"))
             .await?;
-        assert!(matches!(value, Value::Bool(true)), "scroll must resolve true, got {value:?}");
+        assert!(
+            matches!(value, Value::Bool(true)),
+            "scroll must resolve true, got {value:?}"
+        );
         // Control: wrapping the promise so the outer expression returns
         // undefined must be observable as a null completion value.
-        let broken = tab
-            .evaluate("(() => { (async () => true)(); })()")
-            .await?;
+        let broken = tab.evaluate("(() => { (async () => true)(); })()").await?;
         assert!(
             matches!(broken, Value::Null),
             "broken wrapper must complete as null, got {broken:?}"
@@ -186,8 +198,7 @@ fn scroll_awaits_async_work_and_returns_completion_value(
 
 #[test]
 #[ignore = "requires Chromium"]
-fn dom_settle_waits_for_quiet_and_does_not_leak_helper(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn dom_settle_waits_for_quiet_and_does_not_leak_helper() -> Result<(), Box<dyn std::error::Error>> {
     let _browser_lock = browser_test_lock();
     async_io::block_on(async {
         let server = LocalHttpServer::bind_handler(|request| match request.target.as_str() {
@@ -210,8 +221,13 @@ fn dom_settle_waits_for_quiet_and_does_not_leak_helper(
             "dom settle must await the quiet period, elapsed={:?}",
             started.elapsed()
         );
-        let leaked = tab.evaluate("typeof window.__shadowdriverDomSettle").await?;
-        assert!(matches!(leaked, Value::String(ref value) if value == "undefined"), "helper must not leak, got {leaked:?}");
+        let leaked = tab
+            .evaluate("typeof window.__shadowdriverDomSettle")
+            .await?;
+        assert!(
+            matches!(leaked, Value::String(ref value) if value == "undefined"),
+            "helper must not leak, got {leaked:?}"
+        );
         session.close(true).await;
         Ok(())
     })
@@ -275,9 +291,15 @@ fn pre_capture_fixups_run_before_return() -> Result<(), Box<dyn std::error::Erro
         let saved = tab
             .evaluate("document.getElementById('x').getAttribute('value')")
             .await?;
-        assert!(matches!(saved, Value::String(ref value) if value == "changed"), "input value must survive, got {saved:?}");
+        assert!(
+            matches!(saved, Value::String(ref value) if value == "changed"),
+            "input value must survive, got {saved:?}"
+        );
         let canvases = tab.evaluate("Array.isArray(window._grabCanvases)").await?;
-        assert!(matches!(canvases, Value::Bool(true)), "canvases must be collected, got {canvases:?}");
+        assert!(
+            matches!(canvases, Value::Bool(true)),
+            "canvases must be collected, got {canvases:?}"
+        );
         session.close(true).await;
         Ok(())
     })
@@ -285,8 +307,7 @@ fn pre_capture_fixups_run_before_return() -> Result<(), Box<dyn std::error::Erro
 
 #[test]
 #[ignore = "requires Chromium"]
-fn final_readiness_sets_termination_after_await(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn final_readiness_sets_termination_after_await() -> Result<(), Box<dyn std::error::Error>> {
     let _browser_lock = browser_test_lock();
     async_io::block_on(async {
         let server = LocalHttpServer::bind_handler(|request| match request.target.as_str() {
@@ -338,11 +359,17 @@ fn document_start_runs_before_page_scripts() -> Result<(), Box<dyn std::error::E
         tab.navigate(&server.url("/"), "complete", Duration::from_secs(10))
             .await?;
         let title = tab.evaluate("document.title").await?;
-        assert!(matches!(title, Value::String(ref value) if value == "early-yes"), "document-start must run first, got {title:?}");
+        assert!(
+            matches!(title, Value::String(ref value) if value == "early-yes"),
+            "document-start must run first, got {title:?}"
+        );
         let snapshot = tab
             .evaluate("typeof window.__grabReadinessSnapshot")
             .await?;
-        assert!(matches!(snapshot, Value::String(ref value) if value == "function"), "snapshot helper must exist, got {snapshot:?}");
+        assert!(
+            matches!(snapshot, Value::String(ref value) if value == "function"),
+            "snapshot helper must exist, got {snapshot:?}"
+        );
         session.close(true).await;
         Ok(())
     })
@@ -372,7 +399,10 @@ fn stealth_hides_webdriver_flag() -> Result<(), Box<dyn std::error::Error>> {
             ))
             .await?;
         let webdriver = stealthy.evaluate("navigator.webdriver").await?;
-        assert!(matches!(webdriver, Value::Null), "stealth must hide webdriver");
+        assert!(
+            matches!(webdriver, Value::Null),
+            "stealth must hide webdriver"
+        );
         let plain = new_tab_with_stealth(&session, false).await?;
         plain
             .navigate(&server.url("/"), "complete", Duration::from_secs(10))
@@ -421,8 +451,7 @@ fn fetch_bytes_helper_returns_decoded_body() -> Result<(), Box<dyn std::error::E
 
 #[test]
 #[ignore = "requires Chromium"]
-fn fingerprint_and_serialization_return_json_strings(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn fingerprint_and_serialization_return_json_strings() -> Result<(), Box<dyn std::error::Error>> {
     let _browser_lock = browser_test_lock();
     async_io::block_on(async {
         let server = LocalHttpServer::bind_handler(|request| match request.target.as_str() {

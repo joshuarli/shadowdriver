@@ -28,18 +28,10 @@ fn newly_created_blank_tabs_are_independent() -> Result<(), Box<dyn std::error::
         let second = session.new_tab(TabOptions::default()).await?;
         let third = session.new_tab(TabOptions::default()).await?;
         second
-            .navigate(
-                "about:blank#second",
-                "none",
-                Duration::from_secs(5),
-            )
+            .navigate("about:blank#second", "none", Duration::from_secs(5))
             .await?;
         third
-            .navigate(
-                "about:blank#third",
-                "none",
-                Duration::from_secs(5),
-            )
+            .navigate("about:blank#third", "none", Duration::from_secs(5))
             .await?;
 
         let Value::String(second_url) = second.evaluate("location.href").await? else {
