@@ -118,9 +118,12 @@ shadowdriver's document-start instrumentation; a timeout returns control with
 best-effort semantics.
 
 For external screenshot or debugging tools, `chromium_startup_environment()`
-returns shadowdriver's resolved Chromium binary, isolated `profile_dir`,
-DevTools port, uBlock/extension paths, and exact argument list. Its default
-includes the cached uBlock Origin extension and `--use-mock-keychain`.
+returns a `ChromiumStartupEnvironment` holding shadowdriver's resolved
+Chromium binary, isolated `profile_dir`, DevTools port, uBlock/extension
+paths, and exact argument list. Its default includes the cached uBlock Origin
+extension and `--use-mock-keychain`. The same object is accepted by
+`ChromiumBackendOptions.startup_environment`; see
+[Pooled rendering with typed capture](#pooled-rendering-with-typed-capture).
 
 ### Evaluating JavaScript
 
@@ -326,6 +329,205 @@ log = await shadowdriver.browser_log_tail(lines=40)
 await shadowdriver.kill()
 ```
 
+## Pooled rendering with typed capture
+
+`Pool` is the long-lived alternative to `ensure_browser()`: one browser is
+reused across renders, and every render is described by a typed
+`RenderPolicy` and answered with typed evidence about the page, the network,
+and the browser that produced it. The session API above and the pool API share
+the same core; nothing here changes the behaviour of `ensure_browser()`.
+
+```python
+import asyncio
+
+import shadowdriver
+
+
+async def main():
+    environment = await shadowdriver.chromium_startup_environment(
+        profile_root="/tmp/shadowdriver-demo",
+    )
+    options = shadowdriver.BrowserOptions(
+        common=shadowdriver.BrowserCommonOptions(
+            headless=True,
+            workers=2,
+            settle=0.5,
+            render_timeout=30.0,
+            scroll=False,
+            locale="en-US",
+            timezone_id="UTC",
+            load_deferred_before_frames=True,
+            document_start_hooks=[],  # JS sources, run before the document
+            pre_capture_hooks=[],  # JS sources, run before capture
+            http_only=True,
+            collect_assets=True,
+            body_concurrency_per_tab=2,
+            ignored_target_url_prefixes=[],
+            tab_jitter=0.0,
+            visual_stability=shadowdriver.VisualStabilityMode.DISABLED,
+            visual_stability_tolerance_bytes=0,
+        ),
+        backend=shadowdriver.ChromiumBackendOptions(
+            binary=environment.binary,
+            profile_dir=environment.profile_dir,
+            control_url=None,  # environment.control_url is derived from port
+            fresh_browser=True,
+            extensions=environment.extensions,
+            stealth=False,
+            debug_trace_dir=None,
+            user_agent="shadowdriver/1.0",
+            startup_environment=environment,
+        ),
+    )
+
+    pool = await shadowdriver.Pool.create(options)
+    try:
+        result = await pool.render("https://example.com")
+        print(result.title, result.document_metadata.status)
+    finally:
+        await pool.terminate()
+
+
+asyncio.run(main())
+```
+
+`chromium_startup_environment()` returns a `ChromiumStartupEnvironment`
+(`binary`, `profile_dir`, `port`, `control_url`, `headless`, `http_only`,
+`extensions`, `args`). Passing it back as
+`ChromiumBackendOptions.startup_environment` keeps discovery and launch
+configuration from drifting apart; its `control_url` is
+`http://127.0.0.1:{port}`.
+
+### Render policy
+
+`pool.render(url, *, policy=None)` uses `pool.default_render_policy()` when no
+policy is given. That default is derived from the pool's
+`BrowserCommonOptions`, so the two never disagree by accident. A policy
+computed separately can be passed explicitly:
+
+```python
+policy = pool.default_render_policy()
+policy.collect_assets = False
+policy.render_timeout = 10.0
+policy.visual_stability = shadowdriver.VisualStabilityMode.LAYOUT_ONLY
+policy.hooks = [
+    shadowdriver.ScriptHook(
+        id="hide-banner",
+        phase=shadowdriver.HookPhase.BEFORE_CAPTURE,
+        source="document.querySelector('.banner')?.remove();",
+        failure_policy=shadowdriver.HookFailurePolicy.CONTINUE,
+    ),
+]
+result = await pool.render("https://example.com", policy=policy)
+```
+
+`RenderPolicy.stable_hash()` is the Rust-computed sha256 identity of the
+policy: it is what the render reports back as
+`result.diagnostics.render_policy_hash`, so a stored result can be tied to the
+exact policy that produced it. Prefix and origin lists are order-insensitive
+(they are sorted); hooks are not (they run in order, and the hash reflects
+that). `NetworkAccessPolicy(block_unmatched_http=False,
+allowed_http_origins=[], blocked_http_url_prefixes=[])` controls network
+access from the policy.
+
+### Render evidence
+
+Every successful render returns a `RenderResult`:
+
+| Field | Meaning |
+|---|---|
+| `html`, `title`, `final_url` | The captured document and where it ended up |
+| `browser_generation` | Identity of the Chromium process that rendered it |
+| `document_metadata: ResponseMetadata` | Status and headers of the main document; `header(name)` is case-insensitive |
+| `collected_responses: list[CollectedResponse]` | Captured subresource bodies (`body: bytes`, `content_type`, `source`, `metadata`) |
+| `readiness: ReadinessSnapshot` | Why capture stopped, and what was still pending |
+| `canvas_data_uris: list[str]` | Data URIs for canvas elements marked for capture |
+| `diagnostics: RenderDiagnostics` | `render_policy_hash`, per-`RenderStage` `stage_timings`, `network_observations`, hook results |
+
+### Failures
+
+`render()` raises `RenderError`, which carries the typed error, the browser
+generation, and the diagnostics of the failed attempt:
+
+```python
+try:
+    result = await pool.render(url)
+except shadowdriver.RenderError as failure:
+    print(failure.error.kind, failure.diagnostics.render_policy_hash)
+    if failure.error.kind == "http_status":
+        print(failure.error.status, failure.error.url, failure.error.response)
+    if failure.error.is_transient_render_error():
+        ...  # the same URL is worth retrying
+    if failure.error.is_infrastructure():
+        ...  # the browser, not the page, needs replacing
+```
+
+`failure.error` is a `BrowserError` whose `kind` is one of `not_html`,
+`http_status`, `timeout`, `pool_closed`, `connection_dead`, `protocol`,
+`browser_crashed`, or `backend`, with the payload fields for that kind
+populated (`url`, `status`, `response`, `backend`, `message`, `code`) and the
+rest `None`. `RenderError` is not a `BrowserError` and the pool's
+`BrowserError` is not the session API's `ProtocolError`/`BackendError`, so
+catching one never silently catches the other.
+
+The two classifiers answer different questions and deliberately disagree:
+
+| Method | True when |
+|---|---|
+| `is_infrastructure()` | `pool_closed`, `connection_dead`, `browser_crashed`, `backend` — the browser must be replaced |
+| `is_transient_render_error()` | Anything worth retrying, including `http_status` 408/425/429/5xx and timeouts — but not 404/410 or `not_html` |
+
+A `500` is therefore transient but not infrastructure; a `404` is neither.
+
+### Cookies, statistics, and shutdown
+
+```python
+await pool.set_cookies_file("/path/to/cookies.json")  # browser export or Netscape
+await pool.set_cookies([{"name": "session", "value": "abc", "url": url}])
+
+provenance = await pool.provenance()  # current browser generation
+frozen = pool.provenance_for_generation(generation)  # no browser query
+stats = await pool.chromium_stats()  # None when there is no browser to report on
+live = await pool.chromium_live_stats()  # process, tab, and CDP counters
+
+await pool.terminate()  # graceful, bounded
+pool.force_terminate()  # synchronous, signal-handler safe
+```
+
+`force_terminate()` is deliberately synchronous and does not await anything:
+it is meant to be called from a signal handler or an `except` block while the
+event loop is unavailable. `terminate()` remains the async, graceful
+counterpart.
+
+### Signatures
+
+```python
+class Pool:
+    @staticmethod
+    def create(options: BrowserOptions) -> Awaitable[Pool]: ...
+    def render(self, url: str, *, policy: RenderPolicy | None = None) -> Awaitable[RenderResult]: ...
+    def default_render_policy(self) -> RenderPolicy: ...
+    def provenance(self) -> Awaitable[BrowserProvenance]: ...
+    def provenance_for_generation(self, generation: int) -> BrowserProvenance | None: ...
+    def set_cookies_file(self, path: str | Path) -> Awaitable[None]: ...
+    def set_cookies(self, cookies: JSONValue) -> Awaitable[None]: ...
+    def chromium_stats(self) -> Awaitable[ChromiumStats | None]: ...
+    def chromium_live_stats(self) -> Awaitable[ChromiumLiveStats]: ...
+    def terminate(self) -> Awaitable[None]: ...
+    def force_terminate(self) -> None: ...
+```
+
+Everything except `default_render_policy()`, `provenance_for_generation()`, and
+`force_terminate()` is `async`. Duration fields (`settle`, `render_timeout`)
+are float seconds and are validated when they cross into Rust; list-valued
+fields are read as copies, so replace them by assignment rather than mutating
+in place; path fields read as `Path` and accept `str` or `PathLike`. The
+complete typed surface ships as `shadowdriver/_native.pyi`.
+
+The pool surface is covered by `py/tests/test_pool.py` (hermetic: options,
+policy hashing, error classification) and `py/tests/test_pool_render.py`
+(real browser; set `SHADOWDRIVER_POOL_BROWSER=1` to run it).
+
 ## Interactive login windows
 
 `launch_browser_window()` opens the browser for interactive use (e.g.
@@ -356,7 +558,7 @@ finally:
 
 ## Error handling
 
-Five public exception types are raised from the library:
+Seven public exception types are raised from the library:
 
 | Exception | When |
 |---|---|
@@ -365,8 +567,12 @@ Five public exception types are raised from the library:
 | `shadowdriver.BrowserInUseError` | Profile already locked by another session |
 | `shadowdriver.UblockError` | uBlock Origin download failed, checksum mismatch, cache error |
 | `shadowdriver.BrowserCrashedError` | Interactive browser window exited unexpectedly (crash, not a manual close) |
+| `shadowdriver.RenderError` | `Pool.render()` failed; carries `.error`, `.browser_generation`, `.diagnostics` |
+| `shadowdriver.BrowserError` | `.error` of a `RenderError`: typed `kind` plus payload fields |
 
-All inherit from `Exception`.
+All inherit from `Exception`. The session API raises the first five; the pool
+API raises `RenderError` wrapping `BrowserError`, and neither is a subclass of
+the other, so a handler must name the one it means.
 
 ```python
 from shadowdriver import ProtocolError, BackendError, BrowserInUseError
