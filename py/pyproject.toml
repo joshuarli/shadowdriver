@@ -4,21 +4,55 @@ build-backend = "maturin"
 
 [project]
 name = "shadowdriver"
-version = "0.1.0"
+dynamic = ["version"]
+description = "Headless Chromium automation via CDP"
+readme = "README.md"
 requires-python = ">=3.13"
-description = "Python bindings for shadowdriver browser automation"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["chromium", "cdp", "browser", "automation", "headless"]
+authors = [{ name = "Joshua Li" }]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS :: MacOS X",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Topic :: Internet :: WWW/HTTP",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/joshuarli/shadowdriver"
+Repository = "https://github.com/joshuarli/shadowdriver"
 
 [tool.maturin]
 bindings = "pyo3"
-module-name = "shadowdriver"
+module-name = "shadowdriver._native"
+python-source = "python"
 profile = "dist"
+strip = true
+compatibility = "pypi"
+auditwheel = "repair"
+locked = true
+
+[tool.maturin.target.aarch64-apple-darwin]
+macos-deployment-target = "11.0"
+
+[tool.maturin.target.x86_64-apple-darwin]
+macos-deployment-target = "11.0"
 
 [tool.uv]
 cache-keys = [
     { file = "pyproject.toml" },
     { file = "Cargo.toml" },
     { file = "Cargo.lock" },
-    { file = "shadowdriver.pyi" },
+    { file = "python/**/*.py" },
+    { file = "python/**/*.pyi" },
     { file = "src/**/*.rs" },
     { file = "../Cargo.toml" },
     { file = "../Cargo.lock" },
@@ -28,6 +62,7 @@ cache-keys = [
 
 [dependency-groups]
 dev = [
+    "maturin>=1.9,<2",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
     "ruff>=0.16",
@@ -35,14 +70,18 @@ dev = [
 ]
 
 [tool.ty.environment]
-root = ["src"]
+root = ["python"]
 
 [tool.ty.src]
-include = ["src", "tests"]
+include = ["python", "tests", "tools"]
 
 [tool.ruff]
 target-version = "py313"
 line-length = 120
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+known-first-party = ["shadowdriver"]
 
 [tool.ruff.lint]
 select = [

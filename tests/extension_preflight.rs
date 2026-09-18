@@ -8,7 +8,8 @@ use support::chromium::{ManagedChromium, browser_test_lock, temp_profile_dir};
 
 #[test]
 #[ignore = "requires Chromium"]
-fn startup_rejects_a_browser_without_requested_extensions() -> Result<(), Box<dyn std::error::Error>> {
+fn startup_rejects_a_browser_without_requested_extensions() -> Result<(), Box<dyn std::error::Error>>
+{
     let _browser_lock = browser_test_lock();
     async_io::block_on(async {
         let browser = ManagedChromium::launch(
@@ -23,7 +24,10 @@ fn startup_rejects_a_browser_without_requested_extensions() -> Result<(), Box<dy
             extension_dir.join("manifest.json"),
             r#"{"manifest_version":3,"name":"Preflight fixture","version":"1.0","background":{"service_worker":"background.js"}}"#,
         )?;
-        fs::write(extension_dir.join("background.js"), "self.postMessage('ready');")?;
+        fs::write(
+            extension_dir.join("background.js"),
+            "self.postMessage('ready');",
+        )?;
 
         let mut options = ChromiumSessionOptions::new(
             browser.environment.binary.clone(),

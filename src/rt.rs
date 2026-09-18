@@ -311,6 +311,9 @@ pub mod sync {
         }
 
         impl<T> Receiver<T> {
+            // The unit error is deliberate: a dropped sender carries no
+            // information beyond "closed".
+            #[allow(clippy::result_unit_err)]
             pub fn try_recv(&self) -> Result<Option<T>, ()> {
                 match self.0.try_recv() {
                     Ok(value) => Ok(Some(value)),

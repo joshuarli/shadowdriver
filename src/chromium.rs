@@ -69,7 +69,7 @@ fn tab_startup_concurrency(workers: usize) -> usize {
 }
 
 fn default_tab_startup_concurrency(workers: usize) -> usize {
-    workers.min(DEFAULT_CONCURRENT_TAB_STARTUPS).max(1)
+    workers.clamp(1, DEFAULT_CONCURRENT_TAB_STARTUPS)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1095,12 +1095,9 @@ impl Pool {
                     if attempt > 0 {
                         rt::sleep(Duration::from_millis(800)).await;
                     }
-                    if let Some(s) = try_connect_existing(
-                        &opts.profile_dir,
-                        &opts.extensions,
-                        &cdp_metrics,
-                    )
-                    .await
+                    if let Some(s) =
+                        try_connect_existing(&opts.profile_dir, &opts.extensions, &cdp_metrics)
+                            .await
                     {
                         state_opt = Some(s);
                         break;
@@ -1157,8 +1154,7 @@ impl Pool {
             get_body_sem: Arc::new(Semaphore::new(
                 opts.common
                     .workers
-                    .min(MAX_CONCURRENT_RESPONSE_BODY_READS)
-                    .max(1),
+                    .clamp(1, MAX_CONCURRENT_RESPONSE_BODY_READS),
             )),
             tab_connect_sem: Arc::new(Semaphore::new(tab_startup_concurrency)),
             tab_close_sem: Arc::new(Semaphore::new(1)),
@@ -1795,6 +1791,10 @@ impl Pool {
         Ok(())
     }
 
+    // The render pipeline threads connection, session, policy,
+    // diagnostics, and trace through; grouping them would churn the hot path
+    // for no behavioral gain.
+    #[allow(clippy::too_many_arguments)]
     async fn render_target(
         &self,
         conn: &CdpConnection,
@@ -1817,6 +1817,8 @@ impl Pool {
         .await
     }
 
+    // See `render_target`: same threading rationale.
+    #[allow(clippy::too_many_arguments)]
     async fn render_target_inner(
         &self,
         conn: &CdpConnection,
@@ -1955,7 +1957,6 @@ impl Pool {
             let user_agent = self.opts.user_agent.clone();
             let locale = self.opts.common.locale.clone();
             let timezone_id = self.opts.common.timezone_id.clone();
-            let has_network_request_policy = has_network_request_policy;
             let common_document_start_hooks =
                 hooks_for_phase(&policy.hooks, HookPhase::DocumentStart);
             let target_contexts = Arc::clone(&target_contexts);
@@ -2734,12 +2735,7 @@ impl Pool {
         // sequential eval_string calls.
         let serialization_started = Instant::now();
         trace.set_phase("serialization");
-        let combined_json = eval_string(
-            conn,
-            session_id,
-            page_serialization_js(),
-        )
-        .await?;
+        let combined_json = eval_string(conn, session_id, page_serialization_js()).await?;
         trace.record_phase("html_captured");
         record_stage(
             diagnostics,
@@ -2888,8 +2884,7 @@ impl Pool {
         // Without this, a page worker calling connection() after ^C tore the
         // browser down would hit the reconnect-failure path and "restart
         // Chromium", racing the shutdown.
-        if self.terminated.load(Ordering::SeqCst)
-            || self.emergency.stopping.load(Ordering::SeqCst)
+        if self.terminated.load(Ordering::SeqCst) || self.emergency.stopping.load(Ordering::SeqCst)
         {
             return Err(BrowserError::PoolClosed);
         }
@@ -2897,8 +2892,7 @@ impl Pool {
         // terminate() sets this flag *before* acquiring the lock, so by the
         // time we hold it the teardown has either run or is waiting on us.
         // Re-check so we never hand out — or relaunch — a browser mid-shutdown.
-        if self.terminated.load(Ordering::SeqCst)
-            || self.emergency.stopping.load(Ordering::SeqCst)
+        if self.terminated.load(Ordering::SeqCst) || self.emergency.stopping.load(Ordering::SeqCst)
         {
             return Err(BrowserError::PoolClosed);
         }
@@ -4033,8 +4027,7 @@ async fn extension_target_count(conn: &CdpConnection) -> Result<usize, CdpError>
     Ok(value_array(get_field(&result, "targetInfos"))
         .iter()
         .filter(|target| {
-            field_str(target, "url")
-                .is_some_and(|url| url.starts_with("chrome-extension://"))
+            field_str(target, "url").is_some_and(|url| url.starts_with("chrome-extension://"))
         })
         .count())
 }
@@ -4787,7 +4780,7 @@ impl PendingRegistry {
                 }
             }));
         }
-        evidence.sort_by(|left, right| right.age_ms.cmp(&left.age_ms));
+        evidence.sort_by_key(|item| std::cmp::Reverse(item.age_ms));
         evidence.truncate(limit);
         evidence
     }
@@ -6428,9 +6421,11 @@ mod tests {
             .iter()
             .find_map(|arg| arg.strip_prefix("--disable-features="))
             .expect("extension launch should include a disable-features argument");
-        assert!(disable_features
-            .split(',')
-            .any(|feature| feature == "ExtensionDisableUnsupportedDeveloper"));
+        assert!(
+            disable_features
+                .split(',')
+                .any(|feature| feature == "ExtensionDisableUnsupportedDeveloper")
+        );
     }
 
     #[test]
@@ -6446,11 +6441,13 @@ mod tests {
         let prefs: json::Value =
             json::from_str(&std::fs::read_to_string(root.join("Default/Preferences")).unwrap())
                 .unwrap();
-        assert!(get_field(
-            get_field(&get_field(&prefs, "extensions"), "ui"),
-            "developer_mode"
-        )
-        .as_bool());
+        assert!(
+            get_field(
+                get_field(get_field(&prefs, "extensions"), "ui"),
+                "developer_mode"
+            )
+            .as_bool()
+        );
         std::fs::remove_dir_all(root).ok();
     }
 
@@ -6601,8 +6598,14 @@ mod tests {
             chromium_stealth_js(),
             page_serialization_js(),
         ] {
-            assert!(!source.contains("\nexport "), "browser script must not be a module");
-            assert!(!source.contains("\nimport "), "browser script must not be a module");
+            assert!(
+                !source.contains("\nexport "),
+                "browser script must not be a module"
+            );
+            assert!(
+                !source.contains("\nimport "),
+                "browser script must not be a module"
+            );
         }
     }
 
