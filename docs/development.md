@@ -13,6 +13,7 @@ Run commands from the repository root unless noted otherwise.
 | Both test suites | `make test` |
 | Rebuild the Python extension | `uv --directory py sync --reinstall-package shadowdriver` |
 | Build a wheel | `uv --directory py run --with maturin maturin build` |
+| Release Python artifacts | `make release-py` |
 | Maintainer lint/format pass | `make lint` |
 
 `make lint` runs auto-fixing formatters and linters. Agents must not run it;
@@ -20,6 +21,12 @@ the repository workflow leaves formatting and lint verification to the user.
 
 The `dist` profile is the production profile: fat LTO, one codegen unit, and
 stripped output. Maturin selects it through `py/pyproject.toml`.
+
+`make release-py` is the non-mutating release gate. It verifies generated
+browser JavaScript, Rust, and Python checks, builds the optimized host wheel and
+sdist under the repository-root `dist/`, validates the wheel archive, and runs
+an installed-package smoke test outside the checkout. It intentionally does
+not publish to PyPI.
 
 ## Code boundaries
 
@@ -38,6 +45,12 @@ stripped output. Maturin selects it through `py/pyproject.toml`.
 - Keep Python browser operations awaitable so callers remain on one event loop.
 - Preserve comments that explain constraints, workarounds, or ownership. Do
   not add banner or separator comments.
+
+Python wheels contain the mixed package in `py/python/shadowdriver/` and the
+private native extension `shadowdriver._native`. The checked-in generated JS
+under `js/generated/` is embedded into the native library, so installed wheel
+users do not need Node, npm, Rust, or the source checkout. Chromium remains an
+external runtime prerequisite.
 
 ## Contract changes
 

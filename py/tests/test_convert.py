@@ -100,6 +100,19 @@ class TestConversionErrors:
             await browser.close(terminate=True)
 
     @pytest.mark.asyncio
+    async def test_non_finite_numbers_raise_value_error(self, tmp_path) -> None:
+        browser, tab = await shadowdriver.ensure_browser(
+            profile_dir=tmp_path / "profile",
+            persistent=False,
+        )
+        try:
+            with pytest.raises(ValueError, match="Out of range float values are not JSON compliant"):
+                await tab.command("Page.navigate", {"timeout": math.nan})
+        finally:
+            await tab.close()
+            await browser.close(terminate=True)
+
+    @pytest.mark.asyncio
     async def test_block_patterns_require_all_keys(self, tmp_path) -> None:
         browser, tab = await shadowdriver.ensure_browser(
             profile_dir=tmp_path / "profile",

@@ -9,7 +9,7 @@ pub mod ublock;
 
 pub use chromium::{
     ChromiumStartupEnvironment, ChromiumStartupOptions, chromium_startup_environment,
-    enable_extension_developer_mode,
+    default_chromium_binary, enable_extension_developer_mode,
 };
 pub use crawler::{
     BackendError, BackendErrorKind, BlockPattern, BrowserInUseError, ChromiumSessionOptions,
@@ -25,7 +25,14 @@ pub use ublock::{UBLOCK_ORIGIN_VERSION, UblockError, ensure_ublock_origin};
 use std::path::PathBuf;
 use std::time::Duration;
 
+#[cfg(target_os = "macos")]
 pub const DEFAULT_CHROMIUM_BINARY: &str = "/Applications/Chromium.app/Contents/MacOS/Chromium";
+
+#[cfg(target_os = "linux")]
+pub const DEFAULT_CHROMIUM_BINARY: &str = "/usr/bin/chromium";
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub const DEFAULT_CHROMIUM_BINARY: &str = "chromium";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum VisualStabilityMode {

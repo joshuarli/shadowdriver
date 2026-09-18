@@ -53,3 +53,19 @@ This file is intentionally a router. Keep durable project knowledge in
   expression with numeric/URL arguments. Oxlint's narrow Promise-IIFE
   `ignoreIIFE` exception exists only for those CDP entries because CDP is the
   external Promise consumer.
+
+## Python release architecture
+
+- The public Python package is `shadowdriver`; the compiled PyO3 module is the
+  private `shadowdriver._native` implementation detail.
+- Python wheels use maturin and `abi3-py313`; wheel users need Python and
+  Chromium, not Rust, Cargo, Node, or the TypeScript toolchain.
+- Generated browser JavaScript is embedded into the Rust library. Keep
+  `js/generated/` current and never make wheel runtime depend on `js/src/`.
+- Ship `py.typed` and `_native.pyi`, and keep the public re-exports and stub
+  surface synchronized.
+- Do not introduce Tokio or async-std into the Python binding; it uses the
+  existing ShadowDriver runtime and PyO3's built-in async bridge.
+- `make release-py` is the canonical local release gate. CI must install and
+  smoke-test the exact wheel from a fresh Python-only environment before any
+  future publishing workflow may consume its artifacts.

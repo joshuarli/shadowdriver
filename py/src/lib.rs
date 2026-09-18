@@ -165,14 +165,14 @@ impl PyTab {
     #[pyo3(signature = (url, wait="none".to_string(), timeout=15.0))]
     async fn navigate(&self, url: String, wait: String, timeout: f64) -> PyResult<()> {
         let tab = self.inner.clone();
-        let timeout = Duration::from_secs_f64(timeout.max(0.0));
+        let timeout = duration_secs(timeout, "timeout")?;
         tab.navigate(&url, &wait, timeout).await.map_err(to_py_err)
     }
 
     #[pyo3(signature = (timeout=20.0))]
     async fn ready(&self, timeout: Option<f64>) -> PyResult<()> {
         let tab = self.inner.clone();
-        let timeout = Duration::from_secs_f64(timeout.unwrap_or(20.0).max(0.0));
+        let timeout = duration_secs(timeout.unwrap_or(20.0), "timeout")?;
         tab.ready(timeout).await.map_err(to_py_err)
     }
 
@@ -328,7 +328,7 @@ fn browser_session(
 #[pyo3(signature = (tab, url, timeout=None))]
 async fn navigate(tab: Py<PyTab>, url: String, timeout: Option<f64>) -> PyResult<()> {
     let inner = with_gil(|py| tab.borrow(py).inner.clone());
-    let timeout = Duration::from_secs_f64(timeout.unwrap_or(15.0).max(0.0));
+    let timeout = duration_secs(timeout.unwrap_or(15.0), "timeout")?;
     inner
         .navigate(&url, "none", timeout)
         .await
@@ -357,16 +357,19 @@ async fn human_scroll(tab: Py<PyTab>, target_y: f64) -> PyResult<()> {
 #[pyfunction]
 #[pyo3(signature = (min_s=None, max_s=None))]
 async fn think(min_s: Option<f64>, max_s: Option<f64>) -> PyResult<()> {
-    let min_s = min_s.unwrap_or(1.5).max(0.0);
-    let max_s = max_s.unwrap_or(5.0).max(min_s);
+    let min_s = min_s.unwrap_or(1.5);
+    let max_s = max_s.unwrap_or(5.0);
+    validate_duration_secs(min_s, "min_s")?;
+    validate_duration_secs(max_s, "max_s")?;
+    let max_s = max_s.max(min_s);
     let secs = min_s + (max_s - min_s) * fastrand::f64();
-    thread_sleep(Duration::from_secs_f64(secs)).await;
+    thread_sleep(duration_secs(secs, "duration")?).await;
     Ok(())
 }
 
 #[pyfunction]
 async fn sleep(ms: f64) -> PyResult<()> {
-    let duration = Duration::from_secs_f64((ms / 1000.0).max(0.0));
+    let duration = duration_millis(ms, "ms")?;
     thread_sleep(duration).await;
     Ok(())
 }
@@ -397,7 +400,7 @@ async fn chromium_startup_environment(
     options.extensions = extensions.unwrap_or_default();
     let environment = chromium_startup_environment_impl(options)
         .await
-        .map_err(PyRuntimeError::new_err)?;
+        .map_err(BackendError::new_err)?;
     let args = json::Value::Array(
         environment
             .args
@@ -437,7 +440,7 @@ async fn chromium_startup_environment(
 
 #[pyfunction]
 async fn default_chromium_binary() -> PathBuf {
-    PathBuf::from(::shadowdriver::DEFAULT_CHROMIUM_BINARY)
+    ::shadowdriver::default_chromium_binary()
 }
 
 #[pyfunction]
@@ -501,6 +504,8 @@ async fn wait_browser_window_exit(
     poll_interval: f64,
     startup_timeout: f64,
 ) -> PyResult<()> {
+    validate_duration_secs(poll_interval, "poll_interval")?;
+    validate_duration_secs(startup_timeout, "startup_timeout")?;
     let profile_dir = profile_dir.unwrap_or_else(managed_profile_dir);
     let result = spawn_blocking(move || {
         wait_browser_window_exit_for(&profile_dir, poll_interval, startup_timeout)
@@ -841,83 +846,41 @@ fn options(
 }
 
 fn default_binary() -> PathBuf {
-    std::env::var("SHADOWDRIVER_CHROMIUM_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| first_existing_chromium_binary())
-}
-
-fn first_existing_chromium_binary() -> PathBuf {
-    // macOS bundle locations first: this preserves the long-standing macOS
-    // discovery order. PATH lookup follows so a user-installed `chromium`
-    // (e.g. Homebrew) is honored, then Linux executable names on any
-    // platform, then the default constant as a last resort.
-    #[cfg(target_os = "macos")]
-    for path in [
-        ::shadowdriver::DEFAULT_CHROMIUM_BINARY,
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-        "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
-        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-    ] {
-        let path = PathBuf::from(path);
-        if path.exists() {
-            return path;
-        }
-    }
-    for name in [
-        "chromium",
-        "chromium-browser",
-        "google-chrome",
-        "google-chrome-stable",
-        "chrome",
-        "microsoft-edge",
-    ] {
-        if let Some(path) = find_on_path(name) {
-            return path;
-        }
-    }
-    PathBuf::from(::shadowdriver::DEFAULT_CHROMIUM_BINARY)
-}
-
-/// Minimal `PATH` search for an executable file. This intentionally avoids a
-/// `which` dependency for a few lines of standard-library code.
-fn find_on_path(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
-        if dir.as_os_str().is_empty() {
-            continue;
-        }
-        let candidate = dir.join(name);
-        if is_executable_file(&candidate) {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
-#[cfg(unix)]
-fn is_executable_file(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt as _;
-    path.is_file()
-        && path
-            .metadata()
-            .is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-fn is_executable_file(path: &Path) -> bool {
-    path.is_file()
+    ::shadowdriver::default_chromium_binary()
 }
 
 /// CDP `command()` timeouts are enforced inside the Rust transport; the
 /// Python-side value is validated here so non-finite or negative durations
 /// fail fast with a Python-native error instead of being silently accepted.
 fn validate_timeout_secs(timeout: f64, what: &str) -> PyResult<()> {
-    if !timeout.is_finite() || timeout < 0.0 {
+    validate_duration_secs(timeout, what)
+}
+
+fn validate_duration_secs(value: f64, what: &str) -> PyResult<()> {
+    if !value.is_finite() || value < 0.0 || Duration::try_from_secs_f64(value).is_err() {
         return Err(PyValueError::new_err(format!(
-            "{what} must be a finite duration in seconds >= 0"
+            "{what} must be a finite duration >= 0 that fits in Rust's duration range"
         )));
     }
     Ok(())
+}
+
+fn duration_secs(value: f64, what: &str) -> PyResult<Duration> {
+    validate_duration_secs(value, what)?;
+    Ok(Duration::from_secs_f64(value))
+}
+
+fn duration_millis(value: f64, what: &str) -> PyResult<Duration> {
+    if !value.is_finite() || value < 0.0 {
+        return Err(PyValueError::new_err(format!(
+            "{what} must be a finite duration >= 0"
+        )));
+    }
+    Duration::try_from_secs_f64(value / 1000.0).map_err(|_| {
+        PyValueError::new_err(format!(
+            "{what} must be a finite duration >= 0 that fits in Rust's duration range"
+        ))
+    })
 }
 
 fn managed_profile_dir() -> PathBuf {
@@ -1007,7 +970,11 @@ fn with_gil<T>(f: impl for<'py> FnOnce(Python<'py>) -> T) -> T {
 
 fn py_to_json(py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<json::Value> {
     let json_mod = py.import("json")?;
-    let text: String = json_mod.call_method1("dumps", (value,))?.extract()?;
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("allow_nan", false)?;
+    let text: String = json_mod
+        .call_method("dumps", (value,), Some(&kwargs))?
+        .extract()?;
     json::from_str(&text).map_err(|_| PyValueError::new_err("value is not JSON-serializable"))
 }
 
