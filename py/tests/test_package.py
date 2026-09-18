@@ -51,7 +51,84 @@ class TestNamespace:
         "kill",
         "launch_browser_window",
         "wait_browser_window_exit",
+        # Pool/capture surface: enums, input mirrors, output mirrors, errors.
+        "ActiveNetworkSnapshot",
+        "CdpCommandTimeout",
+        "CdpStats",
+        "ChromiumLiveStats",
+        "ChromiumProcessStats",
+        "ChromiumStats",
+        "ChromiumTabStartupStats",
+        "ChromiumTabStats",
+        "HiddenContentBounds",
+        "HookFailurePolicy",
+        "HookPhase",
+        "NetworkAccessPolicy",
+        "ReadinessReason",
+        "RenderRequest",
+        "RenderStage",
+        "StylesheetSnapshot",
+        "VisualStabilityMode",
+        "BrowserCommonOptions",
+        "ChromiumBackendOptions",
+        "ChromiumStartupEnvironment",
+        "BrowserOptions",
+        "ScriptHook",
+        "RenderPolicy",
+        "Pool",
+        "BrowserError",
+        "RenderError",
+        "CollectedResponse",
+        "HookResult",
+        "NetworkObservation",
+        "PageFingerprint",
+        "ReadinessSnapshot",
+        "RenderDiagnostics",
+        "RenderResult",
+        "ResponseHeader",
+        "ResponseMetadata",
+        "StageTiming",
     }
+
+    # Type-bearing classes the pool surface adds on top of the session API.
+    POOL_TYPES: ClassVar[tuple[str, ...]] = (
+        "ActiveNetworkSnapshot",
+        "BrowserCommonOptions",
+        "BrowserError",
+        "BrowserOptions",
+        "CdpCommandTimeout",
+        "CdpStats",
+        "ChromiumBackendOptions",
+        "ChromiumLiveStats",
+        "ChromiumProcessStats",
+        "ChromiumStartupEnvironment",
+        "ChromiumStats",
+        "ChromiumTabStartupStats",
+        "ChromiumTabStats",
+        "CollectedResponse",
+        "HiddenContentBounds",
+        "HookFailurePolicy",
+        "HookPhase",
+        "HookResult",
+        "NetworkAccessPolicy",
+        "NetworkObservation",
+        "PageFingerprint",
+        "Pool",
+        "ReadinessReason",
+        "ReadinessSnapshot",
+        "RenderDiagnostics",
+        "RenderError",
+        "RenderPolicy",
+        "RenderRequest",
+        "RenderResult",
+        "RenderStage",
+        "ResponseHeader",
+        "ResponseMetadata",
+        "ScriptHook",
+        "StageTiming",
+        "StylesheetSnapshot",
+        "VisualStabilityMode",
+    )
 
     def test_all_is_explicit_and_exact(self) -> None:
         assert set(shadowdriver.__all__) == self.EXPECTED_ALL
@@ -71,7 +148,7 @@ class TestNamespace:
         assert native_public <= set(shadowdriver.__all__), native_public - set(shadowdriver.__all__)
 
     def test_public_objects_claim_public_module(self) -> None:
-        for name in ("Browser", "Tab", "BrowserSessionContext"):
+        for name in ("Browser", "Tab", "BrowserSessionContext", *self.POOL_TYPES):
             assert getattr(shadowdriver, name).__module__ == "shadowdriver", name
         for name in (
             "ProtocolError",
@@ -95,6 +172,18 @@ class TestNamespace:
             with pytest.raises(exc, match="probe"):
                 raise exc("probe")
 
+    def test_pool_errors_are_exceptions_with_distinct_roles(self) -> None:
+        for name in ("BrowserError", "RenderError"):
+            assert issubclass(getattr(shadowdriver, name), Exception), name
+        # A render failure carries a BrowserError but is not one: callers that
+        # want the diagnostics must catch RenderError, and `except BrowserError`
+        # alone would let it through.
+        assert not issubclass(shadowdriver.RenderError, shadowdriver.BrowserError)
+        # The pool's `BrowserError` is the core's typed enum, not the session
+        # API's per-class errors, so catching one never catches the other.
+        assert not issubclass(shadowdriver.BrowserError, shadowdriver.ProtocolError)
+        assert not issubclass(shadowdriver.ProtocolError, shadowdriver.BrowserError)
+
 
 class TestVersion:
     def test_version_matches_distribution_metadata(self) -> None:
@@ -114,11 +203,9 @@ class TestDistributionMetadata:
         assert "abi3" in Path(native.__file__).name
 
 
-def _stub_top_level_names() -> set[str]:
-    stub = Path(shadowdriver.__file__).parent / "_native.pyi"
-    tree = ast.parse(stub.read_text(), filename=str(stub))
+def _declared_names(nodes: list[ast.stmt]) -> set[str]:
     names: set[str] = set()
-    for node in tree.body:
+    for node in nodes:
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             names.add(node.name)
         elif isinstance(node, ast.TypeAlias):
@@ -128,6 +215,16 @@ def _stub_top_level_names() -> set[str]:
         elif isinstance(node, ast.Assign):
             names.update(target.id for target in node.targets if isinstance(target, ast.Name))
     return names
+
+
+def _stub_top_level_names() -> set[str]:
+    stub = Path(shadowdriver.__file__).parent / "_native.pyi"
+    tree = ast.parse(stub.read_text(), filename=str(stub))
+    return _declared_names(tree.body)
+
+
+def _stub_class_members(node: ast.ClassDef) -> set[str]:
+    return _declared_names(node.body)
 
 
 class TestStubParity:
@@ -156,6 +253,37 @@ class TestStubParity:
         native_public = {name for name in dir(native) if not name.startswith("_")}
         phantom = _stub_top_level_names() - native_public - self.TYPING_ONLY - {"__version__"}
         assert not phantom, phantom
+
+    def test_stub_declares_every_class_member(self) -> None:
+        """A typed member the stub omits is invisible to type checkers.
+
+        Only public (non-underscore) members are compared: dunders such as
+        `__init__` are part of the language, not of this API, and exception
+        classes inherit theirs from `BaseException`.
+        """
+        stub = Path(shadowdriver.__file__).parent / "_native.pyi"
+        tree = ast.parse(stub.read_text(), filename=str(stub))
+        compared = 0
+        for node in tree.body:
+            if not isinstance(node, ast.ClassDef):
+                continue
+            runtime_object = getattr(shadowdriver, node.name, None)
+            if runtime_object is None or issubclass(runtime_object, BaseException):
+                continue
+            compared += 1
+            runtime_members = {
+                name for name in dir(runtime_object) if not name.startswith("_")
+            }
+            stub_members = {
+                member
+                for member in _stub_class_members(node)
+                if not member.startswith("_")
+            }
+            assert runtime_members <= stub_members, (
+                node.name,
+                sorted(runtime_members - stub_members),
+            )
+        assert compared > 30  # the pool surface is the bulk of it
 
 
 class TestApiSignatures:

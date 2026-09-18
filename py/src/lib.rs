@@ -22,6 +22,8 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod pool;
+
 use ::shadowdriver::{
     BlockPattern, ChromiumSessionOptions, ChromiumStartupOptions, CrawlerError, CrawlerSession,
     CrawlerTab, TabOptions, UBLOCK_ORIGIN_VERSION,
@@ -383,6 +385,15 @@ async fn ensure_ublock_origin() -> PyResult<PathBuf> {
 
 #[pyfunction]
 #[pyo3(signature = (profile_root=None, binary=None, headless=true, http_only=false, ublock=true, extensions=None))]
+/// Resolve the Chromium launch environment shadowdriver would use.
+///
+/// The returned `ChromiumStartupEnvironment` is the same object type
+/// `ChromiumBackendOptions.startup_environment` accepts, so a caller that
+/// launches the browser itself can hand the pool the environment it used.
+/// Field names (`binary`, `profile_dir`, `port`, `extensions`, `args`) match
+/// the dictionaries this function returned before the pool API existed;
+/// `control_url` is now a derived property and `headless`/`http_only` are
+/// carried on the object as well.
 async fn chromium_startup_environment(
     profile_root: Option<PathBuf>,
     binary: Option<PathBuf>,
@@ -390,7 +401,7 @@ async fn chromium_startup_environment(
     http_only: bool,
     ublock: bool,
     extensions: Option<Vec<PathBuf>>,
-) -> PyResult<Py<PyAny>> {
+) -> PyResult<Py<pool::PyChromiumStartupEnvironment>> {
     let profile_root = profile_root.unwrap_or_else(managed_profile_dir);
     let mut options = ChromiumStartupOptions::new(profile_root);
     options.binary = binary.unwrap_or_else(default_binary);
@@ -401,41 +412,7 @@ async fn chromium_startup_environment(
     let environment = chromium_startup_environment_impl(options)
         .await
         .map_err(BackendError::new_err)?;
-    let args = json::Value::Array(
-        environment
-            .args
-            .iter()
-            .map(|arg| json::Value::String(arg.clone()))
-            .collect(),
-    );
-    let extensions = json::Value::Array(
-        environment
-            .extensions
-            .iter()
-            .map(|path| json::Value::String(path.to_string_lossy().into_owned()))
-            .collect(),
-    );
-    let result = json::Value::Object(json::Object::from_iter([
-        (
-            "binary".to_string(),
-            json::Value::String(environment.binary.to_string_lossy().into_owned()),
-        ),
-        (
-            "profile_dir".to_string(),
-            json::Value::String(environment.profile_dir.to_string_lossy().into_owned()),
-        ),
-        (
-            "port".to_string(),
-            json::Value::Number(json::Number::U64(u64::from(environment.port))),
-        ),
-        (
-            "control_url".to_string(),
-            json::Value::String(environment.control_url()),
-        ),
-        ("args".to_string(), args),
-        ("extensions".to_string(), extensions),
-    ]));
-    with_gil(|py| json_to_py(py, &result))
+    with_gil(|py| Py::new(py, pool::PyChromiumStartupEnvironment::from_rust(environment)))
 }
 
 #[pyfunction]
@@ -740,6 +717,7 @@ fn shadowdriver(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(kill, m)?)?;
     m.add_function(wrap_pyfunction!(launch_browser_window, m)?)?;
     m.add_function(wrap_pyfunction!(wait_browser_window_exit, m)?)?;
+    pool::register(m)?;
     Ok(())
 }
 
@@ -783,7 +761,7 @@ fn py_tab(tab: CrawlerTab) -> PyTab {
     }
 }
 
-fn provenance_to_py(
+pub(crate) fn provenance_to_py(
     py: Python<'_>,
     provenance: &::shadowdriver::BrowserSessionProvenance,
 ) -> PyResult<Py<PyAny>> {
@@ -865,7 +843,7 @@ fn validate_duration_secs(value: f64, what: &str) -> PyResult<()> {
     Ok(())
 }
 
-fn duration_secs(value: f64, what: &str) -> PyResult<Duration> {
+pub(crate) fn duration_secs(value: f64, what: &str) -> PyResult<Duration> {
     validate_duration_secs(value, what)?;
     Ok(Duration::from_secs_f64(value))
 }
@@ -964,11 +942,11 @@ fn clip_log_line(line: &str) -> String {
     }
 }
 
-fn with_gil<T>(f: impl for<'py> FnOnce(Python<'py>) -> T) -> T {
+pub(crate) fn with_gil<T>(f: impl for<'py> FnOnce(Python<'py>) -> T) -> T {
     Python::try_attach(f).expect("GIL must be held when called from Python event loop")
 }
 
-fn py_to_json(py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<json::Value> {
+pub(crate) fn py_to_json(py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<json::Value> {
     let json_mod = py.import("json")?;
     let kwargs = PyDict::new(py);
     kwargs.set_item("allow_nan", false)?;
