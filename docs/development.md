@@ -27,10 +27,14 @@ stripped output. Maturin selects it through `py/pyproject.toml`.
   and focused crates rather than adding a framework.
 - Use `FxHashMap`/`FxHashSet` from `rustc-hash`; plain `HashMap` and `HashSet`
   are denied by `clippy.toml`.
-- Keep all library-owned browser JavaScript in `js/` and embed it with
-  `include_str!`; Rust may only add narrowly scoped runtime substitutions for
-  values such as URLs or diagnostic limits. Do not add inline scripts or
-  runtime file reads for those assets.
+- Keep all library-owned browser code in `js/src/` as strict TypeScript
+  classic scripts and embed only the compiler output from `js/generated/`
+  with `include_str!`; Rust may only add narrowly scoped runtime
+  substitutions for values such as URLs or diagnostic limits. Do not add
+  inline scripts or runtime file reads for those assets.
+- After changing browser TypeScript, run `npm --prefix js run build` to
+  regenerate `js/generated/` and commit both. `cargo build` never requires
+  Node; Node tooling is only needed when modifying `js/src/`.
 - Keep Python browser operations awaitable so callers remain on one event loop.
 - Preserve comments that explain constraints, workarounds, or ownership. Do
   not add banner or separator comments.

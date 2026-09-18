@@ -1003,17 +1003,17 @@ impl Pool {
 }
 
 pub fn force_lazy_load_js() -> &'static str {
-    include_str!("../js/force_lazy.js")
+    include_str!("../js/generated/force_lazy.js")
 }
 
 pub fn pre_capture_fixups_js() -> &'static str {
-    include_str!("../js/pre_capture.js")
+    include_str!("../js/generated/pre_capture.js")
 }
 
 pub fn document_start_js() -> &'static str {
-    include_str!("../js/document_start.js")
+    include_str!("../js/generated/document_start.js")
 }
 
 pub fn final_readiness_js() -> &'static str {
-    include_str!("../js/final_readiness.js")
+    include_str!("../js/generated/final_readiness.js")
 }

@@ -1,2 +1,3 @@
 /target
 Cargo.lock
+js/node_modules/

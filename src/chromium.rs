@@ -5539,9 +5539,10 @@ async fn wait_for_dom_settled(conn: &CdpConnection, session_id: &str, settle: Du
 
 fn dom_settle_js(stability_ms: u64, max_ms: u64) -> String {
     format!(
-        include_str!("../js/dom_settle.js"),
-        STABILITY = stability_ms,
-        MAX = max_ms,
+        "(() => {{\n{}\nreturn __shadowdriverDomSettle({}, {});\n}})()",
+        include_str!("../js/generated/dom_settle.js"),
+        stability_ms,
+        max_ms,
     )
 }
 
@@ -5919,26 +5920,27 @@ fn is_html(content_type: &str) -> bool {
 }
 
 fn chromium_stealth_js() -> &'static str {
-    include_str!("../js/chromium/stealth.js")
+    include_str!("../js/generated/chromium/stealth.js")
 }
 
 fn auto_scroll_js() -> &'static str {
-    include_str!("../js/chromium/scroll.js")
+    include_str!("../js/generated/chromium/scroll.js")
 }
 
 fn preload_assets_js() -> &'static str {
-    include_str!("../js/preload.js")
+    include_str!("../js/generated/preload.js")
 }
 
 fn page_fingerprint_js() -> String {
-    include_str!("../js/chromium/page_fingerprint.js").replace(
-        "__SHADOWDRIVER_FINGERPRINT_LIMIT__",
-        &MAX_FINGERPRINT_TEXT_BYTES.to_string(),
+    format!(
+        "(() => {{\n{}\nreturn __shadowdriverPageFingerprint({});\n}})()",
+        include_str!("../js/generated/chromium/page_fingerprint.js"),
+        MAX_FINGERPRINT_TEXT_BYTES,
     )
 }
 
 fn page_serialization_js() -> &'static str {
-    include_str!("../js/chromium/serialize_page.js")
+    include_str!("../js/generated/chromium/serialize_page.js")
 }
 
 fn str(s: &str) -> json::Value {
@@ -6555,6 +6557,56 @@ mod tests {
     }
 
     #[test]
+    fn dom_settle_wrapper_evaluates_to_helper_promise_without_placeholders() {
+        let expression = dom_settle_js(120, 5300);
+        assert!(!expression.contains("{STABILITY}"));
+        assert!(!expression.contains("{MAX}"));
+        assert!(
+            expression.contains("__shadowdriverDomSettle(120, 5300)"),
+            "dom settle wrapper must invoke the helper with numeric timings"
+        );
+        assert!(
+            expression.contains("return __shadowdriverDomSettle"),
+            "the CDP expression must evaluate to the helper promise"
+        );
+        assert!(
+            !expression.contains("export"),
+            "generated browser code must remain a classic script"
+        );
+    }
+
+    #[test]
+    fn page_fingerprint_wrapper_evaluates_to_helper_result_without_placeholders() {
+        let expression = page_fingerprint_js();
+        assert!(!expression.contains("__SHADOWDRIVER_FINGERPRINT_LIMIT__"));
+        assert!(
+            expression.contains("__shadowdriverPageFingerprint("),
+            "fingerprint wrapper must invoke the helper with a byte limit"
+        );
+        assert!(
+            expression.contains("return __shadowdriverPageFingerprint"),
+            "the CDP expression must evaluate to the helper result"
+        );
+    }
+
+    #[test]
+    fn generated_browser_scripts_remain_classic_scripts() {
+        for source in [
+            crate::document_start_js(),
+            crate::force_lazy_load_js(),
+            preload_assets_js(),
+            crate::pre_capture_fixups_js(),
+            crate::final_readiness_js(),
+            auto_scroll_js(),
+            chromium_stealth_js(),
+            page_serialization_js(),
+        ] {
+            assert!(!source.contains("\nexport "), "browser script must not be a module");
+            assert!(!source.contains("\nimport "), "browser script must not be a module");
+        }
+    }
+
+    #[test]
     fn readiness_ignore_rules_match_full_urls_or_paths() {
         let prefixes = vec![
             "/events/stream".to_owned(),
@@ -6609,27 +6661,29 @@ mod tests {
     #[test]
     fn test_stealth_js_includes_canvas_noise_defense() {
         let js = chromium_stealth_js();
-        // Canvas noise: the _noiseCanvas helper must be present.
+        // Canvas noise: the noiseCanvas helper must be present.
         assert!(
-            js.contains("_noiseCanvas"),
+            js.contains("noiseCanvas"),
             "stealth JS must contain canvas noise helper"
         );
         // toDataURL override: the noise must be applied before every
         // toDataURL call so Cloudflare's canvas fingerprinting hash breaks.
+        // The patch is installed via defineProperty (not direct assignment)
+        // to preserve the original method type.
         assert!(
-            js.contains("HTMLCanvasElement.prototype.toDataURL"),
+            js.contains("toDataURL"),
             "stealth JS must override toDataURL for canvas noise"
         );
         // Small-canvas guard: noise only applies to canvases ≤ 60 000 px².
         // This threshold keeps real content canvases (charts, games, maps)
-        // untouched.
+        // untouched. TypeScript emits the threshold with a numeric separator.
         assert!(
-            js.contains("60000"),
+            js.contains("60_000"),
             "stealth JS must guard canvas noise with pixel-count threshold"
         );
         // LSB flip: the actual perturbation that breaks fingerprint hashes.
         assert!(
-            js.contains("^= 1"),
+            js.contains("^ 1"),
             "stealth JS must flip pixel LSB for canvas noise"
         );
         // getImageData: required to read back pixel data before noising.
