@@ -99,7 +99,8 @@ SHA-256, and caches the unpacked extension under
 | `src/provenance.rs` | Stable hashes for browser launch, extensions, and embedded capture components. |
 | `src/rt.rs` | Local async runtime facade, task spawning, timers, channels, mutexes, and semaphores. |
 | `src/ublock.rs` | Verified uBlock Origin download, unpacking, and versioned cache reuse. |
-| `js/` | Browser-side scripts embedded at compile time; includes lifecycle, readiness, preload, capture, stealth, and scroll helpers. |
+| `js/src/` | Canonical browser-side TypeScript sources and ambient browser-type declarations. |
+| `js/generated/` | Compiler-emitted standalone browser programs embedded at compile time; never hand-edit. Includes lifecycle, readiness, preload, capture, stealth, and scroll helpers. |
 | `py/src/lib.rs` | PyO3 wrappers and Python error mapping. Browser-touching methods are async-first. |
 | `tests/` | Rust integration tests, fixtures, stress diagnostics, and managed-browser cleanup. |
 | `py/tests/` | Python smoke, error-path, extension, and cleanup tests. |

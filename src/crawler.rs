@@ -607,6 +607,20 @@ impl CrawlerTab {
             .map_err(CrawlerError::from)
     }
 
+    async fn add_preload_source(&self, source: &str) -> Result<(), CrawlerError> {
+        self.session
+            .inner
+            .conn
+            .command(
+                Some(&self.context),
+                "Page.addScriptToEvaluateOnNewDocument",
+                obj(&[("source", strv(source))]),
+            )
+            .await
+            .map(|_| ())
+            .map_err(CrawlerError::from)
+    }
+
     pub async fn set_viewport(&self, width: u64, height: u64) -> Result<bool, CrawlerError> {
         self.session
             .inner
@@ -907,11 +921,11 @@ impl CrawlerSession {
             session: self.clone(),
             context,
         };
-        tab.add_preload_script(crate::document_start_js())
+        tab.add_preload_source(crate::document_start_js())
             .await
             .ok();
         if opts.apply_stealth {
-            tab.add_preload_script(default_stealth_js()).await.ok();
+            tab.add_preload_source(default_stealth_js()).await.ok();
         }
         if let Some(script) = opts.preload_script {
             tab.add_preload_script(&script).await.ok();
@@ -1204,22 +1218,23 @@ fn strv(s: &str) -> json::Value {
 }
 
 fn default_stealth_js() -> &'static str {
-    include_str!("../js/crawler/stealth.js")
+    include_str!("../js/generated/crawler/stealth.js")
 }
 
 fn fetch_bytes_js(url: &str) -> String {
-    include_str!("../js/crawler/fetch_bytes.js").replace(
-        "__SHADOWDRIVER_FETCH_URL__",
-        &json::to_string(&strv(url)),
+    format!(
+        "(() => {{\n{}\nreturn __shadowdriverFetchBytes({});\n}})()",
+        include_str!("../js/generated/crawler/fetch_bytes.js"),
+        json::to_string(&strv(url)),
     )
 }
 
 fn scroll_y_js() -> &'static str {
-    include_str!("../js/crawler/scroll_y.js")
+    include_str!("../js/generated/crawler/scroll_y.js")
 }
 
 fn tab_readiness_js() -> &'static str {
-    include_str!("../js/crawler/tab_readiness.js")
+    include_str!("../js/generated/crawler/tab_readiness.js")
 }
 
 fn num(n: u64) -> json::Value {
@@ -1367,6 +1382,20 @@ mod tests {
             Some("req-3")
         );
         assert_eq!(field_str(&mapped, "errorText"), Some("net::ERR_ABORTED"));
+    }
+
+    #[test]
+    fn fetch_bytes_wrapper_evaluates_to_helper_promise_without_placeholders() {
+        let expression = fetch_bytes_js("https://example.test/asset.bin");
+        assert!(!expression.contains("__SHADOWDRIVER_FETCH_URL__"));
+        assert!(
+            expression.contains("__shadowdriverFetchBytes("),
+            "fetch wrapper must invoke the helper with the target URL"
+        );
+        assert!(
+            expression.contains("return __shadowdriverFetchBytes"),
+            "the CDP expression must evaluate to the helper promise"
+        );
     }
 
     #[test]

@@ -36,3 +36,20 @@ This file is intentionally a router. Keep durable project knowledge in
   changes unless explicitly requested.
 - Start validation with the narrowest useful check. Use `docs/testing.md` for
   the appropriate command and report what was or was not run.
+
+## Browser scripts
+
+- Canonical browser source is `js/src/**/*.ts`; `js/generated/**/*.js` is
+  committed `tsc` output consumed by Rust via `include_str!`. Never hand-edit
+  generated JS; after changing TS run `npm --prefix js run build`.
+- Run `npm --prefix js run check` for format, type-aware Oxlint, and `tsc`.
+  `cargo build` has no Node dependency. No bundler is used.
+- Browser entries stay non-module classic scripts. Several entries
+  intentionally return a Promise as the top-level completion value because CDP
+  `Runtime.evaluate(awaitPromise=true)` awaits it; wrapping them so the outer
+  expression returns `undefined` is a correctness bug.
+- `dom_settle`, page fingerprint, and fetch-bytes are parameterized helpers;
+  Rust wraps the generated implementation in an isolated evaluation
+  expression with numeric/URL arguments. Oxlint's narrow Promise-IIFE
+  `ignoreIIFE` exception exists only for those CDP entries because CDP is the
+  external Promise consumer.
