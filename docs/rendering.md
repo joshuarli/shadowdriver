@@ -86,11 +86,6 @@ capture toggle or site-specific rule.
 
 ## Reliability
 
-One managed browser process is shared by the pool, while each render uses an
-isolated tab/target and a semaphore bounds concurrency. Connection mutexes are
-held only while checking or replacing a connection; they are never held across
-an await. If a protocol connection dies, the pool reconnects to the same
-browser process before relaunching and cleans up orphaned page targets.
-
-Split WebSocket read/write tasks ensure a canceled read cannot corrupt the
-next protocol frame. Every CDP command has a timeout.
+Render calls are bounded and use an isolated page target. The browser process,
+connection, and target lifecycle are documented in `docs/architecture.md`;
+this document focuses on capture semantics and readiness evidence.

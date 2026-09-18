@@ -4493,7 +4493,7 @@ pub(crate) async fn resolve_browser_ws_url(control_url: &str) -> Result<String, 
     // The HTTP /json/version handshake is blocking I/O (connect + write_all
     // + read_to_end) and Chromium may accept the socket without ever
     // replying. Running it on the executor thread parks `block_on` in
-    // __recvfrom and starves every other future (see HANDOFF.md Issue #3).
+    // __recvfrom and starves every other future (see docs/debugging.md).
     // Push the entire handshake onto a helper thread.
     let control_url = control_url.to_string();
     rt::spawn_blocking(move || resolve_browser_ws_url_blocking(&control_url))
@@ -5120,7 +5120,7 @@ async fn connect_ws(ws_url: &str) -> Result<(WsRead, WsWrite), String> {
     // The WebSocket upgrade is connect + write_all + read-until-headers on
     // a synchronous TCP socket; if DevTools accepts the connection but
     // never replies, the read loop parks the executor thread forever (see
-    // HANDOFF.md Issue #3). Push the entire blocking handshake onto a
+    // docs/debugging.md). Push the entire blocking handshake onto a
     // helper thread, then do the cheap `after_handshake_split` back on
     // the executor.
     let ws_url = ws_url.to_string();
