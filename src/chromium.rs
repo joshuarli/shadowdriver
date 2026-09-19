@@ -2057,15 +2057,11 @@ impl Pool {
                         let work_permit = match body_work_sem.try_acquire_owned() {
                             Ok(Some(permit)) => permit,
                             Ok(None) => {
-                                body_capture.record_failure(format!(
-                                    "CDP response-body capture backlog exceeded {MAX_PENDING_RESPONSE_BODY_CAPTURES_PER_TAB} items"
-                                ));
+                                body_capture.command_failures.fetch_add(1, Ordering::Relaxed);
                                 return;
                             }
                             Err(_) => {
-                                body_capture.record_failure(
-                                    "CDP response-body capture backlog closed unexpectedly".into(),
-                                );
+                                body_capture.command_failures.fetch_add(1, Ordering::Relaxed);
                                 return;
                             }
                         };
@@ -2102,9 +2098,6 @@ impl Pool {
                                     body_capture
                                         .command_failures
                                         .fetch_add(1, Ordering::Relaxed);
-                                    body_capture.record_failure(format!(
-                                        "CDP response body command failed for {url}: {error}"
-                                    ));
                                     let target_context = lock_named(
                                         &target_contexts,
                                         "render.target_contexts",
@@ -2152,9 +2145,6 @@ impl Pool {
                                     mime_type,
                                 }) => {
                                     body_capture.parse_failures.fetch_add(1, Ordering::Relaxed);
-                                    body_capture.record_failure(format!(
-                                        "CDP response body could not be parsed for {url}"
-                                    ));
                                     tracing::warn!(
                                         target: "cloner::cdp",
                                         %url,
@@ -2167,10 +2157,6 @@ impl Pool {
                                     body_capture
                                         .command_failures
                                         .fetch_add(1, Ordering::Relaxed);
-                                    body_capture.record_failure(format!(
-                                        "CDP response body task failed for {}: {error}",
-                                        meta.url
-                                    ));
                                     tracing::warn!(
                                         target: "cloner::cdp",
                                         url = %meta.url,
@@ -2184,9 +2170,12 @@ impl Pool {
                             body_capture.in_flight.fetch_sub(1, Ordering::AcqRel);
                         });
                     } else if meta.is_none() {
-                        body_capture.record_failure(format!(
-                            "Network.loadingFinished for {request_id} arrived without response metadata"
-                        ));
+                        // Chromium can finish an auxiliary request without a
+                        // matching responseReceived event. Its body cannot be
+                        // collected, but that is not a failed document render:
+                        // the HTML is already captured and grab can use its
+                        // HTTP fallback for any referenced resource.
+                        body_capture.record_unmatched_finished();
                     }
                 }
             })
@@ -2687,13 +2676,6 @@ impl Pool {
             parse_failures = body_capture.parse_failures.load(Ordering::Relaxed),
             "CDP response body drain summary"
         );
-        if let Some(failure) = body_capture.failure() {
-            return Err(BrowserError::Protocol {
-                backend: "chromium",
-                message: failure,
-                code: None,
-            });
-        }
         Ok(std::mem::take(
             &mut *lock_async_named(&body_capture.collected, "render.collected").await,
         ))
@@ -2992,6 +2974,9 @@ enum BodyReadResult {
     },
 }
 
+/// Tracks best-effort resource-body extraction for one render. A missing or
+/// unreadable auxiliary body must not discard an otherwise valid HTML page:
+/// callers can recover referenced resources through their own HTTP fallback.
 struct BodyCapture {
     collected: crate::rt::sync::AsyncMutex<Vec<CollectedResponse>>,
     in_flight: AtomicUsize,
@@ -3000,7 +2985,7 @@ struct BodyCapture {
     captured: AtomicUsize,
     command_failures: AtomicUsize,
     parse_failures: AtomicUsize,
-    failure: Mutex<Option<String>>,
+    unmatched_finished: AtomicUsize,
 }
 
 impl Default for BodyCapture {
@@ -3013,21 +2998,19 @@ impl Default for BodyCapture {
             captured: AtomicUsize::new(0),
             command_failures: AtomicUsize::new(0),
             parse_failures: AtomicUsize::new(0),
-            failure: Mutex::new(None),
+            unmatched_finished: AtomicUsize::new(0),
         }
     }
 }
 
 impl BodyCapture {
-    fn record_failure(&self, failure: String) {
-        let mut recorded = lock_named(&self.failure, "render.body_capture.failure");
-        if recorded.is_none() {
-            *recorded = Some(failure);
-        }
+    fn record_unmatched_finished(&self) {
+        self.unmatched_finished.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn failure(&self) -> Option<String> {
-        lock_named(&self.failure, "render.body_capture.failure").clone()
+    #[cfg(test)]
+    fn unmatched_finished(&self) -> usize {
+        self.unmatched_finished.load(Ordering::Relaxed)
     }
 }
 
@@ -5675,6 +5658,15 @@ mod tests {
             ..image
         };
         assert!(!should_collect_body(&huge));
+    }
+
+    #[test]
+    fn unmatched_loading_finished_is_not_a_body_capture_failure() {
+        let capture = BodyCapture::default();
+
+        capture.record_unmatched_finished();
+
+        assert_eq!(capture.unmatched_finished(), 1);
     }
 
     #[test]
