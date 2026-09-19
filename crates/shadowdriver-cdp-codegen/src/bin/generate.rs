@@ -6,7 +6,7 @@
 //! cargo run -p shadowdriver-cdp-codegen -- update <commit-sha> # refresh from upstream
 //! ```
 
-use shadowdriver_cdp_codegen::{check, generate, update, CodegenPaths};
+use shadowdriver_cdp_codegen::{CodegenPaths, check, generate, update};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -69,9 +69,7 @@ fn main() -> ExitCode {
             }
             match update(&paths, &revision) {
                 Ok(()) => {
-                    println!(
-                        "updated protocol snapshots and generated bindings from {revision}"
-                    );
+                    println!("updated protocol snapshots and generated bindings from {revision}");
                     println!(
                         "update PROTOCOL_REVISION in crates/shadowdriver-cdp-codegen/src/snapshot.rs and the hashes in protocol/SHA256SUMS"
                     );

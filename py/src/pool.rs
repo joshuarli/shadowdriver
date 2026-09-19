@@ -35,12 +35,12 @@ use std::task::{Context, Poll, Wake, Waker};
 
 use ::shadowdriver::{
     ActiveNetworkSnapshot, BrowserCommonOptions, BrowserError, BrowserOptions, CdpCommandTimeout,
-    CdpStats, ChromiumBackendOptions, ChromiumLiveStats, ChromiumProcessStats, ChromiumStats,
-    ChromiumStartupEnvironment, ChromiumTabStats, ChromiumTabStartupStats, CollectedResponse,
-    HiddenContentBounds, HookFailurePolicy, HookPhase, HookResult, NetworkAccessPolicy,
-    NetworkObservation, PageFingerprint, Pool, ReadinessReason, ReadinessSnapshot,
-    RenderDiagnostics, RenderFailure, RenderPolicy, RenderRequest, RenderResult, RenderStage,
-    ResponseHeader, ResponseMetadata, ScriptHook, StageTiming, StylesheetSnapshot,
+    CdpStats, ChromiumBackendOptions, ChromiumLiveStats, ChromiumProcessStats,
+    ChromiumStartupEnvironment, ChromiumStats, ChromiumTabStartupStats, ChromiumTabStats,
+    CollectedResponse, HiddenContentBounds, HookFailurePolicy, HookPhase, HookResult,
+    NetworkAccessPolicy, NetworkObservation, PageFingerprint, Pool, ReadinessReason,
+    ReadinessSnapshot, RenderDiagnostics, RenderFailure, RenderPolicy, RenderRequest, RenderResult,
+    RenderStage, ResponseHeader, ResponseMetadata, ScriptHook, StageTiming, StylesheetSnapshot,
     VisualStabilityMode,
 };
 use pyo3::exceptions::PyException;
@@ -54,7 +54,12 @@ use crate::{duration_secs, with_gil};
 // ---------------------------------------------------------------------------
 
 /// Final visual-stability check performed by a render.
-#[pyclass(name = "VisualStabilityMode", module = "shadowdriver", eq, from_py_object)]
+#[pyclass(
+    name = "VisualStabilityMode",
+    module = "shadowdriver",
+    eq,
+    from_py_object
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PyVisualStabilityMode {
     #[pyo3(name = "LAYOUT_ONLY")]
@@ -122,7 +127,12 @@ impl PyHookPhase {
 }
 
 /// Whether an unsuccessful hook invalidates the render.
-#[pyclass(name = "HookFailurePolicy", module = "shadowdriver", eq, from_py_object)]
+#[pyclass(
+    name = "HookFailurePolicy",
+    module = "shadowdriver",
+    eq,
+    from_py_object
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PyHookFailurePolicy {
     #[pyo3(name = "CONTINUE")]
@@ -347,7 +357,13 @@ impl PyReadinessReason {
 // ---------------------------------------------------------------------------
 
 /// One application-supplied script and the phase it runs in.
-#[pyclass(name = "ScriptHook", module = "shadowdriver", get_all, set_all, from_py_object)]
+#[pyclass(
+    name = "ScriptHook",
+    module = "shadowdriver",
+    get_all,
+    set_all,
+    from_py_object
+)]
 #[derive(Debug, Clone)]
 pub struct PyScriptHook {
     pub id: String,
@@ -359,7 +375,12 @@ pub struct PyScriptHook {
 #[pymethods]
 impl PyScriptHook {
     #[new]
-    fn new(id: String, phase: PyHookPhase, source: String, failure_policy: PyHookFailurePolicy) -> Self {
+    fn new(
+        id: String,
+        phase: PyHookPhase,
+        source: String,
+        failure_policy: PyHookFailurePolicy,
+    ) -> Self {
         Self {
             id,
             phase,
@@ -396,7 +417,13 @@ impl PyScriptHook {
 }
 
 /// Generic HTTP(S) request control for one render.
-#[pyclass(name = "NetworkAccessPolicy", module = "shadowdriver", get_all, set_all, from_py_object)]
+#[pyclass(
+    name = "NetworkAccessPolicy",
+    module = "shadowdriver",
+    get_all,
+    set_all,
+    from_py_object
+)]
 #[derive(Debug, Clone, Default)]
 pub struct PyNetworkAccessPolicy {
     pub block_unmatched_http: bool,
@@ -407,7 +434,11 @@ pub struct PyNetworkAccessPolicy {
 #[pymethods]
 impl PyNetworkAccessPolicy {
     #[new]
-    fn new(block_unmatched_http: bool, allowed_http_origins: Vec<String>, blocked_http_url_prefixes: Vec<String>) -> Self {
+    fn new(
+        block_unmatched_http: bool,
+        allowed_http_origins: Vec<String>,
+        blocked_http_url_prefixes: Vec<String>,
+    ) -> Self {
         Self {
             block_unmatched_http,
             allowed_http_origins,
@@ -444,7 +475,13 @@ impl PyNetworkAccessPolicy {
 /// Duration fields (`settle`, `render_timeout`) are seconds. `network_access`
 /// is a live nested object; list fields are read as copies, so replace them by
 /// assignment rather than mutating the returned list.
-#[pyclass(name = "RenderPolicy", module = "shadowdriver", get_all, set_all, skip_from_py_object)]
+#[pyclass(
+    name = "RenderPolicy",
+    module = "shadowdriver",
+    get_all,
+    set_all,
+    skip_from_py_object
+)]
 #[derive(Debug)]
 pub struct PyRenderPolicy {
     pub settle: f64,
@@ -551,7 +588,13 @@ impl PyRenderPolicy {
 /// Pool-wide capture behavior shared by every render.
 ///
 /// Duration fields (`settle`, `render_timeout`, `tab_jitter`) are seconds.
-#[pyclass(name = "BrowserCommonOptions", module = "shadowdriver", get_all, set_all, from_py_object)]
+#[pyclass(
+    name = "BrowserCommonOptions",
+    module = "shadowdriver",
+    get_all,
+    set_all,
+    from_py_object
+)]
 #[derive(Debug, Clone)]
 pub struct PyBrowserCommonOptions {
     pub headless: bool,
@@ -647,7 +690,13 @@ impl PyBrowserCommonOptions {
 /// Returned by `chromium_startup_environment(...)` and accepted by
 /// `ChromiumBackendOptions.startup_environment`, so one resolved environment
 /// flows from discovery to pool configuration.
-#[pyclass(name = "ChromiumStartupEnvironment", module = "shadowdriver", get_all, set_all, from_py_object)]
+#[pyclass(
+    name = "ChromiumStartupEnvironment",
+    module = "shadowdriver",
+    get_all,
+    set_all,
+    from_py_object
+)]
 #[derive(Debug, Clone)]
 pub struct PyChromiumStartupEnvironment {
     pub binary: PathBuf,
@@ -726,7 +775,13 @@ impl PyChromiumStartupEnvironment {
 }
 
 /// Chromium process identity and launch options for a pool.
-#[pyclass(name = "ChromiumBackendOptions", module = "shadowdriver", get_all, set_all, skip_from_py_object)]
+#[pyclass(
+    name = "ChromiumBackendOptions",
+    module = "shadowdriver",
+    get_all,
+    set_all,
+    skip_from_py_object
+)]
 #[derive(Debug)]
 pub struct PyChromiumBackendOptions {
     pub binary: PathBuf,
@@ -789,7 +844,13 @@ impl PyChromiumBackendOptions {
 }
 
 /// Complete pool construction input.
-#[pyclass(name = "BrowserOptions", module = "shadowdriver", get_all, set_all, skip_from_py_object)]
+#[pyclass(
+    name = "BrowserOptions",
+    module = "shadowdriver",
+    get_all,
+    set_all,
+    skip_from_py_object
+)]
 #[derive(Debug)]
 pub struct PyBrowserOptions {
     pub common: Py<PyBrowserCommonOptions>,
@@ -814,7 +875,13 @@ impl PyBrowserOptions {
 }
 
 /// One URL together with the policy it is captured under.
-#[pyclass(name = "RenderRequest", module = "shadowdriver", get_all, set_all, skip_from_py_object)]
+#[pyclass(
+    name = "RenderRequest",
+    module = "shadowdriver",
+    get_all,
+    set_all,
+    skip_from_py_object
+)]
 #[derive(Debug)]
 pub struct PyRenderRequest {
     pub url: String,
@@ -834,7 +901,13 @@ impl PyRenderRequest {
 // ---------------------------------------------------------------------------
 
 /// One response header observed on a collected response.
-#[pyclass(name = "ResponseHeader", module = "shadowdriver", frozen, get_all, skip_from_py_object)]
+#[pyclass(
+    name = "ResponseHeader",
+    module = "shadowdriver",
+    frozen,
+    get_all,
+    skip_from_py_object
+)]
 #[derive(Debug, Clone)]
 pub struct PyResponseHeader {
     pub name: String,
@@ -849,7 +922,12 @@ impl PyResponseHeader {
 }
 
 /// Status and headers of a browser response.
-#[pyclass(name = "ResponseMetadata", module = "shadowdriver", frozen, skip_from_py_object)]
+#[pyclass(
+    name = "ResponseMetadata",
+    module = "shadowdriver",
+    frozen,
+    skip_from_py_object
+)]
 #[derive(Debug)]
 pub struct PyResponseMetadata {
     inner: ResponseMetadata,
@@ -887,7 +965,12 @@ impl PyResponseMetadata {
 /// A response body captured during the render.
 ///
 /// `body` is always `bytes`; asset bodies are never routed through JSON.
-#[pyclass(name = "CollectedResponse", module = "shadowdriver", frozen, skip_from_py_object)]
+#[pyclass(
+    name = "CollectedResponse",
+    module = "shadowdriver",
+    frozen,
+    skip_from_py_object
+)]
 #[derive(Debug)]
 pub struct PyCollectedResponse {
     pub url: String,
@@ -945,7 +1028,13 @@ impl PyCollectedResponse {
 }
 
 /// Wall-clock cost of one render stage.
-#[pyclass(name = "StageTiming", module = "shadowdriver", frozen, get_all, skip_from_py_object)]
+#[pyclass(
+    name = "StageTiming",
+    module = "shadowdriver",
+    frozen,
+    get_all,
+    skip_from_py_object
+)]
 #[derive(Debug, Clone)]
 pub struct PyStageTiming {
     pub stage: PyRenderStage,
@@ -963,7 +1052,13 @@ impl PyStageTiming {
 }
 
 /// Outcome of one script hook.
-#[pyclass(name = "HookResult", module = "shadowdriver", frozen, get_all, skip_from_py_object)]
+#[pyclass(
+    name = "HookResult",
+    module = "shadowdriver",
+    frozen,
+    get_all,
+    skip_from_py_object
+)]
 #[derive(Debug, Clone)]
 pub struct PyHookResult {
     pub id: String,
@@ -1002,7 +1097,13 @@ impl PyHookResult {
 }
 
 /// Bounded network-layer evidence for one render.
-#[pyclass(name = "NetworkObservation", module = "shadowdriver", frozen, get_all, skip_from_py_object)]
+#[pyclass(
+    name = "NetworkObservation",
+    module = "shadowdriver",
+    frozen,
+    get_all,
+    skip_from_py_object
+)]
 #[derive(Debug, Clone)]
 pub struct PyNetworkObservation {
     pub url: String,
@@ -1038,7 +1139,13 @@ impl PyNetworkObservation {
 }
 
 /// Compact, non-reversible page shape used for replay comparisons.
-#[pyclass(name = "PageFingerprint", module = "shadowdriver", frozen, get_all, skip_from_py_object)]
+#[pyclass(
+    name = "PageFingerprint",
+    module = "shadowdriver",
+    frozen,
+    get_all,
+    skip_from_py_object
+)]
 #[derive(Debug, Clone)]
 pub struct PyPageFingerprint {
     pub visible_text_sha256: String,
@@ -1098,7 +1205,13 @@ impl PyPageFingerprint {
 }
 
 /// One request still in flight at the final readiness decision.
-#[pyclass(name = "ActiveNetworkSnapshot", module = "shadowdriver", frozen, get_all, skip_from_py_object)]
+#[pyclass(
+    name = "ActiveNetworkSnapshot",
+    module = "shadowdriver",
+    frozen,
+    get_all,
+    skip_from_py_object
+)]
 #[derive(Debug, Clone)]
 pub struct PyActiveNetworkSnapshot {
     pub session_id: String,
@@ -1128,7 +1241,13 @@ impl PyActiveNetworkSnapshot {
 }
 
 /// Geometry of one element identified as hidden content.
-#[pyclass(name = "HiddenContentBounds", module = "shadowdriver", frozen, get_all, skip_from_py_object)]
+#[pyclass(
+    name = "HiddenContentBounds",
+    module = "shadowdriver",
+    frozen,
+    get_all,
+    skip_from_py_object
+)]
 #[derive(Debug, Clone)]
 pub struct PyHiddenContentBounds {
     pub selector: String,
@@ -1158,7 +1277,13 @@ impl PyHiddenContentBounds {
 }
 
 /// One stylesheet observed by the readiness instrumentation.
-#[pyclass(name = "StylesheetSnapshot", module = "shadowdriver", frozen, get_all, skip_from_py_object)]
+#[pyclass(
+    name = "StylesheetSnapshot",
+    module = "shadowdriver",
+    frozen,
+    get_all,
+    skip_from_py_object
+)]
 #[derive(Debug, Clone)]
 pub struct PyStylesheetSnapshot {
     pub url: String,
@@ -1191,7 +1316,13 @@ impl PyStylesheetSnapshot {
 }
 
 /// Complete bounded readiness evidence for one render.
-#[pyclass(name = "ReadinessSnapshot", module = "shadowdriver", frozen, get_all, skip_from_py_object)]
+#[pyclass(
+    name = "ReadinessSnapshot",
+    module = "shadowdriver",
+    frozen,
+    get_all,
+    skip_from_py_object
+)]
 #[derive(Debug)]
 pub struct PyReadinessSnapshot {
     pub termination: String,
@@ -1398,7 +1529,13 @@ impl PyReadinessSnapshot {
 }
 
 /// Evidence recorded while capturing one page.
-#[pyclass(name = "RenderDiagnostics", module = "shadowdriver", frozen, get_all, skip_from_py_object)]
+#[pyclass(
+    name = "RenderDiagnostics",
+    module = "shadowdriver",
+    frozen,
+    get_all,
+    skip_from_py_object
+)]
 #[derive(Debug)]
 pub struct PyRenderDiagnostics {
     pub render_policy_hash: String,
@@ -1445,7 +1582,13 @@ impl PyRenderDiagnostics {
 }
 
 /// A completed page capture.
-#[pyclass(name = "RenderResult", module = "shadowdriver", frozen, get_all, skip_from_py_object)]
+#[pyclass(
+    name = "RenderResult",
+    module = "shadowdriver",
+    frozen,
+    get_all,
+    skip_from_py_object
+)]
 #[derive(Debug)]
 pub struct PyRenderResult {
     pub browser_generation: u64,
@@ -1494,7 +1637,13 @@ impl PyRenderResult {
 // ---------------------------------------------------------------------------
 
 /// Resource use of one Chromium process.
-#[pyclass(name = "ChromiumProcessStats", module = "shadowdriver", frozen, get_all, skip_from_py_object)]
+#[pyclass(
+    name = "ChromiumProcessStats",
+    module = "shadowdriver",
+    frozen,
+    get_all,
+    skip_from_py_object
+)]
 #[derive(Debug, Clone)]
 pub struct PyChromiumProcessStats {
     pub process_type: String,
@@ -1524,7 +1673,13 @@ impl PyChromiumProcessStats {
 }
 
 /// Heap and DOM counters for one live tab.
-#[pyclass(name = "ChromiumTabStats", module = "shadowdriver", frozen, get_all, skip_from_py_object)]
+#[pyclass(
+    name = "ChromiumTabStats",
+    module = "shadowdriver",
+    frozen,
+    get_all,
+    skip_from_py_object
+)]
 #[derive(Debug, Clone)]
 pub struct PyChromiumTabStats {
     pub target_id: String,
@@ -1560,7 +1715,13 @@ impl PyChromiumTabStats {
 }
 
 /// Aggregate target-startup timing and occupancy.
-#[pyclass(name = "ChromiumTabStartupStats", module = "shadowdriver", frozen, get_all, skip_from_py_object)]
+#[pyclass(
+    name = "ChromiumTabStartupStats",
+    module = "shadowdriver",
+    frozen,
+    get_all,
+    skip_from_py_object
+)]
 #[derive(Debug, Clone)]
 pub struct PyChromiumTabStartupStats {
     pub concurrency_limit: usize,
@@ -1638,7 +1799,13 @@ impl PyChromiumTabStartupStats {
 }
 
 /// One command that exceeded its transport timeout.
-#[pyclass(name = "CdpCommandTimeout", module = "shadowdriver", frozen, get_all, skip_from_py_object)]
+#[pyclass(
+    name = "CdpCommandTimeout",
+    module = "shadowdriver",
+    frozen,
+    get_all,
+    skip_from_py_object
+)]
 #[derive(Debug, Clone)]
 pub struct PyCdpCommandTimeout {
     pub connection_id: u64,
@@ -1662,7 +1829,13 @@ impl PyCdpCommandTimeout {
 }
 
 /// Aggregate CDP transport telemetry for one pool.
-#[pyclass(name = "CdpStats", module = "shadowdriver", frozen, get_all, skip_from_py_object)]
+#[pyclass(
+    name = "CdpStats",
+    module = "shadowdriver",
+    frozen,
+    get_all,
+    skip_from_py_object
+)]
 #[derive(Debug)]
 pub struct PyCdpStats {
     pub connections_created: u64,
@@ -1785,7 +1958,13 @@ impl PyCdpStats {
 }
 
 /// Chromium-reported pool telemetry. Requires a responsive control connection.
-#[pyclass(name = "ChromiumStats", module = "shadowdriver", frozen, get_all, skip_from_py_object)]
+#[pyclass(
+    name = "ChromiumStats",
+    module = "shadowdriver",
+    frozen,
+    get_all,
+    skip_from_py_object
+)]
 #[derive(Debug)]
 pub struct PyChromiumStats {
     pub target_count: usize,
@@ -1837,7 +2016,13 @@ impl PyChromiumStats {
 
 /// CDP-free pool telemetry. Reads Shadowdriver-owned state only, so it stays
 /// available when the browser control connection is saturated.
-#[pyclass(name = "ChromiumLiveStats", module = "shadowdriver", frozen, get_all, skip_from_py_object)]
+#[pyclass(
+    name = "ChromiumLiveStats",
+    module = "shadowdriver",
+    frozen,
+    get_all,
+    skip_from_py_object
+)]
 #[derive(Debug)]
 pub struct PyChromiumLiveStats {
     pub active_tab_count: usize,
@@ -1982,7 +2167,9 @@ fn error_kind(error: &BrowserError) -> &'static str {
 
 fn error_url(error: &BrowserError) -> Option<String> {
     match error {
-        BrowserError::NotHtml { url, .. } | BrowserError::HttpStatus { url, .. } => Some(url.clone()),
+        BrowserError::NotHtml { url, .. } | BrowserError::HttpStatus { url, .. } => {
+            Some(url.clone())
+        }
         _ => None,
     }
 }
@@ -2052,7 +2239,10 @@ impl PyRenderError {
     }
 
     fn __repr__(&self, py: Python<'_>) -> String {
-        format!("RenderError({:?})", self.error.bind(py).borrow().inner.to_string())
+        format!(
+            "RenderError({:?})",
+            self.error.bind(py).borrow().inner.to_string()
+        )
     }
 }
 
@@ -2191,11 +2381,9 @@ impl<T> Future for BlockingTask<T> {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         match &mut *state {
-            TaskState::Done(value) => Poll::Ready(
-                value
-                    .take()
-                    .expect("blocking task polled after completion"),
-            ),
+            TaskState::Done(value) => {
+                Poll::Ready(value.take().expect("blocking task polled after completion"))
+            }
             TaskState::Running(waker) => {
                 // Stored under the same lock the finisher takes, so a result
                 // published before this poll is seen above and one published
@@ -2249,10 +2437,11 @@ impl PyPool {
             None => self.inner.default_render_policy(),
         };
         let pool = Arc::clone(&self.inner);
-        let outcome = BlockingTask::spawn(async move {
-            pool.render_with(RenderRequest::new(url, policy)).await
-        })
-        .await;
+        let outcome =
+            BlockingTask::spawn(
+                async move { pool.render_with(RenderRequest::new(url, policy)).await },
+            )
+            .await;
         with_gil(|py| match outcome {
             Ok(result) => Ok(Py::new(py, PyRenderResult::from_rust(py, result)?)?),
             Err(failure) => Err(render_failure_to_py_err(py, failure)),

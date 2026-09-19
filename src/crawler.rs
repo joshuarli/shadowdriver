@@ -611,16 +611,11 @@ impl CrawlerTab {
     }
 
     pub async fn set_viewport(&self, width: u64, height: u64) -> Result<bool, CrawlerError> {
-        emulation::methods::SetDeviceMetricsOverride::new(
-            width as i64,
-            height as i64,
-            1.0,
-            false,
-        )
-        .send(&self.session.inner.conn.session(&self.context))
-        .await
-        .map(|_| true)
-        .map_err(CrawlerError::from)
+        emulation::methods::SetDeviceMetricsOverride::new(width as i64, height as i64, 1.0, false)
+            .send(&self.session.inner.conn.session(&self.context))
+            .await
+            .map(|_| true)
+            .map_err(CrawlerError::from)
     }
 
     pub async fn block_requests(&self, patterns: Vec<BlockPattern>) -> Result<(), CrawlerError> {
@@ -923,10 +918,7 @@ async fn chromium_tab_command(
                 .send(&inner.conn.session(context))
                 .await
                 .map_err(CrawlerError::from)?;
-            Ok(obj(&[(
-                "identifier",
-                strv(response.identifier.as_str()),
-            )]))
+            Ok(obj(&[("identifier", strv(response.identifier.as_str()))]))
         }
         _ => inner
             .conn

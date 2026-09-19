@@ -135,8 +135,12 @@ fn production_rust_sources(root: &Path) -> Vec<PathBuf> {
 }
 
 fn collect_rust_sources(directory: &Path, sources: &mut Vec<PathBuf>) {
-    let entries = fs::read_dir(directory)
-        .unwrap_or_else(|error| panic!("read production source directory {}: {error}", directory.display()));
+    let entries = fs::read_dir(directory).unwrap_or_else(|error| {
+        panic!(
+            "read production source directory {}: {error}",
+            directory.display()
+        )
+    });
     for entry in entries {
         let path = entry.expect("read production source entry").path();
         if path.is_dir() {
@@ -148,7 +152,10 @@ fn collect_rust_sources(directory: &Path, sources: &mut Vec<PathBuf>) {
 }
 
 fn dynamic_call_sites(source: &str) -> (usize, usize) {
-    (source.matches(".command(").count(), source.matches(".send_raw(").count())
+    (
+        source.matches(".command(").count(),
+        source.matches(".send_raw(").count(),
+    )
 }
 
 /// Drop every `#[cfg(test)] <item> { ... }` (a `mod`, a single `fn`, ...) by
@@ -231,10 +238,8 @@ fn a_new_production_module_raw_call_has_no_implicit_allowance() {
 
 #[test]
 fn the_public_dynamic_escape_hatch_still_has_a_distinct_allowance() {
-    let crawler = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/crawler.rs"),
-    )
-    .expect("read crawler dynamic API");
+    let crawler = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/crawler.rs"))
+        .expect("read crawler dynamic API");
     let (command_sites, send_raw_sites) = dynamic_call_sites(&strip_cfg_test_items(&crawler));
     assert_eq!(command_sites, 2);
     assert_eq!(send_raw_sites, 0);

@@ -17,7 +17,6 @@ pub mod types {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub session: Option<String>,
     }
-
 }
 
 /// CDP methods (commands) for this domain.
@@ -44,7 +43,10 @@ pub mod methods {
             self.presentation_url = Some(presentation_url.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -57,15 +59,16 @@ pub mod methods {
     /// Stops observing for sinks and issues.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {
-    }
+    pub struct Disable {}
 
     impl Disable {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -88,7 +91,10 @@ pub mod methods {
                 sink_name: sink_name.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -111,7 +117,10 @@ pub mod methods {
                 sink_name: sink_name.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -134,7 +143,10 @@ pub mod methods {
                 sink_name: sink_name.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -157,7 +169,10 @@ pub mod methods {
                 sink_name: sink_name.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -166,7 +181,6 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Cast.stopCasting";
     }
-
 }
 
 /// CDP events for this domain.
@@ -211,6 +225,4 @@ pub mod events {
             target.event_stream("Cast.issueUpdated").await
         }
     }
-
 }
-

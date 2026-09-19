@@ -5,7 +5,7 @@
 //! be exactly what the emitter produces from the checked-in snapshots, the
 //! provenance constants must match, and rendering must be deterministic.
 
-use shadowdriver_cdp_codegen::{check, render, CodegenPaths, PROTOCOL_REVISION};
+use shadowdriver_cdp_codegen::{CodegenPaths, PROTOCOL_REVISION, check, render};
 use std::fs;
 use std::path::PathBuf;
 
@@ -39,7 +39,10 @@ fn rendering_is_deterministic_and_matches_the_committed_tree() {
     let first = render(&paths).expect("the pinned snapshot must render");
     let second = render(&paths).expect("the pinned snapshot must render twice");
 
-    assert_eq!(first, second, "rendering must be byte-identical across runs");
+    assert_eq!(
+        first, second,
+        "rendering must be byte-identical across runs"
+    );
     assert!(!first.is_empty());
     for (path, contents) in &first {
         assert_eq!(
@@ -63,7 +66,11 @@ fn snapshots_are_pinned_to_an_immutable_revision_with_recorded_hashes() {
     )
     .expect("the pinned snapshots must record their digests");
 
-    assert_eq!(PROTOCOL_REVISION.len(), 40, "pinned revision must be a full commit");
+    assert_eq!(
+        PROTOCOL_REVISION.len(),
+        40,
+        "pinned revision must be a full commit"
+    );
     for name in ["browser_protocol.json", "js_protocol.json"] {
         let line = sums
             .lines()

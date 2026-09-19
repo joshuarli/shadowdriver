@@ -219,7 +219,7 @@ fn run_transaction(
                         backup
                     }
                     Err(error) => {
-                        return cleanup_after_prepare_error(error, &mut staged, operations)
+                        return cleanup_after_prepare_error(error, &mut staged, operations);
                     }
                 }
             }
@@ -228,7 +228,7 @@ fn run_transaction(
                 {
                     Ok(backup) => backup,
                     Err(error) => {
-                        return cleanup_after_prepare_error(error, &mut staged, operations)
+                        return cleanup_after_prepare_error(error, &mut staged, operations);
                     }
                 }
             }
@@ -990,7 +990,12 @@ mod review_tests {
                 .join("generated")
                 .join("mod.rs"),
             // File that does not exist yet, resolved against its real parent.
-            directory.path().join("generated").join("..").join("generated").join("new.rs"),
+            directory
+                .path()
+                .join("generated")
+                .join("..")
+                .join("generated")
+                .join("new.rs"),
         ];
 
         validate_distinct_destinations([&real, &aliases[0]])
@@ -1202,7 +1207,9 @@ mod review_tests {
     fn generic_prefix_artifacts_owned_by_other_destinations_are_ignored() {
         let directory = tempfile::tempdir().unwrap();
         let entries = entries(directory.path());
-        let unrelated = directory.path().join(".shadowdriver-cdp-stage-unrelated-output-123");
+        let unrelated = directory
+            .path()
+            .join(".shadowdriver-cdp-stage-unrelated-output-123");
         fs::write(&unrelated, b"unrelated").unwrap();
 
         replace_files_transactionally(&entries).unwrap();

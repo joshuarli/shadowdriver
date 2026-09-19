@@ -150,7 +150,6 @@ pub mod types {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub column: Option<i64>,
     }
-
 }
 
 /// CDP methods (commands) for this domain.
@@ -161,15 +160,16 @@ pub mod methods {
     /// Does nothing.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct ClearMessages {
-    }
+    pub struct ClearMessages {}
 
     impl ClearMessages {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -182,15 +182,16 @@ pub mod methods {
     /// Disables console domain, prevents further console messages from being reported to the client.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {
-    }
+    pub struct Disable {}
 
     impl Disable {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -203,15 +204,16 @@ pub mod methods {
     /// Enables console domain, sends the messages collected so far to the client by means of the `messageAdded` notification.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {
-    }
+    pub struct Enable {}
 
     impl Enable {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -220,7 +222,6 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Console.enable";
     }
-
 }
 
 /// CDP events for this domain.
@@ -247,6 +248,4 @@ pub mod events {
             target.event_stream("Console.messageAdded").await
         }
     }
-
 }
-

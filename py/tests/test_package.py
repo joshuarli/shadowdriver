@@ -271,14 +271,8 @@ class TestStubParity:
             if runtime_object is None or issubclass(runtime_object, BaseException):
                 continue
             compared += 1
-            runtime_members = {
-                name for name in dir(runtime_object) if not name.startswith("_")
-            }
-            stub_members = {
-                member
-                for member in _stub_class_members(node)
-                if not member.startswith("_")
-            }
+            runtime_members = {name for name in dir(runtime_object) if not name.startswith("_")}
+            stub_members = {member for member in _stub_class_members(node) if not member.startswith("_")}
             assert runtime_members <= stub_members, (
                 node.name,
                 sorted(runtime_members - stub_members),

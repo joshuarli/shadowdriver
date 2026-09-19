@@ -64,11 +64,7 @@ def verify_wheel(path: Path, expected_version: str | None) -> int:
         if len(native) != 1:
             return fail(f"{path}: expected exactly one native extension, found {native}")
 
-        extra_native = [
-            name
-            for name in names
-            if name.endswith(NATIVE_SUFFIXES) and name != native[0]
-        ]
+        extra_native = [name for name in names if name.endswith(NATIVE_SUFFIXES) and name != native[0]]
         if extra_native:
             return fail(f"{path}: unexpected native artifacts: {extra_native}")
 

@@ -87,12 +87,16 @@ pub mod types {
     impl AsRef<str> for CookieExclusionReason {
         fn as_ref(&self) -> &str {
             match self {
-                Self::ExcludeSameSiteUnspecifiedTreatedAsLax => "ExcludeSameSiteUnspecifiedTreatedAsLax",
+                Self::ExcludeSameSiteUnspecifiedTreatedAsLax => {
+                    "ExcludeSameSiteUnspecifiedTreatedAsLax"
+                }
                 Self::ExcludeSameSiteNoneInsecure => "ExcludeSameSiteNoneInsecure",
                 Self::ExcludeSameSiteLax => "ExcludeSameSiteLax",
                 Self::ExcludeSameSiteStrict => "ExcludeSameSiteStrict",
                 Self::ExcludeDomainNonAscii => "ExcludeDomainNonASCII",
-                Self::ExcludeThirdPartyCookieBlockedInFirstPartySet => "ExcludeThirdPartyCookieBlockedInFirstPartySet",
+                Self::ExcludeThirdPartyCookieBlockedInFirstPartySet => {
+                    "ExcludeThirdPartyCookieBlockedInFirstPartySet"
+                }
                 Self::ExcludeThirdPartyPhaseout => "ExcludeThirdPartyPhaseout",
                 Self::ExcludePortMismatch => "ExcludePortMismatch",
                 Self::ExcludeSchemeMismatch => "ExcludeSchemeMismatch",
@@ -104,12 +108,16 @@ pub mod types {
         type Err = std::convert::Infallible;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
-                "ExcludeSameSiteUnspecifiedTreatedAsLax" => Ok(Self::ExcludeSameSiteUnspecifiedTreatedAsLax),
+                "ExcludeSameSiteUnspecifiedTreatedAsLax" => {
+                    Ok(Self::ExcludeSameSiteUnspecifiedTreatedAsLax)
+                }
                 "ExcludeSameSiteNoneInsecure" => Ok(Self::ExcludeSameSiteNoneInsecure),
                 "ExcludeSameSiteLax" => Ok(Self::ExcludeSameSiteLax),
                 "ExcludeSameSiteStrict" => Ok(Self::ExcludeSameSiteStrict),
                 "ExcludeDomainNonASCII" => Ok(Self::ExcludeDomainNonAscii),
-                "ExcludeThirdPartyCookieBlockedInFirstPartySet" => Ok(Self::ExcludeThirdPartyCookieBlockedInFirstPartySet),
+                "ExcludeThirdPartyCookieBlockedInFirstPartySet" => {
+                    Ok(Self::ExcludeThirdPartyCookieBlockedInFirstPartySet)
+                }
                 "ExcludeThirdPartyPhaseout" => Ok(Self::ExcludeThirdPartyPhaseout),
                 "ExcludePortMismatch" => Ok(Self::ExcludePortMismatch),
                 "ExcludeSchemeMismatch" => Ok(Self::ExcludeSchemeMismatch),
@@ -156,18 +164,28 @@ pub mod types {
     impl AsRef<str> for CookieWarningReason {
         fn as_ref(&self) -> &str {
             match self {
-                Self::WarnSameSiteUnspecifiedCrossSiteContext => "WarnSameSiteUnspecifiedCrossSiteContext",
+                Self::WarnSameSiteUnspecifiedCrossSiteContext => {
+                    "WarnSameSiteUnspecifiedCrossSiteContext"
+                }
                 Self::WarnSameSiteNoneInsecure => "WarnSameSiteNoneInsecure",
-                Self::WarnSameSiteUnspecifiedLaxAllowUnsafe => "WarnSameSiteUnspecifiedLaxAllowUnsafe",
-                Self::WarnSameSiteStrictLaxDowngradeStrict => "WarnSameSiteStrictLaxDowngradeStrict",
-                Self::WarnSameSiteStrictCrossDowngradeStrict => "WarnSameSiteStrictCrossDowngradeStrict",
+                Self::WarnSameSiteUnspecifiedLaxAllowUnsafe => {
+                    "WarnSameSiteUnspecifiedLaxAllowUnsafe"
+                }
+                Self::WarnSameSiteStrictLaxDowngradeStrict => {
+                    "WarnSameSiteStrictLaxDowngradeStrict"
+                }
+                Self::WarnSameSiteStrictCrossDowngradeStrict => {
+                    "WarnSameSiteStrictCrossDowngradeStrict"
+                }
                 Self::WarnSameSiteStrictCrossDowngradeLax => "WarnSameSiteStrictCrossDowngradeLax",
                 Self::WarnSameSiteLaxCrossDowngradeStrict => "WarnSameSiteLaxCrossDowngradeStrict",
                 Self::WarnSameSiteLaxCrossDowngradeLax => "WarnSameSiteLaxCrossDowngradeLax",
                 Self::WarnAttributeValueExceedsMaxSize => "WarnAttributeValueExceedsMaxSize",
                 Self::WarnDomainNonAscii => "WarnDomainNonASCII",
                 Self::WarnThirdPartyPhaseout => "WarnThirdPartyPhaseout",
-                Self::WarnCrossSiteRedirectDowngradeChangesInclusion => "WarnCrossSiteRedirectDowngradeChangesInclusion",
+                Self::WarnCrossSiteRedirectDowngradeChangesInclusion => {
+                    "WarnCrossSiteRedirectDowngradeChangesInclusion"
+                }
                 Self::WarnDeprecationTrialMetadata => "WarnDeprecationTrialMetadata",
                 Self::WarnThirdPartyCookieHeuristic => "WarnThirdPartyCookieHeuristic",
                 Self::UnknownValue(value) => value.as_str(),
@@ -178,18 +196,32 @@ pub mod types {
         type Err = std::convert::Infallible;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
-                "WarnSameSiteUnspecifiedCrossSiteContext" => Ok(Self::WarnSameSiteUnspecifiedCrossSiteContext),
+                "WarnSameSiteUnspecifiedCrossSiteContext" => {
+                    Ok(Self::WarnSameSiteUnspecifiedCrossSiteContext)
+                }
                 "WarnSameSiteNoneInsecure" => Ok(Self::WarnSameSiteNoneInsecure),
-                "WarnSameSiteUnspecifiedLaxAllowUnsafe" => Ok(Self::WarnSameSiteUnspecifiedLaxAllowUnsafe),
-                "WarnSameSiteStrictLaxDowngradeStrict" => Ok(Self::WarnSameSiteStrictLaxDowngradeStrict),
-                "WarnSameSiteStrictCrossDowngradeStrict" => Ok(Self::WarnSameSiteStrictCrossDowngradeStrict),
-                "WarnSameSiteStrictCrossDowngradeLax" => Ok(Self::WarnSameSiteStrictCrossDowngradeLax),
-                "WarnSameSiteLaxCrossDowngradeStrict" => Ok(Self::WarnSameSiteLaxCrossDowngradeStrict),
+                "WarnSameSiteUnspecifiedLaxAllowUnsafe" => {
+                    Ok(Self::WarnSameSiteUnspecifiedLaxAllowUnsafe)
+                }
+                "WarnSameSiteStrictLaxDowngradeStrict" => {
+                    Ok(Self::WarnSameSiteStrictLaxDowngradeStrict)
+                }
+                "WarnSameSiteStrictCrossDowngradeStrict" => {
+                    Ok(Self::WarnSameSiteStrictCrossDowngradeStrict)
+                }
+                "WarnSameSiteStrictCrossDowngradeLax" => {
+                    Ok(Self::WarnSameSiteStrictCrossDowngradeLax)
+                }
+                "WarnSameSiteLaxCrossDowngradeStrict" => {
+                    Ok(Self::WarnSameSiteLaxCrossDowngradeStrict)
+                }
                 "WarnSameSiteLaxCrossDowngradeLax" => Ok(Self::WarnSameSiteLaxCrossDowngradeLax),
                 "WarnAttributeValueExceedsMaxSize" => Ok(Self::WarnAttributeValueExceedsMaxSize),
                 "WarnDomainNonASCII" => Ok(Self::WarnDomainNonAscii),
                 "WarnThirdPartyPhaseout" => Ok(Self::WarnThirdPartyPhaseout),
-                "WarnCrossSiteRedirectDowngradeChangesInclusion" => Ok(Self::WarnCrossSiteRedirectDowngradeChangesInclusion),
+                "WarnCrossSiteRedirectDowngradeChangesInclusion" => {
+                    Ok(Self::WarnCrossSiteRedirectDowngradeChangesInclusion)
+                }
                 "WarnDeprecationTrialMetadata" => Ok(Self::WarnDeprecationTrialMetadata),
                 "WarnThirdPartyCookieHeuristic" => Ok(Self::WarnThirdPartyCookieHeuristic),
                 _ => Ok(Self::UnknownValue(s.to_string())),
@@ -548,11 +580,19 @@ pub mod types {
         fn as_ref(&self) -> &str {
             match self {
                 Self::CoepFrameResourceNeedsCoepHeader => "CoepFrameResourceNeedsCoepHeader",
-                Self::CoopSandboxedIFrameCannotNavigateToCoopPage => "CoopSandboxedIFrameCannotNavigateToCoopPage",
+                Self::CoopSandboxedIFrameCannotNavigateToCoopPage => {
+                    "CoopSandboxedIFrameCannotNavigateToCoopPage"
+                }
                 Self::CorpNotSameOrigin => "CorpNotSameOrigin",
-                Self::CorpNotSameOriginAfterDefaultedToSameOriginByCoep => "CorpNotSameOriginAfterDefaultedToSameOriginByCoep",
-                Self::CorpNotSameOriginAfterDefaultedToSameOriginByDip => "CorpNotSameOriginAfterDefaultedToSameOriginByDip",
-                Self::CorpNotSameOriginAfterDefaultedToSameOriginByCoepAndDip => "CorpNotSameOriginAfterDefaultedToSameOriginByCoepAndDip",
+                Self::CorpNotSameOriginAfterDefaultedToSameOriginByCoep => {
+                    "CorpNotSameOriginAfterDefaultedToSameOriginByCoep"
+                }
+                Self::CorpNotSameOriginAfterDefaultedToSameOriginByDip => {
+                    "CorpNotSameOriginAfterDefaultedToSameOriginByDip"
+                }
+                Self::CorpNotSameOriginAfterDefaultedToSameOriginByCoepAndDip => {
+                    "CorpNotSameOriginAfterDefaultedToSameOriginByCoepAndDip"
+                }
                 Self::CorpNotSameSite => "CorpNotSameSite",
                 Self::SriMessageSignatureMismatch => "SRIMessageSignatureMismatch",
                 Self::UnknownValue(value) => value.as_str(),
@@ -564,11 +604,19 @@ pub mod types {
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "CoepFrameResourceNeedsCoepHeader" => Ok(Self::CoepFrameResourceNeedsCoepHeader),
-                "CoopSandboxedIFrameCannotNavigateToCoopPage" => Ok(Self::CoopSandboxedIFrameCannotNavigateToCoopPage),
+                "CoopSandboxedIFrameCannotNavigateToCoopPage" => {
+                    Ok(Self::CoopSandboxedIFrameCannotNavigateToCoopPage)
+                }
                 "CorpNotSameOrigin" => Ok(Self::CorpNotSameOrigin),
-                "CorpNotSameOriginAfterDefaultedToSameOriginByCoep" => Ok(Self::CorpNotSameOriginAfterDefaultedToSameOriginByCoep),
-                "CorpNotSameOriginAfterDefaultedToSameOriginByDip" => Ok(Self::CorpNotSameOriginAfterDefaultedToSameOriginByDip),
-                "CorpNotSameOriginAfterDefaultedToSameOriginByCoepAndDip" => Ok(Self::CorpNotSameOriginAfterDefaultedToSameOriginByCoepAndDip),
+                "CorpNotSameOriginAfterDefaultedToSameOriginByCoep" => {
+                    Ok(Self::CorpNotSameOriginAfterDefaultedToSameOriginByCoep)
+                }
+                "CorpNotSameOriginAfterDefaultedToSameOriginByDip" => {
+                    Ok(Self::CorpNotSameOriginAfterDefaultedToSameOriginByDip)
+                }
+                "CorpNotSameOriginAfterDefaultedToSameOriginByCoepAndDip" => {
+                    Ok(Self::CorpNotSameOriginAfterDefaultedToSameOriginByCoepAndDip)
+                }
                 "CorpNotSameSite" => Ok(Self::CorpNotSameSite),
                 "SRIMessageSignatureMismatch" => Ok(Self::SriMessageSignatureMismatch),
                 _ => Ok(Self::UnknownValue(s.to_string())),
@@ -919,13 +967,17 @@ pub mod types {
                 Self::InvalidRegisterOsTriggerHeader => "InvalidRegisterOsTriggerHeader",
                 Self::WebAndOsHeaders => "WebAndOsHeaders",
                 Self::NoWebOrOsSupport => "NoWebOrOsSupport",
-                Self::NavigationRegistrationWithoutTransientUserActivation => "NavigationRegistrationWithoutTransientUserActivation",
+                Self::NavigationRegistrationWithoutTransientUserActivation => {
+                    "NavigationRegistrationWithoutTransientUserActivation"
+                }
                 Self::InvalidInfoHeader => "InvalidInfoHeader",
                 Self::NoRegisterSourceHeader => "NoRegisterSourceHeader",
                 Self::NoRegisterTriggerHeader => "NoRegisterTriggerHeader",
                 Self::NoRegisterOsSourceHeader => "NoRegisterOsSourceHeader",
                 Self::NoRegisterOsTriggerHeader => "NoRegisterOsTriggerHeader",
-                Self::NavigationRegistrationUniqueScopeAlreadySet => "NavigationRegistrationUniqueScopeAlreadySet",
+                Self::NavigationRegistrationUniqueScopeAlreadySet => {
+                    "NavigationRegistrationUniqueScopeAlreadySet"
+                }
                 Self::UnknownValue(value) => value.as_str(),
             }
         }
@@ -948,13 +1000,17 @@ pub mod types {
                 "InvalidRegisterOsTriggerHeader" => Ok(Self::InvalidRegisterOsTriggerHeader),
                 "WebAndOsHeaders" => Ok(Self::WebAndOsHeaders),
                 "NoWebOrOsSupport" => Ok(Self::NoWebOrOsSupport),
-                "NavigationRegistrationWithoutTransientUserActivation" => Ok(Self::NavigationRegistrationWithoutTransientUserActivation),
+                "NavigationRegistrationWithoutTransientUserActivation" => {
+                    Ok(Self::NavigationRegistrationWithoutTransientUserActivation)
+                }
                 "InvalidInfoHeader" => Ok(Self::InvalidInfoHeader),
                 "NoRegisterSourceHeader" => Ok(Self::NoRegisterSourceHeader),
                 "NoRegisterTriggerHeader" => Ok(Self::NoRegisterTriggerHeader),
                 "NoRegisterOsSourceHeader" => Ok(Self::NoRegisterOsSourceHeader),
                 "NoRegisterOsTriggerHeader" => Ok(Self::NoRegisterOsTriggerHeader),
-                "NavigationRegistrationUniqueScopeAlreadySet" => Ok(Self::NavigationRegistrationUniqueScopeAlreadySet),
+                "NavigationRegistrationUniqueScopeAlreadySet" => {
+                    Ok(Self::NavigationRegistrationUniqueScopeAlreadySet)
+                }
                 _ => Ok(Self::UnknownValue(s.to_string())),
             }
         }
@@ -1012,7 +1068,9 @@ pub mod types {
                 Self::UseErrorCrossOriginNoCorsRequest => "UseErrorCrossOriginNoCorsRequest",
                 Self::UseErrorDictionaryLoadFailure => "UseErrorDictionaryLoadFailure",
                 Self::UseErrorMatchingDictionaryNotUsed => "UseErrorMatchingDictionaryNotUsed",
-                Self::UseErrorUnexpectedContentDictionaryHeader => "UseErrorUnexpectedContentDictionaryHeader",
+                Self::UseErrorUnexpectedContentDictionaryHeader => {
+                    "UseErrorUnexpectedContentDictionaryHeader"
+                }
                 Self::WriteErrorCossOriginNoCorsRequest => "WriteErrorCossOriginNoCorsRequest",
                 Self::WriteErrorDisallowedBySettings => "WriteErrorDisallowedBySettings",
                 Self::WriteErrorExpiredResponse => "WriteErrorExpiredResponse",
@@ -1045,7 +1103,9 @@ pub mod types {
                 "UseErrorCrossOriginNoCorsRequest" => Ok(Self::UseErrorCrossOriginNoCorsRequest),
                 "UseErrorDictionaryLoadFailure" => Ok(Self::UseErrorDictionaryLoadFailure),
                 "UseErrorMatchingDictionaryNotUsed" => Ok(Self::UseErrorMatchingDictionaryNotUsed),
-                "UseErrorUnexpectedContentDictionaryHeader" => Ok(Self::UseErrorUnexpectedContentDictionaryHeader),
+                "UseErrorUnexpectedContentDictionaryHeader" => {
+                    Ok(Self::UseErrorUnexpectedContentDictionaryHeader)
+                }
                 "WriteErrorCossOriginNoCorsRequest" => Ok(Self::WriteErrorCossOriginNoCorsRequest),
                 "WriteErrorDisallowedBySettings" => Ok(Self::WriteErrorDisallowedBySettings),
                 "WriteErrorExpiredResponse" => Ok(Self::WriteErrorExpiredResponse),
@@ -1060,7 +1120,9 @@ pub mod types {
                 "WriteErrorNonListMatchDestField" => Ok(Self::WriteErrorNonListMatchDestField),
                 "WriteErrorNonSecureContext" => Ok(Self::WriteErrorNonSecureContext),
                 "WriteErrorNonStringIdField" => Ok(Self::WriteErrorNonStringIdField),
-                "WriteErrorNonStringInMatchDestList" => Ok(Self::WriteErrorNonStringInMatchDestList),
+                "WriteErrorNonStringInMatchDestList" => {
+                    Ok(Self::WriteErrorNonStringInMatchDestList)
+                }
                 "WriteErrorNonStringMatchField" => Ok(Self::WriteErrorNonStringMatchField),
                 "WriteErrorNonTokenTypeField" => Ok(Self::WriteErrorNonTokenTypeField),
                 "WriteErrorRequestAborted" => Ok(Self::WriteErrorRequestAborted),
@@ -1121,19 +1183,39 @@ pub mod types {
                 Self::MissingSignatureInputHeader => "MissingSignatureInputHeader",
                 Self::InvalidSignatureHeader => "InvalidSignatureHeader",
                 Self::InvalidSignatureInputHeader => "InvalidSignatureInputHeader",
-                Self::SignatureHeaderValueIsNotByteSequence => "SignatureHeaderValueIsNotByteSequence",
+                Self::SignatureHeaderValueIsNotByteSequence => {
+                    "SignatureHeaderValueIsNotByteSequence"
+                }
                 Self::SignatureHeaderValueIsParameterized => "SignatureHeaderValueIsParameterized",
-                Self::SignatureHeaderValueIsIncorrectLength => "SignatureHeaderValueIsIncorrectLength",
+                Self::SignatureHeaderValueIsIncorrectLength => {
+                    "SignatureHeaderValueIsIncorrectLength"
+                }
                 Self::SignatureInputHeaderMissingLabel => "SignatureInputHeaderMissingLabel",
-                Self::SignatureInputHeaderValueNotInnerList => "SignatureInputHeaderValueNotInnerList",
-                Self::SignatureInputHeaderValueMissingComponents => "SignatureInputHeaderValueMissingComponents",
-                Self::SignatureInputHeaderInvalidComponentType => "SignatureInputHeaderInvalidComponentType",
-                Self::SignatureInputHeaderInvalidComponentName => "SignatureInputHeaderInvalidComponentName",
-                Self::SignatureInputHeaderInvalidHeaderComponentParameter => "SignatureInputHeaderInvalidHeaderComponentParameter",
-                Self::SignatureInputHeaderInvalidDerivedComponentParameter => "SignatureInputHeaderInvalidDerivedComponentParameter",
+                Self::SignatureInputHeaderValueNotInnerList => {
+                    "SignatureInputHeaderValueNotInnerList"
+                }
+                Self::SignatureInputHeaderValueMissingComponents => {
+                    "SignatureInputHeaderValueMissingComponents"
+                }
+                Self::SignatureInputHeaderInvalidComponentType => {
+                    "SignatureInputHeaderInvalidComponentType"
+                }
+                Self::SignatureInputHeaderInvalidComponentName => {
+                    "SignatureInputHeaderInvalidComponentName"
+                }
+                Self::SignatureInputHeaderInvalidHeaderComponentParameter => {
+                    "SignatureInputHeaderInvalidHeaderComponentParameter"
+                }
+                Self::SignatureInputHeaderInvalidDerivedComponentParameter => {
+                    "SignatureInputHeaderInvalidDerivedComponentParameter"
+                }
                 Self::SignatureInputHeaderKeyIdLength => "SignatureInputHeaderKeyIdLength",
-                Self::SignatureInputHeaderInvalidParameter => "SignatureInputHeaderInvalidParameter",
-                Self::SignatureInputHeaderMissingRequiredParameters => "SignatureInputHeaderMissingRequiredParameters",
+                Self::SignatureInputHeaderInvalidParameter => {
+                    "SignatureInputHeaderInvalidParameter"
+                }
+                Self::SignatureInputHeaderMissingRequiredParameters => {
+                    "SignatureInputHeaderMissingRequiredParameters"
+                }
                 Self::ValidationFailedSignatureExpired => "ValidationFailedSignatureExpired",
                 Self::ValidationFailedInvalidLength => "ValidationFailedInvalidLength",
                 Self::ValidationFailedSignatureMismatch => "ValidationFailedSignatureMismatch",
@@ -1150,19 +1232,41 @@ pub mod types {
                 "MissingSignatureInputHeader" => Ok(Self::MissingSignatureInputHeader),
                 "InvalidSignatureHeader" => Ok(Self::InvalidSignatureHeader),
                 "InvalidSignatureInputHeader" => Ok(Self::InvalidSignatureInputHeader),
-                "SignatureHeaderValueIsNotByteSequence" => Ok(Self::SignatureHeaderValueIsNotByteSequence),
-                "SignatureHeaderValueIsParameterized" => Ok(Self::SignatureHeaderValueIsParameterized),
-                "SignatureHeaderValueIsIncorrectLength" => Ok(Self::SignatureHeaderValueIsIncorrectLength),
+                "SignatureHeaderValueIsNotByteSequence" => {
+                    Ok(Self::SignatureHeaderValueIsNotByteSequence)
+                }
+                "SignatureHeaderValueIsParameterized" => {
+                    Ok(Self::SignatureHeaderValueIsParameterized)
+                }
+                "SignatureHeaderValueIsIncorrectLength" => {
+                    Ok(Self::SignatureHeaderValueIsIncorrectLength)
+                }
                 "SignatureInputHeaderMissingLabel" => Ok(Self::SignatureInputHeaderMissingLabel),
-                "SignatureInputHeaderValueNotInnerList" => Ok(Self::SignatureInputHeaderValueNotInnerList),
-                "SignatureInputHeaderValueMissingComponents" => Ok(Self::SignatureInputHeaderValueMissingComponents),
-                "SignatureInputHeaderInvalidComponentType" => Ok(Self::SignatureInputHeaderInvalidComponentType),
-                "SignatureInputHeaderInvalidComponentName" => Ok(Self::SignatureInputHeaderInvalidComponentName),
-                "SignatureInputHeaderInvalidHeaderComponentParameter" => Ok(Self::SignatureInputHeaderInvalidHeaderComponentParameter),
-                "SignatureInputHeaderInvalidDerivedComponentParameter" => Ok(Self::SignatureInputHeaderInvalidDerivedComponentParameter),
+                "SignatureInputHeaderValueNotInnerList" => {
+                    Ok(Self::SignatureInputHeaderValueNotInnerList)
+                }
+                "SignatureInputHeaderValueMissingComponents" => {
+                    Ok(Self::SignatureInputHeaderValueMissingComponents)
+                }
+                "SignatureInputHeaderInvalidComponentType" => {
+                    Ok(Self::SignatureInputHeaderInvalidComponentType)
+                }
+                "SignatureInputHeaderInvalidComponentName" => {
+                    Ok(Self::SignatureInputHeaderInvalidComponentName)
+                }
+                "SignatureInputHeaderInvalidHeaderComponentParameter" => {
+                    Ok(Self::SignatureInputHeaderInvalidHeaderComponentParameter)
+                }
+                "SignatureInputHeaderInvalidDerivedComponentParameter" => {
+                    Ok(Self::SignatureInputHeaderInvalidDerivedComponentParameter)
+                }
                 "SignatureInputHeaderKeyIdLength" => Ok(Self::SignatureInputHeaderKeyIdLength),
-                "SignatureInputHeaderInvalidParameter" => Ok(Self::SignatureInputHeaderInvalidParameter),
-                "SignatureInputHeaderMissingRequiredParameters" => Ok(Self::SignatureInputHeaderMissingRequiredParameters),
+                "SignatureInputHeaderInvalidParameter" => {
+                    Ok(Self::SignatureInputHeaderInvalidParameter)
+                }
+                "SignatureInputHeaderMissingRequiredParameters" => {
+                    Ok(Self::SignatureInputHeaderMissingRequiredParameters)
+                }
                 "ValidationFailedSignatureExpired" => Ok(Self::ValidationFailedSignatureExpired),
                 "ValidationFailedInvalidLength" => Ok(Self::ValidationFailedInvalidLength),
                 "ValidationFailedSignatureMismatch" => Ok(Self::ValidationFailedSignatureMismatch),
@@ -1321,17 +1425,33 @@ pub mod types {
                 Self::FormDuplicateIdForInputError => "FormDuplicateIdForInputError",
                 Self::FormInputWithNoLabelError => "FormInputWithNoLabelError",
                 Self::FormAutocompleteAttributeEmptyError => "FormAutocompleteAttributeEmptyError",
-                Self::FormEmptyIdAndNameAttributesForInputError => "FormEmptyIdAndNameAttributesForInputError",
-                Self::FormAriaLabelledByToNonExistingIdError => "FormAriaLabelledByToNonExistingIdError",
-                Self::FormInputAssignedAutocompleteValueToIdOrNameAttributeError => "FormInputAssignedAutocompleteValueToIdOrNameAttributeError",
-                Self::FormLabelHasNeitherForNorNestedInputError => "FormLabelHasNeitherForNorNestedInputError",
-                Self::FormLabelForMatchesNonExistingIdError => "FormLabelForMatchesNonExistingIdError",
-                Self::FormInputHasWrongButWellIntendedAutocompleteValueError => "FormInputHasWrongButWellIntendedAutocompleteValueError",
+                Self::FormEmptyIdAndNameAttributesForInputError => {
+                    "FormEmptyIdAndNameAttributesForInputError"
+                }
+                Self::FormAriaLabelledByToNonExistingIdError => {
+                    "FormAriaLabelledByToNonExistingIdError"
+                }
+                Self::FormInputAssignedAutocompleteValueToIdOrNameAttributeError => {
+                    "FormInputAssignedAutocompleteValueToIdOrNameAttributeError"
+                }
+                Self::FormLabelHasNeitherForNorNestedInputError => {
+                    "FormLabelHasNeitherForNorNestedInputError"
+                }
+                Self::FormLabelForMatchesNonExistingIdError => {
+                    "FormLabelForMatchesNonExistingIdError"
+                }
+                Self::FormInputHasWrongButWellIntendedAutocompleteValueError => {
+                    "FormInputHasWrongButWellIntendedAutocompleteValueError"
+                }
                 Self::ResponseWasBlockedByOrb => "ResponseWasBlockedByORB",
                 Self::NavigationEntryMarkedSkippable => "NavigationEntryMarkedSkippable",
-                Self::AutofillAndManualTextPolicyControlledFeaturesInfo => "AutofillAndManualTextPolicyControlledFeaturesInfo",
+                Self::AutofillAndManualTextPolicyControlledFeaturesInfo => {
+                    "AutofillAndManualTextPolicyControlledFeaturesInfo"
+                }
                 Self::AutofillPolicyControlledFeatureInfo => "AutofillPolicyControlledFeatureInfo",
-                Self::ManualTextPolicyControlledFeatureInfo => "ManualTextPolicyControlledFeatureInfo",
+                Self::ManualTextPolicyControlledFeatureInfo => {
+                    "ManualTextPolicyControlledFeatureInfo"
+                }
                 Self::UnknownValue(value) => value.as_str(),
             }
         }
@@ -1343,18 +1463,38 @@ pub mod types {
                 "FormLabelForNameError" => Ok(Self::FormLabelForNameError),
                 "FormDuplicateIdForInputError" => Ok(Self::FormDuplicateIdForInputError),
                 "FormInputWithNoLabelError" => Ok(Self::FormInputWithNoLabelError),
-                "FormAutocompleteAttributeEmptyError" => Ok(Self::FormAutocompleteAttributeEmptyError),
-                "FormEmptyIdAndNameAttributesForInputError" => Ok(Self::FormEmptyIdAndNameAttributesForInputError),
-                "FormAriaLabelledByToNonExistingIdError" => Ok(Self::FormAriaLabelledByToNonExistingIdError),
-                "FormInputAssignedAutocompleteValueToIdOrNameAttributeError" => Ok(Self::FormInputAssignedAutocompleteValueToIdOrNameAttributeError),
-                "FormLabelHasNeitherForNorNestedInputError" => Ok(Self::FormLabelHasNeitherForNorNestedInputError),
-                "FormLabelForMatchesNonExistingIdError" => Ok(Self::FormLabelForMatchesNonExistingIdError),
-                "FormInputHasWrongButWellIntendedAutocompleteValueError" => Ok(Self::FormInputHasWrongButWellIntendedAutocompleteValueError),
+                "FormAutocompleteAttributeEmptyError" => {
+                    Ok(Self::FormAutocompleteAttributeEmptyError)
+                }
+                "FormEmptyIdAndNameAttributesForInputError" => {
+                    Ok(Self::FormEmptyIdAndNameAttributesForInputError)
+                }
+                "FormAriaLabelledByToNonExistingIdError" => {
+                    Ok(Self::FormAriaLabelledByToNonExistingIdError)
+                }
+                "FormInputAssignedAutocompleteValueToIdOrNameAttributeError" => {
+                    Ok(Self::FormInputAssignedAutocompleteValueToIdOrNameAttributeError)
+                }
+                "FormLabelHasNeitherForNorNestedInputError" => {
+                    Ok(Self::FormLabelHasNeitherForNorNestedInputError)
+                }
+                "FormLabelForMatchesNonExistingIdError" => {
+                    Ok(Self::FormLabelForMatchesNonExistingIdError)
+                }
+                "FormInputHasWrongButWellIntendedAutocompleteValueError" => {
+                    Ok(Self::FormInputHasWrongButWellIntendedAutocompleteValueError)
+                }
                 "ResponseWasBlockedByORB" => Ok(Self::ResponseWasBlockedByOrb),
                 "NavigationEntryMarkedSkippable" => Ok(Self::NavigationEntryMarkedSkippable),
-                "AutofillAndManualTextPolicyControlledFeaturesInfo" => Ok(Self::AutofillAndManualTextPolicyControlledFeaturesInfo),
-                "AutofillPolicyControlledFeatureInfo" => Ok(Self::AutofillPolicyControlledFeatureInfo),
-                "ManualTextPolicyControlledFeatureInfo" => Ok(Self::ManualTextPolicyControlledFeatureInfo),
+                "AutofillAndManualTextPolicyControlledFeaturesInfo" => {
+                    Ok(Self::AutofillAndManualTextPolicyControlledFeaturesInfo)
+                }
+                "AutofillPolicyControlledFeatureInfo" => {
+                    Ok(Self::AutofillPolicyControlledFeatureInfo)
+                }
+                "ManualTextPolicyControlledFeatureInfo" => {
+                    Ok(Self::ManualTextPolicyControlledFeatureInfo)
+                }
                 _ => Ok(Self::UnknownValue(s.to_string())),
             }
         }
@@ -1701,7 +1841,9 @@ pub mod types {
                 "NoAccountSharingPermission" => Ok(Self::NoAccountSharingPermission),
                 "InvalidConfigOrWellKnown" => Ok(Self::InvalidConfigOrWellKnown),
                 "InvalidAccountsResponse" => Ok(Self::InvalidAccountsResponse),
-                "NoReturningUserFromFetchedAccounts" => Ok(Self::NoReturningUserFromFetchedAccounts),
+                "NoReturningUserFromFetchedAccounts" => {
+                    Ok(Self::NoReturningUserFromFetchedAccounts)
+                }
                 _ => Ok(Self::UnknownValue(s.to_string())),
             }
         }
@@ -1828,7 +1970,9 @@ pub mod types {
                 "NonPhrasingContentOptionChild" => Ok(Self::NonPhrasingContentOptionChild),
                 "InteractiveContentOptionChild" => Ok(Self::InteractiveContentOptionChild),
                 "InteractiveContentLegendChild" => Ok(Self::InteractiveContentLegendChild),
-                "InteractiveContentSummaryDescendant" => Ok(Self::InteractiveContentSummaryDescendant),
+                "InteractiveContentSummaryDescendant" => {
+                    Ok(Self::InteractiveContentSummaryDescendant)
+                }
                 _ => Ok(Self::UnknownValue(s.to_string())),
             }
         }
@@ -2326,13 +2470,15 @@ pub mod types {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub bounce_tracking_issue_details: Option<BounceTrackingIssueDetails>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        pub cookie_deprecation_metadata_issue_details: Option<CookieDeprecationMetadataIssueDetails>,
+        pub cookie_deprecation_metadata_issue_details:
+            Option<CookieDeprecationMetadataIssueDetails>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub stylesheet_loading_issue_details: Option<StylesheetLoadingIssueDetails>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub property_rule_issue_details: Option<PropertyRuleIssueDetails>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        pub federated_auth_user_info_request_issue_details: Option<FederatedAuthUserInfoRequestIssueDetails>,
+        pub federated_auth_user_info_request_issue_details:
+            Option<FederatedAuthUserInfoRequestIssueDetails>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub shared_dictionary_issue_details: Option<SharedDictionaryIssueDetails>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -2414,7 +2560,6 @@ pub mod types {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub issue_id: Option<IssueId>,
     }
-
 }
 
 /// Response types returned by methods in this domain.
@@ -2438,14 +2583,13 @@ pub mod responses {
     pub struct CheckFormsIssuesResponse {
         pub form_issues: Vec<types::GenericIssueDetails>,
     }
-
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::types;
     use super::responses;
+    use super::types;
 
     /// Returns the response body and size if it were re-encoded with the specified settings. Only applies to images.
     #[derive(Debug, Clone, Serialize)]
@@ -2464,7 +2608,10 @@ pub mod methods {
     }
 
     impl GetEncodedResponse {
-        pub fn new(request_id: network::types::RequestId, encoding: types::GetEncodedResponseEncoding) -> Self {
+        pub fn new(
+            request_id: network::types::RequestId,
+            encoding: types::GetEncodedResponseEncoding,
+        ) -> Self {
             Self {
                 request_id,
                 encoding,
@@ -2482,7 +2629,10 @@ pub mod methods {
             self.size_only = Some(size_only);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetEncodedResponseResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetEncodedResponseResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2495,15 +2645,16 @@ pub mod methods {
     /// Disables issues domain, prevents further issues from being reported to the client.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {
-    }
+    pub struct Disable {}
 
     impl Disable {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2516,15 +2667,16 @@ pub mod methods {
     /// Enables issues domain, sends the issues collected so far to the client by means of the `issueAdded` event.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {
-    }
+    pub struct Enable {}
 
     impl Enable {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2546,16 +2698,17 @@ pub mod methods {
 
     impl CheckContrast {
         pub fn new() -> Self {
-            Self {
-                report_aaa: None,
-            }
+            Self { report_aaa: None }
         }
 
         pub fn with_report_aaa(mut self, report_aaa: bool) -> Self {
             self.report_aaa = Some(report_aaa);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2568,15 +2721,16 @@ pub mod methods {
     /// Runs the form issues check for the target page. Found issues are reported using Audits.issueAdded event.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct CheckFormsIssues {
-    }
+    pub struct CheckFormsIssues {}
 
     impl CheckFormsIssues {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::CheckFormsIssuesResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::CheckFormsIssuesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2585,7 +2739,6 @@ pub mod methods {
         type Response = responses::CheckFormsIssuesResponse;
         const METHOD: &'static str = "Audits.checkFormsIssues";
     }
-
 }
 
 /// CDP events for this domain.
@@ -2610,6 +2763,4 @@ pub mod events {
             target.event_stream("Audits.issueAdded").await
         }
     }
-
 }
-

@@ -10,7 +10,6 @@ pub mod types {
 
     /// This is either obtained from another method or specified as `blob:\<uuid\>` where `\<uuid\>` is an UUID of a Blob.
     pub type StreamHandle = String;
-
 }
 
 /// Response types returned by methods in this domain.
@@ -35,14 +34,13 @@ pub mod responses {
         /// UUID of the specified Blob.
         pub uuid: String,
     }
-
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::types;
     use super::responses;
+    use super::types;
 
     /// Close the stream, discard any temporary backing storage.
     #[derive(Debug, Clone, Serialize)]
@@ -54,11 +52,12 @@ pub mod methods {
 
     impl Close {
         pub fn new(handle: types::StreamHandle) -> Self {
-            Self {
-                handle,
-            }
+            Self { handle }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -100,7 +99,10 @@ pub mod methods {
             self.size = Some(size);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::ReadResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::ReadResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -120,11 +122,12 @@ pub mod methods {
 
     impl ResolveBlob {
         pub fn new(object_id: runtime::types::RemoteObjectId) -> Self {
-            Self {
-                object_id,
-            }
+            Self { object_id }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::ResolveBlobResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::ResolveBlobResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -133,6 +136,4 @@ pub mod methods {
         type Response = responses::ResolveBlobResponse;
         const METHOD: &'static str = "IO.resolveBlob";
     }
-
 }
-

@@ -746,7 +746,11 @@ pub(crate) fn subscribe_typed<T: CdpEvent>(
     session_id: Option<Arc<str>>,
     config: SubscriptionConfig,
 ) -> EventStream<T> {
-    let handle = registry.install(ObserverScope::Method(Arc::from(T::METHOD)), session_id, config);
+    let handle = registry.install(
+        ObserverScope::Method(Arc::from(T::METHOD)),
+        session_id,
+        config,
+    );
     EventStream::new(Box::pin(TypedSubscription::<T> {
         queue: handle.queue,
         deregistration: handle.deregistration,
@@ -817,7 +821,8 @@ mod tests {
     #[test]
     fn dropping_a_stream_releases_its_listener_and_queued_memory() {
         let (registry, _metrics) = registry();
-        let stream = subscribe_typed::<FrameAttached>(&registry, None, SubscriptionConfig::default());
+        let stream =
+            subscribe_typed::<FrameAttached>(&registry, None, SubscriptionConfig::default());
         assert_eq!(registry.len(), 1);
         registry.route(&event(FrameAttached::METHOD, None), 64);
         drop(stream);

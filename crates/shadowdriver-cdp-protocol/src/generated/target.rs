@@ -221,7 +221,6 @@ pub mod types {
             f.write_str(self.as_ref())
         }
     }
-
 }
 
 /// Response types returned by methods in this domain.
@@ -301,14 +300,13 @@ pub mod responses {
         /// The targetId of DevTools page target.
         pub target_id: types::TargetID,
     }
-
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::types;
     use super::responses;
+    use super::types;
 
     /// Activates (focuses) the target.
     #[derive(Debug, Clone, Serialize)]
@@ -319,11 +317,12 @@ pub mod methods {
 
     impl ActivateTarget {
         pub fn new(target_id: types::TargetID) -> Self {
-            Self {
-                target_id,
-            }
+            Self { target_id }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -355,7 +354,10 @@ pub mod methods {
             self.flatten = Some(flatten);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::AttachToTargetResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::AttachToTargetResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -378,15 +380,16 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct AttachToBrowserTarget {
-    }
+    pub struct AttachToBrowserTarget {}
 
     impl AttachToBrowserTarget {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::AttachToBrowserTargetResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::AttachToBrowserTargetResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -405,11 +408,12 @@ pub mod methods {
 
     impl CloseTarget {
         pub fn new(target_id: types::TargetID) -> Self {
-            Self {
-                target_id,
-            }
+            Self { target_id }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::CloseTargetResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::CloseTargetResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -451,7 +455,10 @@ pub mod methods {
             self.inherit_permissions = Some(inherit_permissions);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -508,11 +515,18 @@ pub mod methods {
             self
         }
 
-        pub fn with_origins_with_universal_network_access(mut self, origins_with_universal_network_access: Vec<String>) -> Self {
-            self.origins_with_universal_network_access = Some(origins_with_universal_network_access);
+        pub fn with_origins_with_universal_network_access(
+            mut self,
+            origins_with_universal_network_access: Vec<String>,
+        ) -> Self {
+            self.origins_with_universal_network_access =
+                Some(origins_with_universal_network_access);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::CreateBrowserContextResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::CreateBrowserContextResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -525,15 +539,16 @@ pub mod methods {
     /// Returns all browser contexts created with `Target.createBrowserContext` method.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetBrowserContexts {
-    }
+    pub struct GetBrowserContexts {}
 
     impl GetBrowserContexts {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetBrowserContextsResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetBrowserContextsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -638,7 +653,10 @@ pub mod methods {
             self
         }
 
-        pub fn with_browser_context_id(mut self, browser_context_id: browser::types::BrowserContextID) -> Self {
+        pub fn with_browser_context_id(
+            mut self,
+            browser_context_id: browser::types::BrowserContextID,
+        ) -> Self {
             self.browser_context_id = Some(browser_context_id);
             self
         }
@@ -672,7 +690,10 @@ pub mod methods {
             self.focus = Some(focus);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::CreateTargetResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::CreateTargetResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -712,7 +733,10 @@ pub mod methods {
             self.target_id = Some(target_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -731,11 +755,12 @@ pub mod methods {
 
     impl DisposeBrowserContext {
         pub fn new(browser_context_id: browser::types::BrowserContextID) -> Self {
-            Self {
-                browser_context_id,
-            }
+            Self { browser_context_id }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -756,16 +781,17 @@ pub mod methods {
 
     impl GetTargetInfo {
         pub fn new() -> Self {
-            Self {
-                target_id: None,
-            }
+            Self { target_id: None }
         }
 
         pub fn with_target_id(mut self, target_id: types::TargetID) -> Self {
             self.target_id = Some(target_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetTargetInfoResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetTargetInfoResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -787,16 +813,17 @@ pub mod methods {
 
     impl GetTargets {
         pub fn new() -> Self {
-            Self {
-                filter: None,
-            }
+            Self { filter: None }
         }
 
         pub fn with_filter(mut self, filter: types::TargetFilter) -> Self {
             self.filter = Some(filter);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetTargetsResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetTargetsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -839,7 +866,10 @@ pub mod methods {
             self.target_id = Some(target_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -886,7 +916,10 @@ pub mod methods {
             self.filter = Some(filter);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -932,7 +965,10 @@ pub mod methods {
             self.filter = Some(filter);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -966,7 +1002,10 @@ pub mod methods {
             self.filter = Some(filter);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -987,11 +1026,12 @@ pub mod methods {
 
     impl SetRemoteLocations {
         pub fn new(locations: Vec<types::RemoteLocation>) -> Self {
-            Self {
-                locations,
-            }
+            Self { locations }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1012,11 +1052,12 @@ pub mod methods {
 
     impl GetDevToolsTarget {
         pub fn new(target_id: types::TargetID) -> Self {
-            Self {
-                target_id,
-            }
+            Self { target_id }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetDevToolsTargetResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetDevToolsTargetResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1050,7 +1091,10 @@ pub mod methods {
             self.panel_id = Some(panel_id.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::OpenDevToolsResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::OpenDevToolsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1059,7 +1103,6 @@ pub mod methods {
         type Response = responses::OpenDevToolsResponse;
         const METHOD: &'static str = "Target.openDevTools";
     }
-
 }
 
 /// CDP events for this domain.
@@ -1134,7 +1177,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("Target.receivedMessageFromTarget").await
+            target
+                .event_stream("Target.receivedMessageFromTarget")
+                .await
         }
     }
 
@@ -1217,6 +1262,4 @@ pub mod events {
             target.event_stream("Target.targetInfoChanged").await
         }
     }
-
 }
-

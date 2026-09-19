@@ -288,7 +288,6 @@ pub mod types {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub extended_properties: Option<bool>,
     }
-
 }
 
 /// Response types returned by methods in this domain.
@@ -316,14 +315,13 @@ pub mod responses {
         /// An identifier that uniquely represents this descriptor.
         pub descriptor_id: String,
     }
-
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::types;
     use super::responses;
+    use super::types;
 
     /// Enable the BluetoothEmulation domain.
     #[derive(Debug, Clone, Serialize)]
@@ -342,7 +340,10 @@ pub mod methods {
                 le_supported,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -362,11 +363,12 @@ pub mod methods {
 
     impl SetSimulatedCentralState {
         pub fn new(state: types::CentralState) -> Self {
-            Self {
-                state,
-            }
+            Self { state }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -379,15 +381,16 @@ pub mod methods {
     /// Disable the BluetoothEmulation domain.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {
-    }
+    pub struct Disable {}
 
     impl Disable {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -408,7 +411,12 @@ pub mod methods {
     }
 
     impl SimulatePreconnectedPeripheral {
-        pub fn new(address: impl Into<String>, name: impl Into<String>, manufacturer_data: Vec<types::ManufacturerData>, known_service_uuids: Vec<String>) -> Self {
+        pub fn new(
+            address: impl Into<String>,
+            name: impl Into<String>,
+            manufacturer_data: Vec<types::ManufacturerData>,
+            known_service_uuids: Vec<String>,
+        ) -> Self {
             Self {
                 address: address.into(),
                 name: name.into(),
@@ -416,7 +424,10 @@ pub mod methods {
                 known_service_uuids,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -435,11 +446,12 @@ pub mod methods {
 
     impl SimulateAdvertisement {
         pub fn new(entry: types::ScanEntry) -> Self {
-            Self {
-                entry,
-            }
+            Self { entry }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -467,7 +479,10 @@ pub mod methods {
                 code,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -490,7 +505,11 @@ pub mod methods {
     }
 
     impl SimulateCharacteristicOperationResponse {
-        pub fn new(characteristic_id: impl Into<String>, type_: types::CharacteristicOperationType, code: i64) -> Self {
+        pub fn new(
+            characteristic_id: impl Into<String>,
+            type_: types::CharacteristicOperationType,
+            code: i64,
+        ) -> Self {
             Self {
                 characteristic_id: characteristic_id.into(),
                 type_,
@@ -503,7 +522,10 @@ pub mod methods {
             self.data = Some(data.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -526,7 +548,11 @@ pub mod methods {
     }
 
     impl SimulateDescriptorOperationResponse {
-        pub fn new(descriptor_id: impl Into<String>, type_: types::DescriptorOperationType, code: i64) -> Self {
+        pub fn new(
+            descriptor_id: impl Into<String>,
+            type_: types::DescriptorOperationType,
+            code: i64,
+        ) -> Self {
             Self {
                 descriptor_id: descriptor_id.into(),
                 type_,
@@ -539,7 +565,10 @@ pub mod methods {
             self.data = Some(data.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -564,7 +593,10 @@ pub mod methods {
                 service_uuid: service_uuid.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::AddServiceResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::AddServiceResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -587,7 +619,10 @@ pub mod methods {
                 service_id: service_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -607,14 +642,21 @@ pub mod methods {
     }
 
     impl AddCharacteristic {
-        pub fn new(service_id: impl Into<String>, characteristic_uuid: impl Into<String>, properties: types::CharacteristicProperties) -> Self {
+        pub fn new(
+            service_id: impl Into<String>,
+            characteristic_uuid: impl Into<String>,
+            properties: types::CharacteristicProperties,
+        ) -> Self {
             Self {
                 service_id: service_id.into(),
                 characteristic_uuid: characteristic_uuid.into(),
                 properties,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::AddCharacteristicResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::AddCharacteristicResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -637,7 +679,10 @@ pub mod methods {
                 characteristic_id: characteristic_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -656,13 +701,19 @@ pub mod methods {
     }
 
     impl AddDescriptor {
-        pub fn new(characteristic_id: impl Into<String>, descriptor_uuid: impl Into<String>) -> Self {
+        pub fn new(
+            characteristic_id: impl Into<String>,
+            descriptor_uuid: impl Into<String>,
+        ) -> Self {
             Self {
                 characteristic_id: characteristic_id.into(),
                 descriptor_uuid: descriptor_uuid.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::AddDescriptorResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::AddDescriptorResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -685,7 +736,10 @@ pub mod methods {
                 descriptor_id: descriptor_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -708,7 +762,10 @@ pub mod methods {
                 address: address.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -717,7 +774,6 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "BluetoothEmulation.simulateGATTDisconnection";
     }
-
 }
 
 /// CDP events for this domain.
@@ -742,7 +798,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("BluetoothEmulation.gattOperationReceived").await
+            target
+                .event_stream("BluetoothEmulation.gattOperationReceived")
+                .await
         }
     }
 
@@ -765,7 +823,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("BluetoothEmulation.characteristicOperationReceived").await
+            target
+                .event_stream("BluetoothEmulation.characteristicOperationReceived")
+                .await
         }
     }
 
@@ -787,9 +847,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("BluetoothEmulation.descriptorOperationReceived").await
+            target
+                .event_stream("BluetoothEmulation.descriptorOperationReceived")
+                .await
         }
     }
-
 }
-

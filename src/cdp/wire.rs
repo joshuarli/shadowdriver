@@ -81,7 +81,10 @@ impl Deadline {
     /// A future that has already outlived the deadline is not polled at all:
     /// starting work known to be late only to cancel it mid-flight is how
     /// half-written requests happen.
-    pub(crate) async fn run<T>(&self, future: impl Future<Output = T>) -> Result<T, DeadlineExpired> {
+    pub(crate) async fn run<T>(
+        &self,
+        future: impl Future<Output = T>,
+    ) -> Result<T, DeadlineExpired> {
         let Some(remaining) = self.remaining() else {
             return Err(DeadlineExpired);
         };
@@ -303,7 +306,10 @@ pub(crate) fn upgrade_request(endpoint: &Endpoint, key: &str) -> Vec<u8> {
 /// Validate a 101 response against the request this client sent.
 ///
 /// `response` is the header block including its terminating blank line.
-pub(crate) fn validate_upgrade_response(response: &[u8], request_key: &str) -> Result<(), WireError> {
+pub(crate) fn validate_upgrade_response(
+    response: &[u8],
+    request_key: &str,
+) -> Result<(), WireError> {
     let text = std::str::from_utf8(response)
         .map_err(|_| WireError::MalformedResponse("headers are not UTF-8".to_owned()))?;
     let mut lines = text.split("\r\n");
@@ -353,9 +359,10 @@ pub(crate) fn validate_upgrade_response(response: &[u8], request_key: &str) -> R
         });
     }
 
-    if !headers.iter().any(|(name, value)| {
-        name.eq_ignore_ascii_case("upgrade") && has_token(value, "websocket")
-    }) {
+    if !headers
+        .iter()
+        .any(|(name, value)| name.eq_ignore_ascii_case("upgrade") && has_token(value, "websocket"))
+    {
         return Err(WireError::MissingHeader("`Upgrade: websocket`"));
     }
     if !headers
@@ -368,9 +375,9 @@ pub(crate) fn validate_upgrade_response(response: &[u8], request_key: &str) -> R
         .iter()
         .filter(|(name, _)| name.eq_ignore_ascii_case("sec-websocket-accept"))
         .map(|(_, value)| *value);
-    let observed = accept.next().ok_or(WireError::MissingHeader(
-        "`Sec-WebSocket-Accept`",
-    ))?;
+    let observed = accept
+        .next()
+        .ok_or(WireError::MissingHeader("`Sec-WebSocket-Accept`"))?;
     if accept.next().is_some() {
         return Err(WireError::DuplicateHeader("`Sec-WebSocket-Accept`"));
     }
@@ -421,16 +428,19 @@ fn parse_status_line(line: &str) -> Result<u16, WireError> {
             display_value(code)
         )));
     }
-    code.parse::<u16>()
-        .map_err(|_| WireError::MalformedResponse(format!("invalid status code {}", display_value(code))))
+    code.parse::<u16>().map_err(|_| {
+        WireError::MalformedResponse(format!("invalid status code {}", display_value(code)))
+    })
 }
 
 /// Whether `value` is a comma-separated list containing `token` (ASCII
 /// case-insensitive), per RFC 9110 §5.6.1 field-value list rules.
 fn has_token(value: &str, token: &str) -> bool {
-    value
-        .split(',')
-        .any(|candidate| candidate.trim_matches([' ', '\t']).eq_ignore_ascii_case(token))
+    value.split(',').any(|candidate| {
+        candidate
+            .trim_matches([' ', '\t'])
+            .eq_ignore_ascii_case(token)
+    })
 }
 
 fn is_token_byte(byte: u8) -> bool {
@@ -582,12 +592,13 @@ pub(crate) fn sha1(input: &[u8]) -> [u8; 20] {
 
 fn compress(state: &mut [u32; 5], block: &[u8; 64]) {
     let mut words = [0u32; 80];
-    for (index, chunk) in block.chunks_exact(4).enumerate() {
+    for (index, chunk) in block.as_chunks::<4>().0.iter().enumerate() {
         words[index] = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
     }
     for index in 16..80 {
         words[index] =
-            (words[index - 3] ^ words[index - 8] ^ words[index - 14] ^ words[index - 16]).rotate_left(1);
+            (words[index - 3] ^ words[index - 8] ^ words[index - 14] ^ words[index - 16])
+                .rotate_left(1);
     }
 
     let [mut a, mut b, mut c, mut d, mut e] = *state;
@@ -642,9 +653,14 @@ mod tests {
     #[test]
     fn sha1_matches_fips_180_1_vectors() {
         assert_eq!(hex(&sha1(b"")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
-        assert_eq!(hex(&sha1(b"abc")), "a9993e364706816aba3e25717850c26c9cd0d89d");
         assert_eq!(
-            hex(&sha1(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")),
+            hex(&sha1(b"abc")),
+            "a9993e364706816aba3e25717850c26c9cd0d89d"
+        );
+        assert_eq!(
+            hex(&sha1(
+                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+            )),
             "84983e441c3bd26ebaae4aa1f95129e5e54670f1"
         );
         // Padding boundaries: 55 (fits), 56 (forces a second block), 63 and
@@ -699,8 +715,8 @@ mod tests {
         assert_eq!(endpoint.host, "::1");
         assert_eq!(endpoint.port, 9222);
 
-        let endpoint = endpoint_from_url("ws://127.0.0.1:9222/devtools/browser/abc")
-            .expect("valid URL");
+        let endpoint =
+            endpoint_from_url("ws://127.0.0.1:9222/devtools/browser/abc").expect("valid URL");
         assert_eq!(endpoint.authority, "127.0.0.1:9222");
         assert_eq!(endpoint.host, "127.0.0.1");
 
@@ -770,7 +786,10 @@ mod tests {
         let response = valid_response(&generate_key());
         let error = validate_upgrade_response(&response, &generate_key())
             .expect_err("digest must be checked against this client's key");
-        assert!(matches!(error, WireError::AcceptMismatch { .. }), "{error:?}");
+        assert!(
+            matches!(error, WireError::AcceptMismatch { .. }),
+            "{error:?}"
+        );
     }
 
     #[test]
@@ -831,7 +850,8 @@ mod tests {
             Err(WireError::MissingHeader(_))
         ));
 
-        let without_accept = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n";
+        let without_accept =
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n";
         assert!(matches!(
             validate_upgrade_response(without_accept.as_bytes(), key),
             Err(WireError::MissingHeader(_))
@@ -949,7 +969,8 @@ mod tests {
         let key = generate_key();
         let response = valid_response(&key);
         let (head, tail) = response.split_at(response.len() - 2);
-        let (header, rest) = async_io::block_on(read_from(&[head, tail])).expect("complete response");
+        let (header, rest) =
+            async_io::block_on(read_from(&[head, tail])).expect("complete response");
         assert_eq!(header, response);
         assert!(rest.is_empty());
     }
@@ -1027,9 +1048,6 @@ mod tests {
             async_io::block_on(expired.run(async { 1 })),
             Err(DeadlineExpired)
         );
-        assert_eq!(
-            async_io::block_on(deadline.run(async { 1 })),
-            Ok(1)
-        );
+        assert_eq!(async_io::block_on(deadline.run(async { 1 })), Ok(1));
     }
 }

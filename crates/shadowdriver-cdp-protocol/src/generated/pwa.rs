@@ -56,7 +56,6 @@ pub mod types {
             f.write_str(self.as_ref())
         }
     }
-
 }
 
 /// Response types returned by methods in this domain.
@@ -84,14 +83,13 @@ pub mod responses {
         /// IDs of the tab targets created as the result.
         pub target_ids: Vec<target::types::TargetID>,
     }
-
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::types;
     use super::responses;
+    use super::types;
 
     /// Returns the following OS state for the given manifest id.
     #[derive(Debug, Clone, Serialize)]
@@ -107,7 +105,10 @@ pub mod methods {
                 manifest_id: manifest_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetOsAppStateResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetOsAppStateResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -135,11 +136,17 @@ pub mod methods {
             }
         }
 
-        pub fn with_install_url_or_bundle_url(mut self, install_url_or_bundle_url: impl Into<String>) -> Self {
+        pub fn with_install_url_or_bundle_url(
+            mut self,
+            install_url_or_bundle_url: impl Into<String>,
+        ) -> Self {
             self.install_url_or_bundle_url = Some(install_url_or_bundle_url.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -162,7 +169,10 @@ pub mod methods {
                 manifest_id: manifest_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -193,7 +203,10 @@ pub mod methods {
             self.url = Some(url.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::LaunchResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::LaunchResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -218,7 +231,10 @@ pub mod methods {
                 files,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::LaunchFilesInAppResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::LaunchFilesInAppResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -241,7 +257,10 @@ pub mod methods {
                 manifest_id: manifest_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -281,7 +300,10 @@ pub mod methods {
             self.display_mode = Some(display_mode);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -290,6 +312,4 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "PWA.changeAppUserSettings";
     }
-
 }
-

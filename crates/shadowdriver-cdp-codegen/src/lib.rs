@@ -26,15 +26,15 @@ pub use fetch::FetchError;
 pub use output::OutputError;
 pub use snapshot::PROTOCOL_REVISION;
 pub use update::{
-    apply_snapshots, check, generate_from_files as generate, render,
-    update_from_upstream as update, CodegenPaths,
+    CodegenPaths, apply_snapshots, check, generate_from_files as generate, render,
+    update_from_upstream as update,
 };
 
 #[cfg(test)]
 mod generator_golden_tests;
 #[cfg(test)]
-mod test_support;
-#[cfg(test)]
 mod generator_identifier_tests;
 #[cfg(test)]
 mod generator_semantic_tests;
+#[cfg(test)]
+mod test_support;

@@ -16,7 +16,9 @@ use shadowdriver_cdp_protocol::RawEvent as CdpRawEvent;
 // Protocol domains, addressed by the names the generated crate uses. Commands
 // and events come from here; nothing in this file spells a CDP method as a
 // string literal.
-use shadowdriver_cdp_protocol::{browser, emulation, fetch, memory, network, page, runtime, system_info, target};
+use shadowdriver_cdp_protocol::{
+    browser, emulation, fetch, memory, network, page, runtime, system_info, target,
+};
 use url::Url;
 
 use crate::cdp::subscriptions::{ObserverScope, SubscriptionConfig};
@@ -378,7 +380,10 @@ async fn enable_http_request_interception(
     conn: &Connection,
     session_id: &str,
 ) -> Result<(), BrowserError> {
-    let patterns = vec![http_request_pattern("http://*/*"), http_request_pattern("https://*/*")];
+    let patterns = vec![
+        http_request_pattern("http://*/*"),
+        http_request_pattern("https://*/*"),
+    ];
     fetch::methods::Enable::new()
         .with_patterns(patterns)
         .send(&conn.session(session_id))
@@ -611,8 +616,8 @@ impl ChromiumStartupOptions {
 /// operating system. An explicit environment override wins, followed by
 /// conventional application locations and finally a small PATH search.
 pub fn default_chromium_binary() -> PathBuf {
-    if let Some(path) = std::env::var_os("SHADOWDRIVER_CHROMIUM_BINARY")
-        .filter(|path| !path.is_empty())
+    if let Some(path) =
+        std::env::var_os("SHADOWDRIVER_CHROMIUM_BINARY").filter(|path| !path.is_empty())
     {
         return PathBuf::from(path);
     }
@@ -1384,10 +1389,15 @@ impl Pool {
                     .await;
                 if !tab_conn.is_dead() {
                     let session = tab_conn.session(&tab.session_id);
-                    let heap = runtime::methods::GetHeapUsage::default().send(&session).await;
+                    let heap = runtime::methods::GetHeapUsage::default()
+                        .send(&session)
+                        .await;
                     let metrics = match heap {
                         Ok(heap) => {
-                            match memory::methods::GetDomCounters::default().send(&session).await {
+                            match memory::methods::GetDomCounters::default()
+                                .send(&session)
+                                .await
+                            {
                                 Ok(dom) => Some(ChromiumTabStats {
                                     target_id: tab.target_id.clone(),
                                     url: result
@@ -1495,10 +1505,10 @@ impl Pool {
             websocket_connect_started,
         );
         let tab_conn = tab_conn.map_err(|message| BrowserError::Protocol {
-                backend: "chromium",
-                message: format!("connect dedicated tab CDP socket: {message}"),
-                code: None,
-            })?;
+            backend: "chromium",
+            message: format!("connect dedicated tab CDP socket: {message}"),
+            code: None,
+        })?;
         let tab = self
             .attach_target(&tab_conn, &target_id, policy, diagnostics, &startup)
             .await?;
@@ -1578,10 +1588,11 @@ impl Pool {
         let metrics =
             emulation::methods::SetDeviceMetricsOverride::new(1920, viewport_height, 1.0, false)
                 .send(&session);
-        let ua_override = network::methods::SetUserAgentOverride::new(self.opts.user_agent.as_str())
-            .with_accept_language(self.opts.common.locale.as_str())
-            .with_platform("MacIntel")
-            .send(&session);
+        let ua_override =
+            network::methods::SetUserAgentOverride::new(self.opts.user_agent.as_str())
+                .with_accept_language(self.opts.common.locale.as_str())
+                .with_platform("MacIntel")
+                .send(&session);
         let tz_override =
             emulation::methods::SetTimezoneOverride::new(self.opts.common.timezone_id.as_str())
                 .send(&session);
@@ -1778,8 +1789,8 @@ impl Pool {
             let common_document_start_hooks =
                 hooks_for_phase(&policy.hooks, HookPhase::DocumentStart);
             let target_contexts = Arc::clone(&target_contexts);
-            handler_conn.clone()
-                .on_event(move |parent_session_id, event: &target::events::AttachedToTarget| {
+            handler_conn.clone().on_event(
+                move |parent_session_id, event: &target::events::AttachedToTarget| {
                     if !tracked_session(&sessions, parent_session_id) {
                         return;
                     }
@@ -1814,28 +1825,29 @@ impl Pool {
                         prepare_child_session(&conn, &child_session, &setup, &document_start_hooks)
                             .await;
                     });
-                })
+                },
+            )
         };
         let _target_info_handler = {
             let target_contexts = Arc::clone(&target_contexts);
             conn.transport()
                 .on_event(move |_, event: &target::events::TargetInfoChanged| {
-                let target = &event.target_info;
-                let target_id = target.target_id.as_str();
-                if target_id.is_empty() {
-                    return;
-                }
-                let mut contexts = lock_named(&target_contexts, "render.target_contexts");
-                if let Some(context) = contexts
-                    .values_mut()
-                    .find(|context| context.target_id == target_id)
-                {
-                    if !target.url.is_empty() {
-                        context.url = target.url.clone();
+                    let target = &event.target_info;
+                    let target_id = target.target_id.as_str();
+                    if target_id.is_empty() {
+                        return;
                     }
-                    context.target_type = target.type_.as_str().to_string();
-                }
-            })
+                    let mut contexts = lock_named(&target_contexts, "render.target_contexts");
+                    if let Some(context) = contexts
+                        .values_mut()
+                        .find(|context| context.target_id == target_id)
+                    {
+                        if !target.url.is_empty() {
+                            context.url = target.url.clone();
+                        }
+                        context.target_type = target.type_.as_str().to_string();
+                    }
+                })
         };
         let _target_detached_handler = {
             let sessions = Arc::clone(&sessions);
@@ -1845,16 +1857,17 @@ impl Pool {
             let root_session_id = session_id.to_string();
             conn.transport()
                 .on_event(move |_, event: &target::events::DetachedFromTarget| {
-                let child_session = event.session_id.as_str();
-                if child_session.is_empty() || child_session == root_session_id {
-                    return;
-                }
-                if lock_named(&sessions, "render.sessions").remove(child_session) {
-                    lock_named(&target_contexts, "render.target_contexts").remove(child_session);
-                    detached_targets.fetch_add(1, Ordering::Relaxed);
-                    trace.record_target_detached(child_session);
-                }
-            })
+                    let child_session = event.session_id.as_str();
+                    if child_session.is_empty() || child_session == root_session_id {
+                        return;
+                    }
+                    if lock_named(&sessions, "render.sessions").remove(child_session) {
+                        lock_named(&target_contexts, "render.target_contexts")
+                            .remove(child_session);
+                        detached_targets.fetch_add(1, Ordering::Relaxed);
+                        trace.record_target_detached(child_session);
+                    }
+                })
         };
         let _request_handler = {
             let active = Arc::clone(&active);
@@ -1862,8 +1875,8 @@ impl Pool {
             let trace = trace.clone();
             let network_counters = Arc::clone(&network_counters);
             let ignored_target_url_prefixes = ignored_target_url_prefixes.clone();
-            conn.transport()
-                .on_event(move |session_id, event: &network::events::RequestWillBeSent| {
+            conn.transport().on_event(
+                move |session_id, event: &network::events::RequestWillBeSent| {
                     if !tracked_session(&sessions, session_id) {
                         return;
                     }
@@ -1907,7 +1920,8 @@ impl Pool {
                             },
                         );
                     }
-                })
+                },
+            )
         };
         let _response_handler = {
             let responses = Arc::clone(&responses);
@@ -1917,8 +1931,8 @@ impl Pool {
             let active = Arc::clone(&active);
             let trace = trace.clone();
             let root_session_id = session_id.to_string();
-            conn.transport()
-                .on_event(move |session_id, event: &network::events::ResponseReceived| {
+            conn.transport().on_event(
+                move |session_id, event: &network::events::ResponseReceived| {
                     if !tracked_session(&sessions, session_id) {
                         return;
                     }
@@ -1979,7 +1993,8 @@ impl Pool {
                                 Some(ResponseKey::new(session_id, request_id));
                         }
                     }
-                })
+                },
+            )
         };
         let _finished_handler = {
             let responses = Arc::clone(&responses);
@@ -2185,8 +2200,8 @@ impl Pool {
             let root_session_id = session_id.to_string();
             let trace = trace.clone();
             let network_counters = Arc::clone(&network_counters);
-            conn.transport()
-                .on_event(move |event_session_id, event: &network::events::LoadingFailed| {
+            conn.transport().on_event(
+                move |event_session_id, event: &network::events::LoadingFailed| {
                     if !tracked_session(&sessions, event_session_id) {
                         return;
                     }
@@ -2234,7 +2249,8 @@ impl Pool {
                             network_counters.canceled.fetch_add(1, Ordering::Relaxed);
                         }
                     }
-                })
+                },
+            )
         };
 
         // Keep Page.loadEventFired as diagnostic evidence, but use the
@@ -2244,45 +2260,45 @@ impl Pool {
         // initial-document load.
         let root_session_id = session_id.to_string();
         let load_trace = trace.clone();
-        let _load_handler = conn.transport().on_event(
-            move |session_id, _: &page::events::LoadEventFired| {
-                if session_id == Some(root_session_id.as_str()) {
-                    load_trace.record_load_event(session_id);
-                }
-            },
-        );
+        let _load_handler =
+            conn.transport()
+                .on_event(move |session_id, _: &page::events::LoadEventFired| {
+                    if session_id == Some(root_session_id.as_str()) {
+                        load_trace.record_load_event(session_id);
+                    }
+                });
         let root_session_id = session_id.to_string();
         let lifecycle_trace = trace.clone();
         let load_handler_expected_loader = Arc::clone(&expected_load_loader);
         let load_handler_early_loaders = Arc::clone(&early_root_loaders);
         let load_handler_tx = Arc::clone(&load_tx);
-        let _lifecycle_handler = conn.transport().on_event(
-            move |session_id, event: &page::events::LifecycleEvent| {
-                if session_id != Some(root_session_id.as_str()) {
-                    return;
-                }
-                if event.name != "load" {
-                    return;
-                }
-                let loader_id = event.loader_id.as_str();
-                lifecycle_trace.record("Page.lifecycleEvent.load", session_id, {
-                    let mut extra = json::Object::new();
-                    extra.insert("loaderId".into(), str(loader_id));
-                    extra
-                });
-                let matches_navigation =
-                    lock_named(&load_handler_expected_loader, "render.load_loader").as_deref()
-                        == Some(loader_id);
-                if matches_navigation {
-                    if let Some(tx) = lock_named(&load_handler_tx, "render.load_event").take() {
-                        let _ = tx.send(());
+        let _lifecycle_handler =
+            conn.transport()
+                .on_event(move |session_id, event: &page::events::LifecycleEvent| {
+                    if session_id != Some(root_session_id.as_str()) {
+                        return;
                     }
-                } else {
-                    lock_named(&load_handler_early_loaders, "render.early_loaders")
-                        .insert(loader_id.to_string());
-                }
-            },
-        );
+                    if event.name != "load" {
+                        return;
+                    }
+                    let loader_id = event.loader_id.as_str();
+                    lifecycle_trace.record("Page.lifecycleEvent.load", session_id, {
+                        let mut extra = json::Object::new();
+                        extra.insert("loaderId".into(), str(loader_id));
+                        extra
+                    });
+                    let matches_navigation =
+                        lock_named(&load_handler_expected_loader, "render.load_loader").as_deref()
+                            == Some(loader_id);
+                    if matches_navigation {
+                        if let Some(tx) = lock_named(&load_handler_tx, "render.load_event").take() {
+                            let _ = tx.send(());
+                        }
+                    } else {
+                        lock_named(&load_handler_early_loaders, "render.early_loaders")
+                            .insert(loader_id.to_string());
+                    }
+                });
         let _frame_navigation_handler = {
             let sessions = Arc::clone(&sessions);
             let network_counters = Arc::clone(&network_counters);
@@ -3496,9 +3512,11 @@ fn should_collect_body(meta: &ResponseMeta) -> bool {
 }
 
 async fn deny_downloads(conn: &CdpConnection) {
-    let _ = browser::methods::SetDownloadBehavior::new(browser::types::SetDownloadBehaviorBehavior::Deny)
-        .send(conn.transport())
-        .await;
+    let _ = browser::methods::SetDownloadBehavior::new(
+        browser::types::SetDownloadBehaviorBehavior::Deny,
+    )
+    .send(conn.transport())
+    .await;
 }
 
 fn is_transient_document_navigation_failure(error: &BrowserError) -> bool {
@@ -3596,7 +3614,12 @@ impl DebugTrace {
     /// The four recorded events carry different payload types, so the handler
     /// that knows the concrete event fills in [`NetworkTraceFields`]; the trace
     /// format itself stays in one place.
-    fn record_network(&self, method: &str, session_id: Option<&str>, fields: NetworkTraceFields<'_>) {
+    fn record_network(
+        &self,
+        method: &str,
+        session_id: Option<&str>,
+        fields: NetworkTraceFields<'_>,
+    ) {
         if self.dir.is_none() {
             return;
         }
@@ -4749,7 +4772,9 @@ async fn eval_await(
     session_id: &str,
     expression: &str,
 ) -> Result<(), CdpError> {
-    evaluate(conn, session_id, expression, true).await.map(|_| ())
+    evaluate(conn, session_id, expression, true)
+        .await
+        .map(|_| ())
 }
 
 /// Optional capture fixups must never make an otherwise renderable page fail,
@@ -5482,7 +5507,6 @@ mod tests {
         assert!(!is_root_session("render-session", Some("child-session")));
         assert!(!is_root_session("render-session", None));
     }
-
 
     #[test]
     fn test_parse_browser_ws_url() {

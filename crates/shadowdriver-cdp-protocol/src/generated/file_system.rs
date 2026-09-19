@@ -40,7 +40,6 @@ pub mod types {
         /// Path to the directory using each path component as an array item.
         pub path_components: Vec<String>,
     }
-
 }
 
 /// Response types returned by methods in this domain.
@@ -54,14 +53,13 @@ pub mod responses {
         /// Returns the directory object at the path.
         pub directory: types::Directory,
     }
-
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::types;
     use super::responses;
+    use super::types;
 
     #[derive(Debug, Clone, Serialize)]
     #[serde(rename_all = "camelCase")]
@@ -75,7 +73,10 @@ pub mod methods {
                 bucket_file_system_locator,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetDirectoryResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetDirectoryResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -84,6 +85,4 @@ pub mod methods {
         type Response = responses::GetDirectoryResponse;
         const METHOD: &'static str = "FileSystem.getDirectory";
     }
-
 }
-

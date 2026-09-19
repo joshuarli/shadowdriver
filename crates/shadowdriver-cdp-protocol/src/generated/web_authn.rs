@@ -240,7 +240,6 @@ pub mod types {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub user_display_name: Option<String>,
     }
-
 }
 
 /// Response types returned by methods in this domain.
@@ -265,14 +264,13 @@ pub mod responses {
     pub struct GetCredentialsResponse {
         pub credentials: Vec<types::Credential>,
     }
-
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::types;
     use super::responses;
+    use super::types;
 
     /// Enable the WebAuthn domain and start intercepting credential storage and retrieval with a virtual authenticator.
     #[derive(Debug, Clone, Default, Serialize)]
@@ -286,16 +284,17 @@ pub mod methods {
 
     impl Enable {
         pub fn new() -> Self {
-            Self {
-                enable_ui: None,
-            }
+            Self { enable_ui: None }
         }
 
         pub fn with_enable_ui(mut self, enable_ui: bool) -> Self {
             self.enable_ui = Some(enable_ui);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -308,15 +307,16 @@ pub mod methods {
     /// Disable the WebAuthn domain.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {
-    }
+    pub struct Disable {}
 
     impl Disable {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -335,11 +335,12 @@ pub mod methods {
 
     impl AddVirtualAuthenticator {
         pub fn new(options: types::VirtualAuthenticatorOptions) -> Self {
-            Self {
-                options,
-            }
+            Self { options }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::AddVirtualAuthenticatorResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::AddVirtualAuthenticatorResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -391,7 +392,10 @@ pub mod methods {
             self.is_bad_up = Some(is_bad_up);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -410,11 +414,12 @@ pub mod methods {
 
     impl RemoveVirtualAuthenticator {
         pub fn new(authenticator_id: types::AuthenticatorId) -> Self {
-            Self {
-                authenticator_id,
-            }
+            Self { authenticator_id }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -433,13 +438,19 @@ pub mod methods {
     }
 
     impl AddCredential {
-        pub fn new(authenticator_id: types::AuthenticatorId, credential: types::Credential) -> Self {
+        pub fn new(
+            authenticator_id: types::AuthenticatorId,
+            credential: types::Credential,
+        ) -> Self {
             Self {
                 authenticator_id,
                 credential,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -458,13 +469,19 @@ pub mod methods {
     }
 
     impl GetCredential {
-        pub fn new(authenticator_id: types::AuthenticatorId, credential_id: impl Into<String>) -> Self {
+        pub fn new(
+            authenticator_id: types::AuthenticatorId,
+            credential_id: impl Into<String>,
+        ) -> Self {
             Self {
                 authenticator_id,
                 credential_id: credential_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetCredentialResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetCredentialResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -483,11 +500,12 @@ pub mod methods {
 
     impl GetCredentials {
         pub fn new(authenticator_id: types::AuthenticatorId) -> Self {
-            Self {
-                authenticator_id,
-            }
+            Self { authenticator_id }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetCredentialsResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetCredentialsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -506,13 +524,19 @@ pub mod methods {
     }
 
     impl RemoveCredential {
-        pub fn new(authenticator_id: types::AuthenticatorId, credential_id: impl Into<String>) -> Self {
+        pub fn new(
+            authenticator_id: types::AuthenticatorId,
+            credential_id: impl Into<String>,
+        ) -> Self {
             Self {
                 authenticator_id,
                 credential_id: credential_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -531,11 +555,12 @@ pub mod methods {
 
     impl ClearCredentials {
         pub fn new(authenticator_id: types::AuthenticatorId) -> Self {
-            Self {
-                authenticator_id,
-            }
+            Self { authenticator_id }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -560,7 +585,10 @@ pub mod methods {
                 is_user_verified,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -585,7 +613,10 @@ pub mod methods {
                 enabled,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -608,7 +639,10 @@ pub mod methods {
     }
 
     impl SetCredentialProperties {
-        pub fn new(authenticator_id: types::AuthenticatorId, credential_id: impl Into<String>) -> Self {
+        pub fn new(
+            authenticator_id: types::AuthenticatorId,
+            credential_id: impl Into<String>,
+        ) -> Self {
             Self {
                 authenticator_id,
                 credential_id: credential_id.into(),
@@ -626,7 +660,10 @@ pub mod methods {
             self.backup_state = Some(backup_state);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -635,7 +672,6 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "WebAuthn.setCredentialProperties";
     }
-
 }
 
 /// CDP events for this domain.
@@ -722,6 +758,4 @@ pub mod events {
             target.event_stream("WebAuthn.credentialAsserted").await
         }
     }
-
 }
-

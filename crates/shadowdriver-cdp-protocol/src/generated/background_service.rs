@@ -92,7 +92,6 @@ pub mod types {
         /// Storage key this event belongs to.
         pub storage_key: String,
     }
-
 }
 
 /// CDP methods (commands) for this domain.
@@ -109,11 +108,12 @@ pub mod methods {
 
     impl StartObserving {
         pub fn new(service: types::ServiceName) -> Self {
-            Self {
-                service,
-            }
+            Self { service }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -132,11 +132,12 @@ pub mod methods {
 
     impl StopObserving {
         pub fn new(service: types::ServiceName) -> Self {
-            Self {
-                service,
-            }
+            Self { service }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -161,7 +162,10 @@ pub mod methods {
                 service,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -180,11 +184,12 @@ pub mod methods {
 
     impl ClearEvents {
         pub fn new(service: types::ServiceName) -> Self {
-            Self {
-                service,
-            }
+            Self { service }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -193,7 +198,6 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "BackgroundService.clearEvents";
     }
-
 }
 
 /// CDP events for this domain.
@@ -217,7 +221,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("BackgroundService.recordingStateChanged").await
+            target
+                .event_stream("BackgroundService.recordingStateChanged")
+                .await
         }
     }
 
@@ -236,9 +242,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("BackgroundService.backgroundServiceEventReceived").await
+            target
+                .event_stream("BackgroundService.backgroundServiceEventReceived")
+                .await
         }
     }
-
 }
-

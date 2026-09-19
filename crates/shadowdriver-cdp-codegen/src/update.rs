@@ -78,10 +78,7 @@ fn read_snapshots(paths: &CodegenPaths) -> Result<(String, String), UpdateError>
             recovery_paths: Vec::new(),
         })
     };
-    Ok((
-        read(paths.browser_json())?,
-        read(paths.js_json())?,
-    ))
+    Ok((read(paths.browser_json())?, read(paths.js_json())?))
 }
 
 /// Regenerate and report whether the working tree already matches.
@@ -280,7 +277,8 @@ mod tests {
         transaction: Transaction,
     ) -> Result<(), UpdateError>
     where
-        Format: FnOnce(BTreeMap<PathBuf, Vec<u8>>) -> Result<BTreeMap<PathBuf, Vec<u8>>, OutputError>,
+        Format:
+            FnOnce(BTreeMap<PathBuf, Vec<u8>>) -> Result<BTreeMap<PathBuf, Vec<u8>>, OutputError>,
         Transaction: FnOnce(&[(PathBuf, Vec<u8>)]) -> Result<(), OutputError>,
     {
         let entries: Vec<(PathBuf, Vec<u8>)> = format(plan_outputs(paths, browser, js)?)?
@@ -344,12 +342,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let paths = seeded_paths(directory.path());
 
-        apply_snapshots(
-            &paths,
-            protocol("Browser", "3"),
-            protocol("Runtime", "3"),
-        )
-        .unwrap();
+        apply_snapshots(&paths, protocol("Browser", "3"), protocol("Runtime", "3")).unwrap();
 
         assert!(
             fs::read_to_string(paths.browser_json())
@@ -368,12 +361,7 @@ mod tests {
     fn check_reports_drift_without_rewriting() {
         let directory = tempfile::tempdir().unwrap();
         let paths = seeded_paths(directory.path());
-        apply_snapshots(
-            &paths,
-            protocol("Browser", "3"),
-            protocol("Runtime", "3"),
-        )
-        .unwrap();
+        apply_snapshots(&paths, protocol("Browser", "3"), protocol("Runtime", "3")).unwrap();
 
         check(&paths).expect("freshly generated output must match");
 
@@ -394,23 +382,13 @@ mod tests {
         let leftover = paths.generated_directory().join("ghost.rs");
         // `check` compares against a rendered snapshot, so the tree must first
         // be consistent; the leftover is then the only difference.
-        apply_snapshots(
-            &paths,
-            protocol("Browser", "3"),
-            protocol("Runtime", "3"),
-        )
-        .unwrap();
+        apply_snapshots(&paths, protocol("Browser", "3"), protocol("Runtime", "3")).unwrap();
         fs::write(&leftover, b"stale\n").unwrap();
 
         let error = check(&paths).expect_err("stale output must be reported");
         assert!(error.to_string().contains("ghost.rs"));
 
-        apply_snapshots(
-            &paths,
-            protocol("Browser", "3"),
-            protocol("Runtime", "3"),
-        )
-        .unwrap();
+        apply_snapshots(&paths, protocol("Browser", "3"), protocol("Runtime", "3")).unwrap();
         assert!(!leftover.exists());
         check(&paths).expect("pruned output must match");
     }
@@ -419,12 +397,7 @@ mod tests {
     fn crlf_snapshots_are_normalized_to_lf() {
         let directory = tempfile::tempdir().unwrap();
         let paths = seeded_paths(directory.path());
-        apply_snapshots(
-            &paths,
-            protocol("Browser", "3"),
-            protocol("Runtime", "3"),
-        )
-        .unwrap();
+        apply_snapshots(&paths, protocol("Browser", "3"), protocol("Runtime", "3")).unwrap();
         let browser = fs::read(paths.browser_json()).unwrap();
         assert!(!browser.windows(2).any(|window| window == b"\r\n"));
     }
