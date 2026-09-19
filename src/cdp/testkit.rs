@@ -384,9 +384,10 @@ fn read_upgrade_request(
             break;
         }
         if let Some((name, value)) = line.split_once(':')
-            && name.eq_ignore_ascii_case("sec-websocket-key") {
-                key = Some(value.trim().to_owned());
-            }
+            && name.eq_ignore_ascii_case("sec-websocket-key")
+        {
+            key = Some(value.trim().to_owned());
+        }
     }
     let Some(key) = key else {
         report(PeerReport::Failed(
