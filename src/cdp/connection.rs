@@ -556,14 +556,15 @@ impl Inner {
             return Err(reason.with_method(method.to_string()));
         }
         if let Some(session_id) = session_id.as_deref()
-            && self.is_detached(session_id) {
-                self.metrics.command_rejected();
-                return Err(CdpError::new(
-                    CdpErrorKind::SessionClosed,
-                    format!("CDP session {session_id} was detached"),
-                )
-                .with_method(method.to_string()));
-            }
+            && self.is_detached(session_id)
+        {
+            self.metrics.command_rejected();
+            return Err(CdpError::new(
+                CdpErrorKind::SessionClosed,
+                format!("CDP session {session_id} was detached"),
+            )
+            .with_method(method.to_string()));
+        }
         if deadline.remaining().is_none() {
             self.metrics.command_rejected();
             return Err(CdpError::new(
