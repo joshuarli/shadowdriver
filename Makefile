@@ -61,8 +61,18 @@ clean-py-release:
 
 build-py: clean-py-release
 	uv --directory py sync --locked --reinstall-package shadowdriver
+	# The wheel is built from the generated sdist, not this checkout. Maturin
+	# trims the sdist's workspace to `py`'s actual path-dependency closure
+	# (dropping the maintainer-only shadowdriver-cdp-codegen member, which the
+	# runtime crate does not depend on), but ships this checkout's untrimmed
+	# Cargo.lock alongside it. `--locked` demands the lock file exactly match
+	# a fresh resolve of the *trimmed* manifest, which it structurally cannot
+	# once codegen's own dependencies (fs2, tempfile, ...) drop out — so this
+	# step uses `--offline` instead: no network access, but cargo may repin
+	# the lock file to match the trimmed member set using the local registry
+	# cache already populated by `cargo build`/`cargo test` in this checkout.
 	uv --directory py run --locked maturin build \
-		--profile dist --locked --compatibility pypi --out ../dist --sdist
+		--profile dist --offline --compatibility pypi --out ../dist --sdist
 
 verify-py: build-py
 	@set -eu; \

@@ -15,6 +15,9 @@ Run commands from the repository root unless noted otherwise.
 | Build a wheel | `uv --directory py run --with maturin maturin build` |
 | Release Python artifacts | `make release-py` |
 | Maintainer lint/format pass | `make lint` |
+| Regenerate CDP bindings (offline) | `cargo run -p shadowdriver-cdp-codegen -- generate` |
+| Check generated bindings match the snapshot | `cargo run -p shadowdriver-cdp-codegen -- check` |
+| Move the pinned protocol snapshot (maintainer-only, network) | `cargo run -p shadowdriver-cdp-codegen -- update <immutable-commit>` |
 
 `make lint` runs auto-fixing formatters and linters. Agents must not run it;
 the repository workflow leaves formatting and lint verification to the user.
@@ -30,6 +33,29 @@ not publish to PyPI.
 
 ## Code boundaries
 
+- No Tokio anywhere in the workspace's dependency closure: direct, transitive,
+  normal, build, or dev, in any workspace member, under the default feature
+  set. `tests/no_tokio_dependency.rs` audits the resolved `cargo metadata`
+  graph and is the check to run after touching any `Cargo.toml`. Do not add
+  async-std or a hidden runtime bridge either.
+- `crates/shadowdriver-cdp-codegen` (generator, `publish = false`) and
+  `crates/shadowdriver-cdp-protocol` (generated bindings) are workspace
+  members but never a normal/build dependency of the runtime library or of
+  each other in the wrong direction: the protocol crate does not depend on
+  the generator, an executor, WebSockets, or PyO3. Regenerate offline with
+  `cargo run -p shadowdriver-cdp-codegen -- generate`/`check`; only the
+  explicit `update <commit>` subcommand touches the network, and ordinary
+  builds never do. See `crates/shadowdriver-cdp-protocol/src/generated/README.md`
+  for upstream provenance and the full regeneration procedure.
+- A known CDP command or event — one with a generated type in
+  `shadowdriver-cdp-protocol` — is sent through that type
+  (`SomeCommand::new(..).send(&session)`), never as a hand-built JSON object
+  with a string method name. `tests/migration_guard.rs` holds the reviewed
+  allowlist of the production call sites that still reach Chromium
+  dynamically (the crawler's and Python bindings' own intentionally generic
+  `command()` APIs) and fails if a new one appears anywhere else; update that
+  allowlist with a reason, or migrate the call site, rather than working
+  around the failure.
 - Keep the core crate dependency-lean. Use the existing local runtime facade
   and focused crates rather than adding a framework.
 - Use `FxHashMap`/`FxHashSet` from `rustc-hash`; plain `HashMap` and `HashSet`

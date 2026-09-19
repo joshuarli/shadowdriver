@@ -1,3 +1,8 @@
 /target
 /dist
 js/node_modules/
+
+# Transaction lock held by the protocol codegen while it publishes generated
+# files. Recovery artifacts (`.shadowdriver-cdp-stage-*` / `-backup-*`) are
+# deliberately not ignored: they mean an interrupted publication.
+.shadowdriver-cdp-codegen.lock

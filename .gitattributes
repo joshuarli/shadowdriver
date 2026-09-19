@@ -1,0 +1,6 @@
+# The pinned protocol snapshots and the generated bindings are compared
+# byte-for-byte (`shadowdriver-cdp-codegen check`). Pin them to LF in every
+# checkout so drift is never a line-ending artifact.
+crates/shadowdriver-cdp-codegen/protocol/*.json text eol=lf
+crates/shadowdriver-cdp-codegen/protocol/SHA256SUMS text eol=lf
+crates/shadowdriver-cdp-protocol/src/generated/*.rs text eol=lf

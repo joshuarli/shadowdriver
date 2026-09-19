@@ -14,6 +14,38 @@ need a local Chromium binary, extra time, or public internet access. The
 uBlock smoke test and download checks are especially environment-dependent.
 Use the narrowest target while investigating a failure.
 
+## CDP protocol and transport coverage
+
+`cargo test` (no `--ignored` needed) also covers the generated-protocol and
+transport layers, without a live Chromium instance:
+
+- `crates/shadowdriver-cdp-codegen`'s own suite: parser/semantic/identifier
+  tests, byte-identical golden output, interrupted-publication recovery, and
+  `tests/checked_in_bindings.rs` (fails if the committed `src/generated/**`
+  tree drifts from what `cargo run -p shadowdriver-cdp-codegen -- generate`
+  would emit).
+- `src/cdp/connection.rs`'s `mod tests`: handshake/framing, correlation,
+  cancellation, events, liveness, and lifecycle, driven against
+  `src/cdp/testkit.rs`'s `FakePeer` (a real RFC 6455 server, no browser
+  required). This is also where the typed `Sender::send_cmd` decode path is
+  exercised end-to-end (see `a_unit_response_command_accepts_the_empty_object_chromium_actually_sends`),
+  as distinct from the dynamic `send_raw` path most of that module's other
+  tests use — the two are not equivalent coverage of the same code.
+- `tests/migration_guard.rs`: the reviewed allowlist of production call sites
+  that still reach Chromium through `CdpConnection::command`/`send_raw`
+  instead of a generated typed command. Fails if a new dynamic call site
+  appears anywhere else in `src/`, `py/src/`, or `src/blocking.rs`.
+- `tests/no_tokio_dependency.rs`: audits the actual resolved `cargo metadata`
+  graph (not source text) for any Tokio-family package or `async-std`, across
+  every workspace member's normal/build/dev dependencies.
+
+A real-browser test discovering a bug in the typed transport (an empty-object
+`Response = ()` decode failure, a silently-ignored `Page.navigate` `errorText`)
+is expected: those two categories of defect only show up once a real command
+round-trips through Chromium, which is why `docs/release.md`'s gate and any
+downstream Grab acceptance run the `#[ignore]`d suites before calling a change
+complete — `cargo test` alone does not exercise them.
+
 ## Isolation
 
 Rust browser tests use `tests/support` to direct `SHADOWDRIVER_CACHE_DIR` to a

@@ -3,7 +3,9 @@
 shadowdriver is a Chromium-only browser automation library. The Rust crate
 owns Chromium launch, CDP transport, page rendering, crawler sessions, and
 process cleanup. The `py` workspace member exposes the public browser and tab
-APIs through PyO3.
+APIs through PyO3. The workspace has two additional members that produce the
+typed CDP protocol boundary the rest of the crate is built on; see
+[Protocol generation and the typed boundary](#protocol-generation-and-the-typed-boundary).
 
 ## Browser lifecycle
 
@@ -18,17 +20,84 @@ Only a real process replacement advances the browser generation and causes the
 pool to capture new process provenance. Browser statistics remain available
 for evaluating future lifecycle changes.
 
+## Protocol generation and the typed boundary
+
+```text
+crates/
+  shadowdriver-cdp-codegen/    # publish=false; maintainer-only generator
+  shadowdriver-cdp-protocol/   # runtime-neutral generated bindings (Method, Event, Sender, CdpError)
+src/cdp/                       # shadowdriver-owned futures-lite transport
+  mod.rs        connection.rs        wire.rs        pending.rs        subscriptions.rs
+```
+
+`shadowdriver-cdp-codegen` is a workspace member but never a build/normal
+dependency of the runtime library: it emits `crates/shadowdriver-cdp-protocol/src/generated/**`
+from a pinned, offline `devtools-protocol` snapshot (`cargo run -p
+shadowdriver-cdp-codegen -- check` fails on drift; see that crate's
+`src/generated/README.md` for provenance, the upstream `cdpkit_codegen`
+adoption, and the regeneration procedure). `shadowdriver-cdp-protocol` depends
+on nothing but `serde`/`serde_json`: no executor, no WebSocket library, no
+PyO3, no generator. Every generated command implements `Method` (its wire
+method name and associated `Response` type); every generated event implements
+`Event`; `Sender` is the two-method trait (`send_cmd`, `event_stream`) that
+`src/cdp::{Connection, Session}` implement to make `SomeCommand::new(..).send(&session)`
+and `session.subscribe_typed::<SomeEvent>()` work without either side knowing
+about the other.
+
+`src/cdp/` is shadowdriver's own transport, built directly on `src/rt.rs`
+(`async-io`/`futures-lite`/`async-channel`, no Tokio): handshake and framing
+(`wire.rs`), request/response correlation with per-command absolute deadlines
+(`pending.rs`), typed and raw event delivery with bounded per-subscription
+queues (`subscriptions.rs`), and connection lifecycle (`connection.rs`).
+`Connection` and `Session` are handles — cloning one addresses the same
+underlying socket, and the reader/writer tasks hold only weak references, so
+dropping the last handle tears the connection down instead of leaking it
+through a task that owns itself. `crate::chromium::CdpConnection` is a thin
+compatibility facade over `src/cdp::Connection` that the browser and crawler
+layers use during migration; `.transport()`/`.session(id)` reach the typed
+API directly, and `.command()`/`send_raw()` are the reviewed dynamic escape
+hatch (see below).
+
+### Typed calls vs. the raw escape hatch
+
+Every known CDP command and event that the browser (`src/chromium.rs`) and
+crawler (`src/crawler.rs`) layers use goes through a generated type —
+`page::methods::Navigate::new(url).send(&session)`, not a hand-built JSON
+object and a string. `tests/migration_guard.rs` enforces this: it holds a
+small, reviewed allowlist of the production call sites that still reach
+Chromium dynamically (`CdpConnection::command`, `Connection`/`Session::send_raw`)
+and fails if a new one appears anywhere else, so a future change cannot
+quietly reintroduce a stringly-typed call for a command that already has a
+generated equivalent. The allowlist itself documents why each surviving site
+is legitimate — mainly the crawler's own public generic API
+(`CrawlerSession::command`/`CrawlerTab::command`), which by design accepts an
+arbitrary caller-chosen method name, and the equivalent public `command()`
+method on the Python bindings.
+
+`tests/no_tokio_dependency.rs` is the corresponding audit for the other
+non-negotiable constraint: it inspects the actual resolved `cargo metadata`
+graph (not source text) and fails if any package name contains `tokio`, or if
+`async-std` enters the graph, anywhere in the workspace's normal, build, or
+dev dependencies.
+
 ## CDP transport
 
 `CdpConnection` is cloneable. Concurrent callers share its WebSocket, and
 monotonically increasing command IDs match responses to one-shot waiters.
 Read and write tasks own separate WebSocket halves so a cancelled read cannot
-corrupt the next frame. Every command is bounded by a timeout.
+corrupt the next frame. Every command carries one absolute deadline computed
+at entry, established before admission and carried through queueing, writing,
+and the response wait rather than reset at each stage.
 
 Pending command state is sharded. The shard lock is released before waking a
 waiter, late responses after command timeouts are discarded rather than reused,
 and event handlers run after the matching handler list has been snapshotted
-outside the registry lock.
+outside the registry lock. A command whose generated `Response` type is `()`
+still decodes Chromium's real, empty `{"result":{}}` reply (not only a bare
+`null`): `src/cdp/connection.rs`'s `decode_response` retries against `Value::Null`
+only after the direct decode has already failed on an empty object, so a
+response that legitimately needed its fields still reports the original
+decode error.
 
 ## Runtime boundary
 
@@ -91,8 +160,18 @@ SHA-256, and caches the unpacked extension under
 | Path | Responsibility |
 |---|---|
 | `src/lib.rs` | Public Rust API, render types, error types, re-exports, and embedded JavaScript entry points. |
-| `src/chromium.rs` | Chromium launch, CDP transport, render pool, target lifecycle, reconnect, capture, and browser stats. |
-| `src/crawler.rs` | `CrawlerSession`/`CrawlerTab`, navigation, evaluation, cookies, fetch, input, request blocking, and generic events. |
+| `src/chromium.rs` | Chromium launch, render pool, target lifecycle, reconnect, capture, and browser stats — built on generated CDP commands/events via `src/cdp`. |
+| `src/crawler.rs` | `CrawlerSession`/`CrawlerTab`, navigation, evaluation, cookies, fetch, input, request blocking, and generic events — same typed-command boundary as `chromium.rs`. |
+| `src/cdp/mod.rs` | Transport module root: shared constants (queue/deadline/shard limits), request-id allocation, registry-lock helper. |
+| `src/cdp/connection.rs` | `Connection`/`Session` handles, reader/writer tasks, command dispatch and typed decode (`send_typed`/`decode_response`), shutdown. |
+| `src/cdp/wire.rs` | RFC 6455 handshake, endpoint parsing, frame-prefix carryover. |
+| `src/cdp/pending.rs` | Sharded pending-request registry, absolute-deadline waiters, cancellation-safe cleanup. |
+| `src/cdp/subscriptions.rs` | Typed and raw event subscriptions, bounded per-subscriber queues, overflow accounting. |
+| `src/cdp/metrics.rs` | Bounded connection/command telemetry (`CdpMetricsRegistry`, `CdpTransportMetrics`). |
+| `src/cdp/bridge.rs` | Structural `serde_json` ↔ `miniserde::json` conversion at the boundary between the typed transport and the still-`miniserde`-based render/crawler payloads. |
+| `src/cdp/testkit.rs` (test-only) | `FakePeer`: a real RFC 6455 server for transport tests, with no browser required. |
+| `crates/shadowdriver-cdp-codegen/` | Maintainer-only generator (`publish = false`); offline `generate`/`check`/`update`. See its `src/generated/README.md` for upstream provenance. |
+| `crates/shadowdriver-cdp-protocol/` | Generated, runtime-neutral CDP bindings (`Method`, `Event`, `Sender`, `CdpError`) plus `src/generated/<domain>.rs` per CDP domain. |
 | `src/blocking.rs` | Blocking adapters for async browser APIs and utility entry points. |
 | `src/cookies.rs` | Internal JSON and Netscape cookie-file parsing. |
 | `src/process.rs` | Ports, process metrics, PID tracking, process-group termination, and managed-profile cleanup. |
@@ -102,5 +181,5 @@ SHA-256, and caches the unpacked extension under
 | `js/src/` | Canonical browser-side TypeScript sources and ambient browser-type declarations. |
 | `js/generated/` | Compiler-emitted standalone browser programs embedded at compile time; never hand-edit. Includes lifecycle, readiness, preload, capture, stealth, and scroll helpers. |
 | `py/src/lib.rs` | PyO3 wrappers and Python error mapping. Browser-touching methods are async-first. |
-| `tests/` | Rust integration tests, fixtures, stress diagnostics, and managed-browser cleanup. |
+| `tests/` | Rust integration tests, fixtures, stress diagnostics, the migration-guard and no-Tokio audits, and managed-browser cleanup. |
 | `py/tests/` | Python smoke, error-path, extension, and cleanup tests. |
