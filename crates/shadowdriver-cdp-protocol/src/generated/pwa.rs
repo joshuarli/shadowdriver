@@ -139,13 +139,13 @@ pub mod methods {
             self.install_url_or_bundle_url = Some(install_url_or_bundle_url.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Install {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "PWA.install";
     }
 
@@ -162,13 +162,13 @@ pub mod methods {
                 manifest_id: manifest_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Uninstall {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "PWA.uninstall";
     }
 
@@ -241,13 +241,13 @@ pub mod methods {
                 manifest_id: manifest_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for OpenCurrentPageInApp {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "PWA.openCurrentPageInApp";
     }
 
@@ -281,13 +281,13 @@ pub mod methods {
             self.display_mode = Some(display_mode);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ChangeAppUserSettings {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "PWA.changeAppUserSettings";
     }
 

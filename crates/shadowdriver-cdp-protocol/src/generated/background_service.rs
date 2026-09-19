@@ -113,13 +113,13 @@ pub mod methods {
                 service,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for StartObserving {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "BackgroundService.startObserving";
     }
 
@@ -136,13 +136,13 @@ pub mod methods {
                 service,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for StopObserving {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "BackgroundService.stopObserving";
     }
 
@@ -161,13 +161,13 @@ pub mod methods {
                 service,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetRecording {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "BackgroundService.setRecording";
     }
 
@@ -184,13 +184,13 @@ pub mod methods {
                 service,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearEvents {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "BackgroundService.clearEvents";
     }
 

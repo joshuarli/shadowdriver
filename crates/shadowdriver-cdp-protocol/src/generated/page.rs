@@ -3254,13 +3254,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for BringToFront {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.bringToFront";
     }
 
@@ -3387,13 +3387,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearDeviceMetricsOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.clearDeviceMetricsOverride";
     }
 
@@ -3411,13 +3411,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearDeviceOrientationOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.clearDeviceOrientationOverride";
     }
 
@@ -3434,13 +3434,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearGeolocationOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.clearGeolocationOverride";
     }
 
@@ -3506,13 +3506,13 @@ pub mod methods {
                 url: url.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for DeleteCookie {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.deleteCookie";
     }
 
@@ -3527,13 +3527,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Disable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.disable";
     }
 
@@ -3558,13 +3558,13 @@ pub mod methods {
             self.enable_file_chooser_opened_event = Some(enable_file_chooser_opened_event);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Enable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.enable";
     }
 
@@ -3760,13 +3760,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ResetNavigationHistory {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.resetNavigationHistory";
     }
 
@@ -3843,13 +3843,13 @@ pub mod methods {
             self.prompt_text = Some(prompt_text.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for HandleJavaScriptDialog {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.handleJavaScriptDialog";
     }
 
@@ -3928,13 +3928,13 @@ pub mod methods {
                 entry_id,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for NavigateToHistoryEntry {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.navigateToHistoryEntry";
     }
 
@@ -4156,13 +4156,13 @@ pub mod methods {
             self.loader_id = Some(loader_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Reload {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.reload";
     }
 
@@ -4181,13 +4181,13 @@ pub mod methods {
                 identifier,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for RemoveScriptToEvaluateOnLoad {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.removeScriptToEvaluateOnLoad";
     }
 
@@ -4204,13 +4204,13 @@ pub mod methods {
                 identifier,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for RemoveScriptToEvaluateOnNewDocument {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.removeScriptToEvaluateOnNewDocument";
     }
 
@@ -4229,13 +4229,13 @@ pub mod methods {
                 session_id,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ScreencastFrameAck {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.screencastFrameAck";
     }
 
@@ -4303,13 +4303,13 @@ pub mod methods {
                 enabled,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetAdBlockingEnabled {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.setAdBlockingEnabled";
     }
 
@@ -4327,13 +4327,13 @@ pub mod methods {
                 enabled,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetBypassCsp {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.setBypassCSP";
     }
 
@@ -4483,13 +4483,13 @@ pub mod methods {
             self.viewport = Some(viewport);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetDeviceMetricsOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.setDeviceMetricsOverride";
     }
 
@@ -4516,13 +4516,13 @@ pub mod methods {
                 gamma,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetDeviceOrientationOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.setDeviceOrientationOverride";
     }
 
@@ -4550,13 +4550,13 @@ pub mod methods {
             self.for_scripts = Some(for_scripts);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetFontFamilies {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.setFontFamilies";
     }
 
@@ -4575,13 +4575,13 @@ pub mod methods {
                 font_sizes,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetFontSizes {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.setFontSizes";
     }
 
@@ -4602,13 +4602,13 @@ pub mod methods {
                 html: html.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetDocumentContent {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.setDocumentContent";
     }
 
@@ -4637,13 +4637,13 @@ pub mod methods {
             self.download_path = Some(download_path.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetDownloadBehavior {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.setDownloadBehavior";
     }
 
@@ -4687,13 +4687,13 @@ pub mod methods {
             self.accuracy = Some(accuracy);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetGeolocationOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.setGeolocationOverride";
     }
 
@@ -4711,13 +4711,13 @@ pub mod methods {
                 enabled,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetLifecycleEventsEnabled {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.setLifecycleEventsEnabled";
     }
 
@@ -4747,13 +4747,13 @@ pub mod methods {
             self.configuration = Some(configuration);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetTouchEmulationEnabled {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.setTouchEmulationEnabled";
     }
 
@@ -4814,13 +4814,13 @@ pub mod methods {
             self.every_nth_frame = Some(every_nth_frame);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for StartScreencast {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.startScreencast";
     }
 
@@ -4835,13 +4835,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for StopLoading {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.stopLoading";
     }
 
@@ -4857,13 +4857,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Crash {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.crash";
     }
 
@@ -4878,13 +4878,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Close {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.close";
     }
 
@@ -4903,13 +4903,13 @@ pub mod methods {
                 state,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetWebLifecycleState {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.setWebLifecycleState";
     }
 
@@ -4925,13 +4925,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for StopScreencast {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.stopScreencast";
     }
 
@@ -4949,13 +4949,13 @@ pub mod methods {
                 scripts,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ProduceCompilationCache {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.produceCompilationCache";
     }
 
@@ -4976,13 +4976,13 @@ pub mod methods {
                 data: data.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for AddCompilationCache {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.addCompilationCache";
     }
 
@@ -4998,13 +4998,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearCompilationCache {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.clearCompilationCache";
     }
 
@@ -5022,13 +5022,13 @@ pub mod methods {
                 mode,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetSpcTransactionMode {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.setSPCTransactionMode";
     }
 
@@ -5046,13 +5046,13 @@ pub mod methods {
                 mode,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetRphRegistrationMode {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.setRPHRegistrationMode";
     }
 
@@ -5080,13 +5080,13 @@ pub mod methods {
             self.group = Some(group.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for GenerateTestReport {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.generateTestReport";
     }
 
@@ -5102,13 +5102,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for WaitForDebugger {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.waitForDebugger";
     }
 
@@ -5135,13 +5135,13 @@ pub mod methods {
             self.cancel = Some(cancel);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetInterceptFileChooserDialog {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.setInterceptFileChooserDialog";
     }
 
@@ -5159,13 +5159,13 @@ pub mod methods {
                 is_allowed,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetPrerenderingAllowed {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Page.setPrerenderingAllowed";
     }
 

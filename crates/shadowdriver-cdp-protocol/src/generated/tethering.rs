@@ -22,13 +22,13 @@ pub mod methods {
                 port,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Bind {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Tethering.bind";
     }
 
@@ -46,13 +46,13 @@ pub mod methods {
                 port,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Unbind {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Tethering.unbind";
     }
 

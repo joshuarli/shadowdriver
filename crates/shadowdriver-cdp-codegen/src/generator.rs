@@ -18,6 +18,7 @@ const GENERATED_ITEM_NAMES: &[&str] = &[
     "Default",
     "Deserialize",
     "Display",
+    "EmptyResponse",
     "Eq",
     "Err",
     "Error",
@@ -1239,7 +1240,7 @@ fn generate_command(
     // Method trait implementation
     let result_type = response_name
         .map(|identifier| format!("responses::{identifier}"))
-        .unwrap_or_else(|| "()".to_string());
+        .unwrap_or_else(|| "crate::EmptyResponse".to_string());
 
     // send method in the same impl block
     output.push_str(&format!(

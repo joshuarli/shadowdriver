@@ -58,6 +58,14 @@ layers use during migration; `.transport()`/`.session(id)` reach the typed
 API directly, and `.command()`/`send_raw()` are the reviewed dynamic escape
 hatch (see below).
 
+Generated `Connection::on_event` handlers share one reliable, bounded raw
+subscription and one dispatcher task per connection. The reader only routes an
+envelope into that queue; the dispatcher decodes and invokes callbacks in wire
+order. This keeps command correlation independent of slow application work
+while preserving the `RequestWillBeSent`/`ResponseReceived`/`LoadingFinished`
+ordering that render capture state requires. A decode or reliable-overflow
+failure is terminal rather than a silent skipped event.
+
 ### Typed calls vs. the raw escape hatch
 
 Every known CDP command and event that the browser (`src/chromium.rs`) and
@@ -74,12 +82,6 @@ is legitimate — mainly the crawler's own public generic API
 arbitrary caller-chosen method name, and the equivalent public `command()`
 method on the Python bindings.
 
-`tests/no_tokio_dependency.rs` is the corresponding audit for the other
-non-negotiable constraint: it inspects the actual resolved `cargo metadata`
-graph (not source text) and fails if any package name contains `tokio`, or if
-`async-std` enters the graph, anywhere in the workspace's normal, build, or
-dev dependencies.
-
 ## CDP transport
 
 `CdpConnection` is cloneable. Concurrent callers share its WebSocket, and
@@ -92,12 +94,19 @@ and the response wait rather than reset at each stage.
 Pending command state is sharded. The shard lock is released before waking a
 waiter, late responses after command timeouts are discarded rather than reused,
 and event handlers run after the matching handler list has been snapshotted
-outside the registry lock. A command whose generated `Response` type is `()`
-still decodes Chromium's real, empty `{"result":{}}` reply (not only a bare
-`null`): `src/cdp/connection.rs`'s `decode_response` retries against `Value::Null`
-only after the direct decode has already failed on an empty object, so a
-response that legitimately needed its fields still reports the original
-decode error.
+outside the registry lock. A generated command with no return fields uses
+`shadowdriver_cdp_protocol::EmptyResponse`, an object-shaped type: Chromium's
+`{"result":{}}` and future object fields are accepted, while a missing or `null`
+result is a malformed envelope that terminates the connection. Raw observation
+is error-bearing; a reliable subscription reports its terminal `CdpError` once
+and then remains exhausted instead of becoming a silent EOF.
+
+Connection termination and finalization are distinct. `Connection::close()`
+publishes the first terminal reason, fails pending commands and subscriptions,
+and shuts down the socket without waiting for the ordinary write queue.
+`Connection::closed().await` resolves only after the reader, writer, and any
+ordered event dispatcher have exited, so callers can use it as the transport
+cleanup barrier.
 
 ## Runtime boundary
 

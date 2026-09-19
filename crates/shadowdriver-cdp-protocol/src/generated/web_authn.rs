@@ -295,13 +295,13 @@ pub mod methods {
             self.enable_ui = Some(enable_ui);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Enable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "WebAuthn.enable";
     }
 
@@ -316,13 +316,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Disable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "WebAuthn.disable";
     }
 
@@ -391,13 +391,13 @@ pub mod methods {
             self.is_bad_up = Some(is_bad_up);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetResponseOverrideBits {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "WebAuthn.setResponseOverrideBits";
     }
 
@@ -414,13 +414,13 @@ pub mod methods {
                 authenticator_id,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for RemoveVirtualAuthenticator {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "WebAuthn.removeVirtualAuthenticator";
     }
 
@@ -439,13 +439,13 @@ pub mod methods {
                 credential,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for AddCredential {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "WebAuthn.addCredential";
     }
 
@@ -512,13 +512,13 @@ pub mod methods {
                 credential_id: credential_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for RemoveCredential {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "WebAuthn.removeCredential";
     }
 
@@ -535,13 +535,13 @@ pub mod methods {
                 authenticator_id,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearCredentials {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "WebAuthn.clearCredentials";
     }
 
@@ -560,13 +560,13 @@ pub mod methods {
                 is_user_verified,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetUserVerified {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "WebAuthn.setUserVerified";
     }
 
@@ -585,13 +585,13 @@ pub mod methods {
                 enabled,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetAutomaticPresenceSimulation {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "WebAuthn.setAutomaticPresenceSimulation";
     }
 
@@ -626,13 +626,13 @@ pub mod methods {
             self.backup_state = Some(backup_state);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetCredentialProperties {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "WebAuthn.setCredentialProperties";
     }
 

@@ -427,13 +427,13 @@ pub mod methods {
             self.modifiers = Some(modifiers);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for DispatchDragEvent {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Input.dispatchDragEvent";
     }
 
@@ -579,13 +579,13 @@ pub mod methods {
             self.commands = Some(commands);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for DispatchKeyEvent {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Input.dispatchKeyEvent";
     }
 
@@ -604,13 +604,13 @@ pub mod methods {
                 text: text.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for InsertText {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Input.insertText";
     }
 
@@ -653,13 +653,13 @@ pub mod methods {
             self.replacement_end = Some(replacement_end);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ImeSetComposition {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Input.imeSetComposition";
     }
 
@@ -804,13 +804,13 @@ pub mod methods {
             self.pointer_type = Some(pointer_type);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for DispatchMouseEvent {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Input.dispatchMouseEvent";
     }
 
@@ -850,13 +850,13 @@ pub mod methods {
             self.timestamp = Some(timestamp);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for DispatchTouchEvent {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Input.dispatchTouchEvent";
     }
 
@@ -871,13 +871,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for CancelDragging {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Input.cancelDragging";
     }
 
@@ -951,13 +951,13 @@ pub mod methods {
             self.click_count = Some(click_count);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for EmulateTouchFromMouseEvent {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Input.emulateTouchFromMouseEvent";
     }
 
@@ -975,13 +975,13 @@ pub mod methods {
                 ignore,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetIgnoreInputEvents {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Input.setIgnoreInputEvents";
     }
 
@@ -999,13 +999,13 @@ pub mod methods {
                 enabled,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetInterceptDrags {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Input.setInterceptDrags";
     }
 
@@ -1048,13 +1048,13 @@ pub mod methods {
             self.gesture_source_type = Some(gesture_source_type);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SynthesizePinchGesture {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Input.synthesizePinchGesture";
     }
 
@@ -1166,13 +1166,13 @@ pub mod methods {
             self.interaction_marker_name = Some(interaction_marker_name.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SynthesizeScrollGesture {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Input.synthesizeScrollGesture";
     }
 
@@ -1221,13 +1221,13 @@ pub mod methods {
             self.gesture_source_type = Some(gesture_source_type);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SynthesizeTapGesture {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Input.synthesizeTapGesture";
     }
 

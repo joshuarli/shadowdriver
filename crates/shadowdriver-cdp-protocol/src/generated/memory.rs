@@ -185,13 +185,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for PrepareForLeakDetection {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Memory.prepareForLeakDetection";
     }
 
@@ -206,13 +206,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ForciblyPurgeJavaScriptMemory {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Memory.forciblyPurgeJavaScriptMemory";
     }
 
@@ -230,13 +230,13 @@ pub mod methods {
                 suppressed,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetPressureNotificationsSuppressed {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Memory.setPressureNotificationsSuppressed";
     }
 
@@ -254,13 +254,13 @@ pub mod methods {
                 level,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SimulatePressureNotification {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Memory.simulatePressureNotification";
     }
 
@@ -293,13 +293,13 @@ pub mod methods {
             self.suppress_randomness = Some(suppress_randomness);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for StartSampling {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Memory.startSampling";
     }
 
@@ -314,13 +314,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for StopSampling {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Memory.stopSampling";
     }
 

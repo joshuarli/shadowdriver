@@ -1484,13 +1484,13 @@ pub mod methods {
                 storage_types: storage_types.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearDataForOrigin {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.clearDataForOrigin";
     }
 
@@ -1511,13 +1511,13 @@ pub mod methods {
                 storage_types: storage_types.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearDataForStorageKey {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.clearDataForStorageKey";
     }
 
@@ -1574,13 +1574,13 @@ pub mod methods {
             self.browser_context_id = Some(browser_context_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetCookies {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.setCookies";
     }
 
@@ -1604,13 +1604,13 @@ pub mod methods {
             self.browser_context_id = Some(browser_context_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearCookies {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.clearCookies";
     }
 
@@ -1662,13 +1662,13 @@ pub mod methods {
             self.quota_size = Some(quota_size);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for OverrideQuotaForOrigin {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.overrideQuotaForOrigin";
     }
 
@@ -1686,13 +1686,13 @@ pub mod methods {
                 origin: origin.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for TrackCacheStorageForOrigin {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.trackCacheStorageForOrigin";
     }
 
@@ -1710,13 +1710,13 @@ pub mod methods {
                 storage_key: storage_key.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for TrackCacheStorageForStorageKey {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.trackCacheStorageForStorageKey";
     }
 
@@ -1734,13 +1734,13 @@ pub mod methods {
                 origin: origin.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for TrackIndexedDbForOrigin {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.trackIndexedDBForOrigin";
     }
 
@@ -1758,13 +1758,13 @@ pub mod methods {
                 storage_key: storage_key.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for TrackIndexedDbForStorageKey {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.trackIndexedDBForStorageKey";
     }
 
@@ -1782,13 +1782,13 @@ pub mod methods {
                 origin: origin.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for UntrackCacheStorageForOrigin {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.untrackCacheStorageForOrigin";
     }
 
@@ -1806,13 +1806,13 @@ pub mod methods {
                 storage_key: storage_key.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for UntrackCacheStorageForStorageKey {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.untrackCacheStorageForStorageKey";
     }
 
@@ -1830,13 +1830,13 @@ pub mod methods {
                 origin: origin.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for UntrackIndexedDbForOrigin {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.untrackIndexedDBForOrigin";
     }
 
@@ -1854,13 +1854,13 @@ pub mod methods {
                 storage_key: storage_key.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for UntrackIndexedDbForStorageKey {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.untrackIndexedDBForStorageKey";
     }
 
@@ -1950,13 +1950,13 @@ pub mod methods {
                 enable,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetInterestGroupTracking {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.setInterestGroupTracking";
     }
 
@@ -1974,13 +1974,13 @@ pub mod methods {
                 enable,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetInterestGroupAuctionTracking {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.setInterestGroupAuctionTracking";
     }
 
@@ -2059,13 +2059,13 @@ pub mod methods {
             self.ignore_if_present = Some(ignore_if_present);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetSharedStorageEntry {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.setSharedStorageEntry";
     }
 
@@ -2085,13 +2085,13 @@ pub mod methods {
                 key: key.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for DeleteSharedStorageEntry {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.deleteSharedStorageEntry";
     }
 
@@ -2109,13 +2109,13 @@ pub mod methods {
                 owner_origin: owner_origin.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearSharedStorageEntries {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.clearSharedStorageEntries";
     }
 
@@ -2133,13 +2133,13 @@ pub mod methods {
                 owner_origin: owner_origin.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ResetSharedStorageBudget {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.resetSharedStorageBudget";
     }
 
@@ -2157,13 +2157,13 @@ pub mod methods {
                 enable,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetSharedStorageTracking {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.setSharedStorageTracking";
     }
 
@@ -2183,13 +2183,13 @@ pub mod methods {
                 enable,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetStorageBucketTracking {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.setStorageBucketTracking";
     }
 
@@ -2207,13 +2207,13 @@ pub mod methods {
                 bucket,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for DeleteStorageBucket {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.deleteStorageBucket";
     }
 
@@ -2254,13 +2254,13 @@ pub mod methods {
                 enabled,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetAttributionReportingLocalTestingMode {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.setAttributionReportingLocalTestingMode";
     }
 
@@ -2278,13 +2278,13 @@ pub mod methods {
                 enable,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetAttributionReportingTracking {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.setAttributionReportingTracking";
     }
 
@@ -2376,13 +2376,13 @@ pub mod methods {
                 hashes,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetProtectedAudienceKAnonymity {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.setProtectedAudienceKAnonymity";
     }
 

@@ -17,7 +17,7 @@
 //! instead of widening the allowlist.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// One reviewed source file and how many raw call sites it is allowed to
 /// contain outside `#[cfg(test)]` items.
@@ -77,30 +77,78 @@ const ALLOWANCES: &[Allowance] = &[
 #[test]
 fn production_raw_cdp_call_sites_match_the_reviewed_allowlist() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for allowance in ALLOWANCES {
-        let full_path = root.join(allowance.path);
+    let mut reviewed = ALLOWANCES
+        .iter()
+        .map(|allowance| (allowance.path, allowance))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    for path in production_rust_sources(root) {
+        let relative = path
+            .strip_prefix(root)
+            .expect("production source is inside the workspace")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let allowance = reviewed.remove(relative.as_str());
+        let expected_command_sites = allowance.map_or(0, |allowance| allowance.command_sites);
+        let expected_send_raw_sites = allowance.map_or(0, |allowance| allowance.send_raw_sites);
+        let why = allowance.map_or(
+            "new production source files have no dynamic CDP allowance",
+            |allowance| allowance.why,
+        );
+        let full_path = root.join(&relative);
         let source = fs::read_to_string(&full_path)
-            .unwrap_or_else(|error| panic!("read {}: {error}", allowance.path));
+            .unwrap_or_else(|error| panic!("read {relative}: {error}"));
         let production = strip_cfg_test_items(&source);
-        let command_sites = production.matches(".command(").count();
-        let send_raw_sites = production.matches(".send_raw(").count();
+        let (command_sites, send_raw_sites) = dynamic_call_sites(&production);
         assert_eq!(
-            command_sites, allowance.command_sites,
+            command_sites, expected_command_sites,
             "{}: expected {} reviewed `.command(...)` call site(s) outside `#[cfg(test)]` \
              ({}), found {command_sites}. If this is a deliberate new dynamic entry point, \
              update ALLOWANCES here with a reviewed reason; if it reaches a known CDP command, \
              migrate that call site to the generated typed command instead.",
-            allowance.path, allowance.command_sites, allowance.why,
+            relative, expected_command_sites, why,
         );
         assert_eq!(
-            send_raw_sites, allowance.send_raw_sites,
+            send_raw_sites, expected_send_raw_sites,
             "{}: expected {} reviewed `.send_raw(...)` call site(s) outside `#[cfg(test)]` \
              ({}), found {send_raw_sites}. If this is a deliberate new dynamic entry point, \
              update ALLOWANCES here with a reviewed reason; if it reaches a known CDP command, \
              migrate that call site to the generated typed command instead.",
-            allowance.path, allowance.send_raw_sites, allowance.why,
+            relative, expected_send_raw_sites, why,
         );
     }
+    assert!(
+        reviewed.is_empty(),
+        "an allowance refers to a production source file that no longer exists"
+    );
+}
+
+/// Every Rust file under a production source root is audited. Tests and
+/// checked-in generated bindings are excluded: generated code calls the typed
+/// `Sender` boundary, and test peers deliberately exercise raw transport.
+fn production_rust_sources(root: &Path) -> Vec<PathBuf> {
+    let mut sources = Vec::new();
+    for source_root in [root.join("src"), root.join("py/src")] {
+        collect_rust_sources(&source_root, &mut sources);
+    }
+    sources.sort();
+    sources
+}
+
+fn collect_rust_sources(directory: &Path, sources: &mut Vec<PathBuf>) {
+    let entries = fs::read_dir(directory)
+        .unwrap_or_else(|error| panic!("read production source directory {}: {error}", directory.display()));
+    for entry in entries {
+        let path = entry.expect("read production source entry").path();
+        if path.is_dir() {
+            collect_rust_sources(&path, sources);
+        } else if path.extension().and_then(|extension| extension.to_str()) == Some("rs") {
+            sources.push(path);
+        }
+    }
+}
+
+fn dynamic_call_sites(source: &str) -> (usize, usize) {
+    (source.matches(".command(").count(), source.matches(".send_raw(").count())
 }
 
 /// Drop every `#[cfg(test)] <item> { ... }` (a `mod`, a single `fn`, ...) by
@@ -170,4 +218,24 @@ fn after() {}
     assert!(stripped.contains("fn before()"));
     assert!(stripped.contains("fn after()"));
     assert!(!stripped.contains("only_for_tests"));
+}
+
+#[test]
+fn a_new_production_module_raw_call_has_no_implicit_allowance() {
+    let (command_sites, send_raw_sites) = dynamic_call_sites(
+        "fn bypass(connection: &Connection) { let _ = connection.send_raw(\"Page.navigate\", None, budget); }",
+    );
+    assert_eq!(command_sites, 0);
+    assert_eq!(send_raw_sites, 1);
+}
+
+#[test]
+fn the_public_dynamic_escape_hatch_still_has_a_distinct_allowance() {
+    let crawler = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/crawler.rs"),
+    )
+    .expect("read crawler dynamic API");
+    let (command_sites, send_raw_sites) = dynamic_call_sites(&strip_cfg_test_items(&crawler));
+    assert_eq!(command_sites, 2);
+    assert_eq!(send_raw_sites, 0);
 }

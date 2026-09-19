@@ -267,13 +267,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Disable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Fetch.disable";
     }
 
@@ -306,13 +306,13 @@ pub mod methods {
             self.handle_auth_requests = Some(handle_auth_requests);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Enable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Fetch.enable";
     }
 
@@ -333,13 +333,13 @@ pub mod methods {
                 error_reason,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for FailRequest {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Fetch.failRequest";
     }
 
@@ -396,13 +396,13 @@ pub mod methods {
             self.response_phrase = Some(response_phrase.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for FulfillRequest {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Fetch.fulfillRequest";
     }
 
@@ -466,13 +466,13 @@ pub mod methods {
             self.intercept_response = Some(intercept_response);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ContinueRequest {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Fetch.continueRequest";
     }
 
@@ -493,13 +493,13 @@ pub mod methods {
                 auth_challenge_response,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ContinueWithAuth {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Fetch.continueWithAuth";
     }
 
@@ -554,13 +554,13 @@ pub mod methods {
             self.binary_response_headers = Some(binary_response_headers.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ContinueResponse {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Fetch.continueResponse";
     }
 

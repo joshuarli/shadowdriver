@@ -32,8 +32,6 @@ This file is intentionally a router. Keep durable project knowledge in
   shadowdriver provides generic browser and capture mechanisms.
 - Chromium is the only supported backend. Do not add a browser-selection
   parameter without implementing another backend.
-- No Tokio (or async-std) anywhere in the workspace's dependency closure;
-  `tests/no_tokio_dependency.rs` audits the resolved graph.
 - Send a known CDP command or event through its generated type
   (`shadowdriver-cdp-protocol`), never a hand-built JSON object with a string
   method name; `tests/migration_guard.rs` holds the reviewed allowlist of the

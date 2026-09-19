@@ -88,7 +88,7 @@ impl PendingRegistry {
     /// Returns the entry back when the command cannot be admitted, so the
     /// caller reports a rejection instead of losing the channel.
     pub(crate) fn insert(&self, id: u64, entry: PendingEntry) -> Result<(), InsertError> {
-        if self.in_flight.load(Ordering::Acquire) as usize >= crate::cdp::MAX_IN_FLIGHT_COMMANDS {
+        if self.reserve_slot().is_err() {
             return Err(InsertError::Full(entry));
         }
         let mut shard = lock_registry(self.shard(id), &self.metrics, Registry::Pending);
@@ -96,13 +96,45 @@ impl PendingRegistry {
             // Ids are never reused, so this is a bug in the connection, not
             // something a peer can provoke. Replacing the entry would silently
             // orphan the command that already owned the id.
+            drop(shard);
+            self.release_slots(1);
             return Err(InsertError::DuplicateId(entry));
         }
         shard.insert(id, entry);
         drop(shard);
-        self.in_flight.fetch_add(1, Ordering::AcqRel);
         self.metrics.pending_changed(1);
         Ok(())
+    }
+
+    /// Reserve one pending slot before the entry is made visible. The compare
+    /// and increment are one atomic transition, so concurrent producers cannot
+    /// all pass a stale below-limit observation.
+    fn reserve_slot(&self) -> Result<(), ()> {
+        let limit = crate::cdp::MAX_IN_FLIGHT_COMMANDS as u64;
+        let mut observed = self.in_flight.load(Ordering::Acquire);
+        loop {
+            if observed >= limit {
+                return Err(());
+            }
+            match self.in_flight.compare_exchange_weak(
+                observed,
+                observed + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Ok(()),
+                Err(actual) => observed = actual,
+            }
+        }
+    }
+
+    /// Release slots owned by entries removed from the registry. Every caller
+    /// has already removed exactly this many entries while holding its shard
+    /// lock, so an underflow is an internal invariant violation rather than a
+    /// value to saturate away.
+    fn release_slots(&self, count: u64) {
+        let previous = self.in_flight.fetch_sub(count, Ordering::AcqRel);
+        debug_assert!(previous >= count, "pending slot accounting underflowed");
     }
 
     /// Remove and return the entry for `id`, if it is still outstanding.
@@ -111,7 +143,7 @@ impl PendingRegistry {
         let entry = shard.remove(&id);
         drop(shard);
         if entry.is_some() {
-            self.in_flight.fetch_sub(1, Ordering::AcqRel);
+            self.release_slots(1);
             self.metrics.pending_changed(-1);
         }
         entry
@@ -147,6 +179,20 @@ impl PendingRegistry {
         shard.contains_key(&id)
     }
 
+    /// Whether a live request's expected session scope matches an inbound
+    /// response. An unknown id returns `None`: it may be a late response and
+    /// must not turn a valid connection into a protocol failure.
+    pub(crate) fn response_scope_matches(&self, id: u64, session_id: Option<&str>) -> Option<bool> {
+        let shard = lock_registry(self.shard(id), &self.metrics, Registry::Pending);
+        shard.get(&id).map(|entry| match session_id {
+            // CDP permits the response scope to be omitted even when the
+            // request was addressed through a flattened session. When scope
+            // is present, however, it must name that exact session.
+            None => true,
+            Some(session_id) => entry.session_id.as_deref() == Some(session_id),
+        })
+    }
+
     /// Remove every outstanding entry without completing it.
     ///
     /// The caller completes them afterwards, outside the lock: completing a
@@ -159,7 +205,7 @@ impl PendingRegistry {
             drained.extend(shard.drain().collect::<Vec<_>>());
         }
         if !drained.is_empty() {
-            self.in_flight.fetch_sub(drained.len() as u64, Ordering::AcqRel);
+            self.release_slots(drained.len() as u64);
             self.metrics.pending_changed(-(drained.len() as i64));
         }
         drained
@@ -199,8 +245,7 @@ impl PendingRegistry {
             }
         }
         if !terminated.is_empty() {
-            self.in_flight
-                .fetch_sub(terminated.len() as u64, Ordering::AcqRel);
+            self.release_slots(terminated.len() as u64);
             self.metrics.pending_changed(-(terminated.len() as i64));
             self.metrics.command_cancelled_many(terminated.len() as u64);
         }
@@ -355,6 +400,12 @@ impl PendingGuard {
             )
             .with_method(self.method.to_string())),
         );
+    }
+
+    /// The response path already removed and completed this guard's entry.
+    /// Dropping the future after that must not invent a cancellation outcome.
+    pub(crate) fn disarm(&mut self) {
+        self.settled = true;
     }
 }
 

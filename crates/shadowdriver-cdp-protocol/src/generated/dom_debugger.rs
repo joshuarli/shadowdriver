@@ -189,13 +189,13 @@ pub mod methods {
                 type_,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for RemoveDomBreakpoint {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOMDebugger.removeDOMBreakpoint";
     }
 
@@ -223,13 +223,13 @@ pub mod methods {
             self.target_name = Some(target_name.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for RemoveEventListenerBreakpoint {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOMDebugger.removeEventListenerBreakpoint";
     }
 
@@ -250,13 +250,13 @@ pub mod methods {
                 event_name: event_name.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for RemoveInstrumentationBreakpoint {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOMDebugger.removeInstrumentationBreakpoint";
     }
 
@@ -274,13 +274,13 @@ pub mod methods {
                 url: url.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for RemoveXhrBreakpoint {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOMDebugger.removeXHRBreakpoint";
     }
 
@@ -299,13 +299,13 @@ pub mod methods {
                 violation_types,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetBreakOnCspViolation {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOMDebugger.setBreakOnCSPViolation";
     }
 
@@ -327,13 +327,13 @@ pub mod methods {
                 type_,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetDomBreakpoint {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOMDebugger.setDOMBreakpoint";
     }
 
@@ -361,13 +361,13 @@ pub mod methods {
             self.target_name = Some(target_name.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetEventListenerBreakpoint {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOMDebugger.setEventListenerBreakpoint";
     }
 
@@ -388,13 +388,13 @@ pub mod methods {
                 event_name: event_name.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetInstrumentationBreakpoint {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOMDebugger.setInstrumentationBreakpoint";
     }
 
@@ -412,13 +412,13 @@ pub mod methods {
                 url: url.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetXhrBreakpoint {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOMDebugger.setXHRBreakpoint";
     }
 

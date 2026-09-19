@@ -93,13 +93,13 @@ pub mod methods {
                 target_id: target_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for TriggerAction {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Extensions.triggerAction";
     }
 
@@ -150,13 +150,13 @@ pub mod methods {
                 id: id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Uninstall {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Extensions.uninstall";
     }
 
@@ -216,13 +216,13 @@ pub mod methods {
                 keys,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for RemoveStorageItems {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Extensions.removeStorageItems";
     }
 
@@ -243,13 +243,13 @@ pub mod methods {
                 storage_area,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearStorageItems {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Extensions.clearStorageItems";
     }
 
@@ -273,13 +273,13 @@ pub mod methods {
                 values,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetStorageItems {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Extensions.setStorageItems";
     }
 

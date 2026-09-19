@@ -44,13 +44,13 @@ pub mod methods {
             self.presentation_url = Some(presentation_url.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Enable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Cast.enable";
     }
 
@@ -65,13 +65,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Disable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Cast.disable";
     }
 
@@ -88,13 +88,13 @@ pub mod methods {
                 sink_name: sink_name.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetSinkToUse {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Cast.setSinkToUse";
     }
 
@@ -111,13 +111,13 @@ pub mod methods {
                 sink_name: sink_name.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for StartDesktopMirroring {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Cast.startDesktopMirroring";
     }
 
@@ -134,13 +134,13 @@ pub mod methods {
                 sink_name: sink_name.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for StartTabMirroring {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Cast.startTabMirroring";
     }
 
@@ -157,13 +157,13 @@ pub mod methods {
                 sink_name: sink_name.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for StopCasting {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Cast.stopCasting";
     }
 

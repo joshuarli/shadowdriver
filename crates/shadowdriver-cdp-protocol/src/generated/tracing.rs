@@ -334,13 +334,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for End {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Tracing.end";
     }
 
@@ -403,13 +403,13 @@ pub mod methods {
                 sync_id: sync_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for RecordClockSyncMarker {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Tracing.recordClockSyncMarker";
     }
 
@@ -552,13 +552,13 @@ pub mod methods {
             self.tracing_backend = Some(tracing_backend);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Start {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Tracing.start";
     }
 

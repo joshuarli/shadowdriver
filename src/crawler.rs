@@ -574,6 +574,7 @@ impl CrawlerTab {
             .send(&self.session.inner.conn.session(&self.context))
             .await
             .map_err(CrawlerError::from)
+            .map(|_| ())
     }
 
     pub async fn close(&self) -> Result<(), CrawlerError> {
@@ -662,6 +663,7 @@ impl CrawlerTab {
             .send(&inner.conn.session(&self.context))
             .await
             .map_err(CrawlerError::from)
+            .map(|_| ())
     }
 
     pub async fn fetch_bytes(&self, url: &str) -> Result<Vec<u8>, CrawlerError> {
@@ -744,6 +746,7 @@ impl CrawlerTab {
         .send(&self.session.inner.conn.session(&self.context))
         .await
         .map_err(CrawlerError::from)
+        .map(|_| ())
     }
 }
 

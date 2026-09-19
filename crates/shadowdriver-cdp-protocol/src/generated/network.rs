@@ -3984,13 +3984,13 @@ pub mod methods {
                 encodings,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetAcceptedEncodings {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.setAcceptedEncodings";
     }
 
@@ -4006,13 +4006,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearAcceptedEncodingsOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.clearAcceptedEncodingsOverride";
     }
 
@@ -4093,13 +4093,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearBrowserCache {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.clearBrowserCache";
     }
 
@@ -4114,13 +4114,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearBrowserCookies {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.clearBrowserCookies";
     }
 
@@ -4202,13 +4202,13 @@ pub mod methods {
             self.auth_challenge_response = Some(auth_challenge_response);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ContinueInterceptedRequest {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.continueInterceptedRequest";
     }
 
@@ -4263,13 +4263,13 @@ pub mod methods {
             self.partition_key = Some(partition_key);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for DeleteCookies {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.deleteCookies";
     }
 
@@ -4284,13 +4284,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Disable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.disable";
     }
 
@@ -4357,13 +4357,13 @@ pub mod methods {
             self.packet_reordering = Some(packet_reordering);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for EmulateNetworkConditions {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.emulateNetworkConditions";
     }
 
@@ -4428,13 +4428,13 @@ pub mod methods {
             self.connection_type = Some(connection_type);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for OverrideNetworkState {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.overrideNetworkState";
     }
 
@@ -4498,13 +4498,13 @@ pub mod methods {
             self.enable_durable_messages = Some(enable_durable_messages);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Enable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.enable";
     }
 
@@ -4538,13 +4538,13 @@ pub mod methods {
             self.max_resource_buffer_size = Some(max_resource_buffer_size);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ConfigureDurableMessages {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.configureDurableMessages";
     }
 
@@ -4737,13 +4737,13 @@ pub mod methods {
                 request_id,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ReplayXhr {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.replayXHR";
     }
 
@@ -4824,13 +4824,13 @@ pub mod methods {
             self.urls = Some(urls);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetBlockedUrLs {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.setBlockedURLs";
     }
 
@@ -4848,13 +4848,13 @@ pub mod methods {
                 bypass,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetBypassServiceWorker {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.setBypassServiceWorker";
     }
 
@@ -4872,13 +4872,13 @@ pub mod methods {
                 cache_disabled,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetCacheDisabled {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.setCacheDisabled";
     }
 
@@ -5026,13 +5026,13 @@ pub mod methods {
                 cookies,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetCookies {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.setCookies";
     }
 
@@ -5050,13 +5050,13 @@ pub mod methods {
                 headers,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetExtraHttpHeaders {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.setExtraHTTPHeaders";
     }
 
@@ -5075,13 +5075,13 @@ pub mod methods {
                 enabled,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetAttachDebugStack {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.setAttachDebugStack";
     }
 
@@ -5101,13 +5101,13 @@ pub mod methods {
                 patterns,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetRequestInterception {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.setRequestInterception";
     }
 
@@ -5154,13 +5154,13 @@ pub mod methods {
             self.user_agent_metadata = Some(user_agent_metadata);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetUserAgentOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.setUserAgentOverride";
     }
 
@@ -5235,13 +5235,13 @@ pub mod methods {
                 enable,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for EnableReportingApi {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.enableReportingApi";
     }
 
@@ -5260,13 +5260,13 @@ pub mod methods {
                 enable,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for EnableDeviceBoundSessions {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.enableDeviceBoundSessions";
     }
 
@@ -5353,13 +5353,13 @@ pub mod methods {
                 disable_third_party_cookie_heuristics,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetCookieControls {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.setCookieControls";
     }
 

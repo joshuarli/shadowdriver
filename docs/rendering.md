@@ -7,6 +7,11 @@ general browser signal that proves an arbitrary site is finished. Timers,
 randomness, user input, live data, authentication, service workers, and
 external state can continue changing a page indefinitely.
 
+Browser response capture is strict. Coupled CDP network events are reduced in
+their wire order, response-body work has a bounded per-tab backlog, and a
+reliable event failure, a body-read failure, or an expired body drain makes the
+render fail instead of returning a partial response list as a complete capture.
+
 ## Render phases
 
 Each render installs document-start instrumentation before page scripts run,
