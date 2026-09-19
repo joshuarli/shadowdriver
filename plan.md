@@ -1,471 +1,406 @@
-# Implement generated, typed CDP and harden Shadowdriver — strictly no Tokio
+# Finish Shadowdriver's typed-CDP migration to a defensible standard
 
-## Mission
+## 0. Mission and reviewed baseline
 
-Work in `~/d/shadowdriver` (`joshuarli/shadowdriver`). Implement an end-to-end migration from handwritten, stringly typed CDP to generated Rust protocol bindings, using the source of `yie1d/cdpkit-rs`'s code generator as the foundation of an in-repository workspace subcrate. Keep Shadowdriver's existing futures-lite/async-io runtime and harden its transport and lifecycle behavior using the strongest applicable ideas from cdpkit.
+Work in `~/d/shadowdriver`, repository `joshuarli/shadowdriver`. Complete and repair the generated-CDP migration already implemented in **`432264292852e7c48ce19593f5718f2512ec57d9` (`finish`)**. The principal downstream acceptance application is **`~/d/grab`**, repository `joshuarli/grab`, inspected at **`a9deed98fafdaf8ca18cd8685531f2092a52d45d` (`rust -> python`)**.
 
-The largest downstream consumer is `~/d/grab` (`joshuarli/grab`). Its actual CLI, browser capture contracts, saved mirrors, diagnostics, and native Python integration are the final acceptance boundary. Small, necessary integration changes and regression tests in Grab are in scope; an unrelated Grab rewrite is not.
+This is an implementation task. Fix the defects, add regressions, validate the actual native Python integration and real Grab captures, and leave reproducible evidence. Producing another design document, making isolated unit tests green, or generating unused types is not completion.
 
-Implement and validate the work. A design document, generated bindings that nobody uses, or a transport scaffold is not completion. Priorities are correctness, capture fidelity, predictable lifecycle/resource behavior, maintainable typed boundaries, then measured performance and footprint.
+Keep the substantive work already done: two protocol/codegen subcrates, generated methods/responses, futures-lite transport, browser/Python APIs, and current capture behavior. **Do not restart the migration or build a new orchestration framework.** The remaining problem is mostly the end-to-end contract between transport, event processing, browser lifetime, capture completion, diagnostics, and packaging.
 
-## 1. Non-negotiable constraints
+The review supporting this task inspected source, tests, the committed report, and Actions logs. It did not execute new Rust/Chrome reproductions. Reproduce each cited failure before fixing it. A source-derived race is a regression-test target, not permission to claim an observed failure without running it. A newer checkout may have fixed an item; verify that with a focused test and record the result instead of mechanically reintroducing changes.
 
-**No Tokio anywhere in the Shadowdriver workspace dependency closure.** This covers direct and transitive dependencies, renamed dependencies, normal/build/dev dependencies, generator tooling, examples, tests, Python bindings, and supported feature/target combinations. Do not introduce async-std, a second runtime, a hidden Tokio worker, or a compatibility wrapper that disguises Tokio. Cloned reference repositories are references, not workspace members or dependencies.
+### Non-negotiable constraints
 
-**Do not depend on the cdpkit runtime crate.** Adopt and adapt its generator source and useful implementation ideas. Its runtime and generator currently use Tokio; even copying only `cdpkit_codegen` without changing its dependencies violates this task.
+- **No Tokio anywhere in Shadowdriver's resolved workspace closure**, including renamed/transitive/default-off dependencies, normal/build/dev dependencies, codegen, examples, tests, Python bindings, and supported feature/target combinations. No async-std or hidden compatibility runtime. Do not depend on cdpkit's runtime.
+- Retain the existing `src/rt.rs` foundation: async-executor, async-io, futures-lite, async-channel, async-lock, and event-listener. Retain the futures-lite-compatible fastwebsockets implementation unless a demonstrated framing defect requires a focused change.
+- Preserve Chromium-only scope, macOS-first development/acceptance, and existing Linux support. No WebDriver, Playwright runtime, MCP server, agent layer, plugin platform, distributed queue, Kubernetes controller, or automatic fleet scheduler.
+- Preserve current browser-control plus dedicated tab-role socket topology during correctness repairs. A multi-browser experiment is not needed to finish this task. Do not conceal a defect by reducing allowed concurrency.
+- Preserve public Rust/Python behavior and the async-first PyO3 boundary. Intentional low-level improvements to the new CDP API are allowed; coordinate unavoidable public changes, stubs and adapters rather than exposing internal churn to Grab.
+- Keep site rules, crawl policy, script removal, mirror rewriting, persistent crawl state and offline verification in Grab. Small necessary integration fixes/tests there are in scope; unrelated Grab rewrites are not.
+- Read both repositories' `AGENTS.md`. Preserve uncommitted work. Do not reset, clean, commit, push, run formatters/linters/pre-commit hooks, change global toolchains, or invoke umbrella Make targets that run those hooks. Fix existing automation definitions where necessary, but run targeted allowed validation commands locally.
+- Use fresh isolated test profiles and output directories. Never kill the user's personal browser, delete unrelated tabs, broaden profile cleanup, or use an externally attached browser as disposable infrastructure.
+- Prioritize capture correctness, bounded resource behavior, deterministic cleanup and a maintainable typed design before performance. No fabricated benchmark claims, relaxed goldens, diagnostic-counter suppression, arbitrary sleeps, or repeated timeout increases to manufacture a pass.
 
-Retain `src/rt.rs` as the runtime boundary, based on the existing `async-executor`, `async-io`, `futures-lite`, `async-channel`, `async-lock`, and `event-listener` components. Retain the existing futures-lite-compatible fastwebsockets implementation unless a demonstrated defect requires a focused change. Do not replace it with tokio-tungstenite or add a general browser framework.
+## 1. Establish a trustworthy execution baseline
 
-Preserve supported Rust and Python public behavior: asynchronous Python browser operations, PyO3's existing bridge, type stubs, wheel installation, browser ownership, process cleanup, capture results, and provenance. Do not force Grab to understand the new low-level CDP API.
+Read current source and docs, particularly `AGENTS.md`, `docs/{architecture,rendering,testing,development,release,cdp-performance}.md`, both Cargo manifests/lockfiles, the new protocol/codegen crates, `src/cdp`, `src/chromium.rs`, `src/crawler.rs`, `src/rt.rs`, public error/result types, `py/src/{lib,pool}.rs`, Python stubs and packaging tools.
 
-Keep Chromium-only scope. macOS is the primary development and acceptance platform; preserve existing Linux support. No Firefox, WebDriver, Playwright dependency, MCP layer, agent framework, runtime plugins, or speculative multi-backend design.
+In Grab inspect `pyproject.toml`, `AGENTS.md`, the actual current CLI and native import, `tests/test_golden.py`, `tests/support/{golden_snapshot,golden_server}.py`, browser contracts, evidence/provenance, telemetry, and verification code. It is a Python 3.14 application using the editable sibling `../shadowdriver/py`, not the historical Rust application.
 
-Keep site/platform/offline policies in Grab. Shadowdriver supplies generic browser and capture mechanisms. Do not move selectors, Shopify/Substack rules, JavaScript-removal policy, or mirror rewriting into Shadowdriver. Do not introduce raw CDP calls into Grab's site policies.
+Record both HEADs, dirty status, exact relevant dirty patches/content digests, machine/OS, browser executable/version, toolchain, Python/uv/maturin versions, build flags/profile and test commands. Record the native extension's actual import path and SHA-256. A source checkout identity without the native binary identity does not identify what Grab executed.
 
-Use the repository's Rust toolchain and conventions. Respect both repositories' `AGENTS.md` files and existing uncommitted work. Do not commit, push, run repository-wide formatters/linters/pre-commit hooks, change global toolchains, or modify personal browser profiles. Do not run umbrella Make targets that indirectly perform prohibited lint/format operations.
+Preserve isolated copies/builds for:
 
-Keep this focused. Two narrowly scoped workspace subcrates and coherent internal modules are sufficient; do not build a general schema platform, transport-plugin system, or a new asynchronous runtime.
+1. The reviewed/current starting implementation before this task's changes.
+2. The eventual candidate.
+3. Where compatible and practical, the original pre-migration Shadowdriver `e9ce7f8164635d1921367fa59a847603921494b2` (the plan-only commit `01545e0abd259b4fc43bc9dba016c785178d1bff` follows it). This third comparison completes the original migration's missing A/B evidence; it must use the same current Python Grab.
 
-## 2. Establish the actual baseline before editing
+Do not reset live worktrees to obtain these baselines. Detect native path contamination: the current editable `tool.uv.sources` entry must not silently make every test use the same candidate. Use isolated sibling checkouts or isolated environments with an explicit, recorded package source.
 
-Read Shadowdriver's `AGENTS.md`, `docs/index.md`, `docs/architecture.md`, `docs/development.md`, `docs/testing.md`, `docs/debugging.md`, `docs/rendering.md`, and `docs/cdp-performance.md`. Inspect `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, the Python packaging files, and the relevant tests.
+Create a compact issue/acceptance matrix keyed to R1–R12 below. Each row needs: relevant function, reproduction command/test, observed baseline result, repair, final evidence, and status. Use `verified`, `failed`, `not run`, or `not applicable with reason`; do not substitute “implemented” for “verified.”
 
-Read Grab's current `AGENTS.md`, `pyproject.toml`, `Makefile`, and the relevant CLI, Chromium, evidence, site-policy, and debugging documentation. Follow implementation and test definitions rather than treating historical documentation as authoritative.
+### Existing evidence to preserve accurately
 
-**Important current integration detail:** Grab has been ported from Rust to Python. The inspected `pyproject.toml` requires Python 3.14 and points `shadowdriver` at `../shadowdriver/py` through `tool.uv.sources`. The old Rust implementation and test references are historical. Do not propose running nonexistent current Rust test targets in Grab. The local checkout may evolve; reconcile it before acting.
+`docs/cdp-performance.md` records workspace/Python/browser passes and passing Grab 32/64-tab runs, including an isolated 64-tab run of 1050.81 seconds. It also records an interrupted attempt and explicitly no A/B performance comparison. Treat those as reported results, not new measurements, and preserve failed/interrupted evidence. A 256-tab run was removed from the previous requirement by user direction; do not reintroduce it as a completion gate.
 
-Inspect at least:
+Actions run `35461114470`, job `105945037747`, failed before tests. The command was:
 
-- Shadowdriver: `src/chromium.rs`, `src/crawler.rs`, `src/rt.rs`, `src/lib.rs`, `src/blocking.rs`, `src/process.rs`, `src/provenance.rs`, `py/src/lib.rs`, `py/src/pool.rs`, Python stubs, and Rust/Python browser tests.
-- Grab: `src/grab/coordinator.py`, `src/grab/cloner.py`, `src/grab/errors.py`, `src/grab/chromium_telemetry.py`, `src/grab/verify.py`, `tests/test_browser_contracts.py`, `tests/test_chromium_telemetry.py`, `tools/fixture_site.py`, and the actual golden/stress fixtures discovered in the checkout.
-
-Record both HEADs, dirty-worktree status, native-extension identity, browser version, toolchain, build profile, and baseline commands/results. Preserve a reproducible pre-change Shadowdriver build in an isolated location without resetting the working tree. Preserve relevant dirty baseline changes through a recorded patch or content digest; a HEAD alone is insufficient when the checkout is dirty.
-
-Inventory every CDP command, event subscription, response decoder, session-ID handoff, and cancellation boundary. Include crawler APIs and Python-facing code, not just the render pool. Record the actual socket topology: the inspected implementation has a browser-control connection and dedicated tab-role connections. Some prose describes a shared connection more generally. Do not silently change topology as part of this migration.
-
-Write a short execution plan and establish coherent boundaries before parallelizing work. Independent generator tests, transport regression tests, and downstream characterization can proceed concurrently after interface agreement; shared implementation files need one owner.
-
-## 3. Research baseline and how to use it
-
-The source corpus is listed in section 13. It is a starting point, not permission to copy claims without verification. Prefer immutable reference revisions and record the revisions actually inspected.
-
-### Browser Use is not a hidden typed-Rust reference implementation
-
-The inspected Python Browser Use path uses `cdp-use`: Python asyncio/WebSockets, request-ID-to-Future correlation, and generated Python `TypedDict` command/event bindings. Browser/session orchestration lives above that in BrowserSession, session management, and watchdogs. The generated hints are not Rust-style enforced wire validation.
-
-`browser-use/browser-harness` also uses `cdp-use`; its daemon retains a persistent WebSocket, while helpers expose raw method-string calls. It is a deliberately thin agent-facing browser interface, not a reusable typed Rust transport.
-
-The separate `browser-use/terminal` project does retain the browser connection, session/target state, ownership, and connection generation in Rust. The inspected browser crate uses `tungstenite` and `serde_json::Value`, with Python interaction helpers. It is not using cdpkit or a generated Rust CDP contract. Its approximately 547 KB browser `lib.rs` is a warning about monolithic organization, not a design to copy. These observations describe inspected source paths, not every hosted or optional Browser Use execution path.
-
-The lesson is to separate protocol schema, transport, and browser orchestration. Neither brand adoption nor the implementation language establishes lifecycle correctness or throughput superiority.
-
-### cdpkit provides the most relevant generator and hardening reference
-
-Use cdpkit 0.7.2, researched at commit `4515e3f6fd235c6765bfbd8885516691d78b744c`, as the initial source baseline. Verify that revision and its contents locally. A newer upstream revision is not automatically preferable; explain any change of source baseline.
-
-Study `cdpkit_codegen`'s parser, semantic analysis, identifier handling, generator, snapshot provenance, output/update logic, and tests. Study `cdpkit/src/{lib,inner,listeners,error}.rs` for behavioral contracts, not as a Tokio implementation to import.
-
-Relevant improvements across the 0.5–0.7 series include pinned offline generation; collision/schema validation; input/output-aware enums; unknown incoming enum preservation; structured protocol errors; cancellation-safe request and subscription cleanup; absolute command deadlines; shutdown completion; flat sessions; ordered subscription installation; raw event observation; fair scheduling; and cooperative yielding under continuously ready input.
-
-**Do not indiscriminately copy all upstream policies.** Version 0.6 supported explicit bounded event queues. Version 0.7 removed that API and returned to independent unbounded subscriber queues. Shadowdriver's capture workload needs an explicit, bounded failure policy instead. cdpkit 0.7.2's cooperative yield is a scheduling opportunity, not a hard latency guarantee.
-
-The generator itself depends on Tokio and Reqwest. Remove this coupling. Preserve its useful parsing, semantic, generation, and validation work rather than wrapping its original executable or recreating it from scratch.
-
-### Independent adoption is useful but version-specific evidence
-
-`nklisch/krometrail` is a concrete independent adopter. Its current inspected transport feature is enabled by default, while its dependency is pinned to cdpkit `=0.4.0`. Its July research documents Linux/macOS real-Chrome qualification, flattened routing, disconnects, and sustained screencasting. Those are the author's recorded results for that version, not measurements performed for this task and not automatic qualification of 0.7.2.
-
-Its useful boundary is: a replaceable low-level transport, with browser/session reconstruction, reconnect, capture ingestion, and higher-level backpressure owned by the consumer runtime. Its warning that a bounded downstream queue does not bound an upstream unbounded queue is directly applicable.
-
-`yie1d/browserkit` is another useful browser-lifecycle reference, but it shares cdpkit's author and is not independent validation. The research did not establish broad independent adoption. Do not use popularity, README claims, or other projects' benchmark numbers as acceptance evidence.
-
-### Existing Shadowdriver strengths must survive
-
-Retain the intent of split reader/writer ownership, no cancellation-and-reuse of a partially read WebSocket frame, request correlation, pending-map sharding where useful, callbacks outside registry locks, late-response accounting, startup throttling, bounded response-body concurrency, browser-process provenance, and scoped cleanup.
-
-The inspected `src/chromium.rs` is approximately 266 KB and mixes these concerns with browser launch, capture, and rendering. Extract responsibilities, not arbitrary equal-sized chunks. File size is a maintainability signal, not a correctness verdict or a numerical acceptance target.
-
-## 4. Target architecture
-
-Use this arrangement unless a concrete repository constraint justifies a simpler equivalent:
-
-```text
-crates/
-  shadowdriver-cdp-codegen/      # publish=false; maintainer-only generator
-    src/
-    protocol/                   # pinned browser_protocol.json + js_protocol.json
-    tests/                      # generator goldens and schema-error cases
-  shadowdriver-cdp-protocol/     # runtime-neutral generated bindings
-    src/
-      lib.rs                    # small Command/Event contracts and provenance
-      generated/                # generated domain types, commands, responses, events
-src/
-  cdp/                          # Shadowdriver-owned futures-lite transport
-    mod.rs
-    connection.rs
-    wire.rs
-    pending.rs
-    subscriptions.rs
-  chromium/                     # focused browser lifecycle/target modules as needed
-  ...                           # existing public API, crawler, capture, Python boundary
+```
+rustup toolchain install nightly-2026-07-24 --profile minimal --component rust-src llvm-tools rustfmt clippy
 ```
 
-The generator must not be a normal/build dependency of the runtime library. The protocol crate must not depend on the generator, browser lifecycle, an executor, WebSockets, or PyO3. Normal core/protocol builds compile committed generated Rust; protocol generation must not add a build-time network, Node, Python, or Curl requirement. Python wheel builds retain their existing packaging-tool prerequisites.
+Its argument parsing reported `llvm-tools` as an invalid toolchain name. Fix the existing installation command using supported repeated/comma-separated component arguments and the repository's toolchain manifest. This is an inherited validation blocker, not proof that the migration fails Rust compilation. Do not “fix” it by unpinning the toolchain or bypassing the release gate.
 
-Adapt generated references to cdpkit's `Method`, `Sender`, `EventStream`, and error types into Shadowdriver's own minimal contracts. Do not retain upstream runtime coupling inside generated code.
+## 2. Defect inventory to reproduce and close
 
-Use concrete `Connection` and owned, cloneable `Session` handles with generic typed send methods. A generated command associates its wire method with its response type; a generated event associates its wire method with its payload type. Do not introduce a dynamic, object-safe transport framework merely to support generic command dispatch.
+Source paths and symbols refer to reviewed HEAD; exact line positions may move.
 
-**Serialization decision:** use Serde/serde_json for this typed protocol boundary unless a demonstrably simpler compatible approach already exists. Adding focused serialization dependencies is allowed; adding Tokio is not. Do not discard cdpkit's type guarantees to preserve miniserde everywhere, and do not write a substitute serialization framework. Keep unrelated miniserde users unchanged. Avoid a Value-to-string-to-other-Value conversion for every packet. Measure the release artifact and build impact.
+| ID | Priority | Required regression / outcome |
+|---|---|---|
+| R1 | P1 | Related Network/Target/Page events preserve required cross-method order at the capture reducer, even when consumers are deliberately delayed. |
+| R2 | P1 | Critical decode/overflow/effect/drain failures cannot become a successful complete capture or silent raw-stream EOF. |
+| R3 | P1 | A terminal stream never resumes delivery; it deregisters and releases retained storage. |
+| R4 | P1 | Command/subscription admission linearizes with connection and session closure; no missed drain or post-close send. |
+| R5 | P1 | Pending admission, outbound bytes, observer/effect work and all corresponding permits stay bounded under contention and cancellation. |
+| R6 | P1 | `closed().await` is a real cleanup barrier; blocked writes/control saturation/last-owner drop cannot leave transport work alive. |
+| R7 | P1 | Invalid response/error/event envelopes never masquerade as valid typed results or change session scope. |
+| R8 | P2 | Exact command outcome accounting and retirement/snapshot accounting survive normal operation and concurrent transitions. |
+| R9 | P1 | Every acknowledged allocated target is owned immediately; parent cancellation/deadline/ownership governs all child effects and recovery. |
+| R10 | P2 | A successful codegen update atomically leaves correct snapshots, hashes, revision metadata, generated files and stale-file deletions. |
+| R11 | P2 | Raw-use, dependency, workspace/codegen and packaging gates test their claimed scope and fail on deliberate regressions. |
+| R12 | P2 | Grab proves independently correct CDP-derived artifacts at actual 32/64-way overlap, and A/B measurements use trustworthy identities/counters. |
 
-Generate the complete pinned protocol initially, organized by domain. Keep generated source separate from handwritten code. Do not confuse generated source size with linked runtime size. Do not add elaborate per-domain feature graphs or hand-prune definitions before measuring an actual problem.
+### R1/R2: the actual production adapter is the problem
 
-## 5. Generator and typed-protocol requirements
+`Connection::on_event` in `src/cdp/connection.rs` creates one raw subscription and task per method. In `src/chromium.rs`, `ResponseReceived` inserts `ResponseMeta`; `LoadingFinished` immediately queries it and does nothing when it is absent. `RequestWillBeSent` supplies additional state consumed by both. These tasks can process a valid wire sequence in a different order. Delayed child-session attachment processing can also discard child events through `tracked_session`.
 
-### Adopt source with provenance
+`RawSubscription` maps terminal errors to `None`, and `on_event` logs and skips typed decode errors. The renderer is not notified. `drain_bodies` returns `Ok` on deadline/dead connection with the current partial vector. Detached body tasks record failures without an operation-level error route. Repair the production path, not only the independent typed-stream API.
 
-Preserve applicable upstream copyright/license notices and license texts. Add a concise upstream-provenance document recording the cdpkit revision, adopted files, adaptations, protocol-source revision, input hashes, and regeneration/update procedure. Keep the fork recognizable enough to review upstream fixes without importing unrelated churn.
+### R3/R4/R5: concrete state transitions
 
-Retain and extend upstream semantic/identifier/golden tests. Do not turn invalid schemas into generic strings or Values just to keep generation running.
+`EventQueue::take` consumes `terminal`, then sets `drained`; `deliver` ignores `drained`; queued items are popped before exhaustion is checked. Reliable overflow leaves registration installed, and the typed wrapper does not mark overflow final. Route another event after consuming the overflow error to reproduce resumed delivery.
 
-### Offline, deterministic generation
+`dispatch`, `subscribe_typed`, and `observe` check terminal state and subsequently mutate separate registries. Termination/detachment can sweep before those mutations. Session subscriptions do not reject invalidated session IDs. Test the actual `Target.detachedFromTarget` wire event; the inspected browser handler only removes bookkeeping.
 
-Provide small documented `generate`, `check`, and explicit `update <immutable-upstream-commit>` operations. `check` regenerates in a temporary location, compares bytes, returns nonzero on drift, and does not rewrite the working tree.
+`PendingRegistry::insert` does check-then-increment around a per-shard insertion, incrementing after unlocking. Concurrent producers can exceed the limit; a teardown sweep can decrement before the increment. The write queue bounds count only, and serialization precedes admission. A semaphore inside already spawned response-body tasks does not bound their backlog.
 
-Commit both official protocol inputs from the same immutable ChromeDevTools/devtools-protocol revision and record SHA-256 hashes. Expose protocol revision and generator provenance through generated constants. CDP version `1.3` alone is not provenance.
+### R6/R7/R8: concrete API promises
 
-No live branch downloads, build-time network, timestamps, machine paths, or unstable map iteration in normal generated output. Repeated generation must produce identical bytes. Validate both inputs and all output before publication.
+`wait_closed` returns on the terminal flag, not reader/writer/pending/subscription completion. Ordinary commands and Pong/Close share a queue; control frames may be dropped on saturation. The writer can hold a strong owner across blocked I/O despite the weak-reference comments, and can attempt a close frame after an uncertain partial write.
 
-Use staged publication with rollback and interruption detection/recovery. Multiple filesystem replacements are not magically one atomic operation: document the actual consistency model and test interrupted updates. Preserve the existing good output when parsing, validation, generation, or publication fails.
+`dispatch_text` accepts `{"id": n}` as a successful null result. Generated empty-return commands use `Response = ()`, making this malformed message particularly dangerous. Response/error exclusivity, error shape, scope and event-envelope validation need explicit tests.
 
-Remove Tokio and Reqwest from the adapted generator. An explicit maintainer-only updater may invoke an existing system downloader with argument-safe process invocation, HTTPS verification, bounded execution, and immutable URLs; ordinary generation must remain entirely offline. Do not bring in an HTTP framework for two optional downloads.
+The normal dispatch return never disarms `PendingGuard`; its drop counts cancellation even when the response already removed the entry. Metrics retirement/snapshot uses separate snapshots of the connection list and retired totals, allowing double count. Retirement can happen before shutdown's last updates. Fix outcome ownership and evidence before relying on it for acceptance.
 
-Do not require cdpkit's historical Rust 1.75 rustfmt installation or run prohibited formatting commands. Make the emitter deterministic directly, consistent with the repository's toolchain/workflow. Keep any maintainer formatting step separate from mandatory generation unless local instructions explicitly permit it.
+### R9/R10/R11/R12: integration and proof
 
-### Real protocol types, not renamed dynamic JSON
+`TabCleanupGuard` is created after `create_tab` finishes; acknowledged targets are unguarded across several awaits. Render semaphore waiting lies outside the render timeout. Typed deadlines start after parameter materialization. Reconnect can fall through to managed launch even when the lost browser was unowned.
 
-Generate command parameter structs, concrete associated response structs, event payload structs, nested objects/enums, arrays, optional properties, cross-domain references, and exact wire-name mappings. Preserve the upstream semantic distinction between types used only for input and types reachable from responses/events.
+Codegen downloads `update <sha>` but the generator emits the compiled `PROTOCOL_REVISION`; its CLI asks for manual revision/hash updates. Stale-file pruning is outside the replacement lock/transaction.
 
-Represent protocol-defined identifiers with appropriate distinct types, especially target, session, frame, execution-context, object, and request identifiers. Do not arbitrarily wrap every ordinary string. Preserve aliases where the schema actually defines the same identity. Keep connection/process generations outside these wire IDs. In particular, a screencast frame acknowledgment's numeric `sessionId` is not the outer envelope's target-session string.
+The raw-call guard checks counts in four named files only. The no-Tokio audit does default-feature resolution only. The non-virtual workspace's Makefile runs root-package `cargo test`, and has no explicit CDP drift gate.
 
-Preserve unknown incoming enum values, including nested/shared enum types, without killing a healthy stream merely because Chromium added a value. Input-only enums should remain closed. Unknown object properties must not make otherwise valid future responses fail. Missing required known fields and wrong known field types must produce explicit decode errors.
+Grab's stress test asserts peak tabs, output agreement, marker/asset counts and some counters, but does not assert each asset's CDP provenance and independent expected body hash. `assert_manifest` rejects non-browser pages, not fallback assets. Do not repeat the committed report's stronger provenance claim until the tests actually enforce it.
 
-Preserve omitted versus supplied optional values, false/zero/empty values, and legitimate JSON null. Do not turn schema-defined required properties into optional ones to suppress errors. Allow dynamic JSON only for genuinely dynamic protocol fields, JavaScript values, extension payloads, and raw APIs; open header dictionaries and error `data` are not evidence of a failed migration.
+## 3. Implementation strategy: repair invariants, do not stack workarounds
 
-Handle recursive types and generated-name collisions correctly. Test keywords, punctuation, post-normalization collisions, acronym casing, inline enums, recursive/cross-domain references, and rustdoc escaping. Unknown schema constructs must be surfaced rather than guessed.
+Before parallel implementation, agree on a small set of shared contracts: request terminal transition, connection/session lifecycle, error-bearing scoped observation, ordered render reducer/effect interface, operation deadline, and byte-budget accounting. One owner should edit each shared module at a time. Parallelizing independent tests/codegen/downstream characterization is fine once those contracts are fixed.
 
-Keep runtime interpretation separate from envelope success: `Page.navigate.errorText`, JavaScript `exceptionDetails`, and remote/unserializable values need correct handling. An `{id, result}` response does not by itself mean the requested navigation or JavaScript operation succeeded.
+Use simple mechanisms unless a benchmark proves they are inadequate. A short, correct lifecycle/admission lock can be preferable to an assortment of unsynchronized atomics and sharded maps. Sharding is not a requirement if it defeats auditability; neither should it be removed solely for style. Never hold these locks across I/O, awaits, callbacks, or waiter notification.
 
-### Typed production API and narrow raw escape hatch
+Do not solve ordering by calling application callbacks on the socket reader. The reader must remain able to deliver command responses and perform lifecycle work while application consumers are busy. Do not solve it with one global mutex that serializes unrelated tab captures.
 
-Normal internal operations must look conceptually like `connection.send(command)` or `session.send(command)`, yielding the command's associated response, and typed event subscriptions yielding typed payloads plus scope metadata.
+## 4. Work package A — request, connection and session state
 
-Flat target attachment must be the supported form; enforce or validate `flatten=true` for applicable supported operations. Do not invent universal browser-versus-session method classifications from information the protocol schema does not contain.
+### A1. One winning terminal transition
 
-Retain explicit `send_raw` and raw observation only for intentional dynamic/public extension paths and diagnostics. Preserve relevant existing public generic APIs. Keep a small reviewed allowlist explaining unavoidable production raw call sites. An ordinary known CDP call cannot remain raw just because it is inconvenient to migrate.
+Represent every admitted request with an explicit lifecycle sufficient to distinguish **queued**, **claimed for transmission**, and **terminal**. The state/map transition that wins completion owns cleanup, permit release and terminal metrics. A response, timeout, drop, session detach or transport failure must not each independently claim the same request.
 
-Add positive and compile-fail tests proving mismatched parameters, responses, and distinct IDs cannot pass the typed boundary. Ensure compile-fail tests fail for the intended reason, not broken imports or setup.
+Specify the semantics of a response that has arrived but whose caller is cancelled before polling it. Count wire receipt separately if useful; do not count one terminal request outcome twice. Document the uncertainty of a non-idempotent command cancelled after transmission starts. Never automatically replay such commands on reconnect.
 
-## 6. Transport hardening: fix behavior, not just signatures
+Choose and test the cancellation linearization boundary. If cancellation wins before the writer claims the command, none of its bytes may be sent. If the writer wins, do not promise cancellation can undo execution. A `contains(id)` check followed by an unrelated write is not a complete state transition.
 
-### A. Handshake and framing
+### A2. Atomic admission and teardown
 
-The inspected handshake in `src/chromium.rs` accepts a status-line prefix, does not validate the complete WebSocket upgrade, and discards bytes read beyond the HTTP header terminator. It applies socket read/write timeouts after an ordinary blocking TCP connect; this is not a total connection deadline. Its response-header accumulation has no explicit size bound. Re-check the local version and turn each surviving hazard into a regression test.
+Make request admission and event subscription installation atomic relative to connection terminal transition and session invalidation. Prevent the “checked open, close swept, inserted afterward” interleaving. Terminal sweeps must be complete and bounded, and notify outside locks.
 
-Validate the HTTP upgrade according to RFC 6455: exact success status parsing, required Upgrade/Connection semantics, matching `Sec-WebSocket-Accept`, and rejection of unsupported negotiated extensions/subprotocols. Bound header size and preserve every already-read post-header byte in the subsequent WebSocket reader. Test an upgrade and first CDP message arriving in one TCP read.
+Reserve pending slots before publishing entries and release them exactly once. Enforce the configured limit under truly concurrent producers, not only one executor task. Eliminate counter underflow by construction.
 
-Give discovery, resolution/connect, and upgrade a clearly defined deadline budget; retries must not restart it indefinitely. Keep blocking operations off the executor, but do not mistake dropping a future waiting for a blocking helper for cancelling that helper. Bound helper resources and close late-created sockets. Document any unavoidable resolver limitation honestly.
+Process session closure through a real production path. An incoming detach must invalidate the right session, its pending operations, and its subscriptions without destroying unrelated sessions. Handle root-target detach and appropriate target-destruction/disconnection cases. Define parent/child invalidation explicitly. Do not invent a global registry outside connection lifetime or an ever-growing unbounded tombstone list. Repeated handles for a closed session must agree on its state.
 
-Preserve correct host/port/path/query handling, including IPv6. Keep the current ws-only scope and reject unsupported schemes such as wss before network I/O rather than silently downgrading them. This task does not add TLS support.
+Keep browser-process generation distinct from transport-connection generation. Reconnecting the same browser is not a browser replacement; stale transport-bound session handles must still be rejected.
 
-Verify complete WebSocket message handling, including fragmented text, multiple messages per read, interleaved control frames, invalid UTF-8, invalid/reserved framing, oversized input, EOF, and close. Use the existing WebSocket implementation's supported message-assembly mechanisms where possible; do not create a second WebSocket implementation.
+### A3. Deadlines and admission budgets
 
-### B. Command deadlines and cancellation
+Compute one absolute operation deadline at the public operation boundary, including pool admission/jitter/startup as specified by that operation. Use its remaining budget for discovery, connect, upgrade/retries, command admission, frame writes, response waits, child setup and final drain. A deliberate cleanup grace period must be a separate documented budget, not an invisible extension of the user operation.
 
-The inspected `command()` registers pending work, enqueues an unbounded `WriteItem::Text`, then awaits a fixed 60-second timeout. Cleanup in the timeout branch does not establish cleanup when the caller drops the whole command future. The writer receives bytes without the request's cancellation/deadline identity. Confirm and repair these boundaries with deterministic tests.
+Allow typed commands to inherit an explicit deadline as well as sensible public defaults. Do not start the timeout only after costly serialization. Validate durations with checked instant arithmetic: a huge user-provided duration must return an error rather than panic. Avoid a forest of redundant timeout knobs.
 
-Establish one monotonic absolute deadline at command entry and carry it through admission, queueing, writing, and response waiting. Keep a compatible default but permit short injected deadlines in tests and inheritance of a render's remaining budget. Do not reset timeout budgets at each stage.
+For each timeout/error, retain phase, method, connection/session identity and transmission state when meaningful. Preserve structured CDP error `code`, `message`, and optional `data`. Do not misclassify every timeout/overload as a dead connection requiring replay.
 
-Make pending registration, cancellation cleanup, and connection closure race-safe. Closing between the initial liveness check and pending insertion must not leave a new orphan waiter. Cancellation, response arrival, timeout, writer failure, and shutdown must each lead to exactly one terminal completion and correct resource accounting.
+### A4. Bound retained work, not just worker count
 
-Use a drop guard or equally explicit cancellation mechanism. Cancelled pending entries, queued payloads, and permits must not remain until an arbitrary future response or 60-second timer. Queue entries must carry enough identity to prevent a cancelled/expired command from being deliberately started later by the writer.
+Provide explicit outbound message-size and retained-byte limits alongside queue/pending count limits. Reserve capacity before retaining encoded payloads where possible; use a bounded serializer or conservative reservation/rejection if necessary. Avoid building multiple unlimited JSON/string copies before a queue check. Release permits on completion, rejection, cancellation and teardown. Distinguish caller-owned input memory from library-retained memory in the documented guarantee.
 
-State the transmission boundary honestly: once sending starts, cancellation cannot retract bytes or undo browser side effects. Return an appropriate ambiguous-execution outcome where needed; do not promise exactly-once execution or automatically retry arbitrary JavaScript, input, navigation, or other side-effecting commands.
+Use bounded shared accounting for subscriptions/observers and their configuration. Count limits per subscription alone do not limit an unlimited number of subscriptions. Define whether shared payloads are charged conservatively to each observer or once to a connection-wide allocation budget. Do not advertise a wire-byte bound as an exact heap/RSS bound.
 
-Keep IDs unique within a connection; handle exhaustion without wrapping onto live requests. Validate response session scope where required by the actual CDP contract. Do not confuse IDs across connections or new connection generations. Late/duplicate replies cannot complete a newer or unrelated request.
+Avoid allocating one task per event merely to await a semaphore. Bound body-read/interception/child-setup backlog before work is spawned. Keep urgent protocol effects from getting indefinitely stuck behind bulk body work without inventing a generic scheduler framework.
 
-Do not map every command timeout to a dead browser connection. Preserve separate timeout, cancellation, target/session closure, protocol rejection, decode failure, and actual transport failure semantics. Browser supervision decides whether recovery is warranted.
+### A5. Shutdown is independent and observable
 
-### C. Reader/writer liveness and fairness
+Separate these states:
 
-Keep independent read and write ownership. Never cancel a partial frame read and then resume parsing the same socket as if no bytes were consumed. Explicit shutdown may terminate and discard the socket; it must not wait forever merely to maintain a 'never cancel' slogan.
+- Terminal initiation / first terminal reason.
+- Finalized shutdown: pending operations/subscriptions settled, tasks stopped, socket ownership released, permits and final metrics settled.
 
-Do not run arbitrary user/capture callbacks or wait for slow subscribers in the reader loop. Reader progress must not depend on a handler issuing and awaiting another command on the same connection. Do not hold synchronous locks across await, wake waiters under pending locks, or invoke callbacks under registry locks.
+`closed().await` must mean the latter. It must work for early, concurrent and late waiters; cancelling one waiter must not affect cleanup. Provide a separate terminal notification only if a concrete caller needs it.
 
-Bound outstanding request admission and queued command memory, not merely response-body concurrency. Provide fair scheduling under continuously ready input and output, with explicit cooperative opportunities for timers, producers, and consumers on the existing runtime.
+Shutdown must not depend on successfully enqueuing Close into a full command queue. Use independent shutdown signalling and bounded control handling. Wake a blocked reader through safe socket shutdown; do not cancel a partially read frame and resume reading the same stream. A partially written frame makes the stream unusable—abort instead of writing another frame into it.
 
-Prioritize terminal shutdown independently of ordinary command backlog. Pong/close handling must remain responsive; if the peer stops reading and a frame write cannot complete within the relevant budget, close the connection rather than hanging or reusing a partially written frame.
+Audit task ownership across every await. Reader/writer/finalization tasks must not accidentally become the final user-visible owners of their own connection. Test dropping the last Connection/Session during a blocked write and while handler/effect cleanup is active, not just an idle connection. Track task completion without ownership cycles.
 
-### D. Typed events, raw observation, and bounded memory
+### A6. Correct telemetry at transition boundaries
 
-Parse and validate the outer envelope before optional typed payload decoding. Route unknown but structurally valid event methods to raw observers when requested; do not require the entire evolving protocol to deserialize into one closed event enum first.
+Publish a documented accounting equation, for example:
 
-Support typed subscriptions and a minimal raw observer with exact names, a documented trailing-prefix pattern, and all-events observation. Raw events retain method, optional session ID, parameters, and local connection identity. Raw observer preservation means preserving the semantic envelope; byte-for-byte packet recording is not required.
+```
+admitted = responded + timed_out + caller_cancelled + scope_closed + transport_failed + live
+```
 
-Subscription completion must mean registration is installed before the next command can trigger events. Register before enabling a domain or navigating. Handle cancellation between installation and acknowledgment without leaking a listener. Keep domain enablement explicit rather than secretly enabling Network or Page when a subscriber appears.
+The exact categories may differ, but they must be disjoint terminal outcomes. Rejected-before-admission is separate. Expected late replies after a cancellation may be diagnostic evidence without making that fault test fail; a healthy capture should have no unexplained gaps.
 
-Do not inherit cdpkit 0.7's unbounded queues. Use a simple, documented bounded subscription design with count and retained-byte limits. Sharing immutable raw payload storage is preferable to repeatedly cloning large event bodies.
+Update queue count/byte gauges through enqueue/dequeue ownership, not post-enqueue increment races. Include control traffic consistently. Do not use saturating gauges as a replacement for balanced ownership.
 
-For correctness-critical capture/lifecycle subscriptions, overflow must terminate the affected operation with a structured error and explicit incomplete-capture evidence, not silently discard events and report success. Terminal errors must remain observable even when the data queue is full. A slow optional observer must not unnecessarily kill unrelated healthy sessions. Optional lossy telemetry is acceptable only with an explicit choice and observable gap/drop counters.
+Construct aggregate snapshots consistently with connection retirement. Only freeze/fold metrics when no further update can occur, or use a scheme that safely accounts for remaining deltas. Prove correctness beyond the 256-completed-connection retention boundary while new connections close concurrently.
 
-Do not block the reader on a full subscriber queue, as this can block responses needed to drain that queue. Do not replace one unbounded queue with an unbounded set of detached callback tasks. Explicitly document the overload tradeoff: bounded memory cannot guarantee unlimited lossless progress for a permanently stalled consumer.
+Expose cancellation/rejection/overload/decode/stream-failure evidence through supported Rust and Python telemetry and Grab's schema/tests where required. Existing consumers must not silently omit the very failures the acceptance harness needs to detect. Preserve compatibility deliberately rather than renaming every existing field.
 
-Dropping a stream releases its listener and queued memory promptly. Preserve arrival order per subscription. Typed payload decode failures must be visible rather than logged and skipped. For structurally malformed envelopes, fail the connection and pending requests promptly; a decode error in an otherwise valid known payload need not automatically kill unrelated sessions.
+## 5. Work package B — strict wire validation and typed results
 
-### E. Closure, handles, and resource ownership
+Keep the improved WebSocket handshake, prefix replay and frame library. Add focused boundary regressions for:
 
-Provide synchronous close initiation and awaitable durable close completion. Completion means terminal state, pending requests, subscriptions, and transport tasks have been finalized—not merely that a shutdown request was queued. Late and concurrent waiters must observe completion without lost wakeups.
+- Correct accept digest; wrong/missing/duplicate accept; tokenized Connection/Upgrade fields.
+- No unrequested extension or subprotocol negotiation.
+- Header terminator exactly at and just beyond the size limit, including the terminator and first frame in one read.
+- Legal horizontal whitespace versus illegal control bytes; valid IPv4/IPv6/path/query handling.
+- Fragmented text with interleaved Ping/Pong, partial writes and peer disconnects, validated whole-message limits as well as individual frame limits.
+- Bounded failed/cancelled connection and DNS work. Reject unsupported schemes explicitly; do not add TLS unless needed by an existing supported contract.
 
-Retain the first terminal reason. Make cleanup idempotent and independent of the command queue. Dropping the final owning handle must initiate cleanup. Define whether Session and subscription handles retain connection ownership, and test those semantics. Avoid task/Arc/handler cycles that keep a socket alive forever.
+Validate a CDP envelope before response completion or event routing. A response must have an appropriately typed ID, exactly one valid result/error branch, and valid optional scope. An event must have a valid method/scope/params shape according to CDP's envelope contract. Preserve unknown legal fields and unknown legitimate methods; do not use `deny_unknown_fields` indiscriminately.
 
-Failures of either transport half must promptly resolve relevant waiters and stop the other half. Session detach/target destruction should invalidate the corresponding session without indiscriminately terminating other sessions on a healthy connection.
+In particular reject a live response with no result/error, both branches, malformed error code/message, invalid ID types, malformed session IDs and mismatched session scope. Decide explicitly how absent empty event params are normalized based on the actual protocol contract. Do not let malformed scope become browser scope. Test duplicate JSON discriminator keys if the parser otherwise erases the ambiguity.
 
-Bound diagnostic retention too. Audit connection-metric registries, completed-request evidence, and event/handler bookkeeping over repeated tab creation and reconnects. Aggregate historical totals without retaining every dead connection forever or making snapshots proportional to all tabs ever visited.
+Replace the empty-result `()` encoding with a generated object-shaped empty response. A legitimate `{}` result and a result with future optional fields should work; a missing result or `null` must not become a successful empty command by a generic retry. Remove the `{}`-to-null workaround once the generator emits the proper type.
 
-## 7. Browser-runtime migration and compatibility
+Add compile-positive/negative and round-trip tests for representative commands, ID newtypes, enums, optional/required fields and nested inline schema definitions. Preserve input-only enum closure and unknown received enum values. Do not restore ordinary stringly typed calls to accommodate drift; keep the deliberate raw escape hatch separate.
 
-Move low-level CDP transport/protocol responsibilities out of `src/chromium.rs`. Separate coherent browser-launch, target/session, rendering/capture, and diagnostics responsibilities enough to remove the present coupling. Do not simply replace one monolith with another or force a crate per concept.
+## 6. Work package C — ordered, supervised render state
 
-Migrate every library-owned known command and event consumer to generated types. This includes bootstrap/domain enablement, navigation, evaluation, request interception, response-body collection, cookies, input, screenshot/capture, target operations, provenance queries, and crawler operations. Replace handwritten response-key extraction, not just method-string construction.
+### C1. One ordered state machine for coupled events
 
-Remove superseded internal CDP JSON helpers and parallel old transport implementations once callers have moved. Keep dynamic JavaScript/hook payload handling where it is genuinely dynamic. Add a focused migration guard that checks reviewed production call sites without blanket-banning all strings or JSON.
+Replace per-method task scheduling for related render state with one bounded, ordered observation stream/reducer per appropriate render/connection scope. Retain the raw semantic envelope long enough to preserve wire method, session identity and connection identity; optionally stamp an arrival sequence for auditing/fences. Decode into a small typed application event enum or equivalent. The protocol schema must remain generated, not duplicated by hand.
 
-Preserve current browser-control/tab-connection topology, startup ramp limits, and global/per-tab body-drain controls initially. Do not conflate command throughput, response-body concurrency, and tab startup. Propose any topology change separately, backed by isolated evidence.
+Apply RequestWillBeSent, ResponseReceived, LoadingFinished, LoadingFailed, relevant Target attach/detach, and lifecycle transitions in the order needed for their shared state. Handle legitimate CDP variations such as redirects, cached responses, extra-info ordering and absent events through documented state transitions—not invented reordering waits. IDs such as RequestId are scoped to their owning connection/session where necessary.
 
-Reconnect belongs to browser supervision, not an invisible WebSocket retry. Re-establish the actual required attachments, domains, subscriptions, and capture configuration explicitly. Do not silently reuse stale session, object, request, or execution-context IDs.
+Preserve concurrent operation across unrelated renders. The connection reader parses/routes and completes protocol requests; it must never await application work. The reducer applies state changes and schedules effects; it must not block on an effect whose response arrives through the same reader.
 
-Separate connection-generation invalidation from browser-process provenance. A socket reconnect to the same Chromium process must not automatically create a new browser-process generation. A real replacement must. Concurrent recovery requests must not start competing replacement browsers.
+Install observation before enabling domains, auto-attach, interception or navigation. Events emitted during enablement must not be lost. Child setup/resume ordering must be explicit, including failure to configure a paused child. Do not hide child preparation errors with `let _`.
 
-Preserve ownership of external browsers and other applications' tabs. Cleanup and orphan handling must be limited to demonstrably owned resources. Never use a blanket Chrome kill command.
+### C2. Error-bearing typed and raw delivery
 
-Preserve the rendering contract: readiness, lazy loading, response-body collection, redirects, error responses, cache/service-worker behavior where supported, frames, canvas/shadow DOM capture, scripts/hooks, and finalization boundaries. Test cross-origin/out-of-process frames relevant to existing capture behavior; do not expand this into a promise to implement every browser-automation feature.
+Raw observation must expose terminal errors/gaps with enough identity to explain the affected scope. Raw does not mean unreliable. A critical decode failure must reach its owner. Deliberately lossy diagnostics may drop with observable counts under an explicitly different policy.
 
-Library-owned browser code stays in `js/src/**/*.ts`, with generated JS embedded at compile time. Do not introduce inline ad hoc scripts in Rust. Preserve the top-level Promise completion semantics used by `Runtime.evaluate(awaitPromise=true)`.
+Make terminal state durable independently of whether the terminal error has been consumed. Both typed and raw wrappers must remain exhausted after termination and release their registrations/queued allocations promptly. Final stream handles retained by a caller must not continue receiving/refilling queues.
 
-Carry structured errors through existing Rust and Python boundaries. Preserve public distinctions between render, crawler, backend, and protocol failures; add targeted compatibility coverage when correcting a bad classification. Keep Python re-exports, `_native.pyi`, and awaitable behavior aligned. Do not broadly change persisted Grab schema or output formats to accommodate an internal transport refactor.
+Define teardown versus cancellation of a handler callback. Dropping a guard must prevent new work from being scheduled after the relevant barrier; an already running callback/effect must be joined or its cancellation observed by the owner. Do not claim instantaneous interruption of arbitrary synchronous user code.
 
-## 8. Deterministic regression suite
+### C3. Supervised effects and finalization
 
-Use the existing runtime, an injected clock/deadline seam where useful, and a controllable fake CDP/WebSocket peer. Do not import upstream Tokio test helpers. Synchronize using barriers/channels and observed protocol progress, not long sleeps. Keep production defaults independent of short test deadlines.
+Track response-body reads, interception continuations/failures and child setup as owned render/session work. Bound queue count/bytes before spawning and cancel or join this work when its parent fails or finishes. Balance all counters with guards, including panic/error/cancellation paths appropriate to the build's panic policy.
 
-Cover at least these scenario groups:
+Introduce an explicit capture-completion barrier/fence over already admitted event processing and required effects. A 200 ms quiet interval or 25 ms polling loop cannot prove a delayed event-consumer task has completed. Page readiness remains a separate policy: do not equate protocol drainage with a web page that can never change again.
 
-| Area | Required evidence |
+A render must not return a complete success while required body work is pending, a critical subscription has overflowed, a necessary event failed decoding, or the required drain expired. Preserve legitimate best-effort exceptions through explicit policy/structured diagnostics. Required missing work is not repaired by changing logs, silently returning a smaller vector, or relying on Grab's fallback.
+
+Extract a coherent render-session state/reducer/effect owner from `chromium.rs` as part of this repair. Further lifecycle/capture module extraction is appropriate when it follows real ownership boundaries. Do not chase a numeric line count or split the monolith into equally large arbitrary pieces.
+
+## 7. Work package D — browser allocation and operation lifetime
+
+Create a target ownership guard immediately after receiving a successful `CreateTarget` acknowledgement, before any await for state locks, sockets, attachment, preparation or registration. Transfer ownership explicitly to the established tab handle/cleanup owner only when startup succeeds. Guard both returned errors and future cancellation.
+
+Test cancellation at every startup boundary with synchronization gates. For the case where target creation may have occurred but its response was lost, report uncertain allocation and use only an ownership-safe reconciliation strategy. Never close all targets to make the test green.
+
+Keep one operation deadline across admission and startup. Cancellation while waiting for a pool permit should consume no target or browser slot. Structured cleanup can use a separate bounded grace period, but it must remain owned and visible, not a detached leak.
+
+On connection loss, keep these distinctions:
+
+- Same owned browser process, new transport: invalidate stale sessions and restore only required current state.
+- Owned process replacement: record new process generation/provenance.
+- External browser gone: report the failure or follow an explicitly authorized attach/recovery policy. Do not silently launch or kill a managed replacement just because connection retries failed.
+
+Exercise page crash, root session detach, child/OOPIF detach, browser exit, canceled render, shutdown during reconnect, and external attach/drop. Preserve unrelated tabs and sessions. Run equivalent cancellation/error checks through the real Python async API, including its native future/task handoff.
+
+## 8. Work package E — codegen provenance and transaction completion
+
+Keep the adapted cdpkit parser, semantic analysis, identifier mapping and generator. Use upstream `yie1d/cdpkit-rs` 0.7.2 at `4515e3f6fd235c6765bfbd8885516691d78b744c` as reference, not a runtime dependency. Do not import its unbounded event-queue policy or Tokio-based tooling.
+
+Replace split compiled-in/manual provenance with one authoritative input manifest or equally simple source of truth carrying immutable upstream revision and exact snapshot hashes. Thread provenance into generation explicitly. A successful `update <sha>` must write correct headers/constants for that SHA in the same invocation. No follow-up manual hash edits; no regenerate/rebuild dance that temporarily lies about the source.
+
+Normal offline `generate` and read-only `check` must verify snapshot hashes/provenance before generating. Define whether hashes describe original downloaded bytes or normalized committed bytes; use it consistently and retain upstream provenance as required. A local snapshot edit with unchanged provenance must fail rather than laundering the edit into trusted generated source.
+
+Make update, replacement, stale-file deletion, metadata changes and recovery one locked transaction. Lock around the read/plan/commit phase where necessary to avoid generating from mixed snapshots or pruning a competing run's outputs. Include removals in rollback, not as an unlocked afterthought.
+
+Do not claim multi-file renames are physically atomic. Implement a documented consistency/recovery model: either the old complete set, the new complete set, or an explicitly detected interrupted state that cannot pass `check`. Preserve enough durable information to recover or roll back. Bounded deterministic fault injection is required for each transaction phase, including deletion and metadata failure.
+
+Tests must use the production generate/check/update path with injected local downloaded snapshots, not a parallel test-only transaction implementation. Cover two distinct valid revisions in sequence, tampered hashes, invalid upstream revision, download/parse/semantic failure, concurrent processes, stale output, interrupted commit, rollback and recovery. Verify an update is immediately followed by a successful no-write check.
+
+Retain upstream licensing/attribution in source and distributed artifacts. Ordinary runtime builds/wheels must consume checked-in generated Rust and need no protocol download, Node-based CDP generator, or codegen execution.
+
+## 9. Work package F — make the gates prove their scope
+
+### F1. Migration guard
+
+Replace four-file raw-call counting with a reviewed recursive inventory of all production Rust source roots and generated/source exceptions. Bind allowances to named public dynamic entry points or a narrowly owned raw module, not a count that can be satisfied by moving a different raw call into the file.
+
+Prefer structural enforcement at API/module boundaries plus a small lexical/AST check where necessary. No need for a general static-analysis framework. Account for ordinary whitespace, qualified calls, comments, strings, new modules, raw method aliases and actual test configuration. Add mutation fixtures: a new module with a known raw CDP call must fail; the existing allowed generic public escape hatch must pass. Demonstrate that a runtime JSON wrapper around known methods is rejected, not merely a particular spelling of `.send_raw(`.
+
+### F2. Dependency and workspace coverage
+
+Resolve the default and all supported feature selections for all workspace members and supported target families, including build/dev closures. Cargo metadata includes target information, but inactive optional features are not activated by default. Do not let an unsupported audit argument or intentionally skipped feature make the gate appear successful. A renamed Tokio package must still be identified by resolved package identity.
+
+Use `--all-features` where applicable, plus explicitly enumerated supported feature combinations if some are mutually exclusive; document the matrix and prove a default-off forbidden-runtime mutation fails. Retain lockfile stability checks. Do not add an unsupported runtime behind a feature and then label that feature “not tested.”
+
+Ensure routine allowed test targets explicitly include the new protocol/codegen packages and their doc/compile tests. The root is a non-virtual workspace; `cargo test --locked` alone does not execute each member's tests. Add an explicit read-only CDP generation/hash drift check. Preserve the distinction between `--all-targets` and doctest coverage.
+
+### F3. Packaging and installed-native verification
+
+Build the wheel and source distribution using targeted commands that do not invoke prohibited local formatting/lint hooks. Verify the sdist contains the protocol crate, generated Rust, embedded JavaScript, licenses, and the necessary runtime dependency closure; maintainer-only codegen can be excluded if the trimmed workspace is consistent.
+
+Do not assume `--offline` is equivalent to `--locked`. If workspace trimming requires a lockfile transformation, make the source artifact's resolved dependency graph reproducible and inspectable. Record and explain any permitted transformation; do not depend on arbitrary warmed local registry state to decide versions.
+
+Build a wheel from the sdist in isolation, not merely alongside it from the working checkout. Test installation from outside both repositories with `PYTHONPATH` removed and isolated Python import semantics. Prove the native module is the newly built artifact and that rebuilding the sdist needs neither Node nor a live protocol download. Inspect native dynamic dependencies using the platform tools already used by the repository.
+
+For Grab reinstall/resolve the actual sibling native package as appropriate, then report its loaded path, artifact hash and build identity. Run Python type-stub/interface tests and cancellation/error tests. Do not treat `uv sync` alone as proof the extension was rebuilt.
+
+Repair the inherited CI component-install command and wire the corrected coverage into existing automation. Keep workflow changes narrow. Do not claim remote CI passed unless an actual run of the candidate did; local validation and unrun remote jobs must be reported separately. Do not push a commit merely to manufacture such a run.
+
+## 10. Work package G — deterministic regressions before expensive browser tests
+
+Use the fake peer and lightweight test seams. Prefer channels/barriers/latches and controllable clocks where practical. Tiny sleeps may be used only as an outer liveness bound, not to force the race. Exercise multi-threaded producers where the bug is cross-thread. Do not introduce Tokio-based concurrency test frameworks.
+
+Minimum regression matrix:
+
+| Area | Required adversarial cases |
 |---|---|
-| Generator | Mini-protocol byte goldens; full-snapshot deterministic check; nested/cross-domain/recursive typing; enum direction/unknown values; exact wire names; invalid references/collisions; interrupted publication; compile-positive and compile-fail contracts. |
-| Handshake/framing | Incorrect accept/status/headers; oversized/slow headers; total deadline; upgrade plus first frame together; fragmented text; interleaved ping; multiple frames; malformed input; unsupported scheme. |
-| Correlation | Concurrent out-of-order replies; session isolation; duplicate/late replies; unknown IDs; overflow handling; valid protocol errors preserving code/message/data. |
-| Cancellation | Before admission; queued; writer-start boundary; while awaiting response; response/cancel/close races; no orphan entries or permits; no cancelled queued command subsequently started. |
-| Events | Registration before enable-time events; cancelled registration acknowledgment; unknown event/raw observation; unknown enum value; payload decode errors; per-subscriber order; unsubscribe; slow/full subscriber with visible terminal failure. |
-| Liveness | Event flood cannot starve command producers/timers; blocked writer cannot hang shutdown; a consumer can issue a command without reader deadlock; no work lost on lock contention. |
-| Lifecycle | Last-handle drop; explicit close; reader/writer failure; repeated/concurrent/late closed waiters; session detach; reconnect invalidation; same-process versus replacement provenance; long-run metric/handler retention. |
+| Requests | Immediate/out-of-order/duplicate replies; response vs timeout vs caller drop; cancel queued before claim; cancel after transmission starts; malformed envelope; protocol error; session mismatch. |
+| Admission | Limit boundary with simultaneous producers; close between check and insertion; detach between check and insertion; exact pending/byte permits after all outcomes. |
+| Subscriptions | Install vs close/detach; enable-time events; independent observers; reliable count/byte overflow; typed decode error; raw error propagation; delivery attempted after error and after EOF; immediate deregistration. |
+| Ordering | One scripted request/response/finish burst with processing deliberately paused; child attach then child network events in the same burst; detach during outstanding body capture; redirect reuse of request identity. |
+| Shutdown | Peer stops reading; queue saturated; Ping interleaved; half-written frame; last Connection/Session dropped during write; simultaneous close; early/late/cancelled `closed` waiters. |
+| Metrics | One successful actual dispatch has no cancellation; N successful requests conserve totals; each fault has exactly one terminal outcome; controls preserve queue accounting; >256 retirements interleaved with snapshots. |
+| Browser ownership | Cancel after target acknowledgement at each await; known/uncertain target allocation; root/child detach; borrowed browser failure never starts/kills an unapproved managed browser. |
+| Capture | Critical stream/decode/body/drain failure cannot produce a complete success; bounded body backlog; finalization waits for admitted reducer/effect work. |
+| Generator | Real update path with revision/hash changes, failure/deletion rollback, concurrent update, immediate check, tamper refusal, canonical regeneration. |
+| Gates | New-module raw call, forbidden optional/renamed runtime, deliberately stale generated file, missing protocol file in sdist. |
 
-Healthy fixtures must have zero unexplained timeouts, lost responses, lost correctness-critical events, and late responses. Fault-injection tests must instead assert the exact expected failures and counters; an intentionally late response is not required to disappear from telemetry.
+At least the central R1, R2, R3, R4, R6, R7 and R8 regressions must be demonstrated failing on the starting implementation and passing on the candidate. Where an isolated test cannot compile on the old API, provide an equivalent baseline test adaptation and explain it; do not use API incompatibility as evidence of the behavior being fixed.
 
-For each confirmed pre-existing defect, demonstrate the failing baseline behavior with a focused test or controlled trace where practical, then show the repaired behavior. Do not merely add tests that only exercise the new happy path.
+Keep tests narrow enough to diagnose the invariant. A screenshot navigation smoke is not evidence of cancellation safety; a direct `guard.settle()` test is not a substitute for the actual request/reader/drop path.
 
-## 9. End-to-end validation, especially Grab
+## 11. Work package H — actual Grab acceptance
 
-### Stage 1: build, generation, and dependency proof
+### H1. Retain existing coverage
 
-Run the existing narrow Rust suites and the new generator/protocol/transport tests. Execute the explicit generated-output check. Build supported release artifacts with the existing production profile.
+Run the appropriate existing Shadowdriver Rust/Python suites and actual Grab browser/golden suites discovered in the checkout. Preserve the existing golden expectations; regenerate them only for a separately explained intentional output-contract change, never to accommodate missing assets or nondeterminism.
 
-Audit Cargo metadata and the resolved graph, including build/dev edges, all workspace members, supported target-specific dependencies, and feature combinations. Assert on actual package identity, not a substring search of source or dependency aliases. Tokio, tokio-util, tokio-stream, tokio-tungstenite, and any runtime bridge introducing Tokio must be absent from the applicable closure. Do not hide unwanted dependencies behind disabled defaults. Preserve the audit as a runnable regression check.
+Retain the 32/64 stress tests and their actual high-water/clean-state assertions. They use 128 pages for both rungs, two captures per rung, and parser holds of 30/60 seconds respectively at the reviewed revision. Do not describe these as independent pre/post implementation benchmarks.
 
-Compare direct/transitive dependency changes and release artifact size. Keep generator-only dependencies out of the runtime graph. Verify ordinary builds do not regenerate or download protocol definitions.
+### H2. Add proof that cannot be repaired by HTTP fallback
 
-### Stage 2: Shadowdriver Rust and Python behavior
+Build or extend a deterministic local origin fixture with per-page markers, query-distinct resources, known payload bytes and expected hashes independent of the implementation. Include same URL paths with different queries and distinct frame/session sources; prove each saved body belongs to its expected request, not merely that the total asset count is correct.
 
-Use the current documented commands and explicitly select ignored real-browser tests. `cargo test` alone does not run most live Chromium/stress coverage. Run targeted capture-contract, crawler/tab, lifecycle, and cleanup suites; inspect current test names rather than copying obsolete commands.
+For a selected non-transforming asset class such as SVG or binary data, make a missing browser body unrecoverable by Grab's ordinary HTTP fallback. A per-run one-shot resource whose second GET is refused, or a browser-request-bound token with an independently checked server log, is acceptable. Design this so Chrome's own valid retry/cache behavior is understood; do not accidentally make the fixture nondeterministic.
 
-Rebuild the native package using the documented flow:
+Assert both source/provenance and bytes. A manifest claiming `cdp` without the correct hash is insufficient; a correct hash fetched by fallback is insufficient. Retain server request logs and negative-control proof: deliberately disable/drop the selected CDP body in a test seam and show the strengthened acceptance fails, despite a generally healthy crawler. Do not add a production shortcut solely to make this test pass.
 
-```sh
-cd ~/d/shadowdriver
-uv --directory py sync --reinstall-package shadowdriver
-uv --directory py run pytest
-```
+For each 32/64 capture verify:
 
-Ensure the new subcrates and committed generated sources work in wheel/sdist packaging. Build and install the exact optimized wheel into a fresh environment outside the checkout. Smoke-test without Rust, Cargo, Node, or source-tree imports on the runtime path. Chromium remains a prerequisite. Verify asynchronous operations, cancellation, and cleanup through the Python boundary, not only native Rust tests.
+- Every required page has its independently expected rendered marker/content, and every required asset has the expected identity and bytes.
+- Selected assets were actually collected by CDP, with no hidden HTTP salvage; query variants and session associations remain correct.
+- Evidence is complete, source/hash consistency holds, no unexplained required-body/decode/overflow failure occurred, and offline integrity/replay verification succeeds under Grab's script-free output policy.
+- The final native/CDP state has no pending operations, leaked handlers/effects/targets, or orphan processes owned by the test.
+- Actual concurrent rendering reaches the requested rung. Supplement allocated-target high-water with intervals/latches or equivalent proof of simultaneous active render work; a configured `--browser-pages 64` value is not evidence.
 
-Inspect `make release-py` before use: run its permitted component checks rather than accidentally invoking lint/format stages forbidden by repository instructions. This task does not publish a package.
+Do not blindly add a barrier requiring 64 same-origin requests while Grab's per-origin ramp intentionally begins at one: that deadlocks the fixture, not the product. Use controlled multiple local origins, measured render overlap, or an explicit test-only admission arrangement with its differences documented. Keep production per-origin fairness/rate controls intact.
 
-### Stage 3: current Grab with the rebuilt extension
+Exercise multiple sites sharing the browser, cancellation and Ctrl-C/resume, same-browser transport reconnect, browser replacement, an individual renderer crash, and a failed critical event stream. The saved mirror/evidence and user-facing error must agree. Use scoped local fixtures; external live sites are optional supplemental observation, not deterministic acceptance gates.
 
-Refresh Grab's actual local native dependency, then verify the import locations:
+### H3. Resource and sustained-lifetime qualification
 
-```sh
-cd ~/d/grab
-uv sync --reinstall-package shadowdriver
-uv run python -c 'import shadowdriver, shadowdriver._native as native; print(shadowdriver.__file__); print(native.__file__)'
-uv run pytest
-uv run python tools/check_test_parity.py
-uv run pytest -m 'browser and not network and not stress' -x -q
-uv run pytest -m 'stress and not network' -q
-```
+Exercise enough short renders/connections to cross diagnostic retention limits and reveal monotonic resource growth. Include a sustained, controlled run at meaningful concurrency after correctness tests pass. Record native-process and entire owned Chrome-process-tree RSS/CPU separately, descriptors, targets, tasks, handler counts, queue/effect count and bytes, and cleanup duration.
 
-Record the loaded extension's path and SHA-256, build profile, source revision/dirty digest, and test environment. An editable install alone does not prove the loaded native code was rebuilt. Keep baseline and candidate artifacts in separate environments where needed.
+Do not judge memory solely by the library process or a single final sample. Compare equivalent steady-state phases, distinguish expected browser caches from retained per-render state, and investigate growth that does not stabilize. All resource observers must avoid mutating the state they are supposed to measure.
 
-Discover and run the actual golden/differential capture contracts as well. The commands above are not a substitute for inspecting test collection and checking that intended cases actually ran; zero selected tests is not success.
+## 12. Performance evidence, after telemetry and correctness are trustworthy
 
-Preserve current CLI behavior, mirrors, asset rewriting, capture evidence, provenance, telemetry schemas consumed by `status`, multi-site shared-browser ownership, resume/update behavior, and interruption semantics.
+Use the **same current Python Grab revision and same fixture/output contract** for each Shadowdriver build. The old Rust-to-Python `stress_compare.py` is not an appropriate A/B comparison without being changed to hold Grab constant.
 
-### Stage 4: deterministic high-concurrency acceptance
+Use a separate controllable throughput fixture rather than dominated-by-hold-time correctness fixtures. Keep browser version, viewport, fonts, locale, extension configuration, network policy, resource bytes, body limits, startup policy, build profile and machine as constant as practical. Never compare a partial capture to a full capture as if they did the same work.
 
-Build or extend a loopback fixture with at least 128 distinct rendered pages, JavaScript-generated per-page markers, query-distinct resource URLs, and at least two identifiable SVG responses per page. Include representative binary/base64 bodies and controlled larger payloads. The existing four-page concurrency smoke test is not a 32/64-tab acceptance test.
+Measure rungs 1, 8, 32 and 64. Run at least three alternating baseline/candidate samples per rung under an idle-enough documented environment; predefine warm/cold-cache treatment. Retain every failed/interrupted sample with its cause or unresolved status. Do not discard unfavorable results or call a busy-host hypothesis a proven explanation.
 
-Exercise browser-page concurrency at 1, 8, 32, and 64. The 32- and 64-tab gates are required on a suitable machine. Use deterministic fixture-controlled overlap and observed high-water evidence, not a workers flag or a sleep as proof of concurrency. Avoid fixture barriers that deadlock while holding the startup throttle. Keep production startup limits unchanged just to make a test count look good.
+Record elapsed time, verified complete captures/second, median and tail page latency, admission/startup/response-body/drain time, byte/count high-water, command outcomes, native and browser-tree CPU/RSS, descriptors, task/target cleanup, and native binary size/build footprint. Only successful captures meeting the common fidelity contract count as throughput.
 
-For a controlled single-site fixture, demonstrate that the intended number of rendering tabs really overlaps. Distinguish site-local `active_tabs_high_water` from browser-global targets/connections. Grab's worker overrides are per website; multi-site tests must validate aggregate limits separately.
+Compare candidate against the starting typed implementation, and complete the original pre-migration comparison where the historical Shadowdriver can support the same current-Grab contract. If it cannot, specify the actual incompatibility, use an explicitly narrow adapter only when fair, and do not fabricate parity. A result with a concrete incompatible baseline is a disclosed limitation, not a speedup claim.
 
-At each gate, assert complete and correctly associated HTML, expected markers, correct resource bytes/hashes, no query-variant cross-contamination, and no unexplained failures/timeouts. Ensure selected assets actually came from CDP: make chosen fixture responses unrecoverable by ordinary HTTP fallback and assert the recorded capture source. A correct-looking mirror rebuilt through fallback can conceal a broken CDP collector.
+Investigate material regressions rather than assuming generated typing is faster. Correctness fixes may impose a measurable cost; quantify it and remove accidental overhead without weakening the invariants. There is no arbitrary percentage speedup requirement.
 
-Inspect final `_grab/chromium.log`, relevant live telemetry, `_grab/diagnostics/integrity.json`, and persisted state/evidence. Validate `capture_manifest`, `capture_attempts`, `crawl_runs`, and `browser_sessions` through semantic queries, not raw SQLite-file equality. Use the documented `grab status`, `grab explain`, and `grab verify` flows for diagnostics and offline replay.
+## 13. Deliverables and definition of done
 
-Compare two deterministic captures and baseline-versus-candidate output. Normalize only documented nondeterminism such as temporary origins, run IDs, timestamps, and deliberately changed build/protocol provenance. Do not hide missing resources, changed page content, or unexplained state differences by widening normalization rules.
+Leave:
 
-Include multi-site concurrency, same-process reconnect, true browser replacement, a closed tab, render cancellation, and mid-crawl Ctrl-C with resumable state. Prove temporary profiles/processes, native tasks, pending entries, listeners, and file descriptors are released within bounded cleanup. Do not touch the user's normal Chrome session.
+1. Focused source changes closing the reviewed defects, with coherent transport/lifecycle/render boundaries and no second runtime.
+2. Deterministic regressions demonstrating the old failure and the new behavior, plus the strengthened real-Grab acceptance/negative controls.
+3. Working offline codegen/check/update, source/wheel packaging and complete dependency/raw-call gates.
+4. Updated architecture/testing/error/ownership docs describing implemented behavior, not aspirational comments. Correct the stress provenance claim and any “nothing is unbounded,” “process-wide request IDs,” or `closed()` statement that exceeds the actual guarantee.
+5. A compact completion report and machine-readable evidence index with both repo revisions/dirty digests, native artifact hash/path, browser/toolchain, exact commands, exit status, timings, result schema, logs/artifact paths and checksums, and the R1–R12 coverage matrix.
 
-Run 128-tab capacity and longer create/destroy/reconnect probes when the host supports them; treat them as additional qualification rather than pretending 64 tabs proves arbitrary scale. Report an unavailable capacity test as not run, with the concrete constraint—not as a passing smaller substitute.
+Keep evidence storage proportionate: sanitized summaries, expected fixture hashes, decisive traces and reproducible commands belong in the project; huge browser profiles and arbitrary noisy dumps do not. Preserve necessary failed evidence without leaking cookies, credentials or personal browsing data. Do not commit or push any of it unless subsequently instructed.
 
-Network-dependent tests are a separate lane. Prefer controlled local fixtures for decisive gates; real-site probes may supplement them but must not make correctness depend on public-site variability or valuable saved crawls.
+Completion requires all P1 regressions fixed and verified; truthful typed/raw stream errors and ordering; no leaks after cancellation/shutdown; strict envelopes; transactionally correct provenance; no-Tokio resolved coverage; working workspace/codegen/package validation; actual strengthened 32/64-way Grab acceptance; and honest performance/resource evidence.
 
-## 10. Performance and evidence rules
+A passing happy-path test is not a substitute for a missing fault-path gate. Do not resolve this task by weakening error visibility, widening queue limits until failures disappear, skipping affected tests, silently changing socket topology, replacing expected bytes, accepting fallback as CDP capture, or saying “finish” in a commit message. If an environment genuinely blocks a gate, finish the implementable work and identify that exact gate as unverified; do not label the overall task complete.
 
-Compare pre-change versus candidate Shadowdriver through the **same current Python Grab implementation**, fixture, browser version, configuration, build profile, and comparable fresh profiles. Do not compare old Rust Grab to new Python Grab and attribute the difference to this CDP migration.
+## 14. Reference map
 
-`tools/stress_compare.py` is useful historical context but currently compares a legacy Rust oracle with the Python port and samples a process PID. It is not already the right native-transport A/B harness. Extend a focused harness or add a small one that measures this change directly; do not rewrite the performance-tooling ecosystem.
+Use these as implementation references and verification sources, not as a library shopping exercise. No new adoption decision or broad ecosystem research is needed.
 
-Collect multiple alternating baseline/candidate release samples after correctness passes. Record elapsed time/pages per second, driver/native-process memory, browser process-tree memory separately, connection/target counts, pending/queue count and byte high-water marks, body-drain concurrency, parse/decode cost where available, failure/timeout/late-response/overflow counters, and resource state after teardown.
-
-Use at least three samples per side for claims about a stable difference. Do not claim hard percentile or latency guarantees from an insufficient sample. Treat repeatable material slowdowns or memory growth as regressions to investigate; establish an explicit comparison budget before selecting favorable runs. Do not require or promise a speculative speedup from typing alone.
-
-The historical `docs/cdp-performance.md` explicitly records failed acceptance attempts and no clean comparative throughput result. Preserve it as history and add current, reproducible results. A failed baseline is not a performance number; show correctness repair separately and compare throughput only where both runs complete the same required work.
-
-Keep small bounded, sanitized evidence artifacts with commands, versions, hashes, gate outcomes, and useful summaries. Do not commit giant packet dumps, generated browser profiles, cookies, tokens, or private page content. Diagnostic protocol samples must be bounded/redacted rather than logging full malformed messages or evaluated expressions by default.
-
-## 11. Implementation order
-
-1. Characterize current call sites, integration, topology, ownership, and baseline failures; add focused regressions for confirmed hazards.
-2. Adopt the generator source, remove runtime/network coupling, establish offline snapshots, provenance, and generator tests.
-3. Generate runtime-neutral protocol bindings and the typed send/subscription boundary; demonstrate one complete typed operation/event path without hiding legacy production calls.
-4. Harden the existing transport's handshake, envelopes, cancellation, deadlines, queue limits, events, fairness, and shutdown, using narrow independently testable changes.
-5. Migrate all known internal CDP calls and event consumers; split coherent modules and remove obsolete machinery.
-6. Validate public Rust/Python contracts and packaging, rebuild Grab's dependency, and complete current Grab browser/golden/32-/64-tab acceptance.
-7. Complete repeatable measurement, dependency audit, documentation, and the final acceptance matrix.
-
-Maintain one production transport at completion. Temporary migration adapters are acceptable while work proceeds, but do not leave a permanent second backend, a feature-flagged raw implementation, or a supposedly typed wrapper around a dynamic-only core API.
-
-## 12. Definition of done and final report
-
-Completion requires an in-tree cdpkit-derived codegen subcrate; pinned offline deterministic generation; genuine generated Rust command/response/event types used throughout library-owned CDP paths; no Tokio anywhere in the applicable workspace closure; tested transport/lifecycle hardening; preserved Rust/Python/capture contracts; packaging that includes all required generated/runtime sources; and real current-Grab acceptance including required concurrency gates.
-
-Update the relevant architecture, development, testing, debugging, and performance documentation. Keep `AGENTS.md` a short router; put durable implementation knowledge in the appropriate documents. Record raw escape-hatch exceptions, buffering/overflow semantics, cancellation/transmission boundaries, closure semantics, generator update procedure, and protocol-drift behavior.
-
-The final implementation report must identify adopted revisions/licenses and local adaptations; changed boundaries and files; concrete bugs reproduced/fixed; before/after dependency and artifact impact; exact commands, selected test counts, outcomes, and evidence locations; the exact native extension/wheel tested by Grab; concurrency actually observed; remaining raw call sites; and genuine limitations.
-
-Distinguish verified source analysis, executed tests, upstream-reported behavior, and untested assumptions. Do not fabricate benchmark results, treat skipped tests as passed, loosen assertions to conceal regressions, or call the migration complete while ordinary internal operations still use handwritten dynamic CDP. Continue through implementation and integration rather than stopping at a recommendation. Do not commit or push.
-
-## 13. Reference source corpus
-
-Clone/read these repositories as implementation references where useful. Do not add them as Git submodules, runtime dependencies, or workspace members. For moving links, resolve and record the exact source commit before relying on them.
-
-```text
-Primary project:
-https://github.com/joshuarli/shadowdriver
-~/d/shadowdriver
-AGENTS.md
-Cargo.toml
-src/chromium.rs
-src/crawler.rs
-src/rt.rs
-src/lib.rs
-src/provenance.rs
-py/src/lib.rs
-py/src/pool.rs
-py/pyproject.toml
-py/python/shadowdriver/_native.pyi
-docs/architecture.md
-docs/development.md
-docs/testing.md
-docs/debugging.md
-docs/rendering.md
-docs/cdp-performance.md
-
-Decisive downstream consumer:
-https://github.com/joshuarli/grab
-~/d/grab
-AGENTS.md
-pyproject.toml
-Makefile
-src/grab/coordinator.py
-src/grab/cloner.py
-src/grab/errors.py
-src/grab/chromium_telemetry.py
-src/grab/verify.py
-tests/test_browser_contracts.py
-tests/test_chromium_telemetry.py
-tools/fixture_site.py
-tools/check_test_parity.py
-tools/stress_compare.py
-
-Generator and protocol/lifecycle reference:
-https://github.com/yie1d/cdpkit-rs/tree/4515e3f6fd235c6765bfbd8885516691d78b744c
-https://github.com/yie1d/cdpkit-rs/blob/4515e3f6fd235c6765bfbd8885516691d78b744c/CHANGELOG.md
-cdpkit_codegen/Cargo.toml
-cdpkit_codegen/src/parser.rs
-cdpkit_codegen/src/semantic.rs
-cdpkit_codegen/src/ident.rs
-cdpkit_codegen/src/generator.rs
-cdpkit_codegen/src/output.rs
-cdpkit_codegen/src/update.rs
-cdpkit_codegen/src/snapshot.rs
-cdpkit_codegen/protocol/README.md
-cdpkit_codegen/tests/
-cdpkit/src/lib.rs
-cdpkit/src/inner.rs
-cdpkit/src/listeners.rs
-cdpkit/src/error.rs
-cdpkit/tests/integration.rs
-
-Independent integration/qualification reference:
-https://github.com/nklisch/krometrail
-https://github.com/nklisch/krometrail/blob/main/docs/research/rust-cdp-transport-2026-07.md
-https://github.com/nklisch/krometrail/blob/main/crates/krometrail-cdp/Cargo.toml
-https://github.com/nklisch/krometrail/blob/main/crates/krometrail-cdp/src/transport/cdpkit.rs
-crates/krometrail-cdp/src/targets/
-crates/krometrail-cdp/tests/production_transport.rs
-crates/krometrail-cdp/tests/session_supervision.rs
-crates/krometrail-cdp/tests/chrome_session_real.rs
-crates/krometrail-cdp/tests/capture_real.rs
-
-Same-author higher-level lifecycle reference:
-https://github.com/yie1d/browserkit
-
-Browser Use comparison sources:
-https://github.com/browser-use/cdp-use/blob/main/cdp_use/client.py
-https://github.com/browser-use/cdp-use/blob/main/pyproject.toml
-https://github.com/browser-use/browser-use/blob/main/browser_use/browser/session.py
-https://github.com/browser-use/browser-use/blob/main/browser_use/browser/session_manager.py
-https://github.com/browser-use/browser-harness/blob/main/pyproject.toml
-https://github.com/browser-use/browser-harness/blob/main/src/browser_harness/daemon.py
-https://github.com/browser-use/browser-harness/blob/main/src/browser_harness/helpers.py
-https://github.com/browser-use/terminal/blob/main/crates/browser-use-browser/Cargo.toml
-https://github.com/browser-use/terminal/blob/main/crates/browser-use-browser/src/lib.rs
-https://github.com/browser-use/terminal/blob/main/crates/browser-use-browser/src/browser_script_helpers.py
-
-Authoritative wire/schema sources:
-https://github.com/ChromeDevTools/devtools-protocol
-https://chromedevtools.github.io/devtools-protocol/
-https://datatracker.ietf.org/doc/html/rfc6455
-```
+- **S1** — [Workspace and dependency declaration](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/Cargo.toml)
+- **S2** — [Maintainer-only codegen dependencies](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/crates/shadowdriver-cdp-codegen/Cargo.toml)
+- **S3** — [Runtime-neutral protocol and stream contracts](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/crates/shadowdriver-cdp-protocol/src/lib.rs)
+- **S4** — [Architecture claims and intended boundaries](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/docs/architecture.md)
+- **S5** — [Connection dispatch, callbacks, lifecycle and read/write loops](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/src/cdp/connection.rs)
+- **S6** — [Pending admission, completion and guard drop](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/src/cdp/pending.rs)
+- **S7** — [Subscriber registry, queue and stream terminal state](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/src/cdp/subscriptions.rs)
+- **S8** — [Transport constants and stated invariants](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/src/cdp/mod.rs)
+- **S9** — [Handshake and absolute deadline implementation](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/src/cdp/wire.rs)
+- **S10** — [Target creation, event handlers and rendering](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/src/chromium.rs#L1321-L2588)
+- **S11** — [Body drainage, recovery and ownership](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/src/chromium.rs#L2591-L2845)
+- **S12** — [Telemetry aggregation and retirement](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/src/cdp/metrics.rs)
+- **S13** — [Codegen CLI and manual update instructions](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/crates/shadowdriver-cdp-codegen/src/bin/generate.rs)
+- **S14** — [Codegen update/check and stale-file pruning](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/crates/shadowdriver-cdp-codegen/src/update.rs)
+- **S15** — [Generated headers and compiled-in revision](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/crates/shadowdriver-cdp-codegen/src/generator.rs)
+- **S16** — [File replacement and lock lifetime](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/crates/shadowdriver-cdp-codegen/src/output.rs)
+- **S17** — [Committed acceptance and performance report](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/docs/cdp-performance.md)
+- **S18** — [Actual Grab golden/stress assertions](https://github.com/joshuarli/grab/blob/a9deed98fafdaf8ca18cd8685531f2092a52d45d/tests/test_golden.py)
+- **S19** — [Grab manifest assertions](https://github.com/joshuarli/grab/blob/a9deed98fafdaf8ca18cd8685531f2092a52d45d/tests/support/golden_snapshot.py)
+- **S20** — [Raw-call migration guard](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/tests/migration_guard.rs)
+- **S21** — [No-Tokio dependency audit](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/tests/no_tokio_dependency.rs)
+- **S22** — [Local test and release gate wiring](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/Makefile)
+- **S23** — [Existing Actions workflow](https://github.com/joshuarli/shadowdriver/blob/432264292852e7c48ce19593f5718f2512ec57d9/.github/workflows/ci.yml)
+- **S24** — [Observed HEAD Actions run](https://github.com/joshuarli/shadowdriver/actions/runs/35461114470/job/105945037747)
+- **C1** — [Cargo metadata feature/target resolution](https://doc.rust-lang.org/cargo/commands/cargo-metadata.html)
+- **C2** — [Cargo test workspace/default-member semantics](https://doc.rust-lang.org/cargo/commands/cargo-test.html)
+- **U1** — [Original cdpkit reference revision](https://github.com/yie1d/cdpkit-rs/tree/4515e3f6fd235c6765bfbd8885516691d78b744c)
+- **U2** — [Authoritative CDP protocol definitions](https://github.com/ChromeDevTools/devtools-protocol)
