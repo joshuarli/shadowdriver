@@ -1512,11 +1512,19 @@ pub mod types {
                 Self::SubresourceFilter => "subresource-filter",
                 Self::ContentType => "content-type",
                 Self::CoepFrameResourceNeedsCoepHeader => "coep-frame-resource-needs-coep-header",
-                Self::CoopSandboxedIframeCannotNavigateToCoopPage => "coop-sandboxed-iframe-cannot-navigate-to-coop-page",
+                Self::CoopSandboxedIframeCannotNavigateToCoopPage => {
+                    "coop-sandboxed-iframe-cannot-navigate-to-coop-page"
+                }
                 Self::CorpNotSameOrigin => "corp-not-same-origin",
-                Self::CorpNotSameOriginAfterDefaultedToSameOriginByCoep => "corp-not-same-origin-after-defaulted-to-same-origin-by-coep",
-                Self::CorpNotSameOriginAfterDefaultedToSameOriginByDip => "corp-not-same-origin-after-defaulted-to-same-origin-by-dip",
-                Self::CorpNotSameOriginAfterDefaultedToSameOriginByCoepAndDip => "corp-not-same-origin-after-defaulted-to-same-origin-by-coep-and-dip",
+                Self::CorpNotSameOriginAfterDefaultedToSameOriginByCoep => {
+                    "corp-not-same-origin-after-defaulted-to-same-origin-by-coep"
+                }
+                Self::CorpNotSameOriginAfterDefaultedToSameOriginByDip => {
+                    "corp-not-same-origin-after-defaulted-to-same-origin-by-dip"
+                }
+                Self::CorpNotSameOriginAfterDefaultedToSameOriginByCoepAndDip => {
+                    "corp-not-same-origin-after-defaulted-to-same-origin-by-coep-and-dip"
+                }
                 Self::CorpNotSameSite => "corp-not-same-site",
                 Self::SriMessageSignatureMismatch => "sri-message-signature-mismatch",
                 Self::UnknownValue(value) => value.as_str(),
@@ -1535,12 +1543,22 @@ pub mod types {
                 "integrity" => Ok(Self::Integrity),
                 "subresource-filter" => Ok(Self::SubresourceFilter),
                 "content-type" => Ok(Self::ContentType),
-                "coep-frame-resource-needs-coep-header" => Ok(Self::CoepFrameResourceNeedsCoepHeader),
-                "coop-sandboxed-iframe-cannot-navigate-to-coop-page" => Ok(Self::CoopSandboxedIframeCannotNavigateToCoopPage),
+                "coep-frame-resource-needs-coep-header" => {
+                    Ok(Self::CoepFrameResourceNeedsCoepHeader)
+                }
+                "coop-sandboxed-iframe-cannot-navigate-to-coop-page" => {
+                    Ok(Self::CoopSandboxedIframeCannotNavigateToCoopPage)
+                }
                 "corp-not-same-origin" => Ok(Self::CorpNotSameOrigin),
-                "corp-not-same-origin-after-defaulted-to-same-origin-by-coep" => Ok(Self::CorpNotSameOriginAfterDefaultedToSameOriginByCoep),
-                "corp-not-same-origin-after-defaulted-to-same-origin-by-dip" => Ok(Self::CorpNotSameOriginAfterDefaultedToSameOriginByDip),
-                "corp-not-same-origin-after-defaulted-to-same-origin-by-coep-and-dip" => Ok(Self::CorpNotSameOriginAfterDefaultedToSameOriginByCoepAndDip),
+                "corp-not-same-origin-after-defaulted-to-same-origin-by-coep" => {
+                    Ok(Self::CorpNotSameOriginAfterDefaultedToSameOriginByCoep)
+                }
+                "corp-not-same-origin-after-defaulted-to-same-origin-by-dip" => {
+                    Ok(Self::CorpNotSameOriginAfterDefaultedToSameOriginByDip)
+                }
+                "corp-not-same-origin-after-defaulted-to-same-origin-by-coep-and-dip" => {
+                    Ok(Self::CorpNotSameOriginAfterDefaultedToSameOriginByCoepAndDip)
+                }
                 "corp-not-same-site" => Ok(Self::CorpNotSameSite),
                 "sri-message-signature-mismatch" => Ok(Self::SriMessageSignatureMismatch),
                 _ => Ok(Self::UnknownValue(s.to_string())),
@@ -1620,8 +1638,12 @@ pub mod types {
                 Self::PreflightInvalidAllowCredentials => "PreflightInvalidAllowCredentials",
                 Self::PreflightMissingAllowExternal => "PreflightMissingAllowExternal",
                 Self::PreflightInvalidAllowExternal => "PreflightInvalidAllowExternal",
-                Self::InvalidAllowMethodsPreflightResponse => "InvalidAllowMethodsPreflightResponse",
-                Self::InvalidAllowHeadersPreflightResponse => "InvalidAllowHeadersPreflightResponse",
+                Self::InvalidAllowMethodsPreflightResponse => {
+                    "InvalidAllowMethodsPreflightResponse"
+                }
+                Self::InvalidAllowHeadersPreflightResponse => {
+                    "InvalidAllowHeadersPreflightResponse"
+                }
                 Self::MethodDisallowedByPreflightResponse => "MethodDisallowedByPreflightResponse",
                 Self::HeaderDisallowedByPreflightResponse => "HeaderDisallowedByPreflightResponse",
                 Self::RedirectContainsCredentials => "RedirectContainsCredentials",
@@ -1650,21 +1672,33 @@ pub mod types {
                 "PreflightDisallowedRedirect" => Ok(Self::PreflightDisallowedRedirect),
                 "PreflightWildcardOriginNotAllowed" => Ok(Self::PreflightWildcardOriginNotAllowed),
                 "PreflightMissingAllowOriginHeader" => Ok(Self::PreflightMissingAllowOriginHeader),
-                "PreflightMultipleAllowOriginValues" => Ok(Self::PreflightMultipleAllowOriginValues),
+                "PreflightMultipleAllowOriginValues" => {
+                    Ok(Self::PreflightMultipleAllowOriginValues)
+                }
                 "PreflightInvalidAllowOriginValue" => Ok(Self::PreflightInvalidAllowOriginValue),
                 "PreflightAllowOriginMismatch" => Ok(Self::PreflightAllowOriginMismatch),
                 "PreflightInvalidAllowCredentials" => Ok(Self::PreflightInvalidAllowCredentials),
                 "PreflightMissingAllowExternal" => Ok(Self::PreflightMissingAllowExternal),
                 "PreflightInvalidAllowExternal" => Ok(Self::PreflightInvalidAllowExternal),
-                "InvalidAllowMethodsPreflightResponse" => Ok(Self::InvalidAllowMethodsPreflightResponse),
-                "InvalidAllowHeadersPreflightResponse" => Ok(Self::InvalidAllowHeadersPreflightResponse),
-                "MethodDisallowedByPreflightResponse" => Ok(Self::MethodDisallowedByPreflightResponse),
-                "HeaderDisallowedByPreflightResponse" => Ok(Self::HeaderDisallowedByPreflightResponse),
+                "InvalidAllowMethodsPreflightResponse" => {
+                    Ok(Self::InvalidAllowMethodsPreflightResponse)
+                }
+                "InvalidAllowHeadersPreflightResponse" => {
+                    Ok(Self::InvalidAllowHeadersPreflightResponse)
+                }
+                "MethodDisallowedByPreflightResponse" => {
+                    Ok(Self::MethodDisallowedByPreflightResponse)
+                }
+                "HeaderDisallowedByPreflightResponse" => {
+                    Ok(Self::HeaderDisallowedByPreflightResponse)
+                }
                 "RedirectContainsCredentials" => Ok(Self::RedirectContainsCredentials),
                 "InsecurePrivateNetwork" => Ok(Self::InsecurePrivateNetwork),
                 "InvalidPrivateNetworkAccess" => Ok(Self::InvalidPrivateNetworkAccess),
                 "NoCorsRedirectModeNotFollow" => Ok(Self::NoCorsRedirectModeNotFollow),
-                "LocalNetworkAccessPermissionDenied" => Ok(Self::LocalNetworkAccessPermissionDenied),
+                "LocalNetworkAccessPermissionDenied" => {
+                    Ok(Self::LocalNetworkAccessPermissionDenied)
+                }
                 _ => Ok(Self::UnknownValue(s.to_string())),
             }
         }
@@ -2198,7 +2232,9 @@ pub mod types {
                 Self::UnknownError => "UnknownError",
                 Self::SchemefulSameSiteStrict => "SchemefulSameSiteStrict",
                 Self::SchemefulSameSiteLax => "SchemefulSameSiteLax",
-                Self::SchemefulSameSiteUnspecifiedTreatedAsLax => "SchemefulSameSiteUnspecifiedTreatedAsLax",
+                Self::SchemefulSameSiteUnspecifiedTreatedAsLax => {
+                    "SchemefulSameSiteUnspecifiedTreatedAsLax"
+                }
                 Self::NameValuePairExceedsMaxSize => "NameValuePairExceedsMaxSize",
                 Self::DisallowedCharacter => "DisallowedCharacter",
                 Self::NoCookieContent => "NoCookieContent",
@@ -2226,7 +2262,9 @@ pub mod types {
                 "UnknownError" => Ok(Self::UnknownError),
                 "SchemefulSameSiteStrict" => Ok(Self::SchemefulSameSiteStrict),
                 "SchemefulSameSiteLax" => Ok(Self::SchemefulSameSiteLax),
-                "SchemefulSameSiteUnspecifiedTreatedAsLax" => Ok(Self::SchemefulSameSiteUnspecifiedTreatedAsLax),
+                "SchemefulSameSiteUnspecifiedTreatedAsLax" => {
+                    Ok(Self::SchemefulSameSiteUnspecifiedTreatedAsLax)
+                }
                 "NameValuePairExceedsMaxSize" => Ok(Self::NameValuePairExceedsMaxSize),
                 "DisallowedCharacter" => Ok(Self::DisallowedCharacter),
                 "NoCookieContent" => Ok(Self::NoCookieContent),
@@ -2292,7 +2330,9 @@ pub mod types {
                 Self::UnknownError => "UnknownError",
                 Self::SchemefulSameSiteStrict => "SchemefulSameSiteStrict",
                 Self::SchemefulSameSiteLax => "SchemefulSameSiteLax",
-                Self::SchemefulSameSiteUnspecifiedTreatedAsLax => "SchemefulSameSiteUnspecifiedTreatedAsLax",
+                Self::SchemefulSameSiteUnspecifiedTreatedAsLax => {
+                    "SchemefulSameSiteUnspecifiedTreatedAsLax"
+                }
                 Self::NameValuePairExceedsMaxSize => "NameValuePairExceedsMaxSize",
                 Self::PortMismatch => "PortMismatch",
                 Self::SchemeMismatch => "SchemeMismatch",
@@ -2318,7 +2358,9 @@ pub mod types {
                 "UnknownError" => Ok(Self::UnknownError),
                 "SchemefulSameSiteStrict" => Ok(Self::SchemefulSameSiteStrict),
                 "SchemefulSameSiteLax" => Ok(Self::SchemefulSameSiteLax),
-                "SchemefulSameSiteUnspecifiedTreatedAsLax" => Ok(Self::SchemefulSameSiteUnspecifiedTreatedAsLax),
+                "SchemefulSameSiteUnspecifiedTreatedAsLax" => {
+                    Ok(Self::SchemefulSameSiteUnspecifiedTreatedAsLax)
+                }
                 "NameValuePairExceedsMaxSize" => Ok(Self::NameValuePairExceedsMaxSize),
                 "PortMismatch" => Ok(Self::PortMismatch),
                 "SchemeMismatch" => Ok(Self::SchemeMismatch),
@@ -3603,9 +3645,13 @@ pub mod types {
                 Self::MismatchedSessionId => "MismatchedSessionId",
                 Self::MissingScope => "MissingScope",
                 Self::NoCredentials => "NoCredentials",
-                Self::SubdomainRegistrationWellKnownUnavailable => "SubdomainRegistrationWellKnownUnavailable",
+                Self::SubdomainRegistrationWellKnownUnavailable => {
+                    "SubdomainRegistrationWellKnownUnavailable"
+                }
                 Self::SubdomainRegistrationUnauthorized => "SubdomainRegistrationUnauthorized",
-                Self::SubdomainRegistrationWellKnownMalformed => "SubdomainRegistrationWellKnownMalformed",
+                Self::SubdomainRegistrationWellKnownMalformed => {
+                    "SubdomainRegistrationWellKnownMalformed"
+                }
                 Self::SessionProviderWellKnownUnavailable => "SessionProviderWellKnownUnavailable",
                 Self::RelyingPartyWellKnownUnavailable => "RelyingPartyWellKnownUnavailable",
                 Self::FederatedKeyThumbprintMismatch => "FederatedKeyThumbprintMismatch",
@@ -3634,26 +3680,48 @@ pub mod types {
                 Self::InvalidScopeIncludeSite => "InvalidScopeIncludeSite",
                 Self::MissingScopeIncludeSite => "MissingScopeIncludeSite",
                 Self::FederatedNotAuthorizedByProvider => "FederatedNotAuthorizedByProvider",
-                Self::FederatedNotAuthorizedByRelyingParty => "FederatedNotAuthorizedByRelyingParty",
+                Self::FederatedNotAuthorizedByRelyingParty => {
+                    "FederatedNotAuthorizedByRelyingParty"
+                }
                 Self::SessionProviderWellKnownMalformed => "SessionProviderWellKnownMalformed",
-                Self::SessionProviderWellKnownHasProviderOrigin => "SessionProviderWellKnownHasProviderOrigin",
+                Self::SessionProviderWellKnownHasProviderOrigin => {
+                    "SessionProviderWellKnownHasProviderOrigin"
+                }
                 Self::RelyingPartyWellKnownMalformed => "RelyingPartyWellKnownMalformed",
-                Self::RelyingPartyWellKnownHasRelyingOrigins => "RelyingPartyWellKnownHasRelyingOrigins",
-                Self::InvalidFederatedSessionProviderSessionMissing => "InvalidFederatedSessionProviderSessionMissing",
-                Self::InvalidFederatedSessionWrongProviderOrigin => "InvalidFederatedSessionWrongProviderOrigin",
-                Self::InvalidCredentialsCookieCreationTime => "InvalidCredentialsCookieCreationTime",
+                Self::RelyingPartyWellKnownHasRelyingOrigins => {
+                    "RelyingPartyWellKnownHasRelyingOrigins"
+                }
+                Self::InvalidFederatedSessionProviderSessionMissing => {
+                    "InvalidFederatedSessionProviderSessionMissing"
+                }
+                Self::InvalidFederatedSessionWrongProviderOrigin => {
+                    "InvalidFederatedSessionWrongProviderOrigin"
+                }
+                Self::InvalidCredentialsCookieCreationTime => {
+                    "InvalidCredentialsCookieCreationTime"
+                }
                 Self::InvalidCredentialsCookieName => "InvalidCredentialsCookieName",
                 Self::InvalidCredentialsCookieParsing => "InvalidCredentialsCookieParsing",
-                Self::InvalidCredentialsCookieUnpermittedAttribute => "InvalidCredentialsCookieUnpermittedAttribute",
-                Self::InvalidCredentialsCookieInvalidDomain => "InvalidCredentialsCookieInvalidDomain",
+                Self::InvalidCredentialsCookieUnpermittedAttribute => {
+                    "InvalidCredentialsCookieUnpermittedAttribute"
+                }
+                Self::InvalidCredentialsCookieInvalidDomain => {
+                    "InvalidCredentialsCookieInvalidDomain"
+                }
                 Self::InvalidCredentialsCookiePrefix => "InvalidCredentialsCookiePrefix",
                 Self::InvalidScopeRulePath => "InvalidScopeRulePath",
                 Self::InvalidScopeRuleHostPattern => "InvalidScopeRuleHostPattern",
-                Self::ScopeRuleOriginScopedHostPatternMismatch => "ScopeRuleOriginScopedHostPatternMismatch",
-                Self::ScopeRuleSiteScopedHostPatternMismatch => "ScopeRuleSiteScopedHostPatternMismatch",
+                Self::ScopeRuleOriginScopedHostPatternMismatch => {
+                    "ScopeRuleOriginScopedHostPatternMismatch"
+                }
+                Self::ScopeRuleSiteScopedHostPatternMismatch => {
+                    "ScopeRuleSiteScopedHostPatternMismatch"
+                }
                 Self::SigningQuotaExceeded => "SigningQuotaExceeded",
                 Self::InvalidConfigJson => "InvalidConfigJson",
-                Self::InvalidFederatedSessionProviderFailedToRestoreKey => "InvalidFederatedSessionProviderFailedToRestoreKey",
+                Self::InvalidFederatedSessionProviderFailedToRestoreKey => {
+                    "InvalidFederatedSessionProviderFailedToRestoreKey"
+                }
                 Self::FailedToUnwrapKey => "FailedToUnwrapKey",
                 Self::SessionDeletedDuringRefresh => "SessionDeletedDuringRefresh",
                 Self::UnknownValue(value) => value.as_str(),
@@ -3679,10 +3747,16 @@ pub mod types {
                 "MismatchedSessionId" => Ok(Self::MismatchedSessionId),
                 "MissingScope" => Ok(Self::MissingScope),
                 "NoCredentials" => Ok(Self::NoCredentials),
-                "SubdomainRegistrationWellKnownUnavailable" => Ok(Self::SubdomainRegistrationWellKnownUnavailable),
+                "SubdomainRegistrationWellKnownUnavailable" => {
+                    Ok(Self::SubdomainRegistrationWellKnownUnavailable)
+                }
                 "SubdomainRegistrationUnauthorized" => Ok(Self::SubdomainRegistrationUnauthorized),
-                "SubdomainRegistrationWellKnownMalformed" => Ok(Self::SubdomainRegistrationWellKnownMalformed),
-                "SessionProviderWellKnownUnavailable" => Ok(Self::SessionProviderWellKnownUnavailable),
+                "SubdomainRegistrationWellKnownMalformed" => {
+                    Ok(Self::SubdomainRegistrationWellKnownMalformed)
+                }
+                "SessionProviderWellKnownUnavailable" => {
+                    Ok(Self::SessionProviderWellKnownUnavailable)
+                }
                 "RelyingPartyWellKnownUnavailable" => Ok(Self::RelyingPartyWellKnownUnavailable),
                 "FederatedKeyThumbprintMismatch" => Ok(Self::FederatedKeyThumbprintMismatch),
                 "InvalidFederatedSessionUrl" => Ok(Self::InvalidFederatedSessionUrl),
@@ -3701,7 +3775,9 @@ pub mod types {
                 "InvalidScopeOrigin" => Ok(Self::InvalidScopeOrigin),
                 "ScopeOriginContainsPath" => Ok(Self::ScopeOriginContainsPath),
                 "RefreshInitiatorNotString" => Ok(Self::RefreshInitiatorNotString),
-                "RefreshInitiatorInvalidHostPattern" => Ok(Self::RefreshInitiatorInvalidHostPattern),
+                "RefreshInitiatorInvalidHostPattern" => {
+                    Ok(Self::RefreshInitiatorInvalidHostPattern)
+                }
                 "InvalidScopeSpecification" => Ok(Self::InvalidScopeSpecification),
                 "MissingScopeSpecificationType" => Ok(Self::MissingScopeSpecificationType),
                 "EmptyScopeSpecificationDomain" => Ok(Self::EmptyScopeSpecificationDomain),
@@ -3710,26 +3786,48 @@ pub mod types {
                 "InvalidScopeIncludeSite" => Ok(Self::InvalidScopeIncludeSite),
                 "MissingScopeIncludeSite" => Ok(Self::MissingScopeIncludeSite),
                 "FederatedNotAuthorizedByProvider" => Ok(Self::FederatedNotAuthorizedByProvider),
-                "FederatedNotAuthorizedByRelyingParty" => Ok(Self::FederatedNotAuthorizedByRelyingParty),
+                "FederatedNotAuthorizedByRelyingParty" => {
+                    Ok(Self::FederatedNotAuthorizedByRelyingParty)
+                }
                 "SessionProviderWellKnownMalformed" => Ok(Self::SessionProviderWellKnownMalformed),
-                "SessionProviderWellKnownHasProviderOrigin" => Ok(Self::SessionProviderWellKnownHasProviderOrigin),
+                "SessionProviderWellKnownHasProviderOrigin" => {
+                    Ok(Self::SessionProviderWellKnownHasProviderOrigin)
+                }
                 "RelyingPartyWellKnownMalformed" => Ok(Self::RelyingPartyWellKnownMalformed),
-                "RelyingPartyWellKnownHasRelyingOrigins" => Ok(Self::RelyingPartyWellKnownHasRelyingOrigins),
-                "InvalidFederatedSessionProviderSessionMissing" => Ok(Self::InvalidFederatedSessionProviderSessionMissing),
-                "InvalidFederatedSessionWrongProviderOrigin" => Ok(Self::InvalidFederatedSessionWrongProviderOrigin),
-                "InvalidCredentialsCookieCreationTime" => Ok(Self::InvalidCredentialsCookieCreationTime),
+                "RelyingPartyWellKnownHasRelyingOrigins" => {
+                    Ok(Self::RelyingPartyWellKnownHasRelyingOrigins)
+                }
+                "InvalidFederatedSessionProviderSessionMissing" => {
+                    Ok(Self::InvalidFederatedSessionProviderSessionMissing)
+                }
+                "InvalidFederatedSessionWrongProviderOrigin" => {
+                    Ok(Self::InvalidFederatedSessionWrongProviderOrigin)
+                }
+                "InvalidCredentialsCookieCreationTime" => {
+                    Ok(Self::InvalidCredentialsCookieCreationTime)
+                }
                 "InvalidCredentialsCookieName" => Ok(Self::InvalidCredentialsCookieName),
                 "InvalidCredentialsCookieParsing" => Ok(Self::InvalidCredentialsCookieParsing),
-                "InvalidCredentialsCookieUnpermittedAttribute" => Ok(Self::InvalidCredentialsCookieUnpermittedAttribute),
-                "InvalidCredentialsCookieInvalidDomain" => Ok(Self::InvalidCredentialsCookieInvalidDomain),
+                "InvalidCredentialsCookieUnpermittedAttribute" => {
+                    Ok(Self::InvalidCredentialsCookieUnpermittedAttribute)
+                }
+                "InvalidCredentialsCookieInvalidDomain" => {
+                    Ok(Self::InvalidCredentialsCookieInvalidDomain)
+                }
                 "InvalidCredentialsCookiePrefix" => Ok(Self::InvalidCredentialsCookiePrefix),
                 "InvalidScopeRulePath" => Ok(Self::InvalidScopeRulePath),
                 "InvalidScopeRuleHostPattern" => Ok(Self::InvalidScopeRuleHostPattern),
-                "ScopeRuleOriginScopedHostPatternMismatch" => Ok(Self::ScopeRuleOriginScopedHostPatternMismatch),
-                "ScopeRuleSiteScopedHostPatternMismatch" => Ok(Self::ScopeRuleSiteScopedHostPatternMismatch),
+                "ScopeRuleOriginScopedHostPatternMismatch" => {
+                    Ok(Self::ScopeRuleOriginScopedHostPatternMismatch)
+                }
+                "ScopeRuleSiteScopedHostPatternMismatch" => {
+                    Ok(Self::ScopeRuleSiteScopedHostPatternMismatch)
+                }
                 "SigningQuotaExceeded" => Ok(Self::SigningQuotaExceeded),
                 "InvalidConfigJson" => Ok(Self::InvalidConfigJson),
-                "InvalidFederatedSessionProviderFailedToRestoreKey" => Ok(Self::InvalidFederatedSessionProviderFailedToRestoreKey),
+                "InvalidFederatedSessionProviderFailedToRestoreKey" => {
+                    Ok(Self::InvalidFederatedSessionProviderFailedToRestoreKey)
+                }
                 "FailedToUnwrapKey" => Ok(Self::FailedToUnwrapKey),
                 "SessionDeletedDuringRefresh" => Ok(Self::SessionDeletedDuringRefresh),
                 _ => Ok(Self::UnknownValue(s.to_string())),
@@ -3831,7 +3929,6 @@ pub mod types {
         pub disable_cache: bool,
         pub include_credentials: bool,
     }
-
 }
 
 /// Response types returned by methods in this domain.
@@ -3960,14 +4057,13 @@ pub mod responses {
     pub struct LoadNetworkResourceResponse {
         pub resource: types::LoadNetworkResourcePageResult,
     }
-
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::types;
     use super::responses;
+    use super::types;
 
     /// Sets a list of content encodings that will be accepted. Empty list means no encoding is accepted.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
@@ -3980,11 +4076,12 @@ pub mod methods {
 
     impl SetAcceptedEncodings {
         pub fn new(encodings: Vec<types::ContentEncoding>) -> Self {
-            Self {
-                encodings,
-            }
+            Self { encodings }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3998,15 +4095,16 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct ClearAcceptedEncodingsOverride {
-    }
+    pub struct ClearAcceptedEncodingsOverride {}
 
     impl ClearAcceptedEncodingsOverride {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4020,15 +4118,16 @@ pub mod methods {
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct CanClearBrowserCache {
-    }
+    pub struct CanClearBrowserCache {}
 
     impl CanClearBrowserCache {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::CanClearBrowserCacheResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::CanClearBrowserCacheResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4042,15 +4141,16 @@ pub mod methods {
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct CanClearBrowserCookies {
-    }
+    pub struct CanClearBrowserCookies {}
 
     impl CanClearBrowserCookies {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::CanClearBrowserCookiesResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::CanClearBrowserCookiesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4064,15 +4164,16 @@ pub mod methods {
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct CanEmulateNetworkConditions {
-    }
+    pub struct CanEmulateNetworkConditions {}
 
     impl CanEmulateNetworkConditions {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::CanEmulateNetworkConditionsResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::CanEmulateNetworkConditionsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4085,15 +4186,16 @@ pub mod methods {
     /// Clears browser cache.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct ClearBrowserCache {
-    }
+    pub struct ClearBrowserCache {}
 
     impl ClearBrowserCache {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4106,15 +4208,16 @@ pub mod methods {
     /// Clears browser cookies.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct ClearBrowserCookies {
-    }
+    pub struct ClearBrowserCookies {}
 
     impl ClearBrowserCookies {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4198,11 +4301,17 @@ pub mod methods {
             self
         }
 
-        pub fn with_auth_challenge_response(mut self, auth_challenge_response: types::AuthChallengeResponse) -> Self {
+        pub fn with_auth_challenge_response(
+            mut self,
+            auth_challenge_response: types::AuthChallengeResponse,
+        ) -> Self {
             self.auth_challenge_response = Some(auth_challenge_response);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4263,7 +4372,10 @@ pub mod methods {
             self.partition_key = Some(partition_key);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4276,15 +4388,16 @@ pub mod methods {
     /// Disables network tracking, prevents network events from being sent to the client.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {
-    }
+    pub struct Disable {}
 
     impl Disable {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4325,7 +4438,12 @@ pub mod methods {
     }
 
     impl EmulateNetworkConditions {
-        pub fn new(offline: bool, latency: f64, download_throughput: f64, upload_throughput: f64) -> Self {
+        pub fn new(
+            offline: bool,
+            latency: f64,
+            download_throughput: f64,
+            upload_throughput: f64,
+        ) -> Self {
             Self {
                 offline,
                 latency,
@@ -4357,7 +4475,10 @@ pub mod methods {
             self.packet_reordering = Some(packet_reordering);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4379,13 +4500,19 @@ pub mod methods {
     }
 
     impl EmulateNetworkConditionsByRule {
-        pub fn new(offline: bool, matched_network_conditions: Vec<types::NetworkConditions>) -> Self {
+        pub fn new(
+            offline: bool,
+            matched_network_conditions: Vec<types::NetworkConditions>,
+        ) -> Self {
             Self {
                 offline,
                 matched_network_conditions,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::EmulateNetworkConditionsByRuleResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::EmulateNetworkConditionsByRuleResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4414,7 +4541,12 @@ pub mod methods {
     }
 
     impl OverrideNetworkState {
-        pub fn new(offline: bool, latency: f64, download_throughput: f64, upload_throughput: f64) -> Self {
+        pub fn new(
+            offline: bool,
+            latency: f64,
+            download_throughput: f64,
+            upload_throughput: f64,
+        ) -> Self {
             Self {
                 offline,
                 latency,
@@ -4428,7 +4560,10 @@ pub mod methods {
             self.connection_type = Some(connection_type);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4489,7 +4624,10 @@ pub mod methods {
             self
         }
 
-        pub fn with_report_direct_socket_traffic(mut self, report_direct_socket_traffic: bool) -> Self {
+        pub fn with_report_direct_socket_traffic(
+            mut self,
+            report_direct_socket_traffic: bool,
+        ) -> Self {
             self.report_direct_socket_traffic = Some(report_direct_socket_traffic);
             self
         }
@@ -4498,7 +4636,10 @@ pub mod methods {
             self.enable_durable_messages = Some(enable_durable_messages);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4538,7 +4679,10 @@ pub mod methods {
             self.max_resource_buffer_size = Some(max_resource_buffer_size);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4552,15 +4696,16 @@ pub mod methods {
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetAllCookies {
-    }
+    pub struct GetAllCookies {}
 
     impl GetAllCookies {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetAllCookiesResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetAllCookiesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4585,7 +4730,10 @@ pub mod methods {
                 origin: origin.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetCertificateResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetCertificateResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4606,16 +4754,17 @@ pub mod methods {
 
     impl GetCookies {
         pub fn new() -> Self {
-            Self {
-                urls: None,
-            }
+            Self { urls: None }
         }
 
         pub fn with_urls(mut self, urls: Vec<String>) -> Self {
             self.urls = Some(urls);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetCookiesResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetCookiesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4635,11 +4784,12 @@ pub mod methods {
 
     impl GetResponseBody {
         pub fn new(request_id: types::RequestId) -> Self {
-            Self {
-                request_id,
-            }
+            Self { request_id }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetResponseBodyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetResponseBodyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4659,11 +4809,12 @@ pub mod methods {
 
     impl GetRequestPostData {
         pub fn new(request_id: types::RequestId) -> Self {
-            Self {
-                request_id,
-            }
+            Self { request_id }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetRequestPostDataResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetRequestPostDataResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4684,11 +4835,12 @@ pub mod methods {
 
     impl GetResponseBodyForInterception {
         pub fn new(interception_id: types::InterceptionId) -> Self {
-            Self {
-                interception_id,
-            }
+            Self { interception_id }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetResponseBodyForInterceptionResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetResponseBodyForInterceptionResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4708,11 +4860,13 @@ pub mod methods {
 
     impl TakeResponseBodyForInterceptionAsStream {
         pub fn new(interception_id: types::InterceptionId) -> Self {
-            Self {
-                interception_id,
-            }
+            Self { interception_id }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::TakeResponseBodyForInterceptionAsStreamResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::TakeResponseBodyForInterceptionAsStreamResponse, crate::CdpError>
+        {
             target.send_cmd(self).await
         }
     }
@@ -4733,11 +4887,12 @@ pub mod methods {
 
     impl ReplayXhr {
         pub fn new(request_id: types::RequestId) -> Self {
-            Self {
-                request_id,
-            }
+            Self { request_id }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4783,7 +4938,10 @@ pub mod methods {
             self.is_regex = Some(is_regex);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SearchInResponseBodyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::SearchInResponseBodyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4824,7 +4982,10 @@ pub mod methods {
             self.urls = Some(urls);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4844,11 +5005,12 @@ pub mod methods {
 
     impl SetBypassServiceWorker {
         pub fn new(bypass: bool) -> Self {
-            Self {
-                bypass,
-            }
+            Self { bypass }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4868,11 +5030,12 @@ pub mod methods {
 
     impl SetCacheDisabled {
         pub fn new(cache_disabled: bool) -> Self {
-            Self {
-                cache_disabled,
-            }
+            Self { cache_disabled }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5002,7 +5165,10 @@ pub mod methods {
             self.partition_key = Some(partition_key);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SetCookieResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::SetCookieResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5022,11 +5188,12 @@ pub mod methods {
 
     impl SetCookies {
         pub fn new(cookies: Vec<types::CookieParam>) -> Self {
-            Self {
-                cookies,
-            }
+            Self { cookies }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5046,11 +5213,12 @@ pub mod methods {
 
     impl SetExtraHttpHeaders {
         pub fn new(headers: types::Headers) -> Self {
-            Self {
-                headers,
-            }
+            Self { headers }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5071,11 +5239,12 @@ pub mod methods {
 
     impl SetAttachDebugStack {
         pub fn new(enabled: bool) -> Self {
-            Self {
-                enabled,
-            }
+            Self { enabled }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5097,11 +5266,12 @@ pub mod methods {
 
     impl SetRequestInterception {
         pub fn new(patterns: Vec<types::RequestPattern>) -> Self {
-            Self {
-                patterns,
-            }
+            Self { patterns }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5150,11 +5320,17 @@ pub mod methods {
             self
         }
 
-        pub fn with_user_agent_metadata(mut self, user_agent_metadata: emulation::types::UserAgentMetadata) -> Self {
+        pub fn with_user_agent_metadata(
+            mut self,
+            user_agent_metadata: emulation::types::UserAgentMetadata,
+        ) -> Self {
             self.user_agent_metadata = Some(user_agent_metadata);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5175,11 +5351,12 @@ pub mod methods {
 
     impl StreamResourceContent {
         pub fn new(request_id: types::RequestId) -> Self {
-            Self {
-                request_id,
-            }
+            Self { request_id }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::StreamResourceContentResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::StreamResourceContentResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5201,16 +5378,17 @@ pub mod methods {
 
     impl GetSecurityIsolationStatus {
         pub fn new() -> Self {
-            Self {
-                frame_id: None,
-            }
+            Self { frame_id: None }
         }
 
         pub fn with_frame_id(mut self, frame_id: page::types::FrameId) -> Self {
             self.frame_id = Some(frame_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetSecurityIsolationStatusResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetSecurityIsolationStatusResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5231,11 +5409,12 @@ pub mod methods {
 
     impl EnableReportingApi {
         pub fn new(enable: bool) -> Self {
-            Self {
-                enable,
-            }
+            Self { enable }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5256,11 +5435,12 @@ pub mod methods {
 
     impl EnableDeviceBoundSessions {
         pub fn new(enable: bool) -> Self {
-            Self {
-                enable,
-            }
+            Self { enable }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5285,7 +5465,10 @@ pub mod methods {
                 origin: origin.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::FetchSchemefulSiteResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::FetchSchemefulSiteResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5322,7 +5505,10 @@ pub mod methods {
             self.frame_id = Some(frame_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::LoadNetworkResourceResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::LoadNetworkResourceResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5346,14 +5532,21 @@ pub mod methods {
     }
 
     impl SetCookieControls {
-        pub fn new(enable_third_party_cookie_restriction: bool, disable_third_party_cookie_metadata: bool, disable_third_party_cookie_heuristics: bool) -> Self {
+        pub fn new(
+            enable_third_party_cookie_restriction: bool,
+            disable_third_party_cookie_metadata: bool,
+            disable_third_party_cookie_heuristics: bool,
+        ) -> Self {
             Self {
                 enable_third_party_cookie_restriction,
                 disable_third_party_cookie_metadata,
                 disable_third_party_cookie_heuristics,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5362,7 +5555,6 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Network.setCookieControls";
     }
-
 }
 
 /// CDP events for this domain.
@@ -5423,7 +5615,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("Network.eventSourceMessageReceived").await
+            target
+                .event_stream("Network.eventSourceMessageReceived")
+                .await
         }
     }
 
@@ -5815,7 +6009,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("Network.webSocketHandshakeResponseReceived").await
+            target
+                .event_stream("Network.webSocketHandshakeResponseReceived")
+                .await
         }
     }
 
@@ -5841,7 +6037,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("Network.webSocketWillSendHandshakeRequest").await
+            target
+                .event_stream("Network.webSocketWillSendHandshakeRequest")
+                .await
         }
     }
 
@@ -5889,7 +6087,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("Network.webTransportConnectionEstablished").await
+            target
+                .event_stream("Network.webTransportConnectionEstablished")
+                .await
         }
     }
 
@@ -6029,7 +6229,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("Network.directTCPSocketChunkSent").await
+            target
+                .event_stream("Network.directTCPSocketChunkSent")
+                .await
         }
     }
 
@@ -6051,7 +6253,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("Network.directTCPSocketChunkReceived").await
+            target
+                .event_stream("Network.directTCPSocketChunkReceived")
+                .await
         }
     }
 
@@ -6072,7 +6276,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("Network.directUDPSocketJoinedMulticastGroup").await
+            target
+                .event_stream("Network.directUDPSocketJoinedMulticastGroup")
+                .await
         }
     }
 
@@ -6093,7 +6299,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("Network.directUDPSocketLeftMulticastGroup").await
+            target
+                .event_stream("Network.directUDPSocketLeftMulticastGroup")
+                .await
         }
     }
 
@@ -6208,7 +6416,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("Network.directUDPSocketChunkSent").await
+            target
+                .event_stream("Network.directUDPSocketChunkSent")
+                .await
         }
     }
 
@@ -6230,7 +6440,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("Network.directUDPSocketChunkReceived").await
+            target
+                .event_stream("Network.directUDPSocketChunkReceived")
+                .await
         }
     }
 
@@ -6266,7 +6478,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("Network.requestWillBeSentExtraInfo").await
+            target
+                .event_stream("Network.requestWillBeSentExtraInfo")
+                .await
         }
     }
 
@@ -6305,7 +6519,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("Network.responseReceivedExtraInfo").await
+            target
+                .event_stream("Network.responseReceivedExtraInfo")
+                .await
         }
     }
 
@@ -6328,7 +6544,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("Network.responseReceivedEarlyHints").await
+            target
+                .event_stream("Network.responseReceivedEarlyHints")
+                .await
         }
     }
 
@@ -6366,8 +6584,7 @@ pub mod events {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct PolicyUpdated {
-    }
+    pub struct PolicyUpdated {}
 
     impl crate::Event for PolicyUpdated {
         const METHOD: &'static str = "Network.policyUpdated";
@@ -6416,7 +6633,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("Network.reportingApiReportUpdated").await
+            target
+                .event_stream("Network.reportingApiReportUpdated")
+                .await
         }
     }
 
@@ -6437,7 +6656,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("Network.reportingApiEndpointsChangedForOrigin").await
+            target
+                .event_stream("Network.reportingApiEndpointsChangedForOrigin")
+                .await
         }
     }
 
@@ -6458,7 +6679,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("Network.deviceBoundSessionsAdded").await
+            target
+                .event_stream("Network.deviceBoundSessionsAdded")
+                .await
         }
     }
 
@@ -6490,9 +6713,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("Network.deviceBoundSessionEventOccurred").await
+            target
+                .event_stream("Network.deviceBoundSessionEventOccurred")
+                .await
         }
     }
-
 }
-

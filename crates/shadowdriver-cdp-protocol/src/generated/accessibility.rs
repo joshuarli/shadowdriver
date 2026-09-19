@@ -607,7 +607,6 @@ pub mod types {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub frame_id: Option<page::types::FrameId>,
     }
-
 }
 
 /// Response types returned by methods in this domain.
@@ -652,27 +651,27 @@ pub mod responses {
         /// A list of `Accessibility.AXNode` matching the specified attributes, including nodes that are ignored for accessibility.
         pub nodes: Vec<types::AXNode>,
     }
-
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::types;
     use super::responses;
+    use super::types;
 
     /// Disables the accessibility domain.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {
-    }
+    pub struct Disable {}
 
     impl Disable {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -685,15 +684,16 @@ pub mod methods {
     /// Enables the accessibility domain which causes `AXNodeId`s to remain consistent between method calls. This turns on accessibility for the page, which can impact performance until accessibility is disabled.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {
-    }
+    pub struct Enable {}
 
     impl Enable {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -751,7 +751,10 @@ pub mod methods {
             self.fetch_relatives = Some(fetch_relatives);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetPartialAxTreeResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetPartialAxTreeResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -791,7 +794,10 @@ pub mod methods {
             self.frame_id = Some(frame_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetFullAxTreeResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetFullAxTreeResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -813,16 +819,17 @@ pub mod methods {
 
     impl GetRootAxNode {
         pub fn new() -> Self {
-            Self {
-                frame_id: None,
-            }
+            Self { frame_id: None }
         }
 
         pub fn with_frame_id(mut self, frame_id: page::types::FrameId) -> Self {
             self.frame_id = Some(frame_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetRootAxNodeResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetRootAxNodeResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -871,7 +878,10 @@ pub mod methods {
             self.object_id = Some(object_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetAxNodeAndAncestorsResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetAxNodeAndAncestorsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -894,17 +904,17 @@ pub mod methods {
 
     impl GetChildAxNodes {
         pub fn new(id: types::AXNodeId) -> Self {
-            Self {
-                id,
-                frame_id: None,
-            }
+            Self { id, frame_id: None }
         }
 
         pub fn with_frame_id(mut self, frame_id: page::types::FrameId) -> Self {
             self.frame_id = Some(frame_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetChildAxNodesResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetChildAxNodesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -971,7 +981,10 @@ pub mod methods {
             self.role = Some(role.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::QueryAxTreeResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::QueryAxTreeResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -980,7 +993,6 @@ pub mod methods {
         type Response = responses::QueryAxTreeResponse;
         const METHOD: &'static str = "Accessibility.queryAXTree";
     }
-
 }
 
 /// CDP events for this domain.
@@ -1029,6 +1041,4 @@ pub mod events {
             target.event_stream("Accessibility.nodesUpdated").await
         }
     }
-
 }
-

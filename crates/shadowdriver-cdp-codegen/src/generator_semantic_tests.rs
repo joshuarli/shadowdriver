@@ -1,5 +1,5 @@
 use crate::{error::GeneratorError, generator, parser::Protocol};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{fs, process::Command};
 
 fn fixture_value() -> Value {
@@ -239,10 +239,12 @@ fn rejects_duplicate_declarations_and_generated_namespace_collisions() {
         .as_array_mut()
         .unwrap()
         .push(duplicate);
-    assert!(generate(vec![duplicate_domain])
-        .unwrap_err()
-        .to_string()
-        .contains("duplicate domain"));
+    assert!(
+        generate(vec![duplicate_domain])
+            .unwrap_err()
+            .to_string()
+            .contains("duplicate domain")
+    );
 
     let mut duplicate_type = fixture_value();
     let duplicate = alpha_domain(&mut duplicate_type)["types"][0].clone();
@@ -250,10 +252,12 @@ fn rejects_duplicate_declarations_and_generated_namespace_collisions() {
         .as_array_mut()
         .unwrap()
         .push(duplicate);
-    assert!(generate(vec![duplicate_type])
-        .unwrap_err()
-        .to_string()
-        .contains("duplicate declaration"));
+    assert!(
+        generate(vec![duplicate_type])
+            .unwrap_err()
+            .to_string()
+            .contains("duplicate declaration")
+    );
 
     let mut domain_collision = fixture_value();
     domain_collision["domains"] = json!([
@@ -556,7 +560,10 @@ fn main() {{
                 .arg(&source_path)
                 .args(crate::test_support::dependency_search_arguments(&deps))
                 .args(crate::test_support::extern_arguments("serde", serde_rlib))
-                .args(crate::test_support::extern_arguments("serde_json", serde_json_rlib))
+                .args(crate::test_support::extern_arguments(
+                    "serde_json",
+                    serde_json_rlib,
+                ))
                 .arg("-o")
                 .arg(&executable)
                 .output()
@@ -578,5 +585,3 @@ fn main() {{
         failures.join("\n---\n")
     );
 }
-
-

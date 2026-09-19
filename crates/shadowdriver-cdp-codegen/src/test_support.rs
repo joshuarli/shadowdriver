@@ -122,4 +122,3 @@ pub(crate) fn find_rlibs(directories: &[PathBuf], prefix: &str) -> Vec<PathBuf> 
     assert!(!rlibs.is_empty(), "no {prefix}* rlib was found");
     rlibs
 }
-

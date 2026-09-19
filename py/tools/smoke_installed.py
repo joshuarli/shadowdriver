@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import importlib.metadata
-import sys
 import sysconfig
 import tempfile
 from pathlib import Path

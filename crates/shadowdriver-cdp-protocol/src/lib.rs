@@ -85,7 +85,9 @@ pub struct EventStream<T> {
 }
 
 impl<T> EventStream<T> {
-    pub fn new(inner: Pin<Box<dyn futures_lite::Stream<Item = Result<T, CdpError>> + Send>>) -> Self {
+    pub fn new(
+        inner: Pin<Box<dyn futures_lite::Stream<Item = Result<T, CdpError>> + Send>>,
+    ) -> Self {
         Self { inner }
     }
 }
@@ -137,7 +139,9 @@ mod tests {
     #[test]
     fn empty_responses_require_an_object_result() {
         assert!(serde_json::from_value::<EmptyResponse>(serde_json::json!({})).is_ok());
-        assert!(serde_json::from_value::<EmptyResponse>(serde_json::json!({ "future": true })).is_ok());
+        assert!(
+            serde_json::from_value::<EmptyResponse>(serde_json::json!({ "future": true })).is_ok()
+        );
         assert!(serde_json::from_value::<EmptyResponse>(serde_json::Value::Null).is_err());
     }
 }

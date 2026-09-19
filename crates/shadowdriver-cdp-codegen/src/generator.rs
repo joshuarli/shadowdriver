@@ -103,9 +103,7 @@ fn generate_module_root(protocols: &[Protocol]) -> String {
 ///
 /// The body keeps its module wrapper so callers can either split it into its
 /// own file or concatenate it into a single module.
-fn generate_domain_bodies(
-    protocols: &[Protocol],
-) -> Result<Vec<(String, String)>, GeneratorError> {
+fn generate_domain_bodies(protocols: &[Protocol]) -> Result<Vec<(String, String)>, GeneratorError> {
     let semantic = SemanticModel::analyze(protocols)?;
 
     let mut all_domains: Vec<Domain> = Vec::new();
@@ -183,7 +181,6 @@ fn strip_module_wrapper(body: &str, module_name: &str) -> String {
     }
     stripped
 }
-
 
 fn build_domain_map(domains: &[Domain]) -> Result<HashMap<String, String>, GeneratorError> {
     let mut namespace = IdentifierNamespace::with_reserved("domains", GENERATED_PATH_ROOTS);

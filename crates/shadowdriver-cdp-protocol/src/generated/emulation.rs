@@ -671,7 +671,6 @@ pub mod types {
             f.write_str(self.as_ref())
         }
     }
-
 }
 
 /// Response types returned by methods in this domain.
@@ -710,28 +709,28 @@ pub mod responses {
     pub struct AddScreenResponse {
         pub screen_info: types::ScreenInfo,
     }
-
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::types;
     use super::responses;
+    use super::types;
 
     /// Tells whether emulation is supported.
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct CanEmulate {
-    }
+    pub struct CanEmulate {}
 
     impl CanEmulate {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::CanEmulateResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::CanEmulateResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -744,15 +743,16 @@ pub mod methods {
     /// Clears the overridden device metrics.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct ClearDeviceMetricsOverride {
-    }
+    pub struct ClearDeviceMetricsOverride {}
 
     impl ClearDeviceMetricsOverride {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -765,15 +765,16 @@ pub mod methods {
     /// Clears the overridden Geolocation Position and Error.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct ClearGeolocationOverride {
-    }
+    pub struct ClearGeolocationOverride {}
 
     impl ClearGeolocationOverride {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -787,15 +788,16 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct ResetPageScaleFactor {
-    }
+    pub struct ResetPageScaleFactor {}
 
     impl ResetPageScaleFactor {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -816,11 +818,12 @@ pub mod methods {
 
     impl SetFocusEmulationEnabled {
         pub fn new(enabled: bool) -> Self {
-            Self {
-                enabled,
-            }
+            Self { enabled }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -842,16 +845,17 @@ pub mod methods {
 
     impl SetAutoDarkModeOverride {
         pub fn new() -> Self {
-            Self {
-                enabled: None,
-            }
+            Self { enabled: None }
         }
 
         pub fn with_enabled(mut self, enabled: bool) -> Self {
             self.enabled = Some(enabled);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -871,11 +875,12 @@ pub mod methods {
 
     impl SetCpuThrottlingRate {
         pub fn new(rate: f64) -> Self {
-            Self {
-                rate,
-            }
+            Self { rate }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -896,16 +901,17 @@ pub mod methods {
 
     impl SetDefaultBackgroundColorOverride {
         pub fn new() -> Self {
-            Self {
-                color: None,
-            }
+            Self { color: None }
         }
 
         pub fn with_color(mut self, color: dom::types::RGBA) -> Self {
             self.color = Some(color);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -925,11 +931,12 @@ pub mod methods {
 
     impl SetSafeAreaInsetsOverride {
         pub fn new(insets: types::SafeAreaInsets) -> Self {
-            Self {
-                insets,
-            }
+            Self { insets }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1044,7 +1051,10 @@ pub mod methods {
             self
         }
 
-        pub fn with_screen_orientation(mut self, screen_orientation: types::ScreenOrientation) -> Self {
+        pub fn with_screen_orientation(
+            mut self,
+            screen_orientation: types::ScreenOrientation,
+        ) -> Self {
             self.screen_orientation = Some(screen_orientation);
             self
         }
@@ -1063,7 +1073,10 @@ pub mod methods {
             self.device_posture = Some(device_posture);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1083,11 +1096,12 @@ pub mod methods {
 
     impl SetDevicePostureOverride {
         pub fn new(posture: types::DevicePosture) -> Self {
-            Self {
-                posture,
-            }
+            Self { posture }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1101,15 +1115,16 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct ClearDevicePostureOverride {
-    }
+    pub struct ClearDevicePostureOverride {}
 
     impl ClearDevicePostureOverride {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1129,11 +1144,12 @@ pub mod methods {
 
     impl SetDisplayFeaturesOverride {
         pub fn new(features: Vec<types::DisplayFeature>) -> Self {
-            Self {
-                features,
-            }
+            Self { features }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1147,15 +1163,16 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct ClearDisplayFeaturesOverride {
-    }
+    pub struct ClearDisplayFeaturesOverride {}
 
     impl ClearDisplayFeaturesOverride {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1175,11 +1192,12 @@ pub mod methods {
 
     impl SetScrollbarsHidden {
         pub fn new(hidden: bool) -> Self {
-            Self {
-                hidden,
-            }
+            Self { hidden }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1199,11 +1217,12 @@ pub mod methods {
 
     impl SetDocumentCookieDisabled {
         pub fn new(disabled: bool) -> Self {
-            Self {
-                disabled,
-            }
+            Self { disabled }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1232,11 +1251,17 @@ pub mod methods {
             }
         }
 
-        pub fn with_configuration(mut self, configuration: types::SetEmitTouchEventsForMouseConfiguration) -> Self {
+        pub fn with_configuration(
+            mut self,
+            configuration: types::SetEmitTouchEventsForMouseConfiguration,
+        ) -> Self {
             self.configuration = Some(configuration);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1275,7 +1300,10 @@ pub mod methods {
             self.features = Some(features);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1296,11 +1324,12 @@ pub mod methods {
 
     impl SetEmulatedVisionDeficiency {
         pub fn new(type_: types::SetEmulatedVisionDeficiencyType) -> Self {
-            Self {
-                type_,
-            }
+            Self { type_ }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1320,16 +1349,17 @@ pub mod methods {
 
     impl SetEmulatedOsTextScale {
         pub fn new() -> Self {
-            Self {
-                scale: None,
-            }
+            Self { scale: None }
         }
 
         pub fn with_scale(mut self, scale: f64) -> Self {
             self.scale = Some(scale);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1413,7 +1443,10 @@ pub mod methods {
             self.speed = Some(speed);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1433,11 +1466,12 @@ pub mod methods {
 
     impl GetOverriddenSensorInformation {
         pub fn new(type_: types::SensorType) -> Self {
-            Self {
-                type_,
-            }
+            Self { type_ }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetOverriddenSensorInformationResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetOverriddenSensorInformationResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1472,7 +1506,10 @@ pub mod methods {
             self.metadata = Some(metadata);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1494,12 +1531,12 @@ pub mod methods {
 
     impl SetSensorOverrideReadings {
         pub fn new(type_: types::SensorType, reading: types::SensorReading) -> Self {
-            Self {
-                type_,
-                reading,
-            }
+            Self { type_, reading }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1533,7 +1570,10 @@ pub mod methods {
             self.metadata = Some(metadata);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1554,12 +1594,12 @@ pub mod methods {
 
     impl SetPressureStateOverride {
         pub fn new(source: types::PressureSource, state: types::PressureState) -> Self {
-            Self {
-                source,
-                state,
-            }
+            Self { source, state }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1593,7 +1633,10 @@ pub mod methods {
             self.own_contribution_estimate = Some(own_contribution_estimate);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1620,7 +1663,10 @@ pub mod methods {
                 is_screen_unlocked,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1633,15 +1679,16 @@ pub mod methods {
     /// Clears Idle state overrides.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct ClearIdleOverride {
-    }
+    pub struct ClearIdleOverride {}
 
     impl ClearIdleOverride {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1667,7 +1714,10 @@ pub mod methods {
                 platform: platform.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1688,11 +1738,12 @@ pub mod methods {
 
     impl SetPageScaleFactor {
         pub fn new(page_scale_factor: f64) -> Self {
-            Self {
-                page_scale_factor,
-            }
+            Self { page_scale_factor }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1712,11 +1763,12 @@ pub mod methods {
 
     impl SetScriptExecutionDisabled {
         pub fn new(value: bool) -> Self {
-            Self {
-                value,
-            }
+            Self { value }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1749,7 +1801,10 @@ pub mod methods {
             self.max_touch_points = Some(max_touch_points);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1791,16 +1846,26 @@ pub mod methods {
             self
         }
 
-        pub fn with_max_virtual_time_task_starvation_count(mut self, max_virtual_time_task_starvation_count: i64) -> Self {
-            self.max_virtual_time_task_starvation_count = Some(max_virtual_time_task_starvation_count);
+        pub fn with_max_virtual_time_task_starvation_count(
+            mut self,
+            max_virtual_time_task_starvation_count: i64,
+        ) -> Self {
+            self.max_virtual_time_task_starvation_count =
+                Some(max_virtual_time_task_starvation_count);
             self
         }
 
-        pub fn with_initial_virtual_time(mut self, initial_virtual_time: network::types::TimeSinceEpoch) -> Self {
+        pub fn with_initial_virtual_time(
+            mut self,
+            initial_virtual_time: network::types::TimeSinceEpoch,
+        ) -> Self {
             self.initial_virtual_time = Some(initial_virtual_time);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SetVirtualTimePolicyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::SetVirtualTimePolicyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1822,16 +1887,17 @@ pub mod methods {
 
     impl SetLocaleOverride {
         pub fn new() -> Self {
-            Self {
-                locale: None,
-            }
+            Self { locale: None }
         }
 
         pub fn with_locale(mut self, locale: impl Into<String>) -> Self {
             self.locale = Some(locale.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1855,7 +1921,10 @@ pub mod methods {
                 timezone_id: timezone_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1879,12 +1948,12 @@ pub mod methods {
 
     impl SetVisibleSize {
         pub fn new(width: i64, height: i64) -> Self {
-            Self {
-                width,
-                height,
-            }
+            Self { width, height }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1904,11 +1973,12 @@ pub mod methods {
 
     impl SetDisabledImageTypes {
         pub fn new(image_types: Vec<types::DisabledImageType>) -> Self {
-            Self {
-                image_types,
-            }
+            Self { image_types }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1939,7 +2009,10 @@ pub mod methods {
             self.data_saver_enabled = Some(data_saver_enabled);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1963,7 +2036,10 @@ pub mod methods {
                 hardware_concurrency,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2011,11 +2087,17 @@ pub mod methods {
             self
         }
 
-        pub fn with_user_agent_metadata(mut self, user_agent_metadata: types::UserAgentMetadata) -> Self {
+        pub fn with_user_agent_metadata(
+            mut self,
+            user_agent_metadata: types::UserAgentMetadata,
+        ) -> Self {
             self.user_agent_metadata = Some(user_agent_metadata);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2036,11 +2118,12 @@ pub mod methods {
 
     impl SetAutomationOverride {
         pub fn new(enabled: bool) -> Self {
-            Self {
-                enabled,
-            }
+            Self { enabled }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2061,11 +2144,12 @@ pub mod methods {
 
     impl SetSmallViewportHeightDifferenceOverride {
         pub fn new(difference: i64) -> Self {
-            Self {
-                difference,
-            }
+            Self { difference }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2079,15 +2163,16 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetScreenInfos {
-    }
+    pub struct GetScreenInfos {}
 
     impl GetScreenInfos {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetScreenInfosResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetScreenInfosResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2175,7 +2260,10 @@ pub mod methods {
             self.is_internal = Some(is_internal);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::AddScreenResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::AddScreenResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2195,11 +2283,12 @@ pub mod methods {
 
     impl RemoveScreen {
         pub fn new(screen_id: types::ScreenId) -> Self {
-            Self {
-                screen_id,
-            }
+            Self { screen_id }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2208,7 +2297,6 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.removeScreen";
     }
-
 }
 
 /// CDP events for this domain.
@@ -2220,8 +2308,7 @@ pub mod events {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct VirtualTimeBudgetExpired {
-    }
+    pub struct VirtualTimeBudgetExpired {}
 
     impl crate::Event for VirtualTimeBudgetExpired {
         const METHOD: &'static str = "Emulation.virtualTimeBudgetExpired";
@@ -2231,9 +2318,9 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target.event_stream("Emulation.virtualTimeBudgetExpired").await
+            target
+                .event_stream("Emulation.virtualTimeBudgetExpired")
+                .await
         }
     }
-
 }
-

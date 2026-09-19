@@ -412,7 +412,12 @@ async fn chromium_startup_environment(
     let environment = chromium_startup_environment_impl(options)
         .await
         .map_err(BackendError::new_err)?;
-    with_gil(|py| Py::new(py, pool::PyChromiumStartupEnvironment::from_rust(environment)))
+    with_gil(|py| {
+        Py::new(
+            py,
+            pool::PyChromiumStartupEnvironment::from_rust(environment),
+        )
+    })
 }
 
 #[pyfunction]

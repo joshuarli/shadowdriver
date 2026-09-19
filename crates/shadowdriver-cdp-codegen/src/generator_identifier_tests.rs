@@ -647,7 +647,6 @@ fn select_serde_rlib(
     ))
 }
 
-
 fn compile_rust_source(
     source_path: &Path,
     crate_name: &str,

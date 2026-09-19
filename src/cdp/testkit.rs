@@ -78,10 +78,7 @@ pub(crate) enum PeerDirective {
 #[derive(Clone, Debug)]
 pub(crate) enum PeerReport {
     /// The upgrade request as it arrived.
-    Handshake {
-        request_line: String,
-        key: String,
-    },
+    Handshake { request_line: String, key: String },
     /// One inbound frame.
     Frame {
         opcode: u8,
@@ -369,24 +366,27 @@ fn read_upgrade_request(
 ) -> Option<String> {
     let mut request_line = String::new();
     if let Err(error) = read_line(reader, &mut request_line) {
-        report(PeerReport::Failed(format!("reading the request line failed: {error}")));
+        report(PeerReport::Failed(format!(
+            "reading the request line failed: {error}"
+        )));
         return None;
     }
     let mut key = None;
     loop {
         let mut line = String::new();
         if let Err(error) = read_line(reader, &mut line) {
-            report(PeerReport::Failed(format!("reading headers failed: {error}")));
+            report(PeerReport::Failed(format!(
+                "reading headers failed: {error}"
+            )));
             return None;
         }
         if line == "\r\n" || line.is_empty() {
             break;
         }
-        if let Some((name, value)) = line.split_once(':') {
-            if name.eq_ignore_ascii_case("sec-websocket-key") {
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("sec-websocket-key") {
                 key = Some(value.trim().to_owned());
             }
-        }
     }
     let Some(key) = key else {
         report(PeerReport::Failed(
@@ -508,7 +508,9 @@ fn handshake_write(
     match writer.write_all(bytes).and_then(|()| writer.flush()) {
         Ok(()) => true,
         Err(error) => {
-            report(PeerReport::Failed(format!("handshake write failed: {error}")));
+            report(PeerReport::Failed(format!(
+                "handshake write failed: {error}"
+            )));
             false
         }
     }

@@ -79,7 +79,7 @@ pub(crate) mod testkit;
 pub(crate) mod wire;
 
 pub use connection::{Connection, ConnectionOptions, Session};
-pub use metrics::{CdpMetricsRegistry, CdpTransportMetrics, CommandClass, ConnectionRole};
+pub use metrics::{CdpMetricsRegistry, CdpTransportMetrics, ConnectionRole};
 
 use std::sync::atomic::{AtomicU64, Ordering};
 

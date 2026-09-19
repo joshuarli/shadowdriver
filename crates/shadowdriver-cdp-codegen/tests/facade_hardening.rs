@@ -7,7 +7,7 @@
 
 use fs2::FileExt;
 use shadowdriver_cdp_codegen::{
-    apply_snapshots, check, generate, CodegenPaths, OutputError, UpdateError,
+    CodegenPaths, OutputError, UpdateError, apply_snapshots, check, generate,
 };
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -69,12 +69,16 @@ fn facade_updates_every_destination_directory_and_cleans_artifacts() {
 
     apply_snapshots(&seeded.paths, protocol("Browser"), protocol("Runtime")).unwrap();
 
-    assert!(fs::read_to_string(seeded.paths.browser_json())
-        .unwrap()
-        .contains("\"domain\": \"Browser\""));
-    assert!(fs::read_to_string(seeded.paths.js_json())
-        .unwrap()
-        .contains("\"domain\": \"Runtime\""));
+    assert!(
+        fs::read_to_string(seeded.paths.browser_json())
+            .unwrap()
+            .contains("\"domain\": \"Browser\"")
+    );
+    assert!(
+        fs::read_to_string(seeded.paths.js_json())
+            .unwrap()
+            .contains("\"domain\": \"Runtime\"")
+    );
     let module_root = fs::read_to_string(seeded.generated.join("mod.rs")).unwrap();
     assert!(module_root.starts_with("// Auto-generated from Chrome DevTools Protocol"));
     assert!(seeded.generated.join("browser.rs").is_file());
@@ -114,10 +118,18 @@ fn generation_refuses_to_run_while_recovery_artifacts_remain() {
     let error = generate(&seeded.paths).expect_err("unresolved artifacts must stop generation");
 
     let message = error.to_string();
-    assert!(message.contains(".shadowdriver-cdp-stage-mod.rs-abandoned"), "{message}");
+    assert!(
+        message.contains(".shadowdriver-cdp-stage-mod.rs-abandoned"),
+        "{message}"
+    );
     assert_eq!(fs::read(&artifact).unwrap(), b"half written");
     for (path, contents) in before {
-        assert_eq!(fs::read(&path).unwrap(), contents, "{} was rewritten", path.display());
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            contents,
+            "{} was rewritten",
+            path.display()
+        );
     }
 }
 
@@ -176,9 +188,7 @@ fn concurrent_process_lock_refuses_the_facade_update() {
 fn shared_generated_directory_lock_refuses_update_across_protocol_directories() {
     let directory = tempfile::tempdir().unwrap();
     let seeded = seeded_paths(directory.path());
-    let lock_path = seeded
-        .generated
-        .join(".shadowdriver-cdp-codegen.lock");
+    let lock_path = seeded.generated.join(".shadowdriver-cdp-codegen.lock");
     let reported_lock_path = fs::canonicalize(&seeded.generated)
         .unwrap()
         .join(".shadowdriver-cdp-codegen.lock");
@@ -207,8 +217,7 @@ fn shared_generated_directory_lock_refuses_update_across_protocol_directories() 
 #[test]
 #[ignore = "subprocess helper"]
 fn hold_codegen_lock_for_parent() {
-    let lock_path =
-        PathBuf::from(std::env::var_os("SHADOWDRIVER_CODEGEN_TEST_LOCK_PATH").unwrap());
+    let lock_path = PathBuf::from(std::env::var_os("SHADOWDRIVER_CODEGEN_TEST_LOCK_PATH").unwrap());
     let ready_path =
         PathBuf::from(std::env::var_os("SHADOWDRIVER_CODEGEN_TEST_READY_PATH").unwrap());
     let release_path =

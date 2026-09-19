@@ -256,7 +256,6 @@ pub mod types {
 
     /// Array of timings, one per paint step.
     pub type PaintProfile = Vec<f64>;
-
 }
 
 /// Response types returned by methods in this domain.
@@ -308,14 +307,13 @@ pub mod responses {
         /// The array of canvas function calls.
         pub command_log: Vec<serde_json::Value>,
     }
-
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::types;
     use super::responses;
+    use super::types;
 
     /// Provides the reasons why the given layer was composited.
     #[derive(Debug, Clone, Serialize)]
@@ -327,11 +325,12 @@ pub mod methods {
 
     impl CompositingReasons {
         pub fn new(layer_id: types::LayerId) -> Self {
-            Self {
-                layer_id,
-            }
+            Self { layer_id }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::CompositingReasonsResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::CompositingReasonsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -344,15 +343,16 @@ pub mod methods {
     /// Disables compositing tree inspection.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {
-    }
+    pub struct Disable {}
 
     impl Disable {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -365,15 +365,16 @@ pub mod methods {
     /// Enables compositing tree inspection.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {
-    }
+    pub struct Enable {}
 
     impl Enable {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -393,11 +394,12 @@ pub mod methods {
 
     impl LoadSnapshot {
         pub fn new(tiles: Vec<types::PictureTile>) -> Self {
-            Self {
-                tiles,
-            }
+            Self { tiles }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::LoadSnapshotResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::LoadSnapshotResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -417,11 +419,12 @@ pub mod methods {
 
     impl MakeSnapshot {
         pub fn new(layer_id: types::LayerId) -> Self {
-            Self {
-                layer_id,
-            }
+            Self { layer_id }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::MakeSnapshotResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::MakeSnapshotResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -471,7 +474,10 @@ pub mod methods {
             self.clip_rect = Some(clip_rect);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::ProfileSnapshotResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::ProfileSnapshotResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -491,11 +497,12 @@ pub mod methods {
 
     impl ReleaseSnapshot {
         pub fn new(snapshot_id: types::SnapshotId) -> Self {
-            Self {
-                snapshot_id,
-            }
+            Self { snapshot_id }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -546,7 +553,10 @@ pub mod methods {
             self.scale = Some(scale);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::ReplaySnapshotResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::ReplaySnapshotResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -566,11 +576,12 @@ pub mod methods {
 
     impl SnapshotCommandLog {
         pub fn new(snapshot_id: types::SnapshotId) -> Self {
-            Self {
-                snapshot_id,
-            }
+            Self { snapshot_id }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SnapshotCommandLogResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::SnapshotCommandLogResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -579,7 +590,6 @@ pub mod methods {
         type Response = responses::SnapshotCommandLogResponse;
         const METHOD: &'static str = "LayerTree.snapshotCommandLog";
     }
-
 }
 
 /// CDP events for this domain.
@@ -626,6 +636,4 @@ pub mod events {
             target.event_stream("LayerTree.layerTreeDidChange").await
         }
     }
-
 }
-

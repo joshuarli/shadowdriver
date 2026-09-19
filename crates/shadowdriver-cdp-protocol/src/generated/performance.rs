@@ -79,7 +79,6 @@ pub mod types {
         /// Metric value.
         pub value: f64,
     }
-
 }
 
 /// Response types returned by methods in this domain.
@@ -93,27 +92,27 @@ pub mod responses {
         /// Current values for run-time metrics.
         pub metrics: Vec<types::Metric>,
     }
-
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::types;
     use super::responses;
+    use super::types;
 
     /// Disable collecting and reporting metrics.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {
-    }
+    pub struct Disable {}
 
     impl Disable {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -134,16 +133,17 @@ pub mod methods {
 
     impl Enable {
         pub fn new() -> Self {
-            Self {
-                time_domain: None,
-            }
+            Self { time_domain: None }
         }
 
         pub fn with_time_domain(mut self, time_domain: types::EnableTimeDomain) -> Self {
             self.time_domain = Some(time_domain);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -165,11 +165,12 @@ pub mod methods {
 
     impl SetTimeDomain {
         pub fn new(time_domain: types::SetTimeDomainTimeDomain) -> Self {
-            Self {
-                time_domain,
-            }
+            Self { time_domain }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -182,15 +183,16 @@ pub mod methods {
     /// Retrieve current values of run-time metrics.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetMetrics {
-    }
+    pub struct GetMetrics {}
 
     impl GetMetrics {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetMetricsResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetMetricsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -199,7 +201,6 @@ pub mod methods {
         type Response = responses::GetMetricsResponse;
         const METHOD: &'static str = "Performance.getMetrics";
     }
-
 }
 
 /// CDP events for this domain.
@@ -228,6 +229,4 @@ pub mod events {
             target.event_stream("Performance.metrics").await
         }
     }
-
 }
-

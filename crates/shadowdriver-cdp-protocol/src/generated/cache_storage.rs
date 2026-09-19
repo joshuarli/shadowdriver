@@ -175,7 +175,6 @@ pub mod types {
         /// Entry content, base64-encoded. (Encoded as a base64 string when passed over JSON)
         pub body: String,
     }
-
 }
 
 /// Response types returned by methods in this domain.
@@ -205,14 +204,13 @@ pub mod responses {
         /// Count of returned entries from this storage. If pathFilter is empty, it is the count of all entries from this storage.
         pub return_count: f64,
     }
-
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::types;
     use super::responses;
+    use super::types;
 
     /// Deletes a cache.
     #[derive(Debug, Clone, Serialize)]
@@ -224,11 +222,12 @@ pub mod methods {
 
     impl DeleteCache {
         pub fn new(cache_id: types::CacheId) -> Self {
-            Self {
-                cache_id,
-            }
+            Self { cache_id }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -255,7 +254,10 @@ pub mod methods {
                 request: request.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -299,11 +301,17 @@ pub mod methods {
             self
         }
 
-        pub fn with_storage_bucket(mut self, storage_bucket: storage::types::StorageBucket) -> Self {
+        pub fn with_storage_bucket(
+            mut self,
+            storage_bucket: storage::types::StorageBucket,
+        ) -> Self {
             self.storage_bucket = Some(storage_bucket);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::RequestCacheNamesResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::RequestCacheNamesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -327,14 +335,21 @@ pub mod methods {
     }
 
     impl RequestCachedResponse {
-        pub fn new(cache_id: types::CacheId, request_url: impl Into<String>, request_headers: Vec<types::Header>) -> Self {
+        pub fn new(
+            cache_id: types::CacheId,
+            request_url: impl Into<String>,
+            request_headers: Vec<types::Header>,
+        ) -> Self {
             Self {
                 cache_id,
                 request_url: request_url.into(),
                 request_headers,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::RequestCachedResponseResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::RequestCachedResponseResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -385,7 +400,10 @@ pub mod methods {
             self.path_filter = Some(path_filter.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::RequestEntriesResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::RequestEntriesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -394,6 +412,4 @@ pub mod methods {
         type Response = responses::RequestEntriesResponse;
         const METHOD: &'static str = "CacheStorage.requestEntries";
     }
-
 }
-

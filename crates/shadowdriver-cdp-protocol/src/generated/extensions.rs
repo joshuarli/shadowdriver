@@ -47,7 +47,6 @@ pub mod types {
             f.write_str(self.as_ref())
         }
     }
-
 }
 
 /// Response types returned by methods in this domain.
@@ -67,14 +66,13 @@ pub mod responses {
     pub struct GetStorageItemsResponse {
         pub data: serde_json::Value,
     }
-
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::types;
     use super::responses;
+    use super::types;
 
     /// Runs an extension default action. Available if the client is connected using the --remote-debugging-pipe flag and the --enable-unsafe-extension-debugging flag is set.
     #[derive(Debug, Clone, Serialize)]
@@ -93,7 +91,10 @@ pub mod methods {
                 target_id: target_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -126,7 +127,10 @@ pub mod methods {
             self.enable_in_incognito = Some(enable_in_incognito);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::LoadUnpackedResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::LoadUnpackedResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -146,11 +150,12 @@ pub mod methods {
 
     impl Uninstall {
         pub fn new(id: impl Into<String>) -> Self {
-            Self {
-                id: id.into(),
-            }
+            Self { id: id.into() }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -186,7 +191,10 @@ pub mod methods {
             self.keys = Some(keys);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetStorageItemsResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetStorageItemsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -209,14 +217,21 @@ pub mod methods {
     }
 
     impl RemoveStorageItems {
-        pub fn new(id: impl Into<String>, storage_area: types::StorageArea, keys: Vec<String>) -> Self {
+        pub fn new(
+            id: impl Into<String>,
+            storage_area: types::StorageArea,
+            keys: Vec<String>,
+        ) -> Self {
             Self {
                 id: id.into(),
                 storage_area,
                 keys,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -243,7 +258,10 @@ pub mod methods {
                 storage_area,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -266,14 +284,21 @@ pub mod methods {
     }
 
     impl SetStorageItems {
-        pub fn new(id: impl Into<String>, storage_area: types::StorageArea, values: serde_json::Value) -> Self {
+        pub fn new(
+            id: impl Into<String>,
+            storage_area: types::StorageArea,
+            values: serde_json::Value,
+        ) -> Self {
             Self {
                 id: id.into(),
                 storage_area,
                 values,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -282,6 +307,4 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Extensions.setStorageItems";
     }
-
 }
-

@@ -25,9 +25,7 @@ def script_hook(
     source: str = "() => {}",
     failure_policy: Any = shadowdriver.HookFailurePolicy.CONTINUE,
 ) -> shadowdriver.ScriptHook:
-    return shadowdriver.ScriptHook(
-        id=hook_id, phase=phase, source=source, failure_policy=failure_policy
-    )
+    return shadowdriver.ScriptHook(id=hook_id, phase=phase, source=source, failure_policy=failure_policy)
 
 
 def network_access(
@@ -88,9 +86,7 @@ def common_options(**overrides: Any) -> shadowdriver.BrowserCommonOptions:
     return shadowdriver.BrowserCommonOptions(**fields)
 
 
-def backend_options(
-    profile_dir: str | Path, **overrides: Any
-) -> shadowdriver.ChromiumBackendOptions:
+def backend_options(profile_dir: str | Path, **overrides: Any) -> shadowdriver.ChromiumBackendOptions:
     fields: dict[str, Any] = {
         "binary": Path("/usr/bin/false"),
         "profile_dir": profile_dir,
@@ -115,24 +111,13 @@ class TestEnums:
             shadowdriver.VisualStabilityMode,
         )
         assert isinstance(shadowdriver.HookPhase.BEFORE_CAPTURE, shadowdriver.HookPhase)
-        assert isinstance(
-            shadowdriver.HookFailurePolicy.FAIL_RENDER, shadowdriver.HookFailurePolicy
-        )
+        assert isinstance(shadowdriver.HookFailurePolicy.FAIL_RENDER, shadowdriver.HookFailurePolicy)
         assert isinstance(shadowdriver.RenderStage.TARGET_TEARDOWN, shadowdriver.RenderStage)
-        assert isinstance(
-            shadowdriver.ReadinessReason.DEADLINE, shadowdriver.ReadinessReason
-        )
-        assert (
-            shadowdriver.VisualStabilityMode.DISABLED
-            is not shadowdriver.VisualStabilityMode.LAYOUT_ONLY
-        )
+        assert isinstance(shadowdriver.ReadinessReason.DEADLINE, shadowdriver.ReadinessReason)
+        assert shadowdriver.VisualStabilityMode.DISABLED is not shadowdriver.VisualStabilityMode.LAYOUT_ONLY
 
     def test_render_stage_covers_every_stage_the_core_reports(self) -> None:
-        stages = {
-            name
-            for name in dir(shadowdriver.RenderStage)
-            if not name.startswith("_") and name != "as_str"
-        }
+        stages = {name for name in dir(shadowdriver.RenderStage) if not name.startswith("_") and name != "as_str"}
         assert len(stages) == 19
         assert {"BROWSER_ACQUISITION", "TARGET_CREATION", "NAVIGATION"} <= stages
 
@@ -272,14 +257,10 @@ class TestInputMirrors:
         assert isinstance(built.debug_trace_dir, Path)
 
     def test_browser_options_and_request_compose(self, tmp_path: Path) -> None:
-        options = shadowdriver.BrowserOptions(
-            common=common_options(), backend=backend_options(tmp_path / "profile")
-        )
+        options = shadowdriver.BrowserOptions(common=common_options(), backend=backend_options(tmp_path / "profile"))
         assert options.common.workers == 2
         assert options.backend.user_agent == "shadowdriver-tests/1.0"
-        request = shadowdriver.RenderRequest(
-            url="http://127.0.0.1/", policy=policy(collect_assets=True)
-        )
+        request = shadowdriver.RenderRequest(url="http://127.0.0.1/", policy=policy(collect_assets=True))
         assert request.url == "http://127.0.0.1/"
         assert request.policy.collect_assets is True
 
@@ -322,9 +303,7 @@ class TestStableHash:
         seed = policy()
         changed = policy(network_access=network_access(block_unmatched_http=True))
         assert changed.stable_hash() != seed.stable_hash()
-        blocked = policy(
-            network_access=network_access(blocked_http_url_prefixes=["https://ads.example/"])
-        )
+        blocked = policy(network_access=network_access(blocked_http_url_prefixes=["https://ads.example/"]))
         assert blocked.stable_hash() != seed.stable_hash()
 
     def test_hook_source_change_changes_the_hash(self) -> None:
@@ -335,9 +314,7 @@ class TestStableHash:
     def test_hook_phase_and_policy_change_the_hash(self) -> None:
         seed = policy(hooks=[script_hook()])
         other_phase = policy(hooks=[script_hook(phase=shadowdriver.HookPhase.BEFORE_CAPTURE)])
-        other_policy = policy(
-            hooks=[script_hook(failure_policy=shadowdriver.HookFailurePolicy.FAIL_RENDER)]
-        )
+        other_policy = policy(hooks=[script_hook(failure_policy=shadowdriver.HookFailurePolicy.FAIL_RENDER)])
         assert other_phase.stable_hash() != seed.stable_hash()
         assert other_policy.stable_hash() != seed.stable_hash()
 
@@ -392,9 +369,7 @@ class TestPoolErrors:
         assert str(error)
 
     @pytest.mark.asyncio
-    async def test_infrastructure_and_transient_classifiers_are_separate(
-        self, tmp_path: Path
-    ) -> None:
+    async def test_infrastructure_and_transient_classifiers_are_separate(self, tmp_path: Path) -> None:
         """Both classifiers delegate to Rust and are deliberately not the same
         predicate: a launch failure is infrastructure, and it is also worth
         retrying, while a 404 is neither and a 500 is only transient."""
@@ -423,9 +398,7 @@ class TestStartupEnvironmentHandoff:
     `ChromiumBackendOptions.startup_environment` consumes."""
 
     @pytest.mark.asyncio
-    async def test_resolved_environment_is_accepted_by_backend_options(
-        self, tmp_path: Path
-    ) -> None:
+    async def test_resolved_environment_is_accepted_by_backend_options(self, tmp_path: Path) -> None:
         environment = await shadowdriver.chromium_startup_environment(
             profile_root=tmp_path,
             ublock=False,

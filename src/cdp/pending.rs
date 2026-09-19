@@ -24,8 +24,8 @@
 //! completion is ever sent while holding one.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use rustc_hash::FxHashMap;
@@ -270,7 +270,11 @@ impl PendingRegistry {
                     *id,
                     Arc::clone(&entry.method),
                     entry.session_id.clone(),
-                    entry.started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+                    entry
+                        .started
+                        .elapsed()
+                        .as_millis()
+                        .min(u128::from(u64::MAX)) as u64,
                 ));
             }
         }
@@ -394,11 +398,10 @@ impl PendingGuard {
         self.settled = true;
         self.registry.complete(
             self.id,
-            Err(CdpError::new(
-                CdpErrorKind::Timeout,
-                format!("{} timed out", self.method),
-            )
-            .with_method(self.method.to_string())),
+            Err(
+                CdpError::new(CdpErrorKind::Timeout, format!("{} timed out", self.method))
+                    .with_method(self.method.to_string()),
+            ),
         );
     }
 
@@ -435,7 +438,10 @@ mod tests {
 
     fn registry() -> (Arc<PendingRegistry>, Arc<CdpTransportMetrics>) {
         let metrics = Arc::new(CdpTransportMetrics::new_for_tests());
-        (Arc::new(PendingRegistry::new(Arc::clone(&metrics))), metrics)
+        (
+            Arc::new(PendingRegistry::new(Arc::clone(&metrics))),
+            metrics,
+        )
     }
 
     fn method() -> Arc<str> {
@@ -456,14 +462,9 @@ mod tests {
     #[test]
     fn a_duplicate_id_cannot_replace_a_live_entry() {
         let (registry, _metrics) = registry();
-        let (first, _rx) = PendingGuard::register(
-            &registry,
-            7,
-            method(),
-            CommandClass::Other,
-            None,
-        )
-        .expect("first registration");
+        let (first, _rx) =
+            PendingGuard::register(&registry, 7, method(), CommandClass::Other, None)
+                .expect("first registration");
 
         let error = PendingGuard::register(&registry, 7, method(), CommandClass::Other, None)
             .map(|_| ())
@@ -478,21 +479,13 @@ mod tests {
     #[test]
     fn dropping_a_command_cancels_it_and_late_replies_are_dropped() {
         let (registry, _metrics) = registry();
-        let (guard, rx) = PendingGuard::register(
-            &registry,
-            1,
-            method(),
-            CommandClass::Other,
-            None,
-        )
-        .expect("registration");
+        let (guard, rx) = PendingGuard::register(&registry, 1, method(), CommandClass::Other, None)
+            .expect("registration");
         drop(guard);
 
         assert_eq!(registry.len(), 0);
         assert!(
-            registry
-                .complete(1, Ok(serde_json::Value::Null))
-                .is_none(),
+            registry.complete(1, Ok(serde_json::Value::Null)).is_none(),
             "a reply for a cancelled command must not be delivered"
         );
         let outcome = async_io::block_on(rx)
@@ -504,22 +497,13 @@ mod tests {
     #[test]
     fn a_response_completes_the_command_exactly_once() {
         let (registry, _metrics) = registry();
-        let (mut guard, rx) = PendingGuard::register(
-            &registry,
-            2,
-            method(),
-            CommandClass::Other,
-            None,
-        )
-        .expect("registration");
+        let (mut guard, rx) =
+            PendingGuard::register(&registry, 2, method(), CommandClass::Other, None)
+                .expect("registration");
 
         guard.settle(Ok(serde_json::json!({"frameId": "A"})));
         assert_eq!(registry.len(), 0);
-        assert!(
-            registry
-                .complete(2, Ok(serde_json::Value::Null))
-                .is_none()
-        );
+        assert!(registry.complete(2, Ok(serde_json::Value::Null)).is_none());
 
         // Dropping after settling must not cancel anything.
         drop(guard);
@@ -533,14 +517,9 @@ mod tests {
     #[test]
     fn the_first_terminal_outcome_wins() {
         let (registry, _metrics) = registry();
-        let (mut guard, rx) = PendingGuard::register(
-            &registry,
-            3,
-            method(),
-            CommandClass::Other,
-            None,
-        )
-        .expect("registration");
+        let (mut guard, rx) =
+            PendingGuard::register(&registry, 3, method(), CommandClass::Other, None)
+                .expect("registration");
 
         guard.settle(Err(CdpError::protocol("bad", Some(-32602), None)));
         guard.settle(Ok(serde_json::Value::Null));
@@ -556,14 +535,9 @@ mod tests {
         let (registry, _metrics) = registry();
         let mut receivers = Vec::new();
         for id in 0..4 {
-            let (guard, rx) = PendingGuard::register(
-                &registry,
-                id,
-                method(),
-                CommandClass::Other,
-                None,
-            )
-            .expect("registration");
+            let (guard, rx) =
+                PendingGuard::register(&registry, id, method(), CommandClass::Other, None)
+                    .expect("registration");
             std::mem::forget(guard); // simulate in-flight commands
             receivers.push(rx);
         }
@@ -589,14 +563,9 @@ mod tests {
             Some(Arc::from("session-a")),
         )
         .expect("registration");
-        let (browser, rx_browser) = PendingGuard::register(
-            &registry,
-            2,
-            method(),
-            CommandClass::Other,
-            None,
-        )
-        .expect("registration");
+        let (browser, rx_browser) =
+            PendingGuard::register(&registry, 2, method(), CommandClass::Other, None)
+                .expect("registration");
         let (tab_b, rx_b) = PendingGuard::register(
             &registry,
             3,
@@ -625,27 +594,17 @@ mod tests {
         let (registry, _metrics) = registry();
         let mut guards = Vec::new();
         for id in 0..crate::cdp::MAX_IN_FLIGHT_COMMANDS as u64 {
-            let (guard, rx) = PendingGuard::register(
-                &registry,
-                id,
-                method(),
-                CommandClass::Other,
-                None,
-            )
-            .expect("registration");
+            let (guard, rx) =
+                PendingGuard::register(&registry, id, method(), CommandClass::Other, None)
+                    .expect("registration");
             std::mem::forget(rx);
             guards.push(guard);
         }
 
-        let error = PendingGuard::register(
-            &registry,
-            u64::MAX,
-            method(),
-            CommandClass::Other,
-            None,
-        )
-        .map(|_| ())
-        .expect_err("the bound must refuse further commands");
+        let error =
+            PendingGuard::register(&registry, u64::MAX, method(), CommandClass::Other, None)
+                .map(|_| ())
+                .expect_err("the bound must refuse further commands");
         assert_eq!(error.kind(), CdpErrorKind::Overloaded);
         assert!(!error.execution_is_ambiguous());
         assert!(error.connection_is_usable());

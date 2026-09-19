@@ -259,7 +259,12 @@ impl CdpTransportMetrics {
     }
 
     /// Record a lock acquisition on a transport registry.
-    pub(crate) fn record_registry_lock(&self, started: Instant, contended: bool, registry: Registry) {
+    pub(crate) fn record_registry_lock(
+        &self,
+        started: Instant,
+        contended: bool,
+        registry: Registry,
+    ) {
         let elapsed = elapsed_ns(started);
         let (contentions, total, max) = match registry {
             Registry::Subscribers => (
@@ -320,7 +325,8 @@ impl CdpTransportMetrics {
     }
 
     pub(crate) fn subscription_event_delivered(&self) {
-        self.subscription_events_delivered.fetch_add(1, Ordering::Relaxed);
+        self.subscription_events_delivered
+            .fetch_add(1, Ordering::Relaxed);
     }
 
     pub(crate) fn subscription_events_dropped(&self, count: u64) {
@@ -374,8 +380,10 @@ impl CdpTransportMetrics {
         add!(late_responses);
         add!(dropped_responses);
         output.dropped_events += self.subscription_events_dropped.load(Ordering::Acquire);
-        output.live_connections_high_water += self.live_connections_high_water.load(Ordering::Acquire);
-        output.pending_commands_high_water += self.pending_commands_high_water.load(Ordering::Acquire);
+        output.live_connections_high_water +=
+            self.live_connections_high_water.load(Ordering::Acquire);
+        output.pending_commands_high_water +=
+            self.pending_commands_high_water.load(Ordering::Acquire);
         output.pending_lock_max_wait_ns = output
             .pending_lock_max_wait_ns
             .max(self.pending_lock_max_wait_ns.load(Ordering::Acquire));
@@ -387,9 +395,10 @@ impl CdpTransportMetrics {
             .max(self.largest_received_message_bytes.load(Ordering::Acquire));
         output.write_queue_depth += self.write_queue_depth.load(Ordering::Acquire);
         output.write_queue_high_water += self.write_queue_high_water.load(Ordering::Acquire);
-        output.per_tab_body_in_flight_high_water = output
-            .per_tab_body_in_flight_high_water
-            .max(self.response_body_in_flight_high_water.load(Ordering::Acquire));
+        output.per_tab_body_in_flight_high_water = output.per_tab_body_in_flight_high_water.max(
+            self.response_body_in_flight_high_water
+                .load(Ordering::Acquire),
+        );
         output.json_parse_max_ns = output
             .json_parse_max_ns
             .max(self.json_parse_max_ns.load(Ordering::Acquire));
@@ -486,7 +495,9 @@ impl CdpMetricsRegistry {
             .filter(|(_, metrics)| !metrics.is_live())
             .map(|(index, _)| index)
             .collect();
-        let excess = completed.len().saturating_sub(MAX_RETAINED_COMPLETED_CONNECTIONS);
+        let excess = completed
+            .len()
+            .saturating_sub(MAX_RETAINED_COMPLETED_CONNECTIONS);
         if excess == 0 {
             return;
         }
@@ -570,7 +581,8 @@ impl CdpMetricsRegistry {
             .response_body_in_flight_high_water
             .load(Ordering::Acquire);
         aggregate.live_connections = self.live_connections.load(Ordering::Acquire);
-        aggregate.live_connections_high_water = self.live_connections_high_water.load(Ordering::Acquire);
+        aggregate.live_connections_high_water =
+            self.live_connections_high_water.load(Ordering::Acquire);
         aggregate.command_timeouts = self
             .command_timeouts
             .lock()

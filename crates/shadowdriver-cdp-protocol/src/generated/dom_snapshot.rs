@@ -331,7 +331,6 @@ pub mod types {
         /// The number of characters in this post layout textbox substring. Characters that would be represented as a surrogate pair in UTF-16 have length 2.
         pub length: Vec<i64>,
     }
-
 }
 
 /// Response types returned by methods in this domain.
@@ -358,27 +357,27 @@ pub mod responses {
         /// Shared string table that all string properties refer to with indexes.
         pub strings: Vec<String>,
     }
-
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::types;
     use super::responses;
+    use super::types;
 
     /// Disables DOM snapshot agent for the given page.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {
-    }
+    pub struct Disable {}
 
     impl Disable {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -391,15 +390,16 @@ pub mod methods {
     /// Enables DOM snapshot agent for the given page.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {
-    }
+    pub struct Enable {}
 
     impl Enable {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -447,11 +447,17 @@ pub mod methods {
             self
         }
 
-        pub fn with_include_user_agent_shadow_tree(mut self, include_user_agent_shadow_tree: bool) -> Self {
+        pub fn with_include_user_agent_shadow_tree(
+            mut self,
+            include_user_agent_shadow_tree: bool,
+        ) -> Self {
             self.include_user_agent_shadow_tree = Some(include_user_agent_shadow_tree);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetSnapshotResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetSnapshotResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -505,16 +511,25 @@ pub mod methods {
             self
         }
 
-        pub fn with_include_blended_background_colors(mut self, include_blended_background_colors: bool) -> Self {
+        pub fn with_include_blended_background_colors(
+            mut self,
+            include_blended_background_colors: bool,
+        ) -> Self {
             self.include_blended_background_colors = Some(include_blended_background_colors);
             self
         }
 
-        pub fn with_include_text_color_opacities(mut self, include_text_color_opacities: bool) -> Self {
+        pub fn with_include_text_color_opacities(
+            mut self,
+            include_text_color_opacities: bool,
+        ) -> Self {
             self.include_text_color_opacities = Some(include_text_color_opacities);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::CaptureSnapshotResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::CaptureSnapshotResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -523,6 +538,4 @@ pub mod methods {
         type Response = responses::CaptureSnapshotResponse;
         const METHOD: &'static str = "DOMSnapshot.captureSnapshot";
     }
-
 }
-

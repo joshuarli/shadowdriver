@@ -75,20 +75,20 @@ use event_listener::Event;
 use fastwebsockets::{FragmentCollectorRead, Frame, OpCode, Payload, Role, WebSocketWrite};
 use futures_lite::StreamExt;
 use futures_lite::io::AsyncWriteExt;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Deserialize;
 use serde::de::{IgnoredAny, MapAccess, Visitor};
-use rustc_hash::{FxHashMap, FxHashSet};
 use shadowdriver_cdp_protocol::{
-    CdpError, CdpErrorKind, Event as CdpEvent, EventStream, Method as CdpMethod, RawEventStream,
-    RawEvent as CdpRawEvent,
+    CdpError, CdpErrorKind, Event as CdpEvent, EventStream, Method as CdpMethod,
+    RawEvent as CdpRawEvent, RawEventStream,
 };
 
 use crate::cdp::metrics::{CdpMetricsRegistry, CdpTransportMetrics, CommandClass, ConnectionRole};
 use crate::cdp::pending::{PendingGuard, PendingRegistry};
-use crate::cdp::subscriptions::{ObserverScope, SubscriptionConfig, SubscriberRegistry};
+use crate::cdp::subscriptions::{ObserverScope, SubscriberRegistry, SubscriptionConfig};
 use crate::cdp::wire::{self, Deadline, WireError};
 use crate::cdp::{
-    CONNECT_BUDGET, DEFAULT_COMMAND_BUDGET, UPGRADE_ATTEMPTS, UPGRADE_ATTEMPT_BUDGET,
+    CONNECT_BUDGET, DEFAULT_COMMAND_BUDGET, UPGRADE_ATTEMPT_BUDGET, UPGRADE_ATTEMPTS,
     WRITE_QUEUE_CAPACITY,
 };
 use crate::rt::net::TcpStream;
@@ -137,7 +137,11 @@ pub struct ConnectionOptions {
 impl ConnectionOptions {
     /// Options with production defaults, registering the connection with
     /// `registry` so its telemetry is aggregated.
-    pub fn new(url: impl Into<String>, role: ConnectionRole, registry: Arc<CdpMetricsRegistry>) -> Self {
+    pub fn new(
+        url: impl Into<String>,
+        role: ConnectionRole,
+        registry: Arc<CdpMetricsRegistry>,
+    ) -> Self {
         let metrics = registry.create_connection(role);
         Self {
             url: url.into(),
@@ -551,8 +555,8 @@ impl Inner {
             self.metrics.command_rejected();
             return Err(reason.with_method(method.to_string()));
         }
-        if let Some(session_id) = session_id.as_deref() {
-            if self.is_detached(session_id) {
+        if let Some(session_id) = session_id.as_deref()
+            && self.is_detached(session_id) {
                 self.metrics.command_rejected();
                 return Err(CdpError::new(
                     CdpErrorKind::SessionClosed,
@@ -560,7 +564,6 @@ impl Inner {
                 )
                 .with_method(method.to_string()));
             }
-        }
         if deadline.remaining().is_none() {
             self.metrics.command_rejected();
             return Err(CdpError::new(
@@ -579,17 +582,12 @@ impl Inner {
         };
         let text = encode_command(id, method, params.as_ref(), session_id.as_deref())?;
 
-        let (mut guard, rx) = PendingGuard::register(
-            &self.pending,
-            id,
-            Arc::from(method),
-            class,
-            session_id,
-        )
-        .map_err(|error| {
-            self.metrics.command_rejected();
-            error.with_method(method.to_string())
-        })?;
+        let (mut guard, rx) =
+            PendingGuard::register(&self.pending, id, Arc::from(method), class, session_id)
+                .map_err(|error| {
+                    self.metrics.command_rejected();
+                    error.with_method(method.to_string())
+                })?;
         self.metrics.command_started(class);
 
         let item = WriteItem::Command {
@@ -701,7 +699,9 @@ impl Inner {
 
         if envelope.contains_key("id") {
             if envelope.contains_key("method") {
-                return Err(malformed_envelope("a response cannot also carry an event method"));
+                return Err(malformed_envelope(
+                    "a response cannot also carry an event method",
+                ));
             }
             let id = envelope
                 .get("id")
@@ -725,8 +725,14 @@ impl Inner {
                     ));
                 }
             };
-            if matches!(self.pending.response_scope_matches(id, session_id.as_deref()), Some(false)) {
-                return Err(malformed_envelope("response sessionId does not match its request"));
+            if matches!(
+                self.pending
+                    .response_scope_matches(id, session_id.as_deref()),
+                Some(false)
+            ) {
+                return Err(malformed_envelope(
+                    "response sessionId does not match its request",
+                ));
             }
             match self.pending.complete(id, outcome) {
                 Some(class) => self.metrics.command_responded(class, bytes as u64),
@@ -778,7 +784,9 @@ impl Inner {
         }
 
         self.metrics.record_decode_failure();
-        Err(malformed_envelope("message was neither a response nor an event"))
+        Err(malformed_envelope(
+            "message was neither a response nor an event",
+        ))
     }
 }
 
@@ -841,10 +849,14 @@ fn protocol_error(error: &serde_json::Value) -> Result<CdpError, CdpError> {
         return Err(malformed_envelope("response error must be an object"));
     };
     let Some(message) = object.get("message").and_then(serde_json::Value::as_str) else {
-        return Err(malformed_envelope("response error message must be a string"));
+        return Err(malformed_envelope(
+            "response error message must be a string",
+        ));
     };
     if message.is_empty() {
-        return Err(malformed_envelope("response error message must not be empty"));
+        return Err(malformed_envelope(
+            "response error message must not be empty",
+        ));
     }
     let Some(code) = object.get("code").and_then(serde_json::Value::as_i64) else {
         return Err(malformed_envelope("response error code must be an integer"));
@@ -933,9 +945,8 @@ fn encode_command(
     if let Some(session_id) = session_id {
         envelope.insert("sessionId".to_string(), serde_json::Value::from(session_id));
     }
-    serde_json::to_string(&serde_json::Value::Object(envelope)).map_err(|error| {
-        CdpError::decode(method, format!("could not encode {method}: {error}"))
-    })
+    serde_json::to_string(&serde_json::Value::Object(envelope))
+        .map_err(|error| CdpError::decode(method, format!("could not encode {method}: {error}")))
 }
 
 /// A CDP connection: one WebSocket, many flat sessions.
@@ -963,8 +974,7 @@ impl Connection {
             let Some(remaining) = budget.remaining() else {
                 return Err(connect_timed_out(&endpoint.authority));
             };
-            let attempt_deadline =
-                Deadline::after(remaining.min(options.upgrade_attempt_budget));
+            let attempt_deadline = Deadline::after(remaining.min(options.upgrade_attempt_budget));
             // Attempts spread across the resolved addresses, so a host that
             // resolves to an unreachable family first still succeeds.
             let address = addresses[attempt % addresses.len()];
@@ -1004,11 +1014,8 @@ impl Connection {
         // Bytes the upgrade read past the header terminator are the head of the
         // frame stream: dropping them would lose the first message.
         let read = wire::PrefixedReader::new(leftover, read_half);
-        let (mut ws_read, ws_write) = fastwebsockets::after_handshake_split(
-            read,
-            write_half,
-            Role::Client,
-        );
+        let (mut ws_read, ws_write) =
+            fastwebsockets::after_handshake_split(read, write_half, Role::Client);
         ws_read.set_auto_close(false);
         ws_read.set_auto_pong(false);
         ws_read.set_max_message_size(options.max_message_size);
@@ -1133,9 +1140,7 @@ impl Connection {
             let payload = E::deserialize(event.params.as_ref()).map_err(|error| {
                 CdpError::decode(
                     E::METHOD,
-                    format!(
-                        "critical CDP event payload did not match its generated type: {error}"
-                    ),
+                    format!("critical CDP event payload did not match its generated type: {error}"),
                 )
             })?;
             handler(event.session_id.as_deref(), &payload);
@@ -1256,15 +1261,16 @@ fn connect_timed_out(authority: &str) -> CdpError {
 /// creates no socket, so abandoning the wait abandons nothing that needs
 /// closing — the thread finishes on its own, bounded by the resolver's own
 /// timeouts, and its result is discarded.
-async fn resolve(endpoint: &wire::Endpoint, budget: &Deadline) -> Result<Vec<SocketAddr>, CdpError> {
+async fn resolve(
+    endpoint: &wire::Endpoint,
+    budget: &Deadline,
+) -> Result<Vec<SocketAddr>, CdpError> {
     let host = endpoint.host.clone();
     let port = endpoint.port;
     let authority = endpoint.authority.clone();
     let resolved = budget
         .run(crate::rt::spawn_blocking(move || {
-            let addresses: Vec<SocketAddr> = (host.as_str(), port)
-                .to_socket_addrs()?
-                .collect();
+            let addresses: Vec<SocketAddr> = (host.as_str(), port).to_socket_addrs()?.collect();
             std::io::Result::Ok(addresses)
         }))
         .await
@@ -1371,7 +1377,8 @@ impl Session {
 
     /// Install a typed subscription scoped to this session.
     pub fn subscribe_typed<T: CdpEvent>(&self) -> Result<EventStream<T>, CdpError> {
-        self.inner.subscribe_typed::<T>(Some(Arc::clone(&self.session_id)))
+        self.inner
+            .subscribe_typed::<T>(Some(Arc::clone(&self.session_id)))
     }
 
     /// Observe raw events scoped to this session.
@@ -1468,8 +1475,9 @@ async fn send_typed<M: CdpMethod>(
     session_id: Option<Arc<str>>,
 ) -> Result<M::Response, CdpError> {
     command.validate()?;
-    let params = serde_json::to_value(&command)
-        .map_err(|error| CdpError::decode(M::METHOD, format!("could not encode parameters: {error}")))?;
+    let params = serde_json::to_value(&command).map_err(|error| {
+        CdpError::decode(M::METHOD, format!("could not encode parameters: {error}"))
+    })?;
     let result = inner
         .dispatch(
             M::METHOD,
@@ -1495,7 +1503,10 @@ fn decode_response<M: CdpMethod>(result: serde_json::Value) -> Result<M::Respons
 fn decode_error<M: CdpMethod>(error: serde_json::Error) -> CdpError {
     CdpError::decode(
         M::METHOD,
-        format!("the response to {} did not match its generated type: {error}", M::METHOD),
+        format!(
+            "the response to {} did not match its generated type: {error}",
+            M::METHOD
+        ),
     )
 }
 
@@ -1552,7 +1563,10 @@ async fn reader_loop(
             // is no longer what this transport thinks it is.
             OpCode::Binary | OpCode::Continuation => Err(CdpError::new(
                 CdpErrorKind::Transport,
-                format!("unexpected {:?} frame from the DevTools endpoint", frame.opcode),
+                format!(
+                    "unexpected {:?} frame from the DevTools endpoint",
+                    frame.opcode
+                ),
             )),
         };
 
@@ -1697,7 +1711,11 @@ async fn writer_loop(
 /// Returns false when the write failed or could not complete, in which case the
 /// caller ends the connection: after a partial write the byte stream is not
 /// trustworthy.
-async fn write_control(ws: &mut WebSocketWrite<TcpStream>, frame: Frame<'_>, inner: &Inner) -> bool {
+async fn write_control(
+    ws: &mut WebSocketWrite<TcpStream>,
+    frame: Frame<'_>,
+    inner: &Inner,
+) -> bool {
     let deadline = Deadline::after(CONTROL_WRITE_BUDGET);
     match deadline.run(ws.write_frame(frame)).await {
         Ok(Ok(())) => true,
@@ -1721,14 +1739,12 @@ async fn write_control(ws: &mut WebSocketWrite<TcpStream>, frame: Frame<'_>, inn
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cdp::subscriptions::{
-        ObserverScope, SubscriptionConfig, SubscriptionPolicy,
-    };
+    use crate::cdp::subscriptions::{ObserverScope, SubscriptionConfig, SubscriptionPolicy};
     use crate::cdp::testkit::{
-        self, CONTINUATION, FakePeer, Handshake, PeerDirective, PeerReport, PING, PONG, TEXT,
+        self, CONTINUATION, FakePeer, Handshake, PING, PONG, PeerDirective, PeerReport, TEXT,
     };
-    use futures_lite::future::poll_once;
     use futures_lite::StreamExt;
+    use futures_lite::future::poll_once;
     use shadowdriver_cdp_protocol::page;
     use std::pin::Pin;
     use std::sync::Mutex;
@@ -1791,7 +1807,11 @@ mod tests {
         match async_io::block_on(peer.report()) {
             PeerReport::Eof => {}
             PeerReport::Frame { opcode, .. } => {
-                assert_eq!(opcode, testkit::CLOSE, "expected a close frame, got {opcode:#x}");
+                assert_eq!(
+                    opcode,
+                    testkit::CLOSE,
+                    "expected a close frame, got {opcode:#x}"
+                );
                 async_io::block_on(peer.send(PeerDirective::ReadFrame));
                 match async_io::block_on(peer.report()) {
                     PeerReport::Eof => {}
@@ -1925,7 +1945,10 @@ mod tests {
         let (opcode, _, payload) = async_io::block_on(peer.read_frame());
         assert_eq!(opcode, PONG, "a ping must be answered with a pong");
         assert_eq!(payload, b"ping-payload", "the pong echoes the ping");
-        assert!(!connection.is_closed(), "a ping must not end the connection");
+        assert!(
+            !connection.is_closed(),
+            "a ping must not end the connection"
+        );
     }
 
     #[test]
@@ -1936,7 +1959,8 @@ mod tests {
             .observe(ObserverScope::All, SubscriptionConfig::default())
             .expect("observe");
 
-        let message = r#"{"method":"Target.targetCreated","params":{"targetInfo":{"targetId":"T7"}}}"#;
+        let message =
+            r#"{"method":"Target.targetCreated","params":{"targetInfo":{"targetId":"T7"}}}"#;
         let (head, rest) = message.split_at(20);
         let (middle, tail) = rest.split_at(15);
         let mut bytes = testkit::encode_fragment(TEXT, head.as_bytes(), false);
@@ -1945,7 +1969,11 @@ mod tests {
             middle.as_bytes(),
             false,
         ));
-        bytes.extend_from_slice(&testkit::encode_fragment(CONTINUATION, tail.as_bytes(), true));
+        bytes.extend_from_slice(&testkit::encode_fragment(
+            CONTINUATION,
+            tail.as_bytes(),
+            true,
+        ));
         async_io::block_on(peer.send(PeerDirective::WriteRaw(bytes)));
 
         let event = async_io::block_on(observer.next())
@@ -2138,11 +2166,8 @@ mod tests {
         let peer = FakePeer::start(Handshake::Valid);
         let connection = connected(&peer);
 
-        let mut timed_out = Box::pin(connection.send_raw(
-            "Runtime.evaluate",
-            None,
-            Duration::from_millis(200),
-        ));
+        let mut timed_out =
+            Box::pin(connection.send_raw("Runtime.evaluate", None, Duration::from_millis(200)));
         assert!(poll_once_pending(timed_out.as_mut()));
         let request = decode_request(&async_io::block_on(peer.read_text()));
         let abandoned_id = request["id"].as_u64().expect("id");
@@ -2179,9 +2204,14 @@ mod tests {
         assert!(poll_once_pending(command.as_mut()));
         let request = decode_request(&async_io::block_on(peer.read_text()));
 
-        async_io::block_on(peer.send_text(&serde_json::json!({
-            "id": request["id"],
-        }).to_string()));
+        async_io::block_on(
+            peer.send_text(
+                &serde_json::json!({
+                    "id": request["id"],
+                })
+                .to_string(),
+            ),
+        );
 
         let error = async_io::block_on(command).expect_err("missing result is malformed");
         assert_eq!(error.kind(), CdpErrorKind::Transport, "{error}");
@@ -2307,11 +2337,16 @@ mod tests {
                 .send_raw("Test.queued", None, Duration::from_secs(30))
                 .await
         });
-        assert!(wait_until(Duration::from_secs(5), || connection.in_flight() == 2));
+        assert!(wait_until(Duration::from_secs(5), || connection
+            .in_flight()
+            == 2));
 
-        let mut cancelled = Box::pin(session.send_raw("Test.cancelled", None, Duration::from_secs(30)));
+        let mut cancelled =
+            Box::pin(session.send_raw("Test.cancelled", None, Duration::from_secs(30)));
         assert!(poll_once_pending(cancelled.as_mut()));
-        assert!(wait_until(Duration::from_secs(5), || connection.in_flight() == 3));
+        assert!(wait_until(Duration::from_secs(5), || connection
+            .in_flight()
+            == 3));
         drop(cancelled);
 
         // The peer starts reading, which lets the writer finish the big frame
@@ -2529,10 +2564,7 @@ mod tests {
         assert!(error.message().contains("incomplete"), "{error}");
         assert!(counter(&connection, "subscriptionOverflows") >= 1);
         assert!(
-            matches!(
-                async_io::block_on(poll_once(events.next())),
-                Some(None)
-            ),
+            matches!(async_io::block_on(poll_once(events.next())), Some(None)),
             "the terminated subscription is finished, not merely empty"
         );
 

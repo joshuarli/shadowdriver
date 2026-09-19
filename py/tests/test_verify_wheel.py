@@ -77,6 +77,8 @@ def test_valid_wheel_passes(tmp_path: Path) -> None:
         ({"license_file": False}, "License-File"),
     ],
 )
-def test_invalid_wheels_fail(tmp_path: Path, kwargs: dict[str, Any], expected: str, capsys: pytest.CaptureFixture[str]) -> None:
+def test_invalid_wheels_fail(
+    tmp_path: Path, kwargs: dict[str, Any], expected: str, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert verify_wheel(make_wheel(tmp_path, **kwargs), None) == 1
     assert expected in capsys.readouterr().err

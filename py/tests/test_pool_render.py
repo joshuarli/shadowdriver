@@ -140,9 +140,7 @@ def common_options(render_timeout: float = 30.0, **overrides: Any) -> shadowdriv
     return shadowdriver.BrowserCommonOptions(**fields)
 
 
-async def browser_options(
-    tmp_path: Path, **common_overrides: Any
-) -> shadowdriver.BrowserOptions:
+async def browser_options(tmp_path: Path, **common_overrides: Any) -> shadowdriver.BrowserOptions:
     """The pool configuration the core's own pool tests use: an environment
     resolved by `chromium_startup_environment`, handed back to the pool rather
     than rebuilt field by field."""
@@ -204,9 +202,7 @@ class Ticker:
 
 class TestRoundTrip:
     @pytest.mark.asyncio
-    async def test_render_returns_html_status_and_evidence(
-        self, tmp_path: Path, server: FixtureServer
-    ) -> None:
+    async def test_render_returns_html_status_and_evidence(self, tmp_path: Path, server: FixtureServer) -> None:
         async with open_pool(tmp_path) as pool:
             result = await render(pool, server.url("/index.html"))
 
@@ -225,19 +221,14 @@ class TestRoundTrip:
             assert metadata.header("x-absent") is None
 
             # The default policy is the one that ran.
-            assert (
-                result.diagnostics.render_policy_hash
-                == pool.default_render_policy().stable_hash()
-            )
+            assert result.diagnostics.render_policy_hash == pool.default_render_policy().stable_hash()
             assert result.diagnostics.stage_timings
             for timing in result.diagnostics.stage_timings:
                 assert isinstance(timing.stage, shadowdriver.RenderStage)
                 assert timing.elapsed_ms >= 0
 
             assert isinstance(result.readiness, shadowdriver.ReadinessSnapshot)
-            assert isinstance(
-                result.readiness.termination_reason, shadowdriver.ReadinessReason
-            )
+            assert isinstance(result.readiness.termination_reason, shadowdriver.ReadinessReason)
 
             # `collected_responses` are the subresources whose bodies the
             # render captured (the main document is `html` above); the fixture
@@ -269,9 +260,7 @@ class TestRoundTrip:
             assert stats is None or isinstance(stats, shadowdriver.ChromiumStats)
 
     @pytest.mark.asyncio
-    async def test_explicit_policy_is_the_one_that_runs(
-        self, tmp_path: Path, server: FixtureServer
-    ) -> None:
+    async def test_explicit_policy_is_the_one_that_runs(self, tmp_path: Path, server: FixtureServer) -> None:
         async with open_pool(tmp_path) as pool:
             explicit = pool.default_render_policy()
             explicit.collect_assets = False
@@ -283,9 +272,7 @@ class TestRoundTrip:
             assert explicit.collect_assets is False
 
     @pytest.mark.asyncio
-    async def test_cookies_are_installed_before_render(
-        self, tmp_path: Path, server: FixtureServer
-    ) -> None:
+    async def test_cookies_are_installed_before_render(self, tmp_path: Path, server: FixtureServer) -> None:
         async with open_pool(tmp_path) as pool:
             cookie = {
                 "name": "pool-probe",
@@ -305,9 +292,7 @@ class TestRoundTrip:
     async def test_force_terminate_is_synchronous_and_ends_the_browser(
         self, tmp_path: Path, server: FixtureServer
     ) -> None:
-        pool = await asyncio.wait_for(
-            shadowdriver.Pool.create(await browser_options(tmp_path)), timeout=90
-        )
+        pool = await asyncio.wait_for(shadowdriver.Pool.create(await browser_options(tmp_path)), timeout=90)
         await render(pool, server.url("/index.html"))
         started = time.monotonic()
         # Synchronous: no await, no running loop required. Bounded generously,
@@ -355,9 +340,7 @@ class TestRenderFailures:
                 assert error.is_infrastructure() is False
 
     @pytest.mark.asyncio
-    async def test_non_html_document_is_not_transient(
-        self, tmp_path: Path, server: FixtureServer
-    ) -> None:
+    async def test_non_html_document_is_not_transient(self, tmp_path: Path, server: FixtureServer) -> None:
         async with open_pool(tmp_path) as pool:
             with pytest.raises(shadowdriver.RenderError) as excinfo:
                 await render(pool, server.url("/data.json"))
@@ -372,9 +355,7 @@ class TestRenderFailures:
             assert error.is_infrastructure() is False
 
     @pytest.mark.asyncio
-    async def test_render_timeout_bounds_a_stalled_page(
-        self, tmp_path: Path, server: FixtureServer
-    ) -> None:
+    async def test_render_timeout_bounds_a_stalled_page(self, tmp_path: Path, server: FixtureServer) -> None:
         ticker = Ticker()
         ticker.start()
         try:
@@ -388,9 +369,7 @@ class TestRenderFailures:
                 assert outcome.error.kind == "timeout"
                 assert "timed out" in str(outcome)
                 assert outcome.error.is_transient_render_error() is True
-                assert outcome.diagnostics.render_policy_hash == (
-                    pool.default_render_policy().stable_hash()
-                )
+                assert outcome.diagnostics.render_policy_hash == (pool.default_render_policy().stable_hash())
             assert ticker.ticks > 0
             # The loop was alive the whole time: only the render's own timeout
             # could end it, and the loop must never be blocked by a render.

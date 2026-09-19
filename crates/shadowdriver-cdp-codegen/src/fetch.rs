@@ -9,8 +9,8 @@
 use std::process::Command;
 use thiserror::Error;
 
-
-const PROTOCOL_BASE_URL: &str = "https://raw.githubusercontent.com/ChromeDevTools/devtools-protocol";
+const PROTOCOL_BASE_URL: &str =
+    "https://raw.githubusercontent.com/ChromeDevTools/devtools-protocol";
 const DOWNLOAD_TIMEOUT_SECONDS: u32 = 60;
 
 fn protocol_url(revision: &str, file: &str) -> String {

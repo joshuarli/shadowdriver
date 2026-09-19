@@ -196,7 +196,6 @@ pub mod types {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub array: Option<Vec<String>>,
     }
-
 }
 
 /// Response types returned by methods in this domain.
@@ -235,14 +234,13 @@ pub mod responses {
         /// Database names for origin.
         pub database_names: Vec<String>,
     }
-
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::types;
     use super::responses;
+    use super::types;
 
     /// Clears all entries from an object store.
     #[derive(Debug, Clone, Serialize)]
@@ -284,11 +282,17 @@ pub mod methods {
             self
         }
 
-        pub fn with_storage_bucket(mut self, storage_bucket: storage::types::StorageBucket) -> Self {
+        pub fn with_storage_bucket(
+            mut self,
+            storage_bucket: storage::types::StorageBucket,
+        ) -> Self {
             self.storage_bucket = Some(storage_bucket);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -335,11 +339,17 @@ pub mod methods {
             self
         }
 
-        pub fn with_storage_bucket(mut self, storage_bucket: storage::types::StorageBucket) -> Self {
+        pub fn with_storage_bucket(
+            mut self,
+            storage_bucket: storage::types::StorageBucket,
+        ) -> Self {
             self.storage_bucket = Some(storage_bucket);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -369,7 +379,11 @@ pub mod methods {
     }
 
     impl DeleteObjectStoreEntries {
-        pub fn new(database_name: impl Into<String>, object_store_name: impl Into<String>, key_range: types::KeyRange) -> Self {
+        pub fn new(
+            database_name: impl Into<String>,
+            object_store_name: impl Into<String>,
+            key_range: types::KeyRange,
+        ) -> Self {
             Self {
                 security_origin: None,
                 storage_key: None,
@@ -390,11 +404,17 @@ pub mod methods {
             self
         }
 
-        pub fn with_storage_bucket(mut self, storage_bucket: storage::types::StorageBucket) -> Self {
+        pub fn with_storage_bucket(
+            mut self,
+            storage_bucket: storage::types::StorageBucket,
+        ) -> Self {
             self.storage_bucket = Some(storage_bucket);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -407,15 +427,16 @@ pub mod methods {
     /// Disables events from backend.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {
-    }
+    pub struct Disable {}
 
     impl Disable {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -428,15 +449,16 @@ pub mod methods {
     /// Enables events from backend.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {
-    }
+    pub struct Enable {}
 
     impl Enable {
         pub fn new() -> Self {
-            Self {
-            }
+            Self {}
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -476,7 +498,12 @@ pub mod methods {
     }
 
     impl RequestData {
-        pub fn new(database_name: impl Into<String>, object_store_name: impl Into<String>, skip_count: i64, page_size: i64) -> Self {
+        pub fn new(
+            database_name: impl Into<String>,
+            object_store_name: impl Into<String>,
+            skip_count: i64,
+            page_size: i64,
+        ) -> Self {
             Self {
                 security_origin: None,
                 storage_key: None,
@@ -500,7 +527,10 @@ pub mod methods {
             self
         }
 
-        pub fn with_storage_bucket(mut self, storage_bucket: storage::types::StorageBucket) -> Self {
+        pub fn with_storage_bucket(
+            mut self,
+            storage_bucket: storage::types::StorageBucket,
+        ) -> Self {
             self.storage_bucket = Some(storage_bucket);
             self
         }
@@ -514,7 +544,10 @@ pub mod methods {
             self.key_range = Some(key_range);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::RequestDataResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::RequestDataResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -564,11 +597,17 @@ pub mod methods {
             self
         }
 
-        pub fn with_storage_bucket(mut self, storage_bucket: storage::types::StorageBucket) -> Self {
+        pub fn with_storage_bucket(
+            mut self,
+            storage_bucket: storage::types::StorageBucket,
+        ) -> Self {
             self.storage_bucket = Some(storage_bucket);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetMetadataResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::GetMetadataResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -615,11 +654,17 @@ pub mod methods {
             self
         }
 
-        pub fn with_storage_bucket(mut self, storage_bucket: storage::types::StorageBucket) -> Self {
+        pub fn with_storage_bucket(
+            mut self,
+            storage_bucket: storage::types::StorageBucket,
+        ) -> Self {
             self.storage_bucket = Some(storage_bucket);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::RequestDatabaseResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::RequestDatabaseResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -663,11 +708,17 @@ pub mod methods {
             self
         }
 
-        pub fn with_storage_bucket(mut self, storage_bucket: storage::types::StorageBucket) -> Self {
+        pub fn with_storage_bucket(
+            mut self,
+            storage_bucket: storage::types::StorageBucket,
+        ) -> Self {
             self.storage_bucket = Some(storage_bucket);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::RequestDatabaseNamesResponse, crate::CdpError> {
+        pub async fn send(
+            self,
+            target: &(impl crate::Sender + Sync),
+        ) -> Result<responses::RequestDatabaseNamesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -676,6 +727,4 @@ pub mod methods {
         type Response = responses::RequestDatabaseNamesResponse;
         const METHOD: &'static str = "IndexedDB.requestDatabaseNames";
     }
-
 }
-
