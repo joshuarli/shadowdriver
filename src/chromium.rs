@@ -46,6 +46,10 @@ const MAX_CDP_BODY_BYTES: u64 = 512 * 1024 * 1024;
 // Network.getResponseBody commands can starve its DevTools response loop.
 // Keep page concurrency independent from this bounded byte-extraction stage.
 const MAX_CONCURRENT_RESPONSE_BODY_READS: usize = 4;
+/// Includes active reads and workers waiting on the shared body-read limiter.
+/// This bounds retained capture work before a task is spawned for each network
+/// event; exceeding it fails the render instead of silently omitting a body.
+const MAX_PENDING_RESPONSE_BODY_CAPTURES_PER_TAB: usize = 64;
 // Chromium's target and DevTools startup path is materially more burst-sensitive
 // than independent rendered tabs. The 256-tab stress probe showed that bursts
 // of 16 or more stalled in Target.createTarget, whereas eight kept making
@@ -380,6 +384,7 @@ async fn enable_http_request_interception(
         .send(&conn.session(session_id))
         .await
         .map_err(chromium_protocol_error)
+        .map(|_| ())
 }
 
 fn http_request_pattern(url_pattern: &str) -> fetch::types::RequestPattern {
@@ -1113,16 +1118,28 @@ impl Pool {
             ..RenderDiagnostics::default()
         };
         let mut browser_generation = None;
-        match self
-            .render_inner(
+        let result = match rt::timeout(
+            request.policy.render_timeout,
+            self.render_inner(
                 &request.url,
                 &request.policy,
                 &mut diagnostics,
                 &mut browser_generation,
                 &trace,
-            )
-            .await
+            ),
+        )
+        .await
         {
+            Ok(result) => result,
+            Err(_) => {
+                trace.record_timeout();
+                Err(BrowserError::Timeout {
+                    backend: "chromium",
+                    timeout: request.policy.render_timeout,
+                })
+            }
+        };
+        match result {
             Ok(mut result) => {
                 result.diagnostics = diagnostics;
                 Ok(result)
@@ -1419,16 +1436,7 @@ impl Pool {
             }
             unreachable!("render attempt loop always returns")
         };
-        match rt::timeout(policy.render_timeout, render).await {
-            Ok(result) => result,
-            Err(_) => {
-                trace.record_timeout();
-                Err(BrowserError::Timeout {
-                    backend: "chromium",
-                    timeout: policy.render_timeout,
-                })
-            }
-        }
+        render.await
     }
 
     async fn create_tab(
@@ -1460,11 +1468,19 @@ impl Pool {
         // lacks one cannot be constructed; the browser layer no longer has to
         // check for it by hand.
         let target_id = target?.target_id.to_string();
+        // From this acknowledgement onward the target exists independently of
+        // the future that is starting its dedicated socket. Keep ownership
+        // here, before every remaining await, then transfer it to the render
+        // cleanup guard only after the tab is fully established.
+        let mut allocation = AllocatedTargetGuard::new(
+            conn.clone(),
+            target_id.clone(),
+            Arc::clone(&self.tab_close_sem),
+        );
         let browser_ws_url = {
             let state = lock_async_named(&self.state, "pool.state").await;
             state.browser_ws_url.clone()
         };
-        let cleanup_target_id = target_id.clone();
         let websocket_connect_started = Instant::now();
         let tab_conn = CdpConnection::connect_with_metrics(
             &browser_ws_url,
@@ -1478,19 +1494,11 @@ impl Pool {
             RenderStage::TabWebSocketConnect,
             websocket_connect_started,
         );
-        let tab_conn = tab_conn.map_err(|message| {
-            let cleanup = conn.clone();
-            rt::spawn(async move {
-                let _ = target::methods::CloseTarget::new(cleanup_target_id.into())
-                    .send(cleanup.transport())
-                    .await;
-            });
-            BrowserError::Protocol {
+        let tab_conn = tab_conn.map_err(|message| BrowserError::Protocol {
                 backend: "chromium",
                 message: format!("connect dedicated tab CDP socket: {message}"),
                 code: None,
-            }
-        })?;
+            })?;
         let tab = self
             .attach_target(&tab_conn, &target_id, policy, diagnostics, &startup)
             .await?;
@@ -1498,6 +1506,7 @@ impl Pool {
         active_tabs.push(tab.clone());
         atomic_usize_high_water(&self.active_tab_high_water, active_tabs.len());
         startup.complete();
+        allocation.disarm();
         Ok(TabHandle {
             conn: tab_conn,
             ..tab
@@ -1518,19 +1527,9 @@ impl Pool {
             .await;
         startup.target_attach(attach_started.elapsed());
         record_stage(diagnostics, RenderStage::TargetAttach, attach_started);
-        // `sessionId` is required by the schema, so a reply without one fails
-        // to decode rather than yielding an unattached-but-live target — but
-        // that failure is still a failed attach, and the target is still
-        // closed on the way out.
-        let session_id = match attach {
-            Ok(attach) => attach.session_id.to_string(),
-            Err(error) => {
-                let _ = target::methods::CloseTarget::new(target_id.into())
-                    .send(conn.transport())
-                    .await;
-                return Err(error.into());
-            }
-        };
+        // `create_tab` owns the target from its acknowledgement until this
+        // method returns successfully, including cancellation and errors.
+        let session_id = attach?.session_id.to_string();
         let preparation_started = Instant::now();
         let preparation = self
             .prepare_target(conn, &session_id, policy, diagnostics)
@@ -1541,12 +1540,7 @@ impl Pool {
             RenderStage::TargetPreparation,
             preparation_started,
         );
-        if let Err(error) = preparation {
-            let _ = target::methods::CloseTarget::new(target_id.into())
-                .send(conn.transport())
-                .await;
-            return Err(error);
-        }
+        preparation?;
         Ok(TabHandle {
             target_id: target_id.to_string(),
             session_id,
@@ -1667,6 +1661,7 @@ impl Pool {
         let tab_body_sem = Arc::new(Semaphore::new(
             self.opts.common.body_concurrency_per_tab.max(1),
         ));
+        let body_work_sem = Arc::new(Semaphore::new(MAX_PENDING_RESPONSE_BODY_CAPTURES_PER_TAB));
         let cdp_metrics = Arc::clone(&self.cdp_metrics);
         let sessions: Arc<Mutex<FxHashSet<String>>> = Arc::new(Mutex::new(FxHashSet::default()));
         lock_named(&sessions, "render.sessions").insert(session_id.to_string());
@@ -1995,6 +1990,7 @@ impl Pool {
             let body_capture = Arc::clone(&body_capture);
             let body_sem = Arc::clone(&self.get_body_sem);
             let tab_body_sem = Arc::clone(&tab_body_sem);
+            let body_work_sem = Arc::clone(&body_work_sem);
             let cdp_metrics = Arc::clone(&cdp_metrics);
             let body_conn = conn.clone();
             let target_contexts = Arc::clone(&target_contexts);
@@ -2042,7 +2038,23 @@ impl Pool {
                             ignored_auxiliary_target(context, &ignored_target_url_prefixes)
                         })
                     };
-                    if let Some(meta) = meta && collect_body && should_collect_body(&meta) {
+                    if let Some(ref meta) = meta && collect_body && should_collect_body(meta) {
+                        let work_permit = match body_work_sem.try_acquire_owned() {
+                            Ok(Some(permit)) => permit,
+                            Ok(None) => {
+                                body_capture.record_failure(format!(
+                                    "CDP response-body capture backlog exceeded {MAX_PENDING_RESPONSE_BODY_CAPTURES_PER_TAB} items"
+                                ));
+                                return;
+                            }
+                            Err(_) => {
+                                body_capture.record_failure(
+                                    "CDP response-body capture backlog closed unexpectedly".into(),
+                                );
+                                return;
+                            }
+                        };
+                        let meta = meta.clone();
                         body_capture.eligible.fetch_add(1, Ordering::Relaxed);
                         body_capture.in_flight.fetch_add(1, Ordering::AcqRel);
                         let body_capture = Arc::clone(&body_capture);
@@ -2052,6 +2064,7 @@ impl Pool {
                         let conn = body_conn.clone();
                         let target_contexts = Arc::clone(&target_contexts);
                         rt::spawn(async move {
+                            let _work_permit = work_permit;
                             let result = read_response_body(
                                 &conn,
                                 &body_sem,
@@ -2074,6 +2087,9 @@ impl Pool {
                                     body_capture
                                         .command_failures
                                         .fetch_add(1, Ordering::Relaxed);
+                                    body_capture.record_failure(format!(
+                                        "CDP response body command failed for {url}: {error}"
+                                    ));
                                     let target_context = lock_named(
                                         &target_contexts,
                                         "render.target_contexts",
@@ -2121,6 +2137,9 @@ impl Pool {
                                     mime_type,
                                 }) => {
                                     body_capture.parse_failures.fetch_add(1, Ordering::Relaxed);
+                                    body_capture.record_failure(format!(
+                                        "CDP response body could not be parsed for {url}"
+                                    ));
                                     tracing::warn!(
                                         target: "cloner::cdp",
                                         %url,
@@ -2133,6 +2152,10 @@ impl Pool {
                                     body_capture
                                         .command_failures
                                         .fetch_add(1, Ordering::Relaxed);
+                                    body_capture.record_failure(format!(
+                                        "CDP response body task failed for {}: {error}",
+                                        meta.url
+                                    ));
                                     tracing::warn!(
                                         target: "cloner::cdp",
                                         url = %meta.url,
@@ -2145,6 +2168,10 @@ impl Pool {
                             }
                             body_capture.in_flight.fetch_sub(1, Ordering::AcqRel);
                         });
+                    } else if meta.is_none() {
+                        body_capture.record_failure(format!(
+                            "Network.loadingFinished for {request_id} arrived without response metadata"
+                        ));
                     }
                 }
             })
@@ -2602,7 +2629,10 @@ impl Pool {
         let mut idle_since = None;
         loop {
             if conn.is_dead() {
-                break;
+                return Err(BrowserError::ConnectionDead {
+                    backend: "chromium",
+                    message: "CDP connection ended before response-body capture drained".into(),
+                });
             }
 
             let has_active = !lock_named(active, "render.active").is_empty();
@@ -2624,7 +2654,10 @@ impl Pool {
             }
 
             if rt::Instant::now() >= deadline {
-                break;
+                return Err(BrowserError::Timeout {
+                    backend: "chromium",
+                    timeout: BODY_DRAIN_MAX_WAIT,
+                });
             }
             rt::sleep(Duration::from_millis(50)).await;
         }
@@ -2638,6 +2671,13 @@ impl Pool {
             parse_failures = body_capture.parse_failures.load(Ordering::Relaxed),
             "CDP response body drain summary"
         );
+        if let Some(failure) = body_capture.failure() {
+            return Err(BrowserError::Protocol {
+                backend: "chromium",
+                message: failure,
+                code: None,
+            });
+        }
         Ok(std::mem::take(
             &mut *lock_async_named(&body_capture.collected, "render.collected").await,
         ))
@@ -2944,6 +2984,7 @@ struct BodyCapture {
     captured: AtomicUsize,
     command_failures: AtomicUsize,
     parse_failures: AtomicUsize,
+    failure: Mutex<Option<String>>,
 }
 
 impl Default for BodyCapture {
@@ -2956,7 +2997,21 @@ impl Default for BodyCapture {
             captured: AtomicUsize::new(0),
             command_failures: AtomicUsize::new(0),
             parse_failures: AtomicUsize::new(0),
+            failure: Mutex::new(None),
         }
+    }
+}
+
+impl BodyCapture {
+    fn record_failure(&self, failure: String) {
+        let mut recorded = lock_named(&self.failure, "render.body_capture.failure");
+        if recorded.is_none() {
+            *recorded = Some(failure);
+        }
+    }
+
+    fn failure(&self) -> Option<String> {
+        lock_named(&self.failure, "render.body_capture.failure").clone()
     }
 }
 
@@ -4396,6 +4451,7 @@ pub(crate) async fn set_cookies_command(
     network::methods::SetCookies::new(cookies)
         .send(&conn.session(session_id))
         .await
+        .map(|_| ())
 }
 
 fn chromium_protocol_error(error: CdpError) -> BrowserError {
@@ -4533,6 +4589,7 @@ impl CdpConnection {
         };
         let handler = Arc::new(handler);
         let task_stop = Arc::clone(&stop);
+        let transport = Arc::clone(&self.transport);
         rt::spawn(async move {
             let mut stream = stream;
             loop {
@@ -4551,7 +4608,11 @@ impl CdpConnection {
                 )
                 .await;
                 match wake {
-                    HandlerWake::Event(Some(event)) => handler(CdpEvent::from(event)),
+                    HandlerWake::Event(Some(Ok(event))) => handler(CdpEvent::from(event)),
+                    HandlerWake::Event(Some(Err(error))) => {
+                        transport.fail(error);
+                        break;
+                    }
                     // The subscription is done: the connection or session
                     // ended, or the queue overflowed and the loss is counted.
                     HandlerWake::Event(None) => break,
@@ -4598,7 +4659,7 @@ impl CdpConnection {
 /// Which side of a handler's wait completed.
 enum HandlerWake {
     /// The next observed event, or the end of the subscription.
-    Event(Option<CdpRawEvent>),
+    Event(Option<Result<CdpRawEvent, CdpError>>),
     /// The handler's guard was dropped.
     Stop,
 }
@@ -5269,6 +5330,48 @@ struct TabCleanupGuard {
     target_id: String,
     close_sem: Arc<Semaphore>,
     disarmed: bool,
+}
+
+/// Owns a browser target during startup. It is created immediately after
+/// `Target.createTarget` acknowledges allocation and is disarmed only once the
+/// returned `TabHandle` has been registered for normal render cleanup.
+struct AllocatedTargetGuard {
+    browser_conn: CdpConnection,
+    target_id: String,
+    close_sem: Arc<Semaphore>,
+    disarmed: bool,
+}
+
+impl AllocatedTargetGuard {
+    fn new(browser_conn: CdpConnection, target_id: String, close_sem: Arc<Semaphore>) -> Self {
+        Self {
+            browser_conn,
+            target_id,
+            close_sem,
+            disarmed: false,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.disarmed = true;
+    }
+}
+
+impl Drop for AllocatedTargetGuard {
+    fn drop(&mut self) {
+        if self.disarmed {
+            return;
+        }
+        let browser_conn = self.browser_conn.clone();
+        let target_id = self.target_id.clone();
+        let close_sem = Arc::clone(&self.close_sem);
+        rt::spawn(async move {
+            let Ok(_permit) = close_sem.acquire().await else {
+                return;
+            };
+            let _ = close_target(&browser_conn, &target_id).await;
+        });
+    }
 }
 
 impl TabCleanupGuard {

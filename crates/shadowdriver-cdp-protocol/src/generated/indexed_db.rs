@@ -288,13 +288,13 @@ pub mod methods {
             self.storage_bucket = Some(storage_bucket);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearObjectStore {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "IndexedDB.clearObjectStore";
     }
 
@@ -339,13 +339,13 @@ pub mod methods {
             self.storage_bucket = Some(storage_bucket);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for DeleteDatabase {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "IndexedDB.deleteDatabase";
     }
 
@@ -394,13 +394,13 @@ pub mod methods {
             self.storage_bucket = Some(storage_bucket);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for DeleteObjectStoreEntries {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "IndexedDB.deleteObjectStoreEntries";
     }
 
@@ -415,13 +415,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Disable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "IndexedDB.disable";
     }
 
@@ -436,13 +436,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Enable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "IndexedDB.enable";
     }
 

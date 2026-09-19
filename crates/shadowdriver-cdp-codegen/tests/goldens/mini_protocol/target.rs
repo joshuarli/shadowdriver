@@ -193,13 +193,13 @@ pub mod methods {
             self.flatten = Some(flatten);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetAutoAttach {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Target.setAutoAttach";
 
         fn validate(&self) -> Result<(), crate::CdpError> {

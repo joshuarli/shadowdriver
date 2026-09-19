@@ -342,13 +342,13 @@ pub mod methods {
                 le_supported,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Enable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "BluetoothEmulation.enable";
     }
 
@@ -366,13 +366,13 @@ pub mod methods {
                 state,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetSimulatedCentralState {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "BluetoothEmulation.setSimulatedCentralState";
     }
 
@@ -387,13 +387,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Disable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "BluetoothEmulation.disable";
     }
 
@@ -416,13 +416,13 @@ pub mod methods {
                 known_service_uuids,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SimulatePreconnectedPeripheral {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "BluetoothEmulation.simulatePreconnectedPeripheral";
     }
 
@@ -439,13 +439,13 @@ pub mod methods {
                 entry,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SimulateAdvertisement {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "BluetoothEmulation.simulateAdvertisement";
     }
 
@@ -467,13 +467,13 @@ pub mod methods {
                 code,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SimulateGattOperationResponse {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "BluetoothEmulation.simulateGATTOperationResponse";
     }
 
@@ -503,13 +503,13 @@ pub mod methods {
             self.data = Some(data.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SimulateCharacteristicOperationResponse {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "BluetoothEmulation.simulateCharacteristicOperationResponse";
     }
 
@@ -539,13 +539,13 @@ pub mod methods {
             self.data = Some(data.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SimulateDescriptorOperationResponse {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "BluetoothEmulation.simulateDescriptorOperationResponse";
     }
 
@@ -587,13 +587,13 @@ pub mod methods {
                 service_id: service_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for RemoveService {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "BluetoothEmulation.removeService";
     }
 
@@ -637,13 +637,13 @@ pub mod methods {
                 characteristic_id: characteristic_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for RemoveCharacteristic {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "BluetoothEmulation.removeCharacteristic";
     }
 
@@ -685,13 +685,13 @@ pub mod methods {
                 descriptor_id: descriptor_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for RemoveDescriptor {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "BluetoothEmulation.removeDescriptor";
     }
 
@@ -708,13 +708,13 @@ pub mod methods {
                 address: address.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SimulateGattDisconnection {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "BluetoothEmulation.simulateGATTDisconnection";
     }
 

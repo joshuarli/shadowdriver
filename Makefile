@@ -38,7 +38,8 @@ rust-check:
 	cargo clippy --locked --all-targets --all-features -- --deny warnings
 
 rust-test:
-	cargo test --locked
+	cargo test --locked --workspace
+	cargo run --locked -p shadowdriver-cdp-codegen -- check
 
 py-sync:
 	uv --directory py sync --locked

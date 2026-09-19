@@ -427,13 +427,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Enable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "SmartCardEmulation.enable";
     }
 
@@ -448,13 +448,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Disable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "SmartCardEmulation.disable";
     }
 
@@ -473,13 +473,13 @@ pub mod methods {
                 context_id,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ReportEstablishContextResult {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "SmartCardEmulation.reportEstablishContextResult";
     }
 
@@ -496,13 +496,13 @@ pub mod methods {
                 request_id: request_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ReportReleaseContextResult {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "SmartCardEmulation.reportReleaseContextResult";
     }
 
@@ -521,13 +521,13 @@ pub mod methods {
                 readers,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ReportListReadersResult {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "SmartCardEmulation.reportListReadersResult";
     }
 
@@ -546,13 +546,13 @@ pub mod methods {
                 reader_states,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ReportGetStatusChangeResult {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "SmartCardEmulation.reportGetStatusChangeResult";
     }
 
@@ -571,13 +571,13 @@ pub mod methods {
                 handle,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ReportBeginTransactionResult {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "SmartCardEmulation.reportBeginTransactionResult";
     }
 
@@ -594,13 +594,13 @@ pub mod methods {
                 request_id: request_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ReportPlainResult {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "SmartCardEmulation.reportPlainResult";
     }
 
@@ -627,13 +627,13 @@ pub mod methods {
             self.active_protocol = Some(active_protocol);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ReportConnectResult {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "SmartCardEmulation.reportConnectResult";
     }
 
@@ -652,13 +652,13 @@ pub mod methods {
                 data: data.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ReportDataResult {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "SmartCardEmulation.reportDataResult";
     }
 
@@ -689,13 +689,13 @@ pub mod methods {
             self.protocol = Some(protocol);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ReportStatusResult {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "SmartCardEmulation.reportStatusResult";
     }
 
@@ -714,13 +714,13 @@ pub mod methods {
                 result_code,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ReportError {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "SmartCardEmulation.reportError";
     }
 

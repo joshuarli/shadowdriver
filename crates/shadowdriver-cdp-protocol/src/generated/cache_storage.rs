@@ -228,13 +228,13 @@ pub mod methods {
                 cache_id,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for DeleteCache {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "CacheStorage.deleteCache";
     }
 
@@ -255,13 +255,13 @@ pub mod methods {
                 request: request.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for DeleteEntry {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "CacheStorage.deleteEntry";
     }
 

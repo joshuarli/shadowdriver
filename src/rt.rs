@@ -193,6 +193,21 @@ pub mod sync {
             }
         }
 
+        /// Reserve a permit without creating a waiter. Callers that need to
+        /// bound queued work use this before spawning a task; an active-work
+        /// semaphore alone would otherwise allow an unbounded number of
+        /// suspended tasks to accumulate behind it.
+        pub fn try_acquire_owned(
+            self: &Arc<Self>,
+        ) -> Result<Option<OwnedSemaphorePermit>, AcquireError> {
+            if self.closed.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(AcquireError::closed());
+            }
+            Ok(self.try_take().map(|_| OwnedSemaphorePermit {
+                sem: Arc::clone(self),
+            }))
+        }
+
         fn try_take(&self) -> Option<SemaphorePermit<'_>> {
             let mut permits = self.inner.permits.lock().unwrap();
             if *permits == 0 {

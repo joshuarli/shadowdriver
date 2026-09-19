@@ -1549,13 +1549,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Disable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Runtime.disable";
     }
 
@@ -1570,13 +1570,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for DiscardConsoleEntries {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Runtime.discardConsoleEntries";
     }
 
@@ -1591,13 +1591,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Enable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Runtime.enable";
     }
 
@@ -1953,13 +1953,13 @@ pub mod methods {
                 object_id,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ReleaseObject {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Runtime.releaseObject";
     }
 
@@ -1977,13 +1977,13 @@ pub mod methods {
                 object_group: object_group.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ReleaseObjectGroup {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Runtime.releaseObjectGroup";
     }
 
@@ -1998,13 +1998,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for RunIfWaitingForDebugger {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Runtime.runIfWaitingForDebugger";
     }
 
@@ -2111,13 +2111,13 @@ pub mod methods {
                 max_depth,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetAsyncCallStackDepth {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Runtime.setAsyncCallStackDepth";
     }
 
@@ -2134,13 +2134,13 @@ pub mod methods {
                 enabled,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetCustomObjectFormatterEnabled {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Runtime.setCustomObjectFormatterEnabled";
     }
 
@@ -2157,13 +2157,13 @@ pub mod methods {
                 size,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetMaxCallStackSizeToCapture {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Runtime.setMaxCallStackSizeToCapture";
     }
 
@@ -2179,13 +2179,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for TerminateExecution {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Runtime.terminateExecution";
     }
 
@@ -2222,13 +2222,13 @@ pub mod methods {
             self.execution_context_name = Some(execution_context_name.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for AddBinding {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Runtime.addBinding";
     }
 
@@ -2245,13 +2245,13 @@ pub mod methods {
                 name: name.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for RemoveBinding {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Runtime.removeBinding";
     }
 

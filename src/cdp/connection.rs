@@ -66,7 +66,7 @@
 //! depend on a subscriber, a handler, or another command.
 
 use std::net::{SocketAddr, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -76,6 +76,8 @@ use fastwebsockets::{FragmentCollectorRead, Frame, OpCode, Payload, Role, WebSoc
 use futures_lite::StreamExt;
 use futures_lite::io::AsyncWriteExt;
 use serde::Deserialize;
+use serde::de::{IgnoredAny, MapAccess, Visitor};
+use rustc_hash::{FxHashMap, FxHashSet};
 use shadowdriver_cdp_protocol::{
     CdpError, CdpErrorKind, Event as CdpEvent, EventStream, Method as CdpMethod, RawEventStream,
     RawEvent as CdpRawEvent,
@@ -208,7 +210,16 @@ struct Inner {
     ids: crate::cdp::RequestIds,
     /// First terminal reason wins; later observations cannot rewrite it.
     terminal: Mutex<Option<CdpError>>,
+    /// Linearizes connection/session lifecycle transitions with command and
+    /// subscription admission. It is held only for map/channel operations,
+    /// never across I/O, an await, or a user callback.
+    admission: Mutex<()>,
     closed: Event,
+    /// Notified after both socket tasks have exited. Terminal publication and
+    /// task finalization are intentionally distinct: callers awaiting
+    /// `closed()` receive a cleanup barrier, not merely an early error signal.
+    finalized: Event,
+    live_tasks: AtomicU8,
     /// A descriptor for the socket, used only to unblock the reader at
     /// teardown and to close the transport's own end.
     socket: TcpStream,
@@ -221,6 +232,20 @@ struct Inner {
     /// here is what makes every handle for it fail from then on instead of
     /// quietly addressing a target the browser has already forgotten.
     detached: Mutex<Vec<Arc<str>>>,
+    /// Generated event handlers share one ordered raw subscription. The reader
+    /// only pushes into that bounded subscription; this registry is invoked by
+    /// its separate dispatcher task so coupled render state observes one wire
+    /// order without letting application work block response routing.
+    ordered_handlers: Mutex<OrderedEventHandlers>,
+}
+
+type OrderedEventHandler = Arc<dyn Fn(&CdpRawEvent) -> Result<(), CdpError> + Send + Sync>;
+
+#[derive(Default)]
+struct OrderedEventHandlers {
+    next_id: u64,
+    callbacks: FxHashMap<u64, OrderedEventHandler>,
+    dispatcher_started: bool,
 }
 
 impl Inner {
@@ -247,7 +272,11 @@ impl Inner {
     /// on a socket whose writer already exited is unblocked by
     /// [`Inner::shutdown_socket`].
     fn terminate(&self, reason: CdpError) {
-        {
+        let transitioned = {
+            let _admission = self
+                .admission
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             let mut terminal = self
                 .terminal
                 .lock()
@@ -256,6 +285,17 @@ impl Inner {
                 return;
             }
             *terminal = Some(reason.clone());
+            // No command can enter after this point: dispatch holds the same
+            // admission lock across pending registration and write enqueue.
+            // Drain before releasing it, so a writer that wakes on the closed
+            // channel sees no pending command it could still claim.
+            self.pending.terminate_all(reason.clone());
+            self.subscribers.terminate_all(&reason);
+            self.write_tx.close();
+            true
+        };
+        if !transitioned {
+            return;
         }
         self.registry.connection_closed(&self.metrics);
         tracing::debug!(
@@ -263,11 +303,25 @@ impl Inner {
             reason = %reason,
             "CDP connection terminated"
         );
-        self.pending.terminate_all(reason.clone());
-        self.subscribers.terminate_all(&reason);
-        // Stops the writer after it drains what is already queued.
-        self.write_tx.close();
+        // A peer may have stopped reading while the writer is in the middle of
+        // a frame. Closing our descriptor independently wakes both socket
+        // tasks; they cannot rely on a queued control frame to make progress.
+        self.shutdown_socket();
         self.closed.notify(usize::MAX);
+    }
+
+    /// Mark a socket task finished and wake cleanup-barrier waiters after the
+    /// reader and writer have both released their transport state.
+    fn task_finished(&self) {
+        let previous = self.live_tasks.fetch_sub(1, Ordering::AcqRel);
+        debug_assert!(previous > 0, "CDP task completion counted twice");
+        if previous == 1 {
+            self.finalized.notify(usize::MAX);
+        }
+    }
+
+    fn task_started(&self) {
+        self.live_tasks.fetch_add(1, Ordering::AcqRel);
     }
 
     /// Queue a control frame, or record that it could not be queued.
@@ -303,16 +357,21 @@ impl Inner {
     /// Wait for the connection to reach its terminal state.
     async fn wait_closed(&self) -> CdpError {
         loop {
-            if let Some(reason) = self.terminal_reason() {
+            if let Some(reason) = self.terminal_reason()
+                && self.live_tasks.load(Ordering::Acquire) == 0
+            {
                 return reason;
             }
             // Interest is registered before the state is re-inspected, so a
             // termination racing this loop cannot be missed.
-            let listener = self.closed.listen();
-            if let Some(reason) = self.terminal_reason() {
+            let terminal_listener = self.closed.listen();
+            let finalized_listener = self.finalized.listen();
+            if let Some(reason) = self.terminal_reason()
+                && self.live_tasks.load(Ordering::Acquire) == 0
+            {
                 return reason;
             }
-            listener.await;
+            futures_lite::future::race(terminal_listener, finalized_listener).await;
         }
     }
 
@@ -321,8 +380,20 @@ impl Inner {
         &self,
         session_id: Option<Arc<str>>,
     ) -> Result<EventStream<T>, CdpError> {
+        let _admission = self
+            .admission
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(reason) = self.terminal_reason() {
             return Err(reason);
+        }
+        if let Some(session_id) = session_id.as_deref()
+            && self.is_detached(session_id)
+        {
+            return Err(CdpError::new(
+                CdpErrorKind::SessionClosed,
+                format!("CDP session {session_id} was detached"),
+            ));
         }
         Ok(crate::cdp::subscriptions::subscribe_typed::<T>(
             &self.subscribers,
@@ -338,8 +409,20 @@ impl Inner {
         session_id: Option<Arc<str>>,
         config: SubscriptionConfig,
     ) -> Result<RawEventStream, CdpError> {
+        let _admission = self
+            .admission
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(reason) = self.terminal_reason() {
             return Err(reason);
+        }
+        if let Some(session_id) = session_id.as_deref()
+            && self.is_detached(session_id)
+        {
+            return Err(CdpError::new(
+                CdpErrorKind::SessionClosed,
+                format!("CDP session {session_id} was detached"),
+            ));
         }
         Ok(crate::cdp::subscriptions::observe(
             &self.subscribers,
@@ -349,8 +432,78 @@ impl Inner {
         ))
     }
 
+    /// Install one generated-event callback into the connection-wide ordered
+    /// dispatcher. The dispatcher subscription is admitted under the same
+    /// lifecycle lock as terminal transition, so it cannot be installed after
+    /// teardown has swept subscriptions.
+    fn install_ordered_handler(
+        &self,
+        callback: OrderedEventHandler,
+    ) -> Result<(u64, Option<RawEventStream>), CdpError> {
+        let _admission = self
+            .admission
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(reason) = self.terminal_reason() {
+            return Err(reason);
+        }
+        let mut handlers = self
+            .ordered_handlers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        handlers.next_id = handlers
+            .next_id
+            .checked_add(1)
+            .expect("ordered CDP event handler id space exhausted");
+        let id = handlers.next_id;
+        handlers.callbacks.insert(id, callback);
+        if handlers.dispatcher_started {
+            return Ok((id, None));
+        }
+
+        let stream = crate::cdp::subscriptions::observe(
+            &self.subscribers,
+            ObserverScope::All,
+            None,
+            self.subscription,
+        );
+        handlers.dispatcher_started = true;
+        // Count the dispatcher before releasing admission. A close racing the
+        // first handler therefore cannot let `closed()` observe only the
+        // reader/writer pair while this worker remains to settle.
+        self.task_started();
+        Ok((id, Some(stream)))
+    }
+
+    fn remove_ordered_handler(&self, id: u64) {
+        self.ordered_handlers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .callbacks
+            .remove(&id);
+    }
+
+    fn dispatch_ordered_event(&self, event: &CdpRawEvent) -> Result<(), CdpError> {
+        let callbacks = self
+            .ordered_handlers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .callbacks
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        for callback in callbacks {
+            callback(event)?;
+        }
+        Ok(())
+    }
+
     /// Invalidate one detached session without touching the others.
     fn detach_session(&self, session_id: &str) {
+        let _admission = self
+            .admission
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         {
             let mut detached = self
                 .detached
@@ -388,6 +541,10 @@ impl Inner {
         session_id: Option<Arc<str>>,
         deadline: Deadline,
     ) -> Result<serde_json::Value, CdpError> {
+        let _admission = self
+            .admission
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         // Refusals that must not consume an id, a pending slot, or a queue
         // entry come first.
         if let Some(reason) = self.terminal_reason() {
@@ -470,15 +627,26 @@ impl Inner {
             }
         }
 
+        drop(_admission);
+
         match deadline.run(rx).await {
-            Ok(Ok(Ok(value))) => Ok(value),
-            Ok(Ok(Err(error))) => Err(attach_method(error, method)),
+            Ok(Ok(Ok(value))) => {
+                guard.disarm();
+                Ok(value)
+            }
+            Ok(Ok(Err(error))) => {
+                guard.disarm();
+                Err(attach_method(error, method))
+            }
             // The pending registry always answers its entries, so a closed
             // response channel means the transport went away in between.
-            Ok(Err(())) => Err(CdpError::new(
-                CdpErrorKind::Closed,
-                format!("{method} was never answered: the CDP connection ended"),
-            )),
+            Ok(Err(())) => {
+                guard.disarm();
+                Err(CdpError::new(
+                    CdpErrorKind::Closed,
+                    format!("{method} was never answered: the CDP connection ended"),
+                ))
+            }
             Err(_) => {
                 // The deadline is absolute and shared with the writer, so an
                 // expiry here is the same instant the writer would refuse to
@@ -505,6 +673,13 @@ impl Inner {
     /// that subscriber alone.
     fn dispatch_text(&self, payload: &[u8], bytes: usize) -> Result<(), CdpError> {
         let started = Instant::now();
+        serde_json::from_slice::<UniqueEnvelopeObject>(payload).map_err(|error| {
+            self.metrics.record_decode_failure();
+            CdpError::new(
+                CdpErrorKind::Transport,
+                format!("inbound CDP envelope has duplicate or invalid keys: {error}"),
+            )
+        })?;
         let value: serde_json::Value = match serde_json::from_slice(payload) {
             Ok(value) => value,
             Err(error) => {
@@ -524,14 +699,35 @@ impl Inner {
             ));
         };
 
-        if let Some(id) = envelope.get("id").and_then(serde_json::Value::as_u64) {
-            let outcome = match envelope.get("error") {
-                Some(error) if !error.is_null() => Err(protocol_error(error)),
-                _ => Ok(envelope
-                    .get("result")
-                    .cloned()
-                    .unwrap_or(serde_json::Value::Null)),
+        if envelope.contains_key("id") {
+            if envelope.contains_key("method") {
+                return Err(malformed_envelope("a response cannot also carry an event method"));
+            }
+            let id = envelope
+                .get("id")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or_else(|| malformed_envelope("response id must be an unsigned integer"))?;
+            let session_id = envelope_session_id(envelope)?;
+            let outcome = match (envelope.get("result"), envelope.get("error")) {
+                (Some(result), None) if result.is_object() => Ok(result.clone()),
+                (None, Some(error)) => Err(protocol_error(error)?),
+                (Some(_), Some(_)) => {
+                    return Err(malformed_envelope(
+                        "a response must contain exactly one of result or error",
+                    ));
+                }
+                (Some(_), None) => {
+                    return Err(malformed_envelope("response result must be an object"));
+                }
+                (None, None) => {
+                    return Err(malformed_envelope(
+                        "a response must contain exactly one of result or error",
+                    ));
+                }
             };
+            if matches!(self.pending.response_scope_matches(id, session_id.as_deref()), Some(false)) {
+                return Err(malformed_envelope("response sessionId does not match its request"));
+            }
             match self.pending.complete(id, outcome) {
                 Some(class) => self.metrics.command_responded(class, bytes as u64),
                 None => {
@@ -545,28 +741,44 @@ impl Inner {
         }
 
         if let Some(method) = envelope.get("method").and_then(serde_json::Value::as_str) {
+            if method.is_empty() {
+                return Err(malformed_envelope("event method must not be empty"));
+            }
+            if envelope.contains_key("result") || envelope.contains_key("error") {
+                return Err(malformed_envelope("an event cannot carry result or error"));
+            }
+            let session_id = envelope_session_id(envelope)?;
             let params = match envelope.get("params") {
-                Some(params) if !params.is_null() => Arc::new(params.clone()),
-                _ => Arc::new(serde_json::Value::Null),
+                Some(params) if params.is_object() => Arc::new(params.clone()),
+                Some(_) => return Err(malformed_envelope("event params must be an object")),
+                None => Arc::new(serde_json::Value::Object(serde_json::Map::new())),
             };
             let event = CdpRawEvent {
                 method: Arc::from(method),
-                session_id: envelope
-                    .get("sessionId")
-                    .and_then(serde_json::Value::as_str)
-                    .map(Arc::from),
+                session_id,
                 params,
             };
             // Delivery is a bounded push, outside every lock this function took.
             self.subscribers.route(&event, bytes);
+            // Flat-session target detach is a transport lifecycle transition,
+            // not merely a browser-layer bookkeeping event. Route the raw
+            // envelope first so connection-wide target observers can record
+            // it, then invalidate every handle and scoped subscription for
+            // the detached child.
+            if method == "Target.detachedFromTarget"
+                && let Some(detached_session) = event
+                    .params
+                    .get("sessionId")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|session_id| !session_id.is_empty())
+            {
+                self.detach_session(detached_session);
+            }
             return Ok(());
         }
 
         self.metrics.record_decode_failure();
-        Err(CdpError::new(
-            CdpErrorKind::Transport,
-            "inbound CDP message was neither a response nor an event",
-        ))
+        Err(malformed_envelope("message was neither a response nor an event"))
     }
 }
 
@@ -582,34 +794,35 @@ impl Drop for Inner {
     }
 }
 
-/// Which side of a handler's wait completed.
-enum HandlerWake {
-    /// The next observed event, or the end of the subscription.
-    Event(Option<CdpRawEvent>),
-    /// The handler's guard was dropped.
-    Stop,
+/// Ensures each spawned socket task contributes exactly one cleanup completion
+/// even when an early framing, upgrade, or weak-owner return exits its loop.
+struct TaskCompletion {
+    inner: Weak<Inner>,
 }
 
-/// The stop signal an [`EventHandler`] triggers on drop.
-struct HandlerStop {
-    stopped: AtomicBool,
-    event: event_listener::Event,
+impl Drop for TaskCompletion {
+    fn drop(&mut self) {
+        if let Some(inner) = self.inner.upgrade() {
+            inner.task_finished();
+        }
+    }
 }
 
 /// Keeps one [`Connection::on_event`] handler installed.
 ///
-/// Dropping the guard stops the handler's delivery task and releases its
-/// subscription. That is the only way to unregister, so a caller that forgets
-/// to hold the guard gets no handler — a missing handler is a compile-visible
-/// unused variable, where a silently still-running one would not be.
+/// All generated handlers on a connection share one bounded, ordered raw
+/// subscription. Dropping this guard removes only its callback; the shared
+/// dispatcher remains until the connection terminates.
 pub struct EventHandler {
-    stop: Arc<HandlerStop>,
+    inner: Weak<Inner>,
+    id: Option<u64>,
 }
 
 impl Drop for EventHandler {
     fn drop(&mut self) {
-        self.stop.stopped.store(true, Ordering::Release);
-        self.stop.event.notify(usize::MAX);
+        if let (Some(inner), Some(id)) = (self.inner.upgrade(), self.id.take()) {
+            inner.remove_ordered_handler(id);
+        }
     }
 }
 
@@ -623,14 +836,82 @@ fn attach_method(error: CdpError, method: &str) -> CdpError {
 }
 
 /// Parse a protocol error object into the shared taxonomy.
-fn protocol_error(error: &serde_json::Value) -> CdpError {
-    let message = error
-        .get("message")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("unknown protocol error");
-    let code = error.get("code").and_then(serde_json::Value::as_i64);
+fn protocol_error(error: &serde_json::Value) -> Result<CdpError, CdpError> {
+    let Some(object) = error.as_object() else {
+        return Err(malformed_envelope("response error must be an object"));
+    };
+    let Some(message) = object.get("message").and_then(serde_json::Value::as_str) else {
+        return Err(malformed_envelope("response error message must be a string"));
+    };
+    if message.is_empty() {
+        return Err(malformed_envelope("response error message must not be empty"));
+    }
+    let Some(code) = object.get("code").and_then(serde_json::Value::as_i64) else {
+        return Err(malformed_envelope("response error code must be an integer"));
+    };
     let data = error.get("data").cloned();
-    CdpError::protocol(message, code, data)
+    Ok(CdpError::protocol(message, Some(code), data))
+}
+
+fn envelope_session_id(
+    envelope: &serde_json::Map<String, serde_json::Value>,
+) -> Result<Option<Arc<str>>, CdpError> {
+    match envelope.get("sessionId") {
+        None => Ok(None),
+        Some(serde_json::Value::String(session_id)) if !session_id.is_empty() => {
+            Ok(Some(Arc::from(session_id.as_str())))
+        }
+        Some(_) => Err(malformed_envelope("sessionId must be a non-empty string")),
+    }
+}
+
+fn malformed_envelope(message: impl Into<String>) -> CdpError {
+    CdpError::new(
+        CdpErrorKind::Transport,
+        format!("inbound CDP envelope is malformed: {}", message.into()),
+    )
+}
+
+/// A first parsing pass which rejects duplicate top-level discriminator keys.
+/// `serde_json::Value` intentionally preserves only the last duplicate object
+/// key, which would otherwise let an ambiguous response change meaning between
+/// parsers. CDP envelopes are objects, so this narrow validation does not
+/// restrict unknown legal fields nested inside `params`, `result`, or `data`.
+struct UniqueEnvelopeObject;
+
+impl<'de> Deserialize<'de> for UniqueEnvelopeObject {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        deserializer.deserialize_map(UniqueEnvelopeVisitor)
+    }
+}
+
+struct UniqueEnvelopeVisitor;
+
+impl<'de> Visitor<'de> for UniqueEnvelopeVisitor {
+    type Value = UniqueEnvelopeObject;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a JSON object with unique top-level keys")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut keys = FxHashSet::default();
+        while let Some(key) = map.next_key::<String>()? {
+            if !keys.insert(key.clone()) {
+                return Err(serde::de::Error::custom(format!(
+                    "duplicate top-level key {key:?}"
+                )));
+            }
+            map.next_value::<IgnoredAny>()?;
+        }
+        Ok(UniqueEnvelopeObject)
+    }
 }
 
 /// Build the request envelope: `{id, method, params?, sessionId?}`.
@@ -745,11 +1026,15 @@ impl Connection {
             write_tx,
             ids: crate::cdp::RequestIds::new(),
             terminal: Mutex::new(None),
+            admission: Mutex::new(()),
             closed: Event::new(),
+            finalized: Event::new(),
+            live_tasks: AtomicU8::new(2),
             socket,
             command_budget: options.command_budget,
             subscription: options.subscription,
             detached: Mutex::new(Vec::new()),
+            ordered_handlers: Mutex::new(OrderedEventHandlers::default()),
         });
 
         let reader = FragmentCollectorRead::new(ws_read);
@@ -827,29 +1112,37 @@ impl Connection {
     /// which sessions it tracks.
     ///
     /// This is not [`Connection::subscribe_typed`] with a callback. A typed
-    /// stream ends on the first payload that does not match its type, which is
-    /// right for a loop that can report the gap, but a handler is installed
-    /// state: ending it silently would leave the caller believing it still
-    /// observes a method. So a payload that fails to decode is logged and
-    /// skipped, and delivery continues. The subscription itself is reliable —
-    /// queue overflow still terminates delivery, with the loss counted in the
-    /// connection's metrics.
+    /// stream reports its own decode error; an installed handler has no return
+    /// path for that error, so a payload that fails to decode terminates the
+    /// connection rather than silently skipping a capture-critical event. The
+    /// subscription is reliable: queue overflow likewise terminates delivery
+    /// and the connection with the loss recorded in metrics.
     ///
-    /// Dropping the guard stops the pump and releases the subscription.
+    /// All handlers installed through this API share one ordered dispatcher.
+    /// Dropping the guard unregisters its callback.
     pub fn on_event<E, F>(&self, handler: F) -> EventHandler
     where
         E: CdpEvent,
         F: Fn(Option<&str>, &E) + Send + Sync + 'static,
     {
-        let stop = Arc::new(HandlerStop {
-            stopped: AtomicBool::new(false),
-            event: event_listener::Event::new(),
+        let handler = Arc::new(handler);
+        let callback: OrderedEventHandler = Arc::new(move |event| {
+            if event.method.as_ref() != E::METHOD {
+                return Ok(());
+            }
+            let payload = E::deserialize(event.params.as_ref()).map_err(|error| {
+                CdpError::decode(
+                    E::METHOD,
+                    format!(
+                        "critical CDP event payload did not match its generated type: {error}"
+                    ),
+                )
+            })?;
+            handler(event.session_id.as_deref(), &payload);
+            Ok(())
         });
-        let stream = match self.observe(
-            ObserverScope::Method(Arc::from(E::METHOD)),
-            SubscriptionConfig::default(),
-        ) {
-            Ok(stream) => stream,
+        let (id, stream) = match self.inner.install_ordered_handler(callback) {
+            Ok(installed) => installed,
             Err(error) => {
                 // Already terminal: no event can arrive, so the handler can
                 // never run — the same observable outcome as registering a
@@ -860,49 +1153,38 @@ impl Connection {
                     %error,
                     "event handler registered on a closed CDP connection; it can never fire"
                 );
-                return EventHandler { stop };
+                return EventHandler {
+                    inner: Arc::downgrade(&self.inner),
+                    id: None,
+                };
             }
         };
-        let handler = Arc::new(handler);
-        let task_stop = Arc::clone(&stop);
-        crate::rt::spawn(async move {
-            let stop = task_stop;
-            let mut stream = stream;
-            loop {
-                // The stop flag is armed before it is observed, so a stop that
-                // lands between the two is not missed.
-                let listener = stop.event.listen();
-                if stop.stopped.load(Ordering::Acquire) {
-                    break;
-                }
-                let wake = futures_lite::future::race(
-                    async { HandlerWake::Event(stream.next().await) },
-                    async {
-                        listener.await;
-                        HandlerWake::Stop
-                    },
-                )
-                .await;
-                match wake {
-                    HandlerWake::Event(Some(event)) => {
-                        // Decoding borrows the shared payload, so several
-                        // handlers on one event never clone it.
-                        match E::deserialize(event.params.as_ref()) {
-                            Ok(payload) => handler(event.session_id.as_deref(), &payload),
-                            Err(error) => tracing::warn!(
-                                method = E::METHOD,
-                                %error,
-                                "CDP event payload did not match its generated type; event skipped"
-                            ),
-                        }
+        if let Some(stream) = stream {
+            let inner = Arc::downgrade(&self.inner);
+            crate::rt::spawn(async move {
+                let _completion = TaskCompletion {
+                    inner: inner.clone(),
+                };
+                let mut stream = stream;
+                while let Some(next) = stream.next().await {
+                    let Some(inner) = inner.upgrade() else {
+                        break;
+                    };
+                    let result = match next {
+                        Ok(event) => inner.dispatch_ordered_event(&event),
+                        Err(error) => Err(error),
+                    };
+                    if let Err(error) = result {
+                        inner.terminate(error);
+                        break;
                     }
-                    // The subscription ended: the connection or session closed,
-                    // or the queue overflowed and the loss is counted.
-                    HandlerWake::Event(None) | HandlerWake::Stop => break,
                 }
-            }
-        });
-        EventHandler { stop }
+            });
+        }
+        EventHandler {
+            inner: Arc::downgrade(&self.inner),
+            id: Some(id),
+        }
     }
 
     /// Invalidate a detached session's in-flight commands and subscriptions.
@@ -916,11 +1198,19 @@ impl Connection {
         self.inner.close();
     }
 
-    /// Resolve once the connection is terminal.
+    /// Fail the connection because a capture-critical observer could no longer
+    /// provide a complete event history. This is crate-visible so the legacy
+    /// browser facade can carry raw-observer failures to its render owner
+    /// instead of logging them as if capture remained complete.
+    pub(crate) fn fail(&self, error: CdpError) {
+        self.inner.terminate(error);
+    }
+
+    /// Resolve once transport cleanup is finalized.
     ///
-    /// Completion means the terminal state is set and every pending command and
-    /// subscription has been resolved; concurrent and late waiters observe the
-    /// same first reason.
+    /// Completion means the terminal state is set, pending commands and
+    /// subscriptions have been resolved, and the reader and writer tasks have
+    /// exited. Concurrent and late waiters observe the same first reason.
     pub async fn closed(&self) -> CdpError {
         self.inner.wait_closed().await
     }
@@ -1192,24 +1482,14 @@ async fn send_typed<M: CdpMethod>(
     decode_response::<M>(result)
 }
 
-/// Deserialize a command's `result` object into its generated response type.
+/// Deserialize a validated command `result` into its generated response type.
 ///
-/// A command whose protocol schema declares no return value generates
-/// `Response = ()`, but Chromium answers it with a real, empty JSON object
-/// (`"result":{}`) rather than omitting the field or sending `null` — and
-/// serde's derived `Deserialize` for `()` only accepts the latter. Retrying
-/// against `Value::Null` recovers exactly that case without weakening
-/// decoding for every other response: it only runs after the direct attempt
-/// has already failed, so a response that legitimately needed its fields
-/// still reports the original decode error.
+/// Commands with no declared return fields use the object-shaped
+/// `EmptyResponse`, so Chromium's empty object is decoded directly. A missing
+/// or `null` result never reaches this function because envelope validation
+/// rejects it before pending-response correlation.
 fn decode_response<M: CdpMethod>(result: serde_json::Value) -> Result<M::Response, CdpError> {
-    let retry_as_null = matches!(&result, serde_json::Value::Object(map) if map.is_empty());
-    match M::Response::deserialize(result) {
-        Ok(response) => Ok(response),
-        Err(error) if retry_as_null => M::Response::deserialize(serde_json::Value::Null)
-            .map_err(|_| decode_error::<M>(error)),
-        Err(error) => Err(decode_error::<M>(error)),
-    }
+    M::Response::deserialize(result).map_err(decode_error::<M>)
 }
 
 fn decode_error<M: CdpMethod>(error: serde_json::Error) -> CdpError {
@@ -1224,6 +1504,9 @@ async fn reader_loop(
     mut ws: FragmentCollectorRead<wire::PrefixedReader<TcpStream>>,
     weak: Weak<Inner>,
 ) {
+    let _completion = TaskCompletion {
+        inner: Weak::clone(&weak),
+    };
     // Auto-close and auto-pong are disabled so control frames come to this loop
     // instead of being answered from inside the frame reader; the obligated-send
     // callback therefore never fires.
@@ -1307,7 +1590,11 @@ async fn writer_loop(
     weak: Weak<Inner>,
     shutdown: TcpStream,
 ) {
+    let _completion = TaskCompletion {
+        inner: Weak::clone(&weak),
+    };
     let mut wrote_close = false;
+    let mut stream_trustworthy = true;
     let mut written: u64 = 0;
     loop {
         // Nothing is held across the wait. A writer that upgraded the weak
@@ -1346,6 +1633,7 @@ async fn writer_loop(
                         inner.metrics.message_sent(bytes);
                     }
                     Ok(Err(error)) => {
+                        stream_trustworthy = false;
                         inner.terminate(CdpError::new(
                             CdpErrorKind::Transport,
                             format!("writing {method} failed: {error}"),
@@ -1356,6 +1644,7 @@ async fn writer_loop(
                         // The frame may be half written, so the stream cannot be
                         // reused; the connection ends and the command's wait
                         // ends with it.
+                        stream_trustworthy = false;
                         inner.terminate(CdpError::new(
                             CdpErrorKind::Transport,
                             format!("writing {method} did not complete within its deadline"),
@@ -1368,6 +1657,7 @@ async fn writer_loop(
                 let bytes = payload.len() as u64;
                 let frame = Frame::pong(Payload::Owned(payload));
                 if !write_control(&mut ws, frame, &inner).await {
+                    stream_trustworthy = false;
                     break;
                 }
                 inner.metrics.message_sent(bytes);
@@ -1378,7 +1668,9 @@ async fn writer_loop(
                     None => Frame::close(1000, b""),
                 };
                 wrote_close = true;
-                let _ = write_control(&mut ws, frame, &inner).await;
+                if !write_control(&mut ws, frame, &inner).await {
+                    stream_trustworthy = false;
+                }
                 break;
             }
         }
@@ -1391,7 +1683,7 @@ async fn writer_loop(
 
     // A close frame is the polite ending, but it is bounded: a peer that stopped
     // reading must not keep this task (or the reader) alive.
-    if !wrote_close && !ws.is_closed() {
+    if stream_trustworthy && !wrote_close && !ws.is_closed() {
         let deadline = Deadline::after(CONTROL_WRITE_BUDGET);
         let _ = deadline.run(ws.write_frame(Frame::close(1000, b""))).await;
     }
@@ -1439,6 +1731,7 @@ mod tests {
     use futures_lite::StreamExt;
     use shadowdriver_cdp_protocol::page;
     use std::pin::Pin;
+    use std::sync::Mutex;
 
     /// Command and connect budgets for tests.
     ///
@@ -1655,7 +1948,9 @@ mod tests {
         bytes.extend_from_slice(&testkit::encode_fragment(CONTINUATION, tail.as_bytes(), true));
         async_io::block_on(peer.send(PeerDirective::WriteRaw(bytes)));
 
-        let event = async_io::block_on(observer.next()).expect("one reassembled message");
+        let event = async_io::block_on(observer.next())
+            .expect("one reassembled message")
+            .expect("the raw stream remains healthy");
         assert_eq!(&*event.method, "Target.targetCreated");
         assert_eq!(event.params["targetInfo"]["targetId"], "T7");
         assert_eq!(counter(&connection, "messagesReceived"), 1);
@@ -1679,7 +1974,9 @@ mod tests {
         async_io::block_on(peer.send(PeerDirective::WriteRaw(bytes)));
 
         for index in 0..3 {
-            let event = async_io::block_on(observer.next()).expect("three events");
+            let event = async_io::block_on(observer.next())
+                .expect("three events")
+                .expect("the raw stream remains healthy");
             assert_eq!(event.params["targetInfo"]["targetId"], format!("T{index}"));
         }
         assert_eq!(counter(&connection, "messagesReceived"), 3);
@@ -1789,22 +2086,20 @@ mod tests {
     }
 
     #[test]
-    fn a_unit_response_command_accepts_the_empty_object_chromium_actually_sends() {
+    fn an_empty_response_command_accepts_the_empty_object_chromium_actually_sends() {
         let peer = FakePeer::start(Handshake::Valid);
         let connection = connected(&peer);
 
-        // Generated commands with no meaningful return value use `Response =
-        // ()`, but Chromium answers them with `"result":{}` — a real, empty
-        // object — never a bare `null`. Serde's derived `Deserialize` for `()`
-        // only accepts the latter, so the typed send path must reconcile the
-        // two rather than reporting every such command as a decode failure.
+        // Generated commands with no meaningful return value use
+        // `EmptyResponse`, which deliberately accepts Chromium's real empty
+        // result object without treating a missing or null result as success.
         let mut command = Box::pin(page::methods::Enable::new().send(&connection));
         assert!(poll_once_pending(command.as_mut()));
         let request = decode_request(&async_io::block_on(peer.read_text()));
         assert_eq!(request["method"], "Page.enable");
         async_io::block_on(peer.reply(request["id"].as_u64().expect("id"), serde_json::json!({})));
 
-        async_io::block_on(command).expect("an empty object must decode into a unit response");
+        async_io::block_on(command).expect("an empty object must decode into EmptyResponse");
     }
 
     #[test]
@@ -1874,6 +2169,43 @@ mod tests {
             &connection,
             "lateResponses"
         ) >= 1));
+    }
+
+    #[test]
+    fn a_response_without_result_or_error_terminates_the_connection() {
+        let peer = FakePeer::start(Handshake::Valid);
+        let connection = connected(&peer);
+        let mut command = Box::pin(connection.send_raw("Browser.getVersion", None, BUDGET));
+        assert!(poll_once_pending(command.as_mut()));
+        let request = decode_request(&async_io::block_on(peer.read_text()));
+
+        async_io::block_on(peer.send_text(&serde_json::json!({
+            "id": request["id"],
+        }).to_string()));
+
+        let error = async_io::block_on(command).expect_err("missing result is malformed");
+        assert_eq!(error.kind(), CdpErrorKind::Transport, "{error}");
+        assert_eq!(
+            async_io::block_on(connection.closed()).kind(),
+            CdpErrorKind::Transport
+        );
+    }
+
+    #[test]
+    fn an_answered_command_is_not_also_counted_as_cancelled() {
+        let peer = FakePeer::start(Handshake::Valid);
+        let connection = connected(&peer);
+        let mut command = Box::pin(connection.send_raw("Browser.getVersion", None, BUDGET));
+        assert!(poll_once_pending(command.as_mut()));
+        let request = decode_request(&async_io::block_on(peer.read_text()));
+        async_io::block_on(peer.reply(
+            request["id"].as_u64().expect("id"),
+            serde_json::json!({ "product": "fake" }),
+        ));
+        async_io::block_on(command).expect("response succeeds");
+
+        assert_eq!(counter(&connection, "commandsCompleted"), 1);
+        assert_eq!(counter(&connection, "commandsCancelled"), 0);
     }
 
     #[test]
@@ -2054,13 +2386,57 @@ mod tests {
             serde_json::json!({ "nested": { "value": 7 } }),
         ));
 
-        let event = async_io::block_on(observer.next()).expect("the event arrives");
+        let event = async_io::block_on(observer.next())
+            .expect("the event arrives")
+            .expect("the raw stream remains healthy");
         assert_eq!(event.method.as_ref(), "SomeFutureDomain.thingHappened");
         assert_eq!(event.session_id.as_deref(), Some("SESSION-9"));
         assert_eq!(event.params["nested"]["value"], 7);
         assert!(
             async_io::block_on(poll_once(observer.next())).is_none(),
             "no second event was invented"
+        );
+    }
+
+    #[test]
+    fn generated_handlers_observe_cross_method_wire_order() {
+        let peer = FakePeer::start(Handshake::Valid);
+        let connection = connected(&peer);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+
+        let attached_seen = Arc::clone(&seen);
+        let _attached = connection.on_event::<page::events::FrameAttached, _>(move |_, event| {
+            attached_seen
+                .lock()
+                .unwrap()
+                .push(format!("attached:{}", event.frame_id));
+        });
+        let detached_seen = Arc::clone(&seen);
+        let _detached = connection.on_event::<page::events::FrameDetached, _>(move |_, event| {
+            detached_seen
+                .lock()
+                .unwrap()
+                .push(format!("detached:{}", event.frame_id));
+        });
+
+        let mut bytes = event_bytes(
+            page::events::FrameAttached::METHOD,
+            serde_json::json!({ "frameId": "F", "parentFrameId": "P" }),
+        );
+        bytes.extend_from_slice(&event_bytes(
+            page::events::FrameDetached::METHOD,
+            serde_json::json!({ "frameId": "F", "reason": "remove" }),
+        ));
+        async_io::block_on(peer.send(PeerDirective::WriteRaw(bytes)));
+
+        assert!(
+            wait_until(Duration::from_secs(5), || seen.lock().unwrap().len() == 2),
+            "both callbacks must run"
+        );
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec!["attached:F", "detached:F"],
+            "one dispatcher must preserve order across different event methods"
         );
     }
 
@@ -2277,5 +2653,40 @@ mod tests {
         ));
         async_io::block_on(command).expect("the other session is healthy");
         assert!(!connection.is_closed());
+    }
+
+    #[test]
+    fn a_target_detach_envelope_invalidates_its_session() {
+        let peer = FakePeer::start(Handshake::Valid);
+        let connection = connected(&peer);
+        let detached = connection.session("SESSION-A");
+        let live = connection.session("SESSION-B");
+
+        let mut command = Box::pin(detached.send_raw("Runtime.evaluate", None, BUDGET));
+        assert!(poll_once_pending(command.as_mut()));
+        let request = decode_request(&async_io::block_on(peer.read_text()));
+        assert_eq!(request["sessionId"], "SESSION-A");
+
+        async_io::block_on(peer.send_event(
+            "Target.detachedFromTarget",
+            None,
+            serde_json::json!({ "sessionId": "SESSION-A", "targetId": "TARGET-A" }),
+        ));
+        let error = async_io::block_on(command).expect_err("wire detach ends pending work");
+        assert_eq!(error.kind(), CdpErrorKind::SessionClosed, "{error}");
+
+        let error = async_io::block_on(detached.send_raw("Runtime.evaluate", None, BUDGET))
+            .expect_err("detached handles stay invalid");
+        assert_eq!(error.kind(), CdpErrorKind::SessionClosed, "{error}");
+
+        let mut live_command = Box::pin(live.send_raw("Runtime.evaluate", None, BUDGET));
+        assert!(poll_once_pending(live_command.as_mut()));
+        let request = decode_request(&async_io::block_on(peer.read_text()));
+        assert_eq!(request["sessionId"], "SESSION-B");
+        async_io::block_on(peer.reply(
+            request["id"].as_u64().expect("id"),
+            serde_json::json!({ "result": {} }),
+        ));
+        async_io::block_on(live_command).expect("unrelated sessions remain usable");
     }
 }

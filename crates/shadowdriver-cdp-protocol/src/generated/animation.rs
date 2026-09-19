@@ -203,13 +203,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Disable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Animation.disable";
     }
 
@@ -224,13 +224,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Enable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Animation.enable";
     }
 
@@ -293,13 +293,13 @@ pub mod methods {
                 animations,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ReleaseAnimations {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Animation.releaseAnimations";
     }
 
@@ -344,13 +344,13 @@ pub mod methods {
                 current_time,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SeekAnimations {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Animation.seekAnimations";
     }
 
@@ -371,13 +371,13 @@ pub mod methods {
                 paused,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetPaused {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Animation.setPaused";
     }
 
@@ -395,13 +395,13 @@ pub mod methods {
                 playback_rate,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetPlaybackRate {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Animation.setPlaybackRate";
     }
 
@@ -425,13 +425,13 @@ pub mod methods {
                 delay,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetTiming {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Animation.setTiming";
     }
 

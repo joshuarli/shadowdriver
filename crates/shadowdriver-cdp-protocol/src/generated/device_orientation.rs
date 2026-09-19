@@ -19,13 +19,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearDeviceOrientationOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DeviceOrientation.clearDeviceOrientationOverride";
     }
 
@@ -49,13 +49,13 @@ pub mod methods {
                 gamma,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetDeviceOrientationOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DeviceOrientation.setDeviceOrientationOverride";
     }
 

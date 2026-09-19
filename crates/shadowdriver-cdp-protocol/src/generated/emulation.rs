@@ -752,13 +752,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearDeviceMetricsOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.clearDeviceMetricsOverride";
     }
 
@@ -773,13 +773,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearGeolocationOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.clearGeolocationOverride";
     }
 
@@ -795,13 +795,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ResetPageScaleFactor {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.resetPageScaleFactor";
     }
 
@@ -820,13 +820,13 @@ pub mod methods {
                 enabled,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetFocusEmulationEnabled {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setFocusEmulationEnabled";
     }
 
@@ -851,13 +851,13 @@ pub mod methods {
             self.enabled = Some(enabled);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetAutoDarkModeOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setAutoDarkModeOverride";
     }
 
@@ -875,13 +875,13 @@ pub mod methods {
                 rate,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetCpuThrottlingRate {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setCPUThrottlingRate";
     }
 
@@ -905,13 +905,13 @@ pub mod methods {
             self.color = Some(color);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetDefaultBackgroundColorOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setDefaultBackgroundColorOverride";
     }
 
@@ -929,13 +929,13 @@ pub mod methods {
                 insets,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetSafeAreaInsetsOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setSafeAreaInsetsOverride";
     }
 
@@ -1063,13 +1063,13 @@ pub mod methods {
             self.device_posture = Some(device_posture);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetDeviceMetricsOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setDeviceMetricsOverride";
     }
 
@@ -1087,13 +1087,13 @@ pub mod methods {
                 posture,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetDevicePostureOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setDevicePostureOverride";
     }
 
@@ -1109,13 +1109,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearDevicePostureOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.clearDevicePostureOverride";
     }
 
@@ -1133,13 +1133,13 @@ pub mod methods {
                 features,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetDisplayFeaturesOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setDisplayFeaturesOverride";
     }
 
@@ -1155,13 +1155,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearDisplayFeaturesOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.clearDisplayFeaturesOverride";
     }
 
@@ -1179,13 +1179,13 @@ pub mod methods {
                 hidden,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetScrollbarsHidden {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setScrollbarsHidden";
     }
 
@@ -1203,13 +1203,13 @@ pub mod methods {
                 disabled,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetDocumentCookieDisabled {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setDocumentCookieDisabled";
     }
 
@@ -1236,13 +1236,13 @@ pub mod methods {
             self.configuration = Some(configuration);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetEmitTouchEventsForMouse {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setEmitTouchEventsForMouse";
     }
 
@@ -1275,13 +1275,13 @@ pub mod methods {
             self.features = Some(features);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetEmulatedMedia {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setEmulatedMedia";
     }
 
@@ -1300,13 +1300,13 @@ pub mod methods {
                 type_,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetEmulatedVisionDeficiency {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setEmulatedVisionDeficiency";
     }
 
@@ -1329,13 +1329,13 @@ pub mod methods {
             self.scale = Some(scale);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetEmulatedOsTextScale {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setEmulatedOSTextScale";
     }
 
@@ -1413,13 +1413,13 @@ pub mod methods {
             self.speed = Some(speed);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetGeolocationOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setGeolocationOverride";
     }
 
@@ -1472,13 +1472,13 @@ pub mod methods {
             self.metadata = Some(metadata);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetSensorOverrideEnabled {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setSensorOverrideEnabled";
     }
 
@@ -1499,13 +1499,13 @@ pub mod methods {
                 reading,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetSensorOverrideReadings {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setSensorOverrideReadings";
     }
 
@@ -1533,13 +1533,13 @@ pub mod methods {
             self.metadata = Some(metadata);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetPressureSourceOverrideEnabled {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setPressureSourceOverrideEnabled";
     }
 
@@ -1559,13 +1559,13 @@ pub mod methods {
                 state,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetPressureStateOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setPressureStateOverride";
     }
 
@@ -1593,13 +1593,13 @@ pub mod methods {
             self.own_contribution_estimate = Some(own_contribution_estimate);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetPressureDataOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setPressureDataOverride";
     }
 
@@ -1620,13 +1620,13 @@ pub mod methods {
                 is_screen_unlocked,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetIdleOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setIdleOverride";
     }
 
@@ -1641,13 +1641,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClearIdleOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.clearIdleOverride";
     }
 
@@ -1667,13 +1667,13 @@ pub mod methods {
                 platform: platform.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetNavigatorOverrides {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setNavigatorOverrides";
     }
 
@@ -1692,13 +1692,13 @@ pub mod methods {
                 page_scale_factor,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetPageScaleFactor {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setPageScaleFactor";
     }
 
@@ -1716,13 +1716,13 @@ pub mod methods {
                 value,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetScriptExecutionDisabled {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setScriptExecutionDisabled";
     }
 
@@ -1749,13 +1749,13 @@ pub mod methods {
             self.max_touch_points = Some(max_touch_points);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetTouchEmulationEnabled {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setTouchEmulationEnabled";
     }
 
@@ -1831,13 +1831,13 @@ pub mod methods {
             self.locale = Some(locale.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetLocaleOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setLocaleOverride";
     }
 
@@ -1855,13 +1855,13 @@ pub mod methods {
                 timezone_id: timezone_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetTimezoneOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setTimezoneOverride";
     }
 
@@ -1884,13 +1884,13 @@ pub mod methods {
                 height,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetVisibleSize {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setVisibleSize";
     }
 
@@ -1908,13 +1908,13 @@ pub mod methods {
                 image_types,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetDisabledImageTypes {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setDisabledImageTypes";
     }
 
@@ -1939,13 +1939,13 @@ pub mod methods {
             self.data_saver_enabled = Some(data_saver_enabled);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetDataSaverOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setDataSaverOverride";
     }
 
@@ -1963,13 +1963,13 @@ pub mod methods {
                 hardware_concurrency,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetHardwareConcurrencyOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setHardwareConcurrencyOverride";
     }
 
@@ -2015,13 +2015,13 @@ pub mod methods {
             self.user_agent_metadata = Some(user_agent_metadata);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetUserAgentOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setUserAgentOverride";
     }
 
@@ -2040,13 +2040,13 @@ pub mod methods {
                 enabled,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetAutomationOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setAutomationOverride";
     }
 
@@ -2065,13 +2065,13 @@ pub mod methods {
                 difference,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetSmallViewportHeightDifferenceOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.setSmallViewportHeightDifferenceOverride";
     }
 
@@ -2199,13 +2199,13 @@ pub mod methods {
                 screen_id,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for RemoveScreen {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Emulation.removeScreen";
     }
 

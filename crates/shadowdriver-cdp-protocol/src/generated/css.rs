@@ -1320,13 +1320,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Disable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "CSS.disable";
     }
 
@@ -1341,13 +1341,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Enable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "CSS.enable";
     }
 
@@ -1368,13 +1368,13 @@ pub mod methods {
                 forced_pseudo_classes,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ForcePseudoState {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "CSS.forcePseudoState";
     }
 
@@ -1395,13 +1395,13 @@ pub mod methods {
                 forced,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ForceStartingStyle {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "CSS.forceStartingStyle";
     }
 
@@ -1760,13 +1760,13 @@ pub mod methods {
             self.node_id = Some(node_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for TrackComputedStyleUpdatesForNode {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "CSS.trackComputedStyleUpdatesForNode";
     }
 
@@ -1784,13 +1784,13 @@ pub mod methods {
                 properties_to_track,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for TrackComputedStyleUpdates {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "CSS.trackComputedStyleUpdates";
     }
 
@@ -1834,13 +1834,13 @@ pub mod methods {
                 value: value.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetEffectivePropertyValueForNode {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "CSS.setEffectivePropertyValueForNode";
     }
 
@@ -2105,13 +2105,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for StartRuleUsageTracking {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "CSS.startRuleUsageTracking";
     }
 
@@ -2172,13 +2172,13 @@ pub mod methods {
                 enabled,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetLocalFontsEnabled {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "CSS.setLocalFontsEnabled";
     }
 

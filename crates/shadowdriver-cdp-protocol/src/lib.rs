@@ -42,6 +42,15 @@ pub trait Method: serde::Serialize + Send {
     }
 }
 
+/// The object-shaped result of a CDP command that declares no return fields.
+///
+/// Chromium represents a successful no-return command as `"result": {}`.
+/// This distinct type deliberately rejects a missing or `null` result, so the
+/// transport cannot turn a malformed response envelope into a successful unit
+/// value. Unknown fields remain accepted for forward compatibility.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+pub struct EmptyResponse {}
+
 /// A CDP event: its payload type and wire method name.
 pub trait Event: serde::de::DeserializeOwned + Send + 'static {
     /// Wire method name, for example `Page.loadEventFired`.
@@ -102,19 +111,33 @@ pub struct RawEvent {
 
 /// A stream of raw inbound CDP events matching an observer's pattern.
 pub struct RawEventStream {
-    inner: Pin<Box<dyn futures_lite::Stream<Item = RawEvent> + Send>>,
+    inner: Pin<Box<dyn futures_lite::Stream<Item = Result<RawEvent, CdpError>> + Send>>,
 }
 
 impl RawEventStream {
-    pub fn new(inner: Pin<Box<dyn futures_lite::Stream<Item = RawEvent> + Send>>) -> Self {
+    pub fn new(
+        inner: Pin<Box<dyn futures_lite::Stream<Item = Result<RawEvent, CdpError>> + Send>>,
+    ) -> Self {
         Self { inner }
     }
 }
 
 impl futures_lite::Stream for RawEventStream {
-    type Item = RawEvent;
+    type Item = Result<RawEvent, CdpError>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         self.inner.as_mut().poll_next(cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EmptyResponse;
+
+    #[test]
+    fn empty_responses_require_an_object_result() {
+        assert!(serde_json::from_value::<EmptyResponse>(serde_json::json!({})).is_ok());
+        assert!(serde_json::from_value::<EmptyResponse>(serde_json::json!({ "future": true })).is_ok());
+        assert!(serde_json::from_value::<EmptyResponse>(serde_json::Value::Null).is_err());
     }
 }

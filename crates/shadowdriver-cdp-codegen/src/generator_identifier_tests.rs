@@ -309,6 +309,8 @@ pub trait Sender {{
 
 pub struct CdpError;
 pub struct EventStream<T>(std::marker::PhantomData<T>);
+#[derive(serde::Deserialize)]
+pub struct EmptyResponse {{}}
 
 pub trait Event: serde::de::DeserializeOwned + 'static {{
     const METHOD: &'static str;
@@ -344,6 +346,8 @@ pub trait Sender {{
 #[derive(Debug)]
 pub struct CdpError;
 pub struct EventStream<T>(std::marker::PhantomData<T>);
+#[derive(serde::Deserialize)]
+pub struct EmptyResponse {{}}
 
 pub trait Event: serde::de::DeserializeOwned + 'static {{
     const METHOD: &'static str;
@@ -680,4 +684,3 @@ fn format_compile_failure(context: &str, serde_rlib: &Path, output: &Output) -> 
         String::from_utf8_lossy(&output.stderr)
     )
 }
-

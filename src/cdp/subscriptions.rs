@@ -49,7 +49,6 @@ use std::task::{Context, Poll};
 use event_listener::{Event, EventListener};
 use futures_lite::Stream;
 use rustc_hash::FxHashMap;
-use serde::Deserialize;
 use shadowdriver_cdp_protocol::{
     CdpError, CdpErrorKind, Event as CdpEvent, EventStream, RawEvent, RawEventStream,
 };
@@ -163,8 +162,10 @@ struct QueueInner {
     bytes: usize,
     /// Set exactly once, when the subscription ends.
     terminal: Option<CdpError>,
-    /// Set once the terminal error has been handed to the consumer.
-    drained: bool,
+    /// Set once the terminal error has been handed to the consumer. `terminal`
+    /// itself remains set forever, so delivery cannot resume after the caller
+    /// has observed the error.
+    terminal_delivered: bool,
 }
 
 impl EventQueue {
@@ -174,7 +175,7 @@ impl EventQueue {
                 items: VecDeque::new(),
                 bytes: 0,
                 terminal: None,
-                drained: false,
+                terminal_delivered: false,
             }),
             wake: Event::new(),
             dropped: AtomicU64::new(0),
@@ -303,12 +304,13 @@ impl EventQueue {
             inner.bytes = inner.bytes.saturating_sub(item.bytes);
             return Queued::Item(item);
         }
-        if inner.drained {
+        if inner.terminal_delivered {
             return Queued::Finished;
         }
-        match inner.terminal.take() {
+        let terminal = inner.terminal.clone();
+        match terminal {
             Some(error) => {
-                inner.drained = true;
+                inner.terminal_delivered = true;
                 Queued::Terminal(error)
             }
             None => Queued::Empty,
@@ -682,8 +684,9 @@ impl<T: CdpEvent> Stream for TypedSubscription<T> {
             // A payload that does not match the generated shape breaks this
             // subscriber's contract, so the failure is this stream's final item
             // instead of a log line the caller never sees.
-            Poll::Ready(Some(Err(error))) if error.kind() == CdpErrorKind::Decode => {
+            Poll::Ready(Some(Err(_))) => {
                 this.finished = true;
+                this.deregistration.release();
             }
             Poll::Ready(None) => this.finished = true,
             _ => {}
@@ -703,21 +706,29 @@ struct RawSubscription {
     queue: Arc<EventQueue>,
     deregistration: Deregistration,
     listener: Option<EventListener>,
+    finished: bool,
 }
 
 impl Stream for RawSubscription {
-    type Item = RawEvent;
+    type Item = Result<RawEvent, CdpError>;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
+        if this.finished {
+            return Poll::Ready(None);
+        }
         match this.queue.poll_item(&mut this.listener, cx, Ok) {
-            Poll::Ready(Some(Ok(event))) => Poll::Ready(Some(event)),
-            // A raw observer registers no typed contract, so closure is its only
-            // terminal outcome; the reason is counted in the connection metrics
-            // and logged by the queue. Reliable overflow is observable there as
-            // a drop count, which is what a diagnostic consumer needs to know
-            // that its view has a gap.
-            Poll::Ready(Some(Err(_)) | None) => Poll::Ready(None),
+            Poll::Ready(Some(Ok(event))) => Poll::Ready(Some(Ok(event))),
+            Poll::Ready(Some(Err(error))) => {
+                this.finished = true;
+                this.deregistration.release();
+                Poll::Ready(Some(Err(error)))
+            }
+            Poll::Ready(None) => {
+                this.finished = true;
+                this.deregistration.release();
+                Poll::Ready(None)
+            }
             Poll::Pending => Poll::Pending,
         }
     }
@@ -758,6 +769,7 @@ pub(crate) fn observe(
         queue: handle.queue,
         deregistration: handle.deregistration,
         listener: None,
+        finished: false,
     }))
 }
 
@@ -864,7 +876,9 @@ mod tests {
         registry.route(&event("Network.requestWillBeSent", None), 16);
         registry.route(&event("Page.frameAttached", None), 16);
 
-        let first = async_io::block_on(exact.next()).expect("exact match");
+        let first = async_io::block_on(exact.next())
+            .expect("exact match")
+            .expect("raw stream is healthy");
         assert_eq!(first.method.as_ref(), "Page.loadEventFired");
         assert!(
             poll_once_now_raw(&mut exact).is_none(),
@@ -874,14 +888,23 @@ mod tests {
         let mut page_methods = Vec::new();
         async_io::block_on(async {
             for _ in 0..2 {
-                page_methods.push(page.next().await.expect("page event").method.to_string());
+                page_methods.push(
+                    page.next()
+                        .await
+                        .expect("page event")
+                        .expect("raw stream is healthy")
+                        .method
+                        .to_string(),
+                );
             }
         });
         assert_eq!(page_methods, ["Page.loadEventFired", "Page.frameAttached"]);
     }
 
     /// Poll a raw stream once without waiting.
-    fn poll_once_now_raw(stream: &mut RawEventStream) -> Option<Option<RawEvent>> {
+    fn poll_once_now_raw(
+        stream: &mut RawEventStream,
+    ) -> Option<Option<Result<RawEvent, CdpError>>> {
         async_io::block_on(futures_lite::future::poll_once(stream.next()))
     }
 
@@ -898,7 +921,9 @@ mod tests {
         registry.route(&event("Page.frameAttached", Some("session-b")), 16);
         registry.route(&event("Page.frameAttached", Some("session-a")), 16);
 
-        let seen = async_io::block_on(scoped.next()).expect("own session only");
+        let seen = async_io::block_on(scoped.next())
+            .expect("own session only")
+            .expect("raw stream is healthy");
         assert_eq!(seen.session_id.as_deref(), Some("session-a"));
         assert!(poll_once_now_raw(&mut scoped).is_none());
     }
@@ -936,6 +961,31 @@ mod tests {
             "the overflow is counted in the connection's own evidence"
         );
         assert!(metrics.evidence()["subscriptionEventsDropped"].as_u64() >= Some(3));
+    }
+
+    #[test]
+    fn an_overflowed_stream_never_resumes_after_its_terminal_error() {
+        let (registry, _metrics) = registry();
+        let mut stream = subscribe_typed::<FrameAttached>(
+            &registry,
+            None,
+            SubscriptionConfig {
+                policy: SubscriptionPolicy::Reliable,
+                max_events: 1,
+                max_bytes: 1024,
+            },
+        );
+
+        registry.route(&event(FrameAttached::METHOD, None), 128);
+        registry.route(&event(FrameAttached::METHOD, None), 128);
+        let error = async_io::block_on(stream.next())
+            .expect("the overflow is reported")
+            .expect_err("reliable overflow is terminal");
+        assert_eq!(error.kind(), CdpErrorKind::Overloaded);
+        assert_eq!(registry.len(), 0, "terminal delivery deregisters promptly");
+
+        registry.route(&event(FrameAttached::METHOD, None), 128);
+        assert!(matches!(poll_once_now(&mut stream), Some(None)));
     }
 
     #[test]
@@ -1011,7 +1061,9 @@ mod tests {
             registry.route(&event("Page.loadEventFired", None), 16);
         }
         // The two most recent events survive; the oldest two were dropped.
-        let first = async_io::block_on(stream.next()).expect("event");
+        let first = async_io::block_on(stream.next())
+            .expect("event")
+            .expect("raw stream is healthy");
         assert_eq!(first.method.as_ref(), "Page.loadEventFired");
         assert!(async_io::block_on(stream.next()).is_some());
         assert!(
@@ -1077,7 +1129,7 @@ mod tests {
         };
         async_io::block_on(async {
             for _ in 0..10 {
-                stream.next().await.expect("event");
+                let _ = stream.next().await.expect("event");
             }
         });
         router.join().expect("router thread");

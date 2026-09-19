@@ -156,13 +156,13 @@ pub mod methods {
                 heap_object_id,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for AddInspectedHeapObject {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "HeapProfiler.addInspectedHeapObject";
     }
 
@@ -176,13 +176,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for CollectGarbage {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "HeapProfiler.collectGarbage";
     }
 
@@ -196,13 +196,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Disable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "HeapProfiler.disable";
     }
 
@@ -216,13 +216,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Enable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "HeapProfiler.enable";
     }
 
@@ -348,13 +348,13 @@ pub mod methods {
             self.include_objects_collected_by_minor_gc = Some(include_objects_collected_by_minor_gc);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for StartSampling {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "HeapProfiler.startSampling";
     }
 
@@ -376,13 +376,13 @@ pub mod methods {
             self.track_allocations = Some(track_allocations);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for StartTrackingHeapObjects {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "HeapProfiler.startTrackingHeapObjects";
     }
 
@@ -454,13 +454,13 @@ pub mod methods {
             self.expose_internals = Some(expose_internals);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for StopTrackingHeapObjects {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "HeapProfiler.stopTrackingHeapObjects";
     }
 
@@ -512,13 +512,13 @@ pub mod methods {
             self.expose_internals = Some(expose_internals);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for TakeHeapSnapshot {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "HeapProfiler.takeHeapSnapshot";
     }
 

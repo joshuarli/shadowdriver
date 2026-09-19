@@ -323,13 +323,13 @@ pub mod methods {
                 target_id,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ActivateTarget {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Target.activateTarget";
     }
 
@@ -451,13 +451,13 @@ pub mod methods {
             self.inherit_permissions = Some(inherit_permissions);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ExposeDevToolsProtocol {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Target.exposeDevToolsProtocol";
     }
 
@@ -712,13 +712,13 @@ pub mod methods {
             self.target_id = Some(target_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for DetachFromTarget {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Target.detachFromTarget";
     }
 
@@ -735,13 +735,13 @@ pub mod methods {
                 browser_context_id,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for DisposeBrowserContext {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Target.disposeBrowserContext";
     }
 
@@ -839,13 +839,13 @@ pub mod methods {
             self.target_id = Some(target_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SendMessageToTarget {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Target.sendMessageToTarget";
     }
 
@@ -886,13 +886,13 @@ pub mod methods {
             self.filter = Some(filter);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetAutoAttach {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Target.setAutoAttach";
 
         fn validate(&self) -> Result<(), crate::CdpError> {
@@ -932,13 +932,13 @@ pub mod methods {
             self.filter = Some(filter);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for AutoAttachRelated {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Target.autoAttachRelated";
     }
 
@@ -966,13 +966,13 @@ pub mod methods {
             self.filter = Some(filter);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetDiscoverTargets {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Target.setDiscoverTargets";
     }
 
@@ -991,13 +991,13 @@ pub mod methods {
                 locations,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetRemoteLocations {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Target.setRemoteLocations";
     }
 

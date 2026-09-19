@@ -675,13 +675,13 @@ pub mod methods {
             self.browser_context_id = Some(browser_context_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetPermission {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Browser.setPermission";
     }
 
@@ -718,13 +718,13 @@ pub mod methods {
             self.browser_context_id = Some(browser_context_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for GrantPermissions {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Browser.grantPermissions";
     }
 
@@ -748,13 +748,13 @@ pub mod methods {
             self.browser_context_id = Some(browser_context_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ResetPermissions {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Browser.resetPermissions";
     }
 
@@ -800,13 +800,13 @@ pub mod methods {
             self.events_enabled = Some(events_enabled);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetDownloadBehavior {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Browser.setDownloadBehavior";
     }
 
@@ -834,13 +834,13 @@ pub mod methods {
             self.browser_context_id = Some(browser_context_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for CancelDownload {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Browser.cancelDownload";
     }
 
@@ -855,13 +855,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Close {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Browser.close";
     }
 
@@ -877,13 +877,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Crash {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Browser.crash";
     }
 
@@ -899,13 +899,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for CrashGpuProcess {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Browser.crashGpuProcess";
     }
 
@@ -1100,13 +1100,13 @@ pub mod methods {
                 bounds,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetWindowBounds {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Browser.setWindowBounds";
     }
 
@@ -1143,13 +1143,13 @@ pub mod methods {
             self.height = Some(height);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetContentsSize {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Browser.setContentsSize";
     }
 
@@ -1182,13 +1182,13 @@ pub mod methods {
             self.image = Some(image.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetDockTile {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Browser.setDockTile";
     }
 
@@ -1206,13 +1206,13 @@ pub mod methods {
                 command_id,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ExecuteBrowserCommand {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Browser.executeBrowserCommand";
     }
 
@@ -1229,13 +1229,13 @@ pub mod methods {
                 url: url.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for AddPrivacySandboxEnrollmentOverride {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Browser.addPrivacySandboxEnrollmentOverride";
     }
 
@@ -1265,13 +1265,13 @@ pub mod methods {
             self.browser_context_id = Some(browser_context_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for AddPrivacySandboxCoordinatorKeyConfig {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Browser.addPrivacySandboxCoordinatorKeyConfig";
     }
 

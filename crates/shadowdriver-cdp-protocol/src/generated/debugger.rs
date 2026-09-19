@@ -896,13 +896,13 @@ pub mod methods {
             self.target_call_frames = Some(target_call_frames);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ContinueToLocation {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Debugger.continueToLocation";
     }
 
@@ -917,13 +917,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Disable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Debugger.disable";
     }
 
@@ -1225,13 +1225,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Pause {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Debugger.pause";
     }
 
@@ -1250,13 +1250,13 @@ pub mod methods {
                 parent_stack_trace_id,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for PauseOnAsyncCall {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Debugger.pauseOnAsyncCall";
     }
 
@@ -1273,13 +1273,13 @@ pub mod methods {
                 breakpoint_id,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for RemoveBreakpoint {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Debugger.removeBreakpoint";
     }
 
@@ -1337,13 +1337,13 @@ pub mod methods {
             self.terminate_on_resume = Some(terminate_on_resume);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Resume {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Debugger.resume";
     }
 
@@ -1406,13 +1406,13 @@ pub mod methods {
                 max_depth,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetAsyncCallStackDepth {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Debugger.setAsyncCallStackDepth";
     }
 
@@ -1431,13 +1431,13 @@ pub mod methods {
                 unique_ids,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetBlackboxExecutionContexts {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Debugger.setBlackboxExecutionContexts";
     }
 
@@ -1465,13 +1465,13 @@ pub mod methods {
             self.skip_anonymous = Some(skip_anonymous);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetBlackboxPatterns {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Debugger.setBlackboxPatterns";
     }
 
@@ -1492,13 +1492,13 @@ pub mod methods {
                 positions,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetBlackboxedRanges {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Debugger.setBlackboxedRanges";
     }
 
@@ -1676,13 +1676,13 @@ pub mod methods {
                 active,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetBreakpointsActive {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Debugger.setBreakpointsActive";
     }
 
@@ -1700,13 +1700,13 @@ pub mod methods {
                 state,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetPauseOnExceptions {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Debugger.setPauseOnExceptions";
     }
 
@@ -1725,13 +1725,13 @@ pub mod methods {
                 new_value,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetReturnValue {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Debugger.setReturnValue";
     }
 
@@ -1795,13 +1795,13 @@ pub mod methods {
                 skip,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetSkipAllPauses {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Debugger.setSkipAllPauses";
     }
 
@@ -1828,13 +1828,13 @@ pub mod methods {
                 call_frame_id,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetVariableValue {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Debugger.setVariableValue";
     }
 
@@ -1869,13 +1869,13 @@ pub mod methods {
             self.skip_list = Some(skip_list);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for StepInto {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Debugger.stepInto";
     }
 
@@ -1890,13 +1890,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for StepOut {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Debugger.stepOut";
     }
 
@@ -1921,13 +1921,13 @@ pub mod methods {
             self.skip_list = Some(skip_list);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for StepOver {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Debugger.stepOver";
     }
 

@@ -215,13 +215,13 @@ pub mod methods {
             self.disable_rejection_delay = Some(disable_rejection_delay);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Enable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "FedCm.enable";
     }
 
@@ -235,13 +235,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Disable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "FedCm.disable";
     }
 
@@ -259,13 +259,13 @@ pub mod methods {
                 account_index,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SelectAccount {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "FedCm.selectAccount";
     }
 
@@ -283,13 +283,13 @@ pub mod methods {
                 dialog_button,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ClickDialogButton {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "FedCm.clickDialogButton";
     }
 
@@ -309,13 +309,13 @@ pub mod methods {
                 account_url_type,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for OpenUrl {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "FedCm.openUrl";
     }
 
@@ -339,13 +339,13 @@ pub mod methods {
             self.trigger_cooldown = Some(trigger_cooldown);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for DismissDialog {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "FedCm.dismissDialog";
     }
 
@@ -360,13 +360,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ResetCooldown {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "FedCm.resetCooldown";
     }
 

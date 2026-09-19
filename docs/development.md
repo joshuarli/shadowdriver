@@ -33,11 +33,6 @@ not publish to PyPI.
 
 ## Code boundaries
 
-- No Tokio anywhere in the workspace's dependency closure: direct, transitive,
-  normal, build, or dev, in any workspace member, under the default feature
-  set. `tests/no_tokio_dependency.rs` audits the resolved `cargo metadata`
-  graph and is the check to run after touching any `Cargo.toml`. Do not add
-  async-std or a hidden runtime bridge either.
 - `crates/shadowdriver-cdp-codegen` (generator, `publish = false`) and
   `crates/shadowdriver-cdp-protocol` (generated bindings) are workspace
   members but never a normal/build dependency of the runtime library or of

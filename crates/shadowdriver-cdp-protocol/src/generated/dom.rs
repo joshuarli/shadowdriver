@@ -1146,13 +1146,13 @@ pub mod methods {
             self.rect = Some(rect);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for ScrollIntoViewIfNeeded {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.scrollIntoViewIfNeeded";
     }
 
@@ -1167,13 +1167,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Disable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.disable";
     }
 
@@ -1192,13 +1192,13 @@ pub mod methods {
                 search_id: search_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for DiscardSearchResults {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.discardSearchResults";
     }
 
@@ -1223,13 +1223,13 @@ pub mod methods {
             self.include_whitespace = Some(include_whitespace);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Enable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.enable";
     }
 
@@ -1271,13 +1271,13 @@ pub mod methods {
             self.object_id = Some(object_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Focus {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.focus";
     }
 
@@ -1691,13 +1691,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for HideHighlight {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.hideHighlight";
     }
 
@@ -1713,13 +1713,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for HighlightNode {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.highlightNode";
     }
 
@@ -1735,13 +1735,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for HighlightRect {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.highlightRect";
     }
 
@@ -1757,13 +1757,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for MarkUndoableState {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.markUndoableState";
     }
 
@@ -2004,13 +2004,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Redo {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.redo";
     }
 
@@ -2031,13 +2031,13 @@ pub mod methods {
                 name: name.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for RemoveAttribute {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.removeAttribute";
     }
 
@@ -2055,13 +2055,13 @@ pub mod methods {
                 node_id,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for RemoveNode {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.removeNode";
     }
 
@@ -2097,13 +2097,13 @@ pub mod methods {
             self.pierce = Some(pierce);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for RequestChildNodes {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.requestChildNodes";
     }
 
@@ -2208,13 +2208,13 @@ pub mod methods {
                 value: value.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetAttributeValue {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.setAttributeValue";
     }
 
@@ -2244,13 +2244,13 @@ pub mod methods {
             self.name = Some(name.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetAttributesAsText {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.setAttributesAsText";
     }
 
@@ -2295,13 +2295,13 @@ pub mod methods {
             self.object_id = Some(object_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetFileInputFiles {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.setFileInputFiles";
     }
 
@@ -2320,13 +2320,13 @@ pub mod methods {
                 enable,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetNodeStackTracesEnabled {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.setNodeStackTracesEnabled";
     }
 
@@ -2417,13 +2417,13 @@ pub mod methods {
                 node_id,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetInspectedNode {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.setInspectedNode";
     }
 
@@ -2471,13 +2471,13 @@ pub mod methods {
                 value: value.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetNodeValue {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.setNodeValue";
     }
 
@@ -2499,13 +2499,13 @@ pub mod methods {
                 outer_html: outer_html.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetOuterHtml {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.setOuterHTML";
     }
 
@@ -2521,13 +2521,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Undo {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOM.undo";
     }
 

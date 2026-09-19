@@ -524,13 +524,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Disable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.disable";
     }
 
@@ -545,13 +545,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Enable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.enable";
     }
 
@@ -674,13 +674,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for HideHighlight {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.hideHighlight";
     }
 
@@ -717,13 +717,13 @@ pub mod methods {
             self.content_outline_color = Some(content_outline_color);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for HighlightFrame {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.highlightFrame";
     }
 
@@ -777,13 +777,13 @@ pub mod methods {
             self.selector = Some(selector.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for HighlightNode {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.highlightNode";
     }
 
@@ -819,13 +819,13 @@ pub mod methods {
             self.outline_color = Some(outline_color);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for HighlightQuad {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.highlightQuad";
     }
 
@@ -870,13 +870,13 @@ pub mod methods {
             self.outline_color = Some(outline_color);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for HighlightRect {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.highlightRect";
     }
 
@@ -921,13 +921,13 @@ pub mod methods {
             self.object_id = Some(object_id);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for HighlightSourceOrder {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.highlightSourceOrder";
     }
 
@@ -954,13 +954,13 @@ pub mod methods {
             self.highlight_config = Some(highlight_config);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetInspectMode {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.setInspectMode";
     }
 
@@ -978,13 +978,13 @@ pub mod methods {
                 show,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetShowAdHighlights {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.setShowAdHighlights";
     }
 
@@ -1007,13 +1007,13 @@ pub mod methods {
             self.message = Some(message.into());
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetPausedInDebuggerMessage {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.setPausedInDebuggerMessage";
     }
 
@@ -1031,13 +1031,13 @@ pub mod methods {
                 show,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetShowDebugBorders {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.setShowDebugBorders";
     }
 
@@ -1055,13 +1055,13 @@ pub mod methods {
                 show,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetShowFpsCounter {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.setShowFPSCounter";
     }
 
@@ -1079,13 +1079,13 @@ pub mod methods {
                 grid_node_highlight_configs,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetShowGridOverlays {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.setShowGridOverlays";
     }
 
@@ -1102,13 +1102,13 @@ pub mod methods {
                 flex_node_highlight_configs,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetShowFlexOverlays {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.setShowFlexOverlays";
     }
 
@@ -1125,13 +1125,13 @@ pub mod methods {
                 scroll_snap_highlight_configs,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetShowScrollSnapOverlays {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.setShowScrollSnapOverlays";
     }
 
@@ -1148,13 +1148,13 @@ pub mod methods {
                 container_query_highlight_configs,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetShowContainerQueryOverlays {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.setShowContainerQueryOverlays";
     }
 
@@ -1172,13 +1172,13 @@ pub mod methods {
                 result,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetShowPaintRects {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.setShowPaintRects";
     }
 
@@ -1196,13 +1196,13 @@ pub mod methods {
                 result,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetShowLayoutShiftRegions {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.setShowLayoutShiftRegions";
     }
 
@@ -1220,13 +1220,13 @@ pub mod methods {
                 show,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetShowScrollBottleneckRects {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.setShowScrollBottleneckRects";
     }
 
@@ -1245,13 +1245,13 @@ pub mod methods {
                 show,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetShowHitTestBorders {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.setShowHitTestBorders";
     }
 
@@ -1269,13 +1269,13 @@ pub mod methods {
                 show,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetShowWebVitals {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.setShowWebVitals";
     }
 
@@ -1293,13 +1293,13 @@ pub mod methods {
                 show,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetShowViewportSizeOnResize {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.setShowViewportSizeOnResize";
     }
 
@@ -1323,13 +1323,13 @@ pub mod methods {
             self.hinge_config = Some(hinge_config);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetShowHinge {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.setShowHinge";
     }
 
@@ -1347,13 +1347,13 @@ pub mod methods {
                 isolated_element_highlight_configs,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetShowIsolatedElements {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.setShowIsolatedElements";
     }
 
@@ -1377,13 +1377,13 @@ pub mod methods {
             self.window_controls_overlay_config = Some(window_controls_overlay_config);
             self
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetShowWindowControlsOverlay {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.setShowWindowControlsOverlay";
     }
 

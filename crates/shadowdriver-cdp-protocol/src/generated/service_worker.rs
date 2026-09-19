@@ -238,13 +238,13 @@ pub mod methods {
                 data: data.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for DeliverPushMessage {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "ServiceWorker.deliverPushMessage";
     }
 
@@ -258,13 +258,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Disable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "ServiceWorker.disable";
     }
 
@@ -286,13 +286,13 @@ pub mod methods {
                 last_chance,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for DispatchSyncEvent {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "ServiceWorker.dispatchSyncEvent";
     }
 
@@ -312,13 +312,13 @@ pub mod methods {
                 tag: tag.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for DispatchPeriodicSyncEvent {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "ServiceWorker.dispatchPeriodicSyncEvent";
     }
 
@@ -332,13 +332,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Enable {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "ServiceWorker.enable";
     }
 
@@ -354,13 +354,13 @@ pub mod methods {
                 force_update_on_page_load,
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SetForceUpdateOnPageLoad {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "ServiceWorker.setForceUpdateOnPageLoad";
     }
 
@@ -377,13 +377,13 @@ pub mod methods {
                 scope_url: scope_url.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for SkipWaiting {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "ServiceWorker.skipWaiting";
     }
 
@@ -400,13 +400,13 @@ pub mod methods {
                 scope_url: scope_url.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for StartWorker {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "ServiceWorker.startWorker";
     }
 
@@ -420,13 +420,13 @@ pub mod methods {
             Self {
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for StopAllWorkers {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "ServiceWorker.stopAllWorkers";
     }
 
@@ -442,13 +442,13 @@ pub mod methods {
                 version_id: version_id.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for StopWorker {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "ServiceWorker.stopWorker";
     }
 
@@ -465,13 +465,13 @@ pub mod methods {
                 scope_url: scope_url.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for Unregister {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "ServiceWorker.unregister";
     }
 
@@ -488,13 +488,13 @@ pub mod methods {
                 scope_url: scope_url.into(),
             }
         }
-        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<(), crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
 
     impl Method for UpdateRegistration {
-        type Response = ();
+        type Response = crate::EmptyResponse;
         const METHOD: &'static str = "ServiceWorker.updateRegistration";
     }
 
