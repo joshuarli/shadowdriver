@@ -5,6 +5,11 @@ use std::time::Duration;
 use base64::Engine;
 use miniserde::json;
 use rustc_hash::FxHashMap;
+// Protocol domains, addressed by the names the generated crate uses. Commands
+// and events come from here; nothing in this file spells a known CDP method
+// as a string literal (the generic `command()`/`chromium_tab_command()` raw
+// escape hatch is the one deliberate exception).
+use shadowdriver_cdp_protocol::{emulation, fetch, input, network, page, runtime, target};
 
 use crate::chromium::{CdpConnection, CdpError, CdpErrorKind, CdpEvent, HandlerGuard};
 use crate::process;
@@ -157,17 +162,28 @@ impl std::fmt::Display for CrawlerError {
 impl std::error::Error for CrawlerError {}
 
 impl From<CdpError> for CrawlerError {
+    /// Classify a transport failure into the crawler's public error vocabulary.
+    ///
+    /// The transport's taxonomy is finer than the four kinds this crate has
+    /// always reported, so several map onto one: anything that means "this
+    /// connection cannot answer any more" is `ConnectionDead`, and anything
+    /// that means "no answer will arrive, but nothing is wrong with the
+    /// browser" — a deadline, a cancellation, or a refusal to admit the
+    /// command — is reported as the closed channel it used to be.
     fn from(value: CdpError) -> Self {
-        let kind = match value.kind {
-            CdpErrorKind::Protocol => ProtocolErrorKind::Protocol,
-            CdpErrorKind::ConnectionDead => ProtocolErrorKind::ConnectionDead,
-            CdpErrorKind::ChannelClosed => ProtocolErrorKind::ChannelClosed,
-            CdpErrorKind::CommandTimeout => ProtocolErrorKind::CommandTimeout,
+        let kind = match value.kind() {
+            CdpErrorKind::Protocol | CdpErrorKind::Unsupported => ProtocolErrorKind::Protocol,
+            CdpErrorKind::Decode => ProtocolErrorKind::Decode,
+            CdpErrorKind::Timeout => ProtocolErrorKind::CommandTimeout,
+            CdpErrorKind::Cancelled | CdpErrorKind::Overloaded => ProtocolErrorKind::ChannelClosed,
+            CdpErrorKind::SessionClosed | CdpErrorKind::Closed | CdpErrorKind::Transport => {
+                ProtocolErrorKind::ConnectionDead
+            }
         };
         CrawlerError::Protocol(ProtocolError {
             kind,
-            message: value.message,
-            code: value.code,
+            message: value.message().to_owned(),
+            code: value.code(),
         })
     }
 }
@@ -278,10 +294,9 @@ impl CrawlerSession {
     /// store itself is shared by every page target created afterward.
     pub async fn set_cookies(&self, cookies: json::Value) -> Result<(), CrawlerError> {
         let tab = self.new_tab(TabOptions::default()).await?;
-        let result = tab
-            .command("Network.setCookies", obj(&[("cookies", cookies)]))
+        let result = crate::chromium::set_cookies_command(&self.inner.conn, &tab.context, cookies)
             .await
-            .map(|_| ());
+            .map_err(CrawlerError::from);
         tab.close().await.ok();
         result
     }
@@ -483,14 +498,7 @@ impl CrawlerSession {
             std::mem::take(&mut *targets)
         };
         for (_, target_id) in targets {
-            let _ = inner
-                .conn
-                .command(
-                    None,
-                    "Target.closeTarget",
-                    obj(&[("targetId", strv(&target_id))]),
-                )
-                .await;
+            let _ = crate::chromium::close_target(&inner.conn, &target_id).await;
         }
         inner.internal_handlers.lock().unwrap().clear();
         inner.child.lock().unwrap().take();
@@ -527,16 +535,19 @@ impl CrawlerTab {
         wait: &str,
         timeout: Duration,
     ) -> Result<(), CrawlerError> {
-        self.session
-            .inner
-            .conn
-            .command(
-                Some(&self.context),
-                "Page.navigate",
-                obj(&[("url", strv(url))]),
-            )
+        let navigation = page::methods::Navigate::new(url)
+            .send(&self.session.inner.conn.session(&self.context))
             .await
             .map_err(CrawlerError::from)?;
+        // The envelope succeeding does not mean the navigation did: Chromium
+        // reports a failed navigation as `errorText` on an otherwise normal
+        // response.
+        if let Some(error_text) = navigation.error_text {
+            return Err(CrawlerError::protocol(
+                ProtocolErrorKind::Protocol,
+                format!("Page.navigate failed: {error_text}"),
+            ));
+        }
         if wait == "complete" {
             self.ready(timeout).await?;
         }
@@ -559,12 +570,9 @@ impl CrawlerTab {
     }
 
     pub async fn activate(&self) -> Result<(), CrawlerError> {
-        self.session
-            .inner
-            .conn
-            .command(Some(&self.context), "Page.bringToFront", obj(&[]))
+        page::methods::BringToFront::new()
+            .send(&self.session.inner.conn.session(&self.context))
             .await
-            .map(|_| ())
             .map_err(CrawlerError::from)
     }
 
@@ -572,15 +580,8 @@ impl CrawlerTab {
         let inner = &self.session.inner;
         let target_id = inner.targets.lock().unwrap().remove(&self.context);
         if let Some(target_id) = target_id {
-            return inner
-                .conn
-                .command(
-                    None,
-                    "Target.closeTarget",
-                    obj(&[("targetId", strv(&target_id))]),
-                )
+            return crate::chromium::close_target(&inner.conn, &target_id)
                 .await
-                .map(|_| ())
                 .map_err(CrawlerError::from);
         }
         Ok(())
@@ -593,66 +594,45 @@ impl CrawlerTab {
     pub async fn add_preload_script(&self, script: &str) -> Result<bool, CrawlerError> {
         let inner = &self.session.inner;
         let source = format!("({script})()");
-        inner
-            .conn
-            .command(
-                Some(&self.context),
-                "Page.addScriptToEvaluateOnNewDocument",
-                obj(&[("source", strv(&source))]),
-            )
+        page::methods::AddScriptToEvaluateOnNewDocument::new(source)
+            .send(&inner.conn.session(&self.context))
             .await
             .map(|_| true)
             .map_err(CrawlerError::from)
     }
 
     async fn add_preload_source(&self, source: &str) -> Result<(), CrawlerError> {
-        self.session
-            .inner
-            .conn
-            .command(
-                Some(&self.context),
-                "Page.addScriptToEvaluateOnNewDocument",
-                obj(&[("source", strv(source))]),
-            )
+        page::methods::AddScriptToEvaluateOnNewDocument::new(source)
+            .send(&self.session.inner.conn.session(&self.context))
             .await
             .map(|_| ())
             .map_err(CrawlerError::from)
     }
 
     pub async fn set_viewport(&self, width: u64, height: u64) -> Result<bool, CrawlerError> {
-        self.session
-            .inner
-            .conn
-            .command(
-                Some(&self.context),
-                "Emulation.setDeviceMetricsOverride",
-                obj(&[
-                    ("width", num(width)),
-                    ("height", num(height)),
-                    ("deviceScaleFactor", num(1)),
-                    ("mobile", json::Value::Bool(false)),
-                ]),
-            )
-            .await
-            .map(|_| true)
-            .map_err(CrawlerError::from)
+        emulation::methods::SetDeviceMetricsOverride::new(
+            width as i64,
+            height as i64,
+            1.0,
+            false,
+        )
+        .send(&self.session.inner.conn.session(&self.context))
+        .await
+        .map(|_| true)
+        .map_err(CrawlerError::from)
     }
 
     pub async fn block_requests(&self, patterns: Vec<BlockPattern>) -> Result<(), CrawlerError> {
         let inner = &self.session.inner;
         let cdp_patterns = patterns
             .into_iter()
-            .map(|pattern| {
-                obj(&[
-                    (
-                        "urlPattern",
-                        strv(&format!(
-                            "{}://{}{}*",
-                            pattern.protocol, pattern.hostname, pattern.pathname
-                        )),
-                    ),
-                    ("requestStage", strv("Request")),
-                ])
+            .map(|pattern| fetch::types::RequestPattern {
+                url_pattern: Some(format!(
+                    "{}://{}{}*",
+                    pattern.protocol, pattern.hostname, pattern.pathname
+                )),
+                resource_type: None,
+                request_stage: Some(fetch::types::RequestStage::Request),
             })
             .collect::<Vec<_>>();
         let conn = inner.conn.clone();
@@ -664,29 +644,23 @@ impl CrawlerTab {
             if request_id.is_empty() {
                 return;
             }
+            let session_id = event.session_id.clone();
             crate::rt::spawn(async move {
-                let _ = conn
-                    .command(
-                        event.session_id.as_deref(),
-                        "Fetch.failRequest",
-                        obj(&[
-                            ("requestId", strv(&request_id)),
-                            ("errorReason", strv("Aborted")),
-                        ]),
-                    )
-                    .await;
+                let cmd = fetch::methods::FailRequest::new(
+                    fetch::types::RequestId::new(request_id),
+                    network::types::ErrorReason::Aborted,
+                );
+                let _ = match session_id.as_deref() {
+                    Some(session_id) => cmd.send(&conn.session(session_id)).await,
+                    None => cmd.send(conn.transport()).await,
+                };
             });
         });
         inner.internal_handlers.lock().unwrap().push(guard);
-        inner
-            .conn
-            .command(
-                Some(&self.context),
-                "Fetch.enable",
-                obj(&[("patterns", array(cdp_patterns))]),
-            )
+        fetch::methods::Enable::new()
+            .with_patterns(cdp_patterns)
+            .send(&inner.conn.session(&self.context))
             .await
-            .map(|_| ())
             .map_err(CrawlerError::from)
     }
 
@@ -713,34 +687,37 @@ impl CrawlerTab {
     }
 
     pub async fn get_cookies(&self) -> Result<json::Value, CrawlerError> {
-        self.session
-            .inner
-            .conn
-            .command(Some(&self.context), "Network.getAllCookies", obj(&[]))
+        // `Network.getAllCookies` is deprecated upstream in favor of
+        // `Storage.getCookies`, but this is what this surface has always
+        // called; keep the existing wire behavior rather than changing it
+        // as a side effect of typing the call.
+        #[allow(deprecated)]
+        let response = network::methods::GetAllCookies::new()
+            .send(&self.session.inner.conn.session(&self.context))
             .await
-            .map_err(CrawlerError::from)
+            .map_err(CrawlerError::from)?;
+        let cookies = serde_json::to_value(&response.cookies).map_err(|error| {
+            CrawlerError::protocol(
+                ProtocolErrorKind::Decode,
+                format!("encode Network.getAllCookies response: {error}"),
+            )
+        })?;
+        Ok(crate::cdp::bridge::to_miniserde(&serde_json::json!({
+            "cookies": cookies,
+        })))
     }
 
     pub async fn human_click(&self, x: f64, y: f64) -> Result<(), CrawlerError> {
+        use input::types::{DispatchMouseEventType, MouseButton};
         for (event_type, button, click_count) in [
-            ("mouseMoved", "none", 0),
-            ("mousePressed", "left", 1),
-            ("mouseReleased", "left", 1),
+            (DispatchMouseEventType::MouseMoved, MouseButton::None, 0),
+            (DispatchMouseEventType::MousePressed, MouseButton::Left, 1),
+            (DispatchMouseEventType::MouseReleased, MouseButton::Left, 1),
         ] {
-            self.session
-                .inner
-                .conn
-                .command(
-                    Some(&self.context),
-                    "Input.dispatchMouseEvent",
-                    obj(&[
-                        ("type", strv(event_type)),
-                        ("x", json::Value::Number(json::Number::F64(x))),
-                        ("y", json::Value::Number(json::Number::F64(y))),
-                        ("button", strv(button)),
-                        ("clickCount", num(click_count)),
-                    ]),
-                )
+            input::methods::DispatchMouseEvent::new(event_type, x, y)
+                .with_button(button)
+                .with_click_count(click_count)
+                .send(&self.session.inner.conn.session(&self.context))
                 .await
                 .map_err(CrawlerError::from)?;
         }
@@ -757,23 +734,16 @@ impl CrawlerTab {
         if delta.abs() < 5.0 {
             return Ok(());
         }
-        self.session
-            .inner
-            .conn
-            .command(
-                Some(&self.context),
-                "Input.dispatchMouseEvent",
-                obj(&[
-                    ("type", strv("mouseWheel")),
-                    ("x", num(900)),
-                    ("y", num(500)),
-                    ("deltaX", num(0)),
-                    ("deltaY", json::Value::Number(json::Number::F64(delta))),
-                ]),
-            )
-            .await
-            .map(|_| ())
-            .map_err(CrawlerError::from)
+        input::methods::DispatchMouseEvent::new(
+            input::types::DispatchMouseEventType::MouseWheel,
+            900.0,
+            500.0,
+        )
+        .with_delta_x(0.0)
+        .with_delta_y(delta)
+        .send(&self.session.inner.conn.session(&self.context))
+        .await
+        .map_err(CrawlerError::from)
     }
 }
 
@@ -861,43 +831,16 @@ impl CrawlerSession {
             let (target_id, context) = if let Some((tid, sid)) = startup_target {
                 (tid, sid)
             } else {
-                let target = inner
-                    .conn
-                    .command(
-                        None,
-                        "Target.createTarget",
-                        obj(&[("url", strv("about:blank"))]),
-                    )
+                let target = target::methods::CreateTarget::new("about:blank")
+                    .send(inner.conn.transport())
                     .await
                     .map_err(CrawlerError::from)?;
-                let tid = field_str(&target, "targetId")
-                    .ok_or_else(|| {
-                        CrawlerError::protocol(
-                            ProtocolErrorKind::MissingField,
-                            "Target.createTarget missing targetId",
-                        )
-                    })?
-                    .to_string();
-                let attach = inner
-                    .conn
-                    .command(
-                        None,
-                        "Target.attachToTarget",
-                        obj(&[
-                            ("targetId", strv(&tid)),
-                            ("flatten", json::Value::Bool(true)),
-                        ]),
-                    )
+                let tid = target.target_id.into_string();
+                let attach = target::methods::AttachToTarget::new(tid.as_str().into())
+                    .send(inner.conn.transport())
                     .await
                     .map_err(CrawlerError::from)?;
-                let sid = field_str(&attach, "sessionId")
-                    .ok_or_else(|| {
-                        CrawlerError::protocol(
-                            ProtocolErrorKind::MissingField,
-                            "Target.attachToTarget missing sessionId",
-                        )
-                    })?
-                    .to_string();
+                let sid = attach.session_id.into_string();
                 (tid, sid)
             };
             inner
@@ -908,13 +851,10 @@ impl CrawlerSession {
             context
         };
 
-        for method in ["Page.enable", "Runtime.enable", "Network.enable"] {
-            inner
-                .conn
-                .command(Some(&context), method, obj(&[]))
-                .await
-                .ok();
-        }
+        let session = inner.conn.session(&context);
+        let _ = page::methods::Enable::default().send(&session).await;
+        let _ = runtime::methods::Enable::default().send(&session).await;
+        let _ = network::methods::Enable::default().send(&session).await;
         let tab = CrawlerTab {
             session: self.clone(),
             context,
@@ -940,40 +880,20 @@ impl CrawlerSession {
 /// target exists (e.g. attaching to an already-controlled browser that had
 /// its initial tab closed).
 async fn try_attach_initial_target(conn: &CdpConnection) -> Option<(String, String)> {
-    let result = conn
-        .command(None, "Target.getTargets", obj(&[]))
+    let result = target::methods::GetTargets::default()
+        .send(conn.transport())
         .await
         .ok()?;
-    let targets = match &result {
-        json::Value::Object(map) => match map.get("targetInfos") {
-            Some(json::Value::Array(arr)) => arr,
-            _ => return None,
-        },
-        _ => return None,
-    };
-    for target in targets {
-        if field_str(target, "type") != Some("page") {
+    for info in &result.target_infos {
+        if info.type_ != "page" || info.url != "about:blank" {
             continue;
         }
-        if field_str(target, "url") != Some("about:blank") {
-            continue;
-        }
-        let target_id = field_str(target, "targetId")?.to_string();
-        let attach = conn
-            .command(
-                None,
-                "Target.attachToTarget",
-                obj(&[
-                    ("targetId", strv(&target_id)),
-                    ("flatten", json::Value::Bool(true)),
-                ]),
-            )
+        let target_id = info.target_id.clone();
+        let attach = target::methods::AttachToTarget::new(target_id.clone())
+            .send(conn.transport())
             .await
             .ok()?;
-        let Some(session_id) = field_str(&attach, "sessionId") else {
-            continue;
-        };
-        return Some((target_id, session_id.to_string()));
+        return Some((target_id.into_string(), attach.session_id.into_string()));
     }
     None
 }
@@ -996,15 +916,14 @@ async fn chromium_tab_command(
                     ));
                 }
             };
-            inner
-                .conn
-                .command(
-                    Some(context),
-                    "Page.addScriptToEvaluateOnNewDocument",
-                    obj(&[("source", strv(&source))]),
-                )
+            let response = page::methods::AddScriptToEvaluateOnNewDocument::new(source)
+                .send(&inner.conn.session(context))
                 .await
-                .map_err(CrawlerError::from)
+                .map_err(CrawlerError::from)?;
+            Ok(obj(&[(
+                "identifier",
+                strv(response.identifier.as_str()),
+            )]))
         }
         _ => inner
             .conn
@@ -1019,25 +938,16 @@ async fn chromium_evaluate(
     context: &str,
     js: &str,
 ) -> Result<json::Value, CrawlerError> {
-    let result = conn
-        .command(
-            Some(context),
-            "Runtime.evaluate",
-            obj(&[
-                ("expression", strv(js)),
-                ("awaitPromise", json::Value::Bool(true)),
-                ("returnByValue", json::Value::Bool(true)),
-            ]),
-        )
+    // `crate::chromium::evaluate` already turns a thrown-exception response
+    // into an `Err` (with the exception's own message, not a generic one),
+    // so this no longer needs its own `exceptionDetails` check.
+    let result = crate::chromium::evaluate(conn, context, js, true)
         .await
         .map_err(CrawlerError::from)?;
-    if !matches!(get_field(&result, "exceptionDetails"), json::Value::Null) {
-        return Err(CrawlerError::protocol(
-            ProtocolErrorKind::Protocol,
-            "JavaScript evaluation failed",
-        ));
-    }
-    Ok(get_field(get_field(&result, "result"), "value").clone())
+    Ok(match result.value {
+        Some(value) => crate::cdp::bridge::to_miniserde(&value),
+        None => json::Value::Null,
+    })
 }
 
 fn tab_readiness_ready(value: &json::Value) -> bool {
@@ -1203,14 +1113,6 @@ fn obj(pairs: &[(&str, json::Value)]) -> json::Value {
     json::Value::Object(m)
 }
 
-fn array(values: Vec<json::Value>) -> json::Value {
-    let mut out = json::Array::new();
-    for value in values {
-        out.push(value);
-    }
-    json::Value::Array(out)
-}
-
 fn strv(s: &str) -> json::Value {
     json::Value::String(s.to_string())
 }
@@ -1235,6 +1137,7 @@ fn tab_readiness_js() -> &'static str {
     include_str!("../js/generated/crawler/tab_readiness.js")
 }
 
+#[cfg(test)]
 fn num(n: u64) -> json::Value {
     json::Value::Number(json::Number::U64(n))
 }

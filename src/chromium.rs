@@ -2,17 +2,27 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::rt;
-use crate::rt::sync::{Semaphore, oneshot};
+use crate::rt::sync::Semaphore;
 use base64::Engine as _;
-use fastwebsockets::{self as fws, OpCode, Role};
+use event_listener::Event;
+use futures_lite::StreamExt;
 use miniserde::json;
 use rustc_hash::{FxHashMap, FxHashSet};
+use shadowdriver_cdp_protocol::RawEvent as CdpRawEvent;
+// Protocol domains, addressed by the names the generated crate uses. Commands
+// and events come from here; nothing in this file spells a CDP method as a
+// string literal.
+use shadowdriver_cdp_protocol::{browser, emulation, fetch, memory, network, page, runtime, system_info, target};
 use url::Url;
 
+use crate::cdp::subscriptions::{ObserverScope, SubscriptionConfig};
+use crate::cdp::{
+    CdpMetricsRegistry, CdpTransportMetrics, Connection, ConnectionOptions, ConnectionRole, Session,
+};
 use crate::process;
 use crate::{
     ActiveNetworkSnapshot, BrowserCommonOptions, BrowserError, BrowserLaunchPolicy,
@@ -24,16 +34,12 @@ use crate::{
     StageTiming, StylesheetSnapshot, VisualStabilityMode,
 };
 
-type WsRead = fastwebsockets::WebSocketRead<crate::rt::net::TcpStream>;
-type WsWrite = fastwebsockets::WebSocketWrite<crate::rt::net::TcpStream>;
-type CdpSender = crate::rt::sync::mpsc::UnboundedSender<WriteItem>;
-
-/// Items sent through the write channel to the writer task.
-enum WriteItem {
-    Text(Vec<u8>),
-    Pong(Vec<u8>),
-    Close,
-}
+/// Connection-level CDP failures.
+///
+/// The taxonomy belongs to the generated protocol crate — the transport
+/// produces it, and the browser layer only classifies it — so it is re-exported
+/// here rather than re-declared, and the same type flows into `crawler.rs`.
+pub(crate) use shadowdriver_cdp_protocol::{CdpError, CdpErrorKind};
 
 const MAX_CDP_BODY_BYTES: u64 = 512 * 1024 * 1024;
 // Chromium handles many independent page targets well, but a large burst of
@@ -56,7 +62,6 @@ const LOCK_WARN_AFTER: Duration = Duration::from_millis(50);
 const MAX_HOOK_RESULT_BYTES: usize = 16 * 1024;
 const MAX_NETWORK_OBSERVATIONS: usize = 4096;
 const MAX_FINGERPRINT_TEXT_BYTES: usize = 256 * 1024;
-const CDP_PENDING_SHARDS: usize = 32;
 
 fn tab_startup_concurrency(workers: usize) -> usize {
     let default = default_tab_startup_concurrency(workers);
@@ -70,44 +75,6 @@ fn tab_startup_concurrency(workers: usize) -> usize {
 
 fn default_tab_startup_concurrency(workers: usize) -> usize {
     workers.clamp(1, DEFAULT_CONCURRENT_TAB_STARTUPS)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CdpConnectionRole {
-    BrowserControl,
-    Tab,
-}
-
-impl CdpConnectionRole {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::BrowserControl => "browser_control",
-            Self::Tab => "tab",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CdpCommandClass {
-    ResponseBody,
-    Other,
-}
-
-impl CdpCommandClass {
-    fn for_method(method: &str) -> Self {
-        if method == "Network.getResponseBody" {
-            Self::ResponseBody
-        } else {
-            Self::Other
-        }
-    }
-
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::ResponseBody => "response_body",
-            Self::Other => "other",
-        }
-    }
 }
 
 fn atomic_high_water(counter: &AtomicU64, value: u64) {
@@ -128,16 +95,6 @@ fn atomic_usize_high_water(counter: &AtomicUsize, value: usize) {
             Err(observed) => current = observed,
         }
     }
-}
-
-#[derive(Default)]
-struct CdpMetricsRegistry {
-    connections: Mutex<Vec<Arc<CdpTransportMetrics>>>,
-    live_connections: AtomicU64,
-    live_connections_high_water: AtomicU64,
-    response_body_in_flight: AtomicU64,
-    response_body_in_flight_high_water: AtomicU64,
-    command_timeouts: Mutex<Vec<crate::CdpCommandTimeout>>,
 }
 
 struct TabStartupMetrics {
@@ -291,220 +248,6 @@ impl TabStartupGuard {
     }
 }
 
-impl Drop for TabStartupGuard {
-    fn drop(&mut self) {
-        self.metrics.in_flight.fetch_sub(1, Ordering::AcqRel);
-        if self.completed {
-            self.metrics.completed.fetch_add(1, Ordering::Relaxed);
-        } else {
-            self.metrics.failed.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-}
-
-impl CdpMetricsRegistry {
-    fn create_connection(&self, role: CdpConnectionRole) -> Arc<CdpTransportMetrics> {
-        let metrics = Arc::new(CdpTransportMetrics::new(role));
-        lock_named(&self.connections, "cdp.metrics.connections").push(Arc::clone(&metrics));
-        let live = self.live_connections.fetch_add(1, Ordering::AcqRel) + 1;
-        atomic_high_water(&self.live_connections_high_water, live);
-        metrics
-    }
-
-    fn body_started(&self) {
-        let in_flight = self.response_body_in_flight.fetch_add(1, Ordering::AcqRel) + 1;
-        atomic_high_water(&self.response_body_in_flight_high_water, in_flight);
-    }
-
-    fn body_finished(&self) {
-        self.response_body_in_flight.fetch_sub(1, Ordering::AcqRel);
-    }
-
-    fn snapshot(&self) -> crate::CdpStats {
-        let connections = lock_named(&self.connections, "cdp.metrics.connections").clone();
-        let mut aggregate = crate::CdpStats::default();
-        for metrics in connections {
-            metrics.add_to(&mut aggregate);
-        }
-        aggregate.response_body_in_flight = self.response_body_in_flight.load(Ordering::Acquire);
-        aggregate.response_body_in_flight_high_water = self
-            .response_body_in_flight_high_water
-            .load(Ordering::Acquire);
-        aggregate.live_connections = self.live_connections.load(Ordering::Acquire);
-        aggregate.live_connections_high_water =
-            self.live_connections_high_water.load(Ordering::Acquire);
-        aggregate.command_timeouts =
-            lock_named(&self.command_timeouts, "cdp.metrics.command_timeouts").clone();
-        aggregate
-    }
-
-    fn record_command_timeout(
-        &self,
-        metrics: &CdpTransportMetrics,
-        method: &str,
-        class: CdpCommandClass,
-    ) {
-        let mut timeouts = lock_named(&self.command_timeouts, "cdp.metrics.command_timeouts");
-        if timeouts.len() < 128 {
-            timeouts.push(crate::CdpCommandTimeout {
-                connection_id: metrics.connection_id,
-                method: method.to_string(),
-                response_body: class == CdpCommandClass::ResponseBody,
-            });
-        }
-    }
-}
-
-struct CdpTransportMetrics {
-    role: CdpConnectionRole,
-    connection_id: u64,
-    connections_created: AtomicU64,
-    live_connections: AtomicU64,
-    live_connections_high_water: AtomicU64,
-    commands_started: AtomicU64,
-    commands_completed: AtomicU64,
-    commands_timed_out: AtomicU64,
-    response_body_commands_timed_out: AtomicU64,
-    other_commands_timed_out: AtomicU64,
-    pending_commands: AtomicU64,
-    pending_commands_high_water: AtomicU64,
-    pending_lock_contentions: AtomicU64,
-    pending_lock_wait_ns: AtomicU64,
-    pending_lock_max_wait_ns: AtomicU64,
-    handler_lock_contentions: AtomicU64,
-    handler_lock_wait_ns: AtomicU64,
-    handler_lock_max_wait_ns: AtomicU64,
-    messages_sent: AtomicU64,
-    messages_received: AtomicU64,
-    bytes_sent: AtomicU64,
-    bytes_received: AtomicU64,
-    largest_received_message_bytes: AtomicU64,
-    write_queue_depth: AtomicU64,
-    write_queue_high_water: AtomicU64,
-    response_body_commands: AtomicU64,
-    response_body_bytes: AtomicU64,
-    response_body_in_flight: AtomicU64,
-    response_body_in_flight_high_water: AtomicU64,
-    json_parse_ns: AtomicU64,
-    json_parse_max_ns: AtomicU64,
-    late_responses: AtomicU64,
-}
-
-impl CdpTransportMetrics {
-    fn new(role: CdpConnectionRole) -> Self {
-        static NEXT_CONNECTION_ID: AtomicU64 = AtomicU64::new(1);
-        Self {
-            role,
-            connection_id: NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed),
-            connections_created: AtomicU64::new(1),
-            live_connections: AtomicU64::new(1),
-            live_connections_high_water: AtomicU64::new(1),
-            commands_started: AtomicU64::new(0),
-            commands_completed: AtomicU64::new(0),
-            commands_timed_out: AtomicU64::new(0),
-            response_body_commands_timed_out: AtomicU64::new(0),
-            other_commands_timed_out: AtomicU64::new(0),
-            pending_commands: AtomicU64::new(0),
-            pending_commands_high_water: AtomicU64::new(0),
-            pending_lock_contentions: AtomicU64::new(0),
-            pending_lock_wait_ns: AtomicU64::new(0),
-            pending_lock_max_wait_ns: AtomicU64::new(0),
-            handler_lock_contentions: AtomicU64::new(0),
-            handler_lock_wait_ns: AtomicU64::new(0),
-            handler_lock_max_wait_ns: AtomicU64::new(0),
-            messages_sent: AtomicU64::new(0),
-            messages_received: AtomicU64::new(0),
-            bytes_sent: AtomicU64::new(0),
-            bytes_received: AtomicU64::new(0),
-            largest_received_message_bytes: AtomicU64::new(0),
-            write_queue_depth: AtomicU64::new(0),
-            write_queue_high_water: AtomicU64::new(0),
-            response_body_commands: AtomicU64::new(0),
-            response_body_bytes: AtomicU64::new(0),
-            response_body_in_flight: AtomicU64::new(0),
-            response_body_in_flight_high_water: AtomicU64::new(0),
-            json_parse_ns: AtomicU64::new(0),
-            json_parse_max_ns: AtomicU64::new(0),
-            late_responses: AtomicU64::new(0),
-        }
-    }
-
-    fn add_to(&self, output: &mut crate::CdpStats) {
-        macro_rules! add {
-            ($field:ident) => {
-                output.$field += self.$field.load(Ordering::Acquire)
-            };
-        }
-        add!(connections_created);
-        add!(live_connections);
-        add!(commands_started);
-        add!(commands_completed);
-        add!(commands_timed_out);
-        add!(response_body_commands_timed_out);
-        add!(other_commands_timed_out);
-        add!(pending_commands);
-        add!(pending_lock_contentions);
-        add!(pending_lock_wait_ns);
-        add!(handler_lock_contentions);
-        add!(handler_lock_wait_ns);
-        add!(messages_sent);
-        add!(messages_received);
-        add!(bytes_sent);
-        add!(bytes_received);
-        add!(response_body_commands);
-        add!(response_body_bytes);
-        add!(json_parse_ns);
-        add!(late_responses);
-        output.live_connections_high_water +=
-            self.live_connections_high_water.load(Ordering::Acquire);
-        output.pending_commands_high_water +=
-            self.pending_commands_high_water.load(Ordering::Acquire);
-        output.pending_lock_max_wait_ns = output
-            .pending_lock_max_wait_ns
-            .max(self.pending_lock_max_wait_ns.load(Ordering::Acquire));
-        output.handler_lock_max_wait_ns = output
-            .handler_lock_max_wait_ns
-            .max(self.handler_lock_max_wait_ns.load(Ordering::Acquire));
-        output.largest_received_message_bytes = output
-            .largest_received_message_bytes
-            .max(self.largest_received_message_bytes.load(Ordering::Acquire));
-        output.write_queue_depth += self.write_queue_depth.load(Ordering::Acquire);
-        output.write_queue_high_water += self.write_queue_high_water.load(Ordering::Acquire);
-        output.per_tab_body_in_flight_high_water = output.per_tab_body_in_flight_high_water.max(
-            self.response_body_in_flight_high_water
-                .load(Ordering::Acquire),
-        );
-        output.json_parse_max_ns = output
-            .json_parse_max_ns
-            .max(self.json_parse_max_ns.load(Ordering::Acquire));
-        if self.role == CdpConnectionRole::Tab {
-            output.tab_connections_created += self.connections_created.load(Ordering::Acquire);
-        }
-    }
-
-    fn record_pending_lock(&self, started: Instant, contended: bool) {
-        let elapsed = started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
-        if contended {
-            self.pending_lock_contentions
-                .fetch_add(1, Ordering::Relaxed);
-        }
-        self.pending_lock_wait_ns
-            .fetch_add(elapsed, Ordering::Relaxed);
-        atomic_high_water(&self.pending_lock_max_wait_ns, elapsed);
-    }
-
-    fn record_handler_lock(&self, started: Instant, contended: bool) {
-        let elapsed = started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
-        if contended {
-            self.handler_lock_contentions
-                .fetch_add(1, Ordering::Relaxed);
-        }
-        self.handler_lock_wait_ns
-            .fetch_add(elapsed, Ordering::Relaxed);
-        atomic_high_water(&self.handler_lock_max_wait_ns, elapsed);
-    }
-}
-
 /// Per-render bookkeeping for HTTP(S) requests aborted by a caller-supplied
 /// generic network policy. We retain a bounded sample and a total so an
 /// offline verifier can make blocked egress a hard failure without risking
@@ -542,28 +285,126 @@ fn normalized_http_origin(value: &str) -> Option<String> {
     matches!(url.scheme(), "http" | "https").then(|| url.origin().ascii_serialization())
 }
 
+/// Enable `Fetch` interception for every HTTP(S) request in `session_id`.
+///
+/// Both schemes are intercepted at the `Request` stage: the handler decides per
+/// request whether to continue or fail it, so the pattern set is exactly the
+/// surface the render network policy acts on.
+/// The render state a child target has to be given explicitly.
+///
+/// Every domain override here is scoped to a session: a target attached from a
+/// parent session does not inherit the parent's User-Agent, locale, timezone,
+/// or auto-attach policy. Without this, sub-document requests from an iframe or
+/// worker carry the raw headless identity.
+struct ChildSessionSetup {
+    user_agent: String,
+    locale: String,
+    timezone_id: String,
+    stealth: bool,
+    has_network_request_policy: bool,
+    load_deferred_before_frames: bool,
+}
+
+/// Bring one freshly attached child target up to the parent's render policy.
+///
+/// Runs off the reader task, inside the spawn that the `Target.attachedToTarget`
+/// handler starts, and every step is best-effort: a child that cannot be
+/// configured is left as Chromium made it rather than failing the render that
+/// attached it. `Target.setAutoAttach` is the last setup step that matters for
+/// liveness — `Runtime.runIfWaitingForDebugger` releases a child that was
+/// started paused — so a failure before it is logged and the rest still runs.
+async fn prepare_child_session(
+    conn: &Connection,
+    child_session: &str,
+    setup: &ChildSessionSetup,
+    document_start_hooks: &[ScriptHook],
+) {
+    let session = conn.session(child_session);
+    if let Err(error) = page::methods::Enable::default().send(&session).await {
+        tracing::debug!(%error, "child session page setup failed");
+    }
+    if let Err(error) = runtime::methods::Enable::default().send(&session).await {
+        tracing::debug!(%error, "child session runtime setup failed");
+    }
+    if let Err(error) = network::methods::Enable::default().send(&session).await {
+        tracing::debug!(%error, "child session network setup failed");
+    }
+    if setup.has_network_request_policy
+        && let Err(error) = enable_http_request_interception(conn, child_session).await
+    {
+        tracing::debug!(%error, "child session request interception failed");
+    }
+    let _ = network::methods::SetUserAgentOverride::new(setup.user_agent.as_str())
+        .with_accept_language(setup.locale.as_str())
+        .with_platform("MacIntel")
+        .send(&session)
+        .await;
+    let _ = emulation::methods::SetTimezoneOverride::new(setup.timezone_id.as_str())
+        .send(&session)
+        .await;
+    let _ = emulation::methods::SetLocaleOverride::default()
+        .with_locale(setup.locale.as_str())
+        .send(&session)
+        .await;
+    let _ = target::methods::SetAutoAttach::new(
+        true,
+        setup.load_deferred_before_frames || setup.has_network_request_policy,
+    )
+    .send(&session)
+    .await;
+    let _ = page::methods::AddScriptToEvaluateOnNewDocument::new(crate::document_start_js())
+        .send(&session)
+        .await;
+    for hook in document_start_hooks {
+        let _ = page::methods::AddScriptToEvaluateOnNewDocument::new(&hook.source)
+            .send(&session)
+            .await;
+    }
+    if setup.stealth {
+        let _ = page::methods::AddScriptToEvaluateOnNewDocument::new(chromium_stealth_js())
+            .send(&session)
+            .await;
+    }
+    let _ = runtime::methods::RunIfWaitingForDebugger::default()
+        .send(&session)
+        .await;
+}
+
 async fn enable_http_request_interception(
-    conn: &CdpConnection,
+    conn: &Connection,
     session_id: &str,
 ) -> Result<(), BrowserError> {
-    let patterns = vec![
-        obj(&[
-            ("urlPattern", str("http://*/*")),
-            ("requestStage", str("Request")),
-        ]),
-        obj(&[
-            ("urlPattern", str("https://*/*")),
-            ("requestStage", str("Request")),
-        ]),
-    ];
-    conn.command(
-        Some(session_id),
-        "Fetch.enable",
-        obj(&[("patterns", json_array(patterns))]),
-    )
-    .await
-    .map(|_| ())
-    .map_err(chromium_protocol_error)
+    let patterns = vec![http_request_pattern("http://*/*"), http_request_pattern("https://*/*")];
+    fetch::methods::Enable::new()
+        .with_patterns(patterns)
+        .send(&conn.session(session_id))
+        .await
+        .map_err(chromium_protocol_error)
+}
+
+fn http_request_pattern(url_pattern: &str) -> fetch::types::RequestPattern {
+    fetch::types::RequestPattern {
+        url_pattern: Some(url_pattern.to_owned()),
+        resource_type: None,
+        request_stage: Some(fetch::types::RequestStage::Request),
+    }
+}
+
+/// The trace fields one `Network.*` event contributes.
+///
+/// The four recorded events have four different payload types, so this is the
+/// common shape the trace writer reads; a handler fills only what its event
+/// carries.
+struct NetworkTraceFields<'a> {
+    request_id: &'a str,
+    resource_type: Option<&'a str>,
+    error_text: Option<&'a str>,
+    url: Option<&'a str>,
+    mime_type: Option<&'a str>,
+    status: Option<u64>,
+    /// Whether this event's resource type is `Document`, which is the trace's
+    /// record that the root document started loading.
+    is_document: bool,
 }
 
 fn record_stage(diagnostics: &mut RenderDiagnostics, stage: RenderStage, started: Instant) {
@@ -638,12 +479,8 @@ async fn install_document_start_hook(
 ) -> Result<(), BrowserError> {
     let started = Instant::now();
     let source_hash = hook.source_hash();
-    let result = conn
-        .command(
-            Some(session_id),
-            "Page.addScriptToEvaluateOnNewDocument",
-            obj(&[("source", str(&hook.source))]),
-        )
+    let result = page::methods::AddScriptToEvaluateOnNewDocument::new(&hook.source)
+        .send(&conn.session(session_id))
         .await;
     match result {
         Ok(_) => {
@@ -967,15 +804,16 @@ pub(crate) async fn browser_provenance_for_connection(
     mut extensions: Vec<ExtensionProvenance>,
     mut capture_components: Vec<CaptureComponentProvenance>,
 ) -> Result<BrowserSessionProvenance, String> {
-    let version = conn
-        .command(None, "Browser.getVersion", obj(&[]))
+    let version = browser::methods::GetVersion::default()
+        .send(conn.transport())
         .await
         .map_err(|error| format!("Browser.getVersion for provenance: {error}"))?;
-    let product = required_browser_version_field(&version, "product")?;
-    let revision = required_browser_version_field(&version, "revision")?;
-    let protocol_version = required_browser_version_field(&version, "protocolVersion")?;
-    let user_agent = required_browser_version_field(&version, "userAgent")?;
-    let js_version = required_browser_version_field(&version, "jsVersion")?;
+    let product = required_browser_version_field(&version.product, "product")?;
+    let revision = required_browser_version_field(&version.revision, "revision")?;
+    let protocol_version =
+        required_browser_version_field(&version.protocol_version, "protocolVersion")?;
+    let user_agent = required_browser_version_field(&version.user_agent, "userAgent")?;
+    let js_version = required_browser_version_field(&version.js_version, "jsVersion")?;
 
     extensions.sort_by(|left, right| {
         (&left.name, &left.version, &left.content_hash).cmp(&(
@@ -1014,10 +852,12 @@ pub(crate) async fn browser_provenance_for_connection(
     })
 }
 
-fn required_browser_version_field(value: &json::Value, field: &str) -> Result<String, String> {
-    field_str(value, field)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
+/// `Browser.getVersion` fields are required by the schema, but the schema does
+/// not say they are non-empty. Provenance records them verbatim, so an empty
+/// one is still a failure — reported in the same words it always was.
+fn required_browser_version_field(value: &str, field: &str) -> Result<String, String> {
+    (!value.is_empty())
+        .then(|| value.to_owned())
         .ok_or_else(|| format!("Browser.getVersion missing non-empty {field}"))
 }
 
@@ -1053,16 +893,13 @@ fn capture_component_provenance(opts: &Options) -> Vec<CaptureComponentProvenanc
 }
 
 async fn observed_extension_ids(conn: &CdpConnection) -> Result<Vec<String>, String> {
-    let targets = conn
-        .command(None, "Target.getTargets", obj(&[]))
+    let targets = target::methods::GetTargets::default()
+        .send(conn.transport())
         .await
         .map_err(|error| format!("Target.getTargets for extension provenance: {error}"))?;
     let mut ids = FxHashSet::default();
-    for target in value_array(get_field(&targets, "targetInfos")) {
-        let Some(url) = field_str(target, "url") else {
-            continue;
-        };
-        let Ok(url) = Url::parse(url) else {
+    for target in &targets.target_infos {
+        let Ok(url) = Url::parse(&target.url) else {
             continue;
         };
         if url.scheme() == "chrome-extension"
@@ -1141,7 +978,7 @@ impl Pool {
             let conn = CdpConnection::connect_with_metrics(
                 &browser_ws_url,
                 Arc::clone(&cdp_metrics),
-                CdpConnectionRole::BrowserControl,
+                ConnectionRole::BrowserControl,
             )
             .await?;
             if !opts.extensions.is_empty() {
@@ -1343,15 +1180,8 @@ impl Pool {
             tab.target_id.clone(),
             Arc::clone(&self.tab_close_sem),
         );
-        let result = tab
-            .conn
-            .command(
-                Some(&tab.session_id),
-                "Network.setCookies",
-                obj(&[("cookies", cookies)]),
-            )
+        let result = set_cookies_command(&tab.conn, &tab.session_id, cookies)
             .await
-            .map(|_| ())
             .map_err(chromium_protocol_error);
         cleanup.cleanup().await;
         result
@@ -1368,22 +1198,22 @@ impl Pool {
 
     pub async fn stats(&self) -> Result<ChromiumStats, BrowserError> {
         let conn = self.connection().await?;
-        let targets = conn
-            .command(None, "Target.getTargets", obj(&[]))
+        let targets = target::methods::GetTargets::default()
+            .send(conn.transport())
             .await
             .map_err(chromium_protocol_error)?;
-        let processes = conn
-            .command(None, "SystemInfo.getProcessInfo", obj(&[]))
+        let processes = system_info::methods::GetProcessInfo::default()
+            .send(conn.transport())
             .await
             .map_err(chromium_protocol_error)?;
 
-        let target_infos = value_array(get_field(&targets, "targetInfos"));
+        let target_infos = &targets.target_infos;
         let mut page_target_count = 0;
         let mut worker_target_count = 0;
         for target in target_infos {
-            match field_str(target, "type") {
-                Some("page") => page_target_count += 1,
-                Some("worker" | "service_worker" | "shared_worker") => worker_target_count += 1,
+            match target.type_.as_str() {
+                "page" => page_target_count += 1,
+                "worker" | "service_worker" | "shared_worker" => worker_target_count += 1,
                 _ => {}
             }
         }
@@ -1395,8 +1225,8 @@ impl Pool {
         for tab in &active_tabs {
             let url = target_infos
                 .iter()
-                .find(|target| field_str(target, "targetId") == Some(tab.target_id.as_str()))
-                .and_then(|target| field_str(target, "url"))
+                .find(|target| target.target_id.as_str() == tab.target_id)
+                .map(|target| target.url.as_str())
                 .unwrap_or("")
                 .to_string();
             let metrics = lock_named(&tab.metrics, "tab.metrics").clone();
@@ -1411,25 +1241,22 @@ impl Pool {
             }));
         }
 
-        let process_stats = value_array(get_field(&processes, "processInfo"))
+        let process_stats = processes
+            .process_info
             .iter()
-            .map(|process| ChromiumProcessStats {
-                process_type: field_str(process, "type").unwrap_or("").to_string(),
-                pid: get_field(process, "id").as_u64().unwrap_or_default(),
-                memory_bytes: get_field(process, "memory").as_u64(),
-                cpu_time_seconds: process::process_cpu_time_seconds(
-                    get_field(process, "id")
-                        .as_u64()
-                        .and_then(|pid| u32::try_from(pid).ok())
-                        .unwrap_or_default(),
-                )
-                .or_else(|| get_field(process, "cpuTime").as_f64()),
-                rss_bytes: process::process_rss_bytes(
-                    get_field(process, "id")
-                        .as_u64()
-                        .and_then(|pid| u32::try_from(pid).ok())
-                        .unwrap_or_default(),
-                ),
+            .map(|process| {
+                let pid = u32::try_from(process.id).unwrap_or_default();
+                ChromiumProcessStats {
+                    process_type: process.type_.clone(),
+                    pid: u64::try_from(process.id).unwrap_or_default(),
+                    // The protocol describes no memory field on `ProcessInfo`,
+                    // so no Chromium reports one here; resident size is read
+                    // from the OS instead (`rss_bytes`).
+                    memory_bytes: None,
+                    cpu_time_seconds: process::process_cpu_time_seconds(pid)
+                        .or(Some(process.cpu_time)),
+                    rss_bytes: process::process_rss_bytes(pid),
+                }
             })
             .collect();
 
@@ -1539,31 +1366,29 @@ impl Pool {
                     )
                     .await;
                 if !tab_conn.is_dead() {
-                    let metrics = match tab_conn
-                        .command(Some(&tab.session_id), "Runtime.getHeapUsage", obj(&[]))
-                        .await
-                    {
-                        Ok(heap) => match tab_conn
-                            .command(Some(&tab.session_id), "Memory.getDOMCounters", obj(&[]))
-                            .await
-                        {
-                            Ok(dom) => Some(ChromiumTabStats {
-                                target_id: tab.target_id.clone(),
-                                url: result
-                                    .as_ref()
-                                    .map(|capture| capture.final_url.clone())
-                                    .unwrap_or_else(|_| url.to_string()),
-                                heap_used_bytes: get_field(&heap, "usedSize").as_u64(),
-                                heap_total_bytes: get_field(&heap, "totalSize").as_u64(),
-                                documents: get_field(&dom, "documents").as_u64(),
-                                nodes: get_field(&dom, "nodes").as_u64(),
-                                js_event_listeners: get_field(&dom, "jsEventListeners").as_u64(),
-                            }),
-                            Err(error) => {
-                                tracing::debug!(%error, "Chromium tab metrics unavailable");
-                                None
+                    let session = tab_conn.session(&tab.session_id);
+                    let heap = runtime::methods::GetHeapUsage::default().send(&session).await;
+                    let metrics = match heap {
+                        Ok(heap) => {
+                            match memory::methods::GetDomCounters::default().send(&session).await {
+                                Ok(dom) => Some(ChromiumTabStats {
+                                    target_id: tab.target_id.clone(),
+                                    url: result
+                                        .as_ref()
+                                        .map(|capture| capture.final_url.clone())
+                                        .unwrap_or_else(|_| url.to_string()),
+                                    heap_used_bytes: whole_u64(heap.used_size),
+                                    heap_total_bytes: whole_u64(heap.total_size),
+                                    documents: u64::try_from(dom.documents).ok(),
+                                    nodes: u64::try_from(dom.nodes).ok(),
+                                    js_event_listeners: u64::try_from(dom.js_event_listeners).ok(),
+                                }),
+                                Err(error) => {
+                                    tracing::debug!(%error, "Chromium tab metrics unavailable");
+                                    None
+                                }
                             }
-                        },
+                        }
                         Err(error) => {
                             tracing::debug!(%error, "Chromium tab metrics unavailable");
                             None
@@ -1573,12 +1398,8 @@ impl Pool {
                 }
                 if std::env::var_os("SHADOWDRIVER_PURGE_JAVASCRIPT_MEMORY").is_some()
                     && !tab_conn.is_dead()
-                    && let Err(error) = tab_conn
-                        .command(
-                            Some(&tab.session_id),
-                            "Memory.forciblyPurgeJavaScriptMemory",
-                            obj(&[]),
-                        )
+                    && let Err(error) = memory::methods::ForciblyPurgeJavaScriptMemory::default()
+                        .send(&tab_conn.session(&tab.session_id))
                         .await
                 {
                     tracing::warn!(%error, "Chromium JavaScript memory purge failed");
@@ -1626,12 +1447,8 @@ impl Pool {
         let _connect_permit = connect_permit.map_err(|_| BrowserError::PoolClosed)?;
         record_stage(diagnostics, RenderStage::TabStartupQueue, queue_started);
         let target_create_started = Instant::now();
-        let target = conn
-            .command(
-                None,
-                "Target.createTarget",
-                obj(&[("url", str("about:blank"))]),
-            )
+        let target = target::methods::CreateTarget::new("about:blank")
+            .send(conn.transport())
             .await;
         startup.target_create(target_create_started.elapsed());
         record_stage(
@@ -1639,14 +1456,10 @@ impl Pool {
             RenderStage::TargetCreate,
             target_create_started,
         );
-        let target = target?;
-        let target_id = field_str(&target, "targetId")
-            .ok_or_else(|| BrowserError::Protocol {
-                backend: "chromium",
-                message: "Target.createTarget did not return targetId".into(),
-                code: None,
-            })?
-            .to_string();
+        // `targetId` is required by the generated schema, so a response that
+        // lacks one cannot be constructed; the browser layer no longer has to
+        // check for it by hand.
+        let target_id = target?.target_id.to_string();
         let browser_ws_url = {
             let state = lock_async_named(&self.state, "pool.state").await;
             state.browser_ws_url.clone()
@@ -1656,7 +1469,7 @@ impl Pool {
         let tab_conn = CdpConnection::connect_with_metrics(
             &browser_ws_url,
             Arc::clone(&self.cdp_metrics),
-            CdpConnectionRole::Tab,
+            ConnectionRole::Tab,
         )
         .await;
         startup.websocket_connect(websocket_connect_started.elapsed());
@@ -1668,12 +1481,8 @@ impl Pool {
         let tab_conn = tab_conn.map_err(|message| {
             let cleanup = conn.clone();
             rt::spawn(async move {
-                let _ = cleanup
-                    .command(
-                        None,
-                        "Target.closeTarget",
-                        obj(&[("targetId", str(&cleanup_target_id))]),
-                    )
+                let _ = target::methods::CloseTarget::new(cleanup_target_id.into())
+                    .send(cleanup.transport())
                     .await;
             });
             BrowserError::Protocol {
@@ -1704,43 +1513,22 @@ impl Pool {
         startup: &TabStartupGuard,
     ) -> Result<TabHandle, BrowserError> {
         let attach_started = Instant::now();
-        let attach = conn
-            .command(
-                None,
-                "Target.attachToTarget",
-                obj(&[("targetId", str(target_id)), ("flatten", boolv(true))]),
-            )
+        let attach = target::methods::AttachToTarget::new(target_id.into())
+            .send(conn.transport())
             .await;
         startup.target_attach(attach_started.elapsed());
         record_stage(diagnostics, RenderStage::TargetAttach, attach_started);
-        let attach = match attach {
-            Ok(attach) => attach,
+        // `sessionId` is required by the schema, so a reply without one fails
+        // to decode rather than yielding an unattached-but-live target — but
+        // that failure is still a failed attach, and the target is still
+        // closed on the way out.
+        let session_id = match attach {
+            Ok(attach) => attach.session_id.to_string(),
             Err(error) => {
-                let _ = conn
-                    .command(
-                        None,
-                        "Target.closeTarget",
-                        obj(&[("targetId", str(target_id))]),
-                    )
+                let _ = target::methods::CloseTarget::new(target_id.into())
+                    .send(conn.transport())
                     .await;
                 return Err(error.into());
-            }
-        };
-        let session_id = match field_str(&attach, "sessionId") {
-            Some(session_id) => session_id.to_string(),
-            None => {
-                let _ = conn
-                    .command(
-                        None,
-                        "Target.closeTarget",
-                        obj(&[("targetId", str(target_id))]),
-                    )
-                    .await;
-                return Err(BrowserError::Protocol {
-                    backend: "chromium",
-                    message: "Target.attachToTarget did not return sessionId".into(),
-                    code: None,
-                });
             }
         };
         let preparation_started = Instant::now();
@@ -1754,12 +1542,8 @@ impl Pool {
             preparation_started,
         );
         if let Err(error) = preparation {
-            let _ = conn
-                .command(
-                    None,
-                    "Target.closeTarget",
-                    obj(&[("targetId", str(target_id))]),
-                )
+            let _ = target::methods::CloseTarget::new(target_id.into())
+                .send(conn.transport())
                 .await;
             return Err(error);
         }
@@ -1780,74 +1564,43 @@ impl Pool {
     ) -> Result<(), BrowserError> {
         // Set up each fresh target before navigation so every render starts
         // with the same protocol and browser-impersonation state.
+        let session = conn.session(session_id);
         let setup = rt::try_join3(
-            conn.command(Some(session_id), "Page.enable", obj(&[])),
-            conn.command(Some(session_id), "Runtime.enable", obj(&[])),
-            conn.command(Some(session_id), "Network.enable", obj(&[])),
+            page::methods::Enable::default().send(&session),
+            runtime::methods::Enable::default().send(&session),
+            network::methods::Enable::default().send(&session),
         )
         .await;
         setup.map_err(chromium_protocol_error)?;
 
-        let auto_attach = conn.command(
-            Some(session_id),
-            "Target.setAutoAttach",
-            obj(&[
-                ("autoAttach", boolv(true)),
-                (
-                    "waitForDebuggerOnStart",
-                    boolv(
-                        policy.load_deferred_before_frames
-                            || policy.network_access.block_unmatched_http
-                            || !policy.network_access.blocked_http_url_prefixes.is_empty(),
-                    ),
-                ),
-                ("flatten", boolv(true)),
-            ]),
-        );
-        let viewport_height: u64 = if self.opts.common.headless { 947 } else { 1080 };
-        let metrics = conn.command(
-            Some(session_id),
-            "Emulation.setDeviceMetricsOverride",
-            obj(&[
-                ("width", num(1920)),
-                ("height", num(viewport_height)),
-                ("deviceScaleFactor", num(1)),
-                ("mobile", boolv(false)),
-            ]),
-        );
-        let ua_override = conn.command(
-            Some(session_id),
-            "Network.setUserAgentOverride",
-            obj(&[
-                ("userAgent", str(&self.opts.user_agent)),
-                ("acceptLanguage", str(&self.opts.common.locale)),
-                ("platform", str("MacIntel")),
-            ]),
-        );
-        let tz_override = conn.command(
-            Some(session_id),
-            "Emulation.setTimezoneOverride",
-            obj(&[("timezoneId", str(&self.opts.common.timezone_id))]),
-        );
-        let locale_override = conn.command(
-            Some(session_id),
-            "Emulation.setLocaleOverride",
-            obj(&[("locale", str(&self.opts.common.locale))]),
-        );
-        let document_start_setup = conn.command(
-            Some(session_id),
-            "Page.addScriptToEvaluateOnNewDocument",
-            obj(&[("source", str(crate::document_start_js()))]),
-        );
-        let stealth_setup = if self.opts.stealth {
-            Some(conn.command(
-                Some(session_id),
-                "Page.addScriptToEvaluateOnNewDocument",
-                obj(&[("source", str(chromium_stealth_js()))]),
-            ))
-        } else {
-            None
-        };
+        let auto_attach = target::methods::SetAutoAttach::new(
+            true,
+            policy.load_deferred_before_frames
+                || policy.network_access.block_unmatched_http
+                || !policy.network_access.blocked_http_url_prefixes.is_empty(),
+        )
+        .send(&session);
+        let viewport_height: i64 = if self.opts.common.headless { 947 } else { 1080 };
+        let metrics =
+            emulation::methods::SetDeviceMetricsOverride::new(1920, viewport_height, 1.0, false)
+                .send(&session);
+        let ua_override = network::methods::SetUserAgentOverride::new(self.opts.user_agent.as_str())
+            .with_accept_language(self.opts.common.locale.as_str())
+            .with_platform("MacIntel")
+            .send(&session);
+        let tz_override =
+            emulation::methods::SetTimezoneOverride::new(self.opts.common.timezone_id.as_str())
+                .send(&session);
+        let locale_override = emulation::methods::SetLocaleOverride::default()
+            .with_locale(self.opts.common.locale.as_str())
+            .send(&session);
+        let document_start_setup =
+            page::methods::AddScriptToEvaluateOnNewDocument::new(crate::document_start_js())
+                .send(&session);
+        let stealth_setup = self.opts.stealth.then(|| {
+            page::methods::AddScriptToEvaluateOnNewDocument::new(chromium_stealth_js())
+                .send(&session)
+        });
         let (_, _, _, _) = rt::try_join4(auto_attach, metrics, ua_override, tz_override)
             .await
             .map_err(chromium_protocol_error)?;
@@ -1861,13 +1614,10 @@ impl Pool {
         if let Some(fut) = stealth_setup {
             fut.await.map_err(chromium_protocol_error)?;
         }
-        conn.command(
-            Some(session_id),
-            "Runtime.runIfWaitingForDebugger",
-            obj(&[]),
-        )
-        .await
-        .map_err(chromium_protocol_error)?;
+        runtime::methods::RunIfWaitingForDebugger::default()
+            .send(&session)
+            .await
+            .map_err(chromium_protocol_error)?;
         Ok(())
     }
 
@@ -1976,61 +1726,54 @@ impl Pool {
                 .filter_map(|origin| normalized_http_origin(origin))
                 .collect::<Vec<_>>();
             let blocked_http_url_prefixes = blocked_http_url_prefixes.clone();
-            Some(conn.add_handler("Fetch.requestPaused", move |event| {
-                if !tracked_session(&sessions, event.session_id.as_deref()) {
-                    return;
-                }
-                let request_id = field_str(&event.params, "requestId").unwrap_or("");
-                if request_id.is_empty() {
-                    return;
-                }
-                let request_url = field_str(get_field(&event.params, "request"), "url")
-                    .unwrap_or("")
-                    .to_string();
-                let explicitly_blocked =
-                    blocked_http_request(&request_url, &blocked_http_url_prefixes);
-                let permitted = !explicitly_blocked
-                    && (!block_unmatched_http
-                        || normalized_http_origin(&request_url).is_some_and(|origin| {
-                            allowed_origins.iter().any(|allowed| allowed == &origin)
-                        }));
-                let conn = handler_conn.clone();
-                let session_id = event.session_id.clone();
-                let request_id = request_id.to_string();
-                if permitted {
-                    rt::spawn(async move {
-                        let _ = conn
-                            .command(
-                                session_id.as_deref(),
-                                "Fetch.continueRequest",
-                                obj(&[("requestId", str(&request_id))]),
+            Some(conn.transport().on_event(
+                move |session_id, event: &fetch::events::RequestPaused| {
+                    if !tracked_session(&sessions, session_id) {
+                        return;
+                    }
+                    let request_id = event.request_id.clone();
+                    if request_id.as_str().is_empty() {
+                        return;
+                    }
+                    let request_url = event.request.url.clone();
+                    let explicitly_blocked =
+                        blocked_http_request(&request_url, &blocked_http_url_prefixes);
+                    let permitted = !explicitly_blocked
+                        && (!block_unmatched_http
+                            || normalized_http_origin(&request_url).is_some_and(|origin| {
+                                allowed_origins.iter().any(|allowed| allowed == &origin)
+                            }));
+                    // Interception is per session, and the session that paused
+                    // the request is the only one that can resume it.
+                    let Some(session_id) = session_id.map(str::to_owned) else {
+                        return;
+                    };
+                    let conn = handler_conn.clone();
+                    if permitted {
+                        rt::spawn(async move {
+                            let _ = fetch::methods::ContinueRequest::new(request_id)
+                                .send(&conn.session(&session_id))
+                                .await;
+                        });
+                    } else {
+                        let resource_type = event.resource_type.as_ref().to_string();
+                        blocked_requests.record(request_url, resource_type);
+                        rt::spawn(async move {
+                            let _ = fetch::methods::FailRequest::new(
+                                request_id,
+                                network::types::ErrorReason::Aborted,
                             )
+                            .send(&conn.session(&session_id))
                             .await;
-                    });
-                } else {
-                    let resource_type = field_str(&event.params, "resourceType")
-                        .unwrap_or("Other")
-                        .to_string();
-                    blocked_requests.record(request_url, resource_type);
-                    rt::spawn(async move {
-                        let _ = conn
-                            .command(
-                                session_id.as_deref(),
-                                "Fetch.failRequest",
-                                obj(&[
-                                    ("requestId", str(&request_id)),
-                                    ("errorReason", str("Aborted")),
-                                ]),
-                            )
-                            .await;
-                    });
-                }
-            }))
+                        });
+                    }
+                },
+            ))
         } else {
             None
         };
         let _target_handler = {
-            let handler_conn = conn.clone();
+            let handler_conn = conn.transport().clone();
             let sessions = Arc::clone(&sessions);
             let trace = trace.clone();
             let stealth = self.opts.stealth;
@@ -2040,139 +1783,50 @@ impl Pool {
             let common_document_start_hooks =
                 hooks_for_phase(&policy.hooks, HookPhase::DocumentStart);
             let target_contexts = Arc::clone(&target_contexts);
-            handler_conn
-                .clone()
-                .add_handler("Target.attachedToTarget", move |event| {
-                    if !tracked_session(&sessions, event.session_id.as_deref()) {
+            handler_conn.clone()
+                .on_event(move |parent_session_id, event: &target::events::AttachedToTarget| {
+                    if !tracked_session(&sessions, parent_session_id) {
                         return;
                     }
-                    trace.record_target_attached(&event);
-                    let child_session = field_str(&event.params, "sessionId").unwrap_or("");
+                    trace.record_target_attached(parent_session_id, event);
+                    let child_session = event.session_id.as_str().to_string();
                     if child_session.is_empty() {
                         return;
                     }
-                    let child_session = child_session.to_string();
                     let common_document_start_hooks = common_document_start_hooks.clone();
                     if !lock_named(&sessions, "render.sessions").insert(child_session.clone()) {
                         return;
                     }
-                    {
-                        let target = get_field(&event.params, "targetInfo");
-                        lock_named(&target_contexts, "render.target_contexts").insert(
-                            child_session.clone(),
-                            TargetContext {
-                                target_id: field_str(target, "targetId").unwrap_or("").to_string(),
-                                target_type: field_str(target, "type")
-                                    .unwrap_or("unknown")
-                                    .to_string(),
-                                url: field_str(target, "url").unwrap_or("").to_string(),
-                            },
-                        );
-                    }
+                    lock_named(&target_contexts, "render.target_contexts").insert(
+                        child_session.clone(),
+                        TargetContext {
+                            target_id: event.target_info.target_id.as_str().to_string(),
+                            target_type: event.target_info.type_.as_str().to_string(),
+                            url: event.target_info.url.clone(),
+                        },
+                    );
                     let conn = handler_conn.clone();
-                    let user_agent = user_agent.clone();
-                    let locale = locale.clone();
-                    let timezone_id = timezone_id.clone();
+                    let setup = ChildSessionSetup {
+                        user_agent: user_agent.clone(),
+                        locale: locale.clone(),
+                        timezone_id: timezone_id.clone(),
+                        stealth,
+                        has_network_request_policy,
+                        load_deferred_before_frames,
+                    };
+                    let document_start_hooks = common_document_start_hooks.clone();
                     rt::spawn(async move {
-                        let _ = conn
-                            .command(Some(&child_session), "Page.enable", obj(&[]))
-                            .await;
-                        let _ = conn
-                            .command(Some(&child_session), "Runtime.enable", obj(&[]))
-                            .await;
-                        let _ = conn
-                            .command(Some(&child_session), "Network.enable", obj(&[]))
-                            .await;
-                        if has_network_request_policy {
-                            let _ = enable_http_request_interception(&conn, &child_session).await;
-                        }
-                        // Network.setUserAgentOverride is scoped to the session.
-                        // Child sessions (iframes, workers) don't inherit the
-                        // override from their parent, so apply it here too.
-                        // Otherwise sub-document requests carry the raw headless
-                        // User-Agent and Accept-Language.
-                        let _ = conn
-                            .command(
-                                Some(&child_session),
-                                "Network.setUserAgentOverride",
-                                obj(&[
-                                    ("userAgent", str(&user_agent)),
-                                    ("acceptLanguage", str(&locale)),
-                                    ("platform", str("MacIntel")),
-                                ]),
-                            )
-                            .await;
-                        let _ = conn
-                            .command(
-                                Some(&child_session),
-                                "Emulation.setTimezoneOverride",
-                                obj(&[("timezoneId", str(&timezone_id))]),
-                            )
-                            .await;
-                        let _ = conn
-                            .command(
-                                Some(&child_session),
-                                "Emulation.setLocaleOverride",
-                                obj(&[("locale", str(&locale))]),
-                            )
-                            .await;
-                        let _ = conn
-                            .command(
-                                Some(&child_session),
-                                "Target.setAutoAttach",
-                                obj(&[
-                                    ("autoAttach", boolv(true)),
-                                    (
-                                        "waitForDebuggerOnStart",
-                                        boolv(
-                                            load_deferred_before_frames
-                                                || has_network_request_policy,
-                                        ),
-                                    ),
-                                    ("flatten", boolv(true)),
-                                ]),
-                            )
-                            .await;
-                        let _ = conn
-                            .command(
-                                Some(&child_session),
-                                "Page.addScriptToEvaluateOnNewDocument",
-                                obj(&[("source", str(crate::document_start_js()))]),
-                            )
-                            .await;
-                        for hook in &common_document_start_hooks {
-                            let _ = conn
-                                .command(
-                                    Some(&child_session),
-                                    "Page.addScriptToEvaluateOnNewDocument",
-                                    obj(&[("source", str(&hook.source))]),
-                                )
-                                .await;
-                        }
-                        if stealth {
-                            let _ = conn
-                                .command(
-                                    Some(&child_session),
-                                    "Page.addScriptToEvaluateOnNewDocument",
-                                    obj(&[("source", str(chromium_stealth_js()))]),
-                                )
-                                .await;
-                        }
-                        let _ = conn
-                            .command(
-                                Some(&child_session),
-                                "Runtime.runIfWaitingForDebugger",
-                                obj(&[]),
-                            )
+                        prepare_child_session(&conn, &child_session, &setup, &document_start_hooks)
                             .await;
                     });
                 })
         };
         let _target_info_handler = {
             let target_contexts = Arc::clone(&target_contexts);
-            conn.add_handler("Target.targetInfoChanged", move |event| {
-                let target = get_field(&event.params, "targetInfo");
-                let target_id = field_str(target, "targetId").unwrap_or("");
+            conn.transport()
+                .on_event(move |_, event: &target::events::TargetInfoChanged| {
+                let target = &event.target_info;
+                let target_id = target.target_id.as_str();
                 if target_id.is_empty() {
                     return;
                 }
@@ -2181,14 +1835,10 @@ impl Pool {
                     .values_mut()
                     .find(|context| context.target_id == target_id)
                 {
-                    if let Some(url) = field_str(target, "url")
-                        && !url.is_empty()
-                    {
-                        context.url = url.to_string();
+                    if !target.url.is_empty() {
+                        context.url = target.url.clone();
                     }
-                    if let Some(target_type) = field_str(target, "type") {
-                        context.target_type = target_type.to_string();
-                    }
+                    context.target_type = target.type_.as_str().to_string();
                 }
             })
         };
@@ -2198,8 +1848,9 @@ impl Pool {
             let detached_targets = Arc::clone(&detached_targets);
             let trace = trace.clone();
             let root_session_id = session_id.to_string();
-            conn.add_handler("Target.detachedFromTarget", move |event| {
-                let child_session = field_str(&event.params, "sessionId").unwrap_or("");
+            conn.transport()
+                .on_event(move |_, event: &target::events::DetachedFromTarget| {
+                let child_session = event.session_id.as_str();
                 if child_session.is_empty() || child_session == root_session_id {
                     return;
                 }
@@ -2216,45 +1867,52 @@ impl Pool {
             let trace = trace.clone();
             let network_counters = Arc::clone(&network_counters);
             let ignored_target_url_prefixes = ignored_target_url_prefixes.clone();
-            conn.add_handler("Network.requestWillBeSent", move |event| {
-                if !tracked_session(&sessions, event.session_id.as_deref()) {
-                    return;
-                }
-                trace.record_network("Network.requestWillBeSent", &event);
-                let request_id = field_str(&event.params, "requestId").unwrap_or("");
-                let session_id = event.session_id.as_deref().unwrap_or("");
-                if request_id.is_empty() || session_id.is_empty() {
-                    return;
-                }
-                let resource_type = field_str(&event.params, "type").unwrap_or("").to_string();
-                let request = get_field(&event.params, "request");
-                let url = field_str(request, "url").unwrap_or("").to_string();
-                if !matches!(
-                    get_field(&event.params, "redirectResponse"),
-                    json::Value::Null
-                ) {
-                    network_counters.redirects.fetch_add(1, Ordering::Relaxed);
-                }
-                if !ignored_readiness_request(&url, &ignored_target_url_prefixes) {
-                    lock_named(&active, "render.active").insert(
-                        ResponseKey::new(session_id, request_id),
-                        ActiveRequest {
-                            url,
+            conn.transport()
+                .on_event(move |session_id, event: &network::events::RequestWillBeSent| {
+                    if !tracked_session(&sessions, session_id) {
+                        return;
+                    }
+                    let resource_type = event.type_.as_ref().map(AsRef::as_ref);
+                    trace.record_network(
+                        "Network.requestWillBeSent",
+                        session_id,
+                        NetworkTraceFields {
+                            request_id: event.request_id.as_str(),
                             resource_type,
-                            started: Instant::now(),
-                            frame_id: field_str(&event.params, "frameId").map(str::to_string),
-                            loader_id: field_str(&event.params, "loaderId").map(str::to_string),
-                            document_url: field_str(&event.params, "documentURL")
-                                .map(str::to_string),
-                            initiator: {
-                                let initiator = get_field(&event.params, "initiator");
-                                (!matches!(initiator, json::Value::Null))
-                                    .then(|| json::to_string(initiator))
-                            },
+                            error_text: None,
+                            url: Some(event.request.url.as_str()),
+                            mime_type: None,
+                            status: None,
+                            is_document: resource_type == Some("Document"),
                         },
                     );
-                }
-            })
+                    let request_id = event.request_id.as_str();
+                    let Some(session_id) = session_id else {
+                        return;
+                    };
+                    if request_id.is_empty() || session_id.is_empty() {
+                        return;
+                    }
+                    let resource_type = resource_type.unwrap_or_default().to_string();
+                    let url = event.request.url.clone();
+                    if event.redirect_response.is_some() {
+                        network_counters.redirects.fetch_add(1, Ordering::Relaxed);
+                    }
+                    if !ignored_readiness_request(&url, &ignored_target_url_prefixes) {
+                        lock_named(&active, "render.active").insert(
+                            ResponseKey::new(session_id, request_id),
+                            ActiveRequest {
+                                url,
+                                resource_type,
+                                started: Instant::now(),
+                                frame_id: event.frame_id.as_ref().map(ToString::to_string),
+                                loader_id: Some(event.loader_id.as_str().to_string()),
+                                document_url: Some(event.document_url.clone()),
+                                initiator: serde_json::to_string(&event.initiator).ok(),
+                            },
+                        );
+                    }
+                })
         };
         let _response_handler = {
             let responses = Arc::clone(&responses);
@@ -2264,55 +1922,69 @@ impl Pool {
             let active = Arc::clone(&active);
             let trace = trace.clone();
             let root_session_id = session_id.to_string();
-            conn.add_handler("Network.responseReceived", move |event| {
-                if !tracked_session(&sessions, event.session_id.as_deref()) {
-                    return;
-                }
-                trace.record_network("Network.responseReceived", &event);
-                let request_id = field_str(&event.params, "requestId").unwrap_or("");
-                let session_id = event.session_id.as_deref().unwrap_or("");
-                if request_id.is_empty() || session_id.is_empty() {
-                    return;
-                }
-                let response = get_field(&event.params, "response");
-                let response_url = field_str(response, "url").unwrap_or("").to_string();
-                let mime = field_str(response, "mimeType").unwrap_or("").to_string();
-                let resource_type = field_str(&event.params, "type").unwrap_or("").to_string();
-                let request = lock_named(&active, "render.active")
-                    .get(&ResponseKey::new(session_id, request_id))
-                    .cloned();
-                lock_named(&responses, "render.responses").insert(
-                    ResponseKey::new(session_id, request_id),
-                    ResponseMeta {
-                        url: response_url.clone(),
-                        mime_type: mime.clone(),
-                        resource_type: resource_type.clone(),
-                        encoded_len: None,
-                        metadata: response_metadata(response),
-                        frame_id: field_str(&event.params, "frameId")
-                            .map(str::to_string)
-                            .or_else(|| request.as_ref().and_then(|r| r.frame_id.clone())),
-                        loader_id: field_str(&event.params, "loaderId")
-                            .map(str::to_string)
-                            .or_else(|| request.as_ref().and_then(|r| r.loader_id.clone())),
-                        document_url: request.as_ref().and_then(|r| r.document_url.clone()),
-                        status: get_field(response, "status").as_u64(),
-                        from_disk_cache: field_bool(response, "fromDiskCache"),
-                        from_service_worker: field_bool(response, "fromServiceWorker"),
-                        initiator: request.as_ref().and_then(|r| r.initiator.clone()),
-                    },
-                );
-                if resource_type == "Document"
-                    && is_root_session(&root_session_id, event.session_id.as_deref())
-                {
-                    let mut doc = lock_named(&main_document, "render.main_document");
-                    if doc.is_none() {
-                        *doc = Some((response_url, mime, response_metadata(response)));
-                        *lock_named(&main_document_request, "render.main_document_request") =
-                            Some(ResponseKey::new(session_id, request_id));
+            conn.transport()
+                .on_event(move |session_id, event: &network::events::ResponseReceived| {
+                    if !tracked_session(&sessions, session_id) {
+                        return;
                     }
-                }
-            })
+                    let resource_type = event.type_.as_ref();
+                    let response = &event.response;
+                    trace.record_network(
+                        "Network.responseReceived",
+                        session_id,
+                        NetworkTraceFields {
+                            request_id: event.request_id.as_str(),
+                            resource_type: Some(resource_type),
+                            error_text: None,
+                            url: Some(response.url.as_str()),
+                            mime_type: Some(response.mime_type.as_str()),
+                            status: u64::try_from(response.status).ok(),
+                            is_document: resource_type == "Document",
+                        },
+                    );
+                    let request_id = event.request_id.as_str();
+                    let Some(session_id) = session_id else {
+                        return;
+                    };
+                    if request_id.is_empty() || session_id.is_empty() {
+                        return;
+                    }
+                    let response_url = response.url.clone();
+                    let mime = response.mime_type.clone();
+                    let resource_type = resource_type.to_string();
+                    let request = lock_named(&active, "render.active")
+                        .get(&ResponseKey::new(session_id, request_id))
+                        .cloned();
+                    lock_named(&responses, "render.responses").insert(
+                        ResponseKey::new(session_id, request_id),
+                        ResponseMeta {
+                            url: response_url.clone(),
+                            mime_type: mime.clone(),
+                            resource_type: resource_type.clone(),
+                            encoded_len: None,
+                            metadata: response_metadata(response),
+                            frame_id: event
+                                .frame_id
+                                .as_ref()
+                                .map(ToString::to_string)
+                                .or_else(|| request.as_ref().and_then(|r| r.frame_id.clone())),
+                            loader_id: Some(event.loader_id.to_string()),
+                            document_url: request.as_ref().and_then(|r| r.document_url.clone()),
+                            status: u64::try_from(response.status).ok(),
+                            from_disk_cache: response.from_disk_cache,
+                            from_service_worker: response.from_service_worker,
+                            initiator: request.as_ref().and_then(|r| r.initiator.clone()),
+                        },
+                    );
+                    if resource_type == "Document" && session_id == root_session_id {
+                        let mut doc = lock_named(&main_document, "render.main_document");
+                        if doc.is_none() {
+                            *doc = Some((response_url, mime, response_metadata(response)));
+                            *lock_named(&main_document_request, "render.main_document_request") =
+                                Some(ResponseKey::new(session_id, request_id));
+                        }
+                    }
+                })
         };
         let _finished_handler = {
             let responses = Arc::clone(&responses);
@@ -2329,13 +2001,27 @@ impl Pool {
             let ignored_target_url_prefixes = ignored_target_url_prefixes.clone();
             let trace = trace.clone();
             let network_counters = Arc::clone(&network_counters);
-            conn.add_handler("Network.loadingFinished", move |event| {
-                if !tracked_session(&sessions, event.session_id.as_deref()) {
-                    return;
-                }
-                trace.record_network("Network.loadingFinished", &event);
-                let session_id = event.session_id.as_deref().unwrap_or("");
-                if let Some(request_id) = field_str(&event.params, "requestId") {
+            conn.transport()
+                .on_event(move |event_session_id, event: &network::events::LoadingFinished| {
+                    if !tracked_session(&sessions, event_session_id) {
+                        return;
+                    }
+                    trace.record_network(
+                        "Network.loadingFinished",
+                        event_session_id,
+                        NetworkTraceFields {
+                            request_id: event.request_id.as_str(),
+                            resource_type: None,
+                            error_text: None,
+                            url: None,
+                            mime_type: None,
+                            status: None,
+                            is_document: false,
+                        },
+                    );
+                    let session_id = event_session_id.unwrap_or("");
+                    let request_id = event.request_id.as_str();
+                    if !request_id.is_empty() {
                     let key = ResponseKey::new(session_id, request_id);
                     if lock_named(&main_document_request, "render.main_document_request")
                         .as_ref()
@@ -2347,7 +2033,7 @@ impl Pool {
                     network_counters.completed.fetch_add(1, Ordering::Relaxed);
                     body_capture.completed.fetch_add(1, Ordering::Relaxed);
                     if let Some(meta) = lock_named(&responses, "render.responses").get_mut(&key) {
-                        meta.encoded_len = get_field(&event.params, "encodedDataLength").as_u64();
+                        meta.encoded_len = whole_u64(event.encoded_data_length);
                     }
                     let meta = lock_named(&responses, "render.responses").get(&key).cloned();
                     let collect_body = {
@@ -2472,43 +2158,56 @@ impl Pool {
             let root_session_id = session_id.to_string();
             let trace = trace.clone();
             let network_counters = Arc::clone(&network_counters);
-            conn.add_handler("Network.loadingFailed", move |event| {
-                if !tracked_session(&sessions, event.session_id.as_deref()) {
-                    return;
-                }
-                trace.record_network("Network.loadingFailed", &event);
-                let session_id = event.session_id.as_deref().unwrap_or("");
-                if session_id == root_session_id
-                    && field_str(&event.params, "type") == Some("Document")
-                {
-                    root_document_network_failed.store(true, Ordering::Release);
-                    if let Some(tx) = lock_named(&load_tx, "render.load_event").take() {
-                        let _ = tx.send(());
+            conn.transport()
+                .on_event(move |event_session_id, event: &network::events::LoadingFailed| {
+                    if !tracked_session(&sessions, event_session_id) {
+                        return;
                     }
-                }
-                if let Some(request_id) = field_str(&event.params, "requestId") {
-                    let key = ResponseKey::new(session_id, request_id);
-                    let active_request = lock_named(&active, "render.active").remove(&key);
-                    network_counters.failed.fetch_add(1, Ordering::Relaxed);
-                    let error_text = field_str(&event.params, "errorText").unwrap_or("");
-                    if let Some(request) = active_request {
-                        lock_named(&failures, "render.failures").insert(
-                            key,
-                            NetworkFailure {
-                                url: request.url,
-                                resource_type: request.resource_type,
-                                reason: error_text.to_string(),
-                            },
-                        );
+                    let resource_type = event.type_.as_ref();
+                    trace.record_network(
+                        "Network.loadingFailed",
+                        event_session_id,
+                        NetworkTraceFields {
+                            request_id: event.request_id.as_str(),
+                            resource_type: Some(resource_type),
+                            error_text: Some(event.error_text.as_str()),
+                            url: None,
+                            mime_type: None,
+                            status: None,
+                            is_document: resource_type == "Document",
+                        },
+                    );
+                    let session_id = event_session_id.unwrap_or("");
+                    if session_id == root_session_id && resource_type == "Document" {
+                        root_document_network_failed.store(true, Ordering::Release);
+                        if let Some(tx) = lock_named(&load_tx, "render.load_event").take() {
+                            let _ = tx.send(());
+                        }
                     }
-                    if field_bool(&event.params, "canceled").unwrap_or(false)
-                        || error_text.eq_ignore_ascii_case("net::ERR_ABORTED")
-                        || error_text.eq_ignore_ascii_case("net::ERR_CANCELED")
-                    {
-                        network_counters.canceled.fetch_add(1, Ordering::Relaxed);
+                    let request_id = event.request_id.as_str();
+                    if !request_id.is_empty() {
+                        let key = ResponseKey::new(session_id, request_id);
+                        let active_request = lock_named(&active, "render.active").remove(&key);
+                        network_counters.failed.fetch_add(1, Ordering::Relaxed);
+                        let error_text = event.error_text.as_str();
+                        if let Some(request) = active_request {
+                            lock_named(&failures, "render.failures").insert(
+                                key,
+                                NetworkFailure {
+                                    url: request.url,
+                                    resource_type: request.resource_type,
+                                    reason: error_text.to_string(),
+                                },
+                            );
+                        }
+                        if event.canceled.unwrap_or(false)
+                            || error_text.eq_ignore_ascii_case("net::ERR_ABORTED")
+                            || error_text.eq_ignore_ascii_case("net::ERR_CANCELED")
+                        {
+                            network_counters.canceled.fetch_add(1, Ordering::Relaxed);
+                        }
                     }
-                }
-            })
+                })
         };
 
         // Keep Page.loadEventFired as diagnostic evidence, but use the
@@ -2518,81 +2217,75 @@ impl Pool {
         // initial-document load.
         let root_session_id = session_id.to_string();
         let load_trace = trace.clone();
-        let _load_handler = conn.add_handler("Page.loadEventFired", move |event| {
-            if is_root_session(&root_session_id, event.session_id.as_deref()) {
-                load_trace.record_load_event(event.session_id.as_deref());
-            }
-        });
+        let _load_handler = conn.transport().on_event(
+            move |session_id, _: &page::events::LoadEventFired| {
+                if session_id == Some(root_session_id.as_str()) {
+                    load_trace.record_load_event(session_id);
+                }
+            },
+        );
         let root_session_id = session_id.to_string();
         let lifecycle_trace = trace.clone();
         let load_handler_expected_loader = Arc::clone(&expected_load_loader);
         let load_handler_early_loaders = Arc::clone(&early_root_loaders);
         let load_handler_tx = Arc::clone(&load_tx);
-        let _lifecycle_handler = conn.add_handler("Page.lifecycleEvent", move |event| {
-            if !is_root_session(&root_session_id, event.session_id.as_deref()) {
-                return;
-            }
-            if field_str(&event.params, "name") != Some("load") {
-                return;
-            }
-            lifecycle_trace.record("Page.lifecycleEvent.load", event.session_id.as_deref(), {
-                let mut extra = json::Object::new();
-                if let Some(loader_id) = field_str(&event.params, "loaderId") {
+        let _lifecycle_handler = conn.transport().on_event(
+            move |session_id, event: &page::events::LifecycleEvent| {
+                if session_id != Some(root_session_id.as_str()) {
+                    return;
+                }
+                if event.name != "load" {
+                    return;
+                }
+                let loader_id = event.loader_id.as_str();
+                lifecycle_trace.record("Page.lifecycleEvent.load", session_id, {
+                    let mut extra = json::Object::new();
                     extra.insert("loaderId".into(), str(loader_id));
+                    extra
+                });
+                let matches_navigation =
+                    lock_named(&load_handler_expected_loader, "render.load_loader").as_deref()
+                        == Some(loader_id);
+                if matches_navigation {
+                    if let Some(tx) = lock_named(&load_handler_tx, "render.load_event").take() {
+                        let _ = tx.send(());
+                    }
+                } else {
+                    lock_named(&load_handler_early_loaders, "render.early_loaders")
+                        .insert(loader_id.to_string());
                 }
-                extra
-            });
-            let Some(loader_id) = field_str(&event.params, "loaderId") else {
-                return;
-            };
-            let matches_navigation =
-                lock_named(&load_handler_expected_loader, "render.load_loader").as_deref()
-                    == Some(loader_id);
-            if matches_navigation {
-                if let Some(tx) = lock_named(&load_handler_tx, "render.load_event").take() {
-                    let _ = tx.send(());
-                }
-            } else {
-                lock_named(&load_handler_early_loaders, "render.early_loaders")
-                    .insert(loader_id.to_string());
-            }
-        });
+            },
+        );
         let _frame_navigation_handler = {
             let sessions = Arc::clone(&sessions);
             let network_counters = Arc::clone(&network_counters);
             let trace = trace.clone();
-            conn.add_handler("Page.frameNavigated", move |event| {
-                if !tracked_session(&sessions, event.session_id.as_deref()) {
-                    return;
-                }
-                let frame = get_field(&event.params, "frame");
-                network_counters.navigations.fetch_add(1, Ordering::Relaxed);
-                trace.record_frame_navigation(event.session_id.as_deref(), field_str(frame, "url"));
-                trace.record("Page.frameNavigated", event.session_id.as_deref(), {
-                    let mut extra = json::Object::new();
-                    if let Some(frame_id) = field_str(frame, "id") {
-                        extra.insert("frameId".into(), str(frame_id));
+            conn.transport()
+                .on_event(move |session_id, event: &page::events::FrameNavigated| {
+                    if !tracked_session(&sessions, session_id) {
+                        return;
                     }
-                    if let Some(parent_id) = field_str(frame, "parentId") {
-                        extra.insert("parentFrameId".into(), str(parent_id));
-                    }
-                    if let Some(url) = field_str(frame, "url") {
-                        extra.insert("url".into(), str(url));
-                    }
-                    extra
-                });
-            })
+                    let frame = &event.frame;
+                    network_counters.navigations.fetch_add(1, Ordering::Relaxed);
+                    trace.record_frame_navigation(session_id, Some(frame.url.as_str()));
+                    trace.record("Page.frameNavigated", session_id, {
+                        let mut extra = json::Object::new();
+                        extra.insert("frameId".into(), str(frame.id.as_str()));
+                        if let Some(parent_id) = &frame.parent_id {
+                            extra.insert("parentFrameId".into(), str(parent_id.as_str()));
+                        }
+                        extra.insert("url".into(), str(frame.url.as_str()));
+                        extra
+                    });
+                })
         };
 
         if has_network_request_policy {
-            enable_http_request_interception(conn, session_id).await?;
+            enable_http_request_interception(conn.transport(), session_id).await?;
         }
-        conn.command(
-            Some(session_id),
-            "Page.setLifecycleEventsEnabled",
-            obj(&[("enabled", json::Value::Bool(true))]),
-        )
-        .await?;
+        page::methods::SetLifecycleEventsEnabled::new(true)
+            .send(&conn.session(session_id))
+            .await?;
         record_stage(
             diagnostics,
             RenderStage::Instrumentation,
@@ -2605,11 +2298,22 @@ impl Pool {
         lock_named(&main_document, "render.main_document").take();
         lock_named(&main_document_request, "render.main_document_request").take();
         main_document_finished.store(false, Ordering::Release);
-        let navigation = conn
-            .command(Some(session_id), "Page.navigate", obj(&[("url", str(url))]))
+        let navigation = page::methods::Navigate::new(url)
+            .send(&conn.session(session_id))
             .await?;
-        let Some(loader_id) = field_str(&navigation, "loaderId") else {
-            conn.inner.dead.store(true, Ordering::Release);
+        // The envelope succeeding does not mean the navigation did: Chromium
+        // reports a failed navigation as `errorText` on an otherwise normal
+        // response, alongside a `loaderId` that may itself be absent.
+        if let Some(error_text) = navigation.error_text {
+            conn.close();
+            return Err(BrowserError::Protocol {
+                backend: "chromium",
+                message: format!("Page.navigate failed: {error_text}"),
+                code: None,
+            });
+        }
+        let Some(loader_id) = navigation.loader_id.as_ref().map(|id| id.as_str()) else {
+            conn.close();
             return Err(BrowserError::ConnectionDead {
                 backend: "chromium",
                 message: "page navigation did not return a document loader".into(),
@@ -2687,7 +2391,7 @@ impl Pool {
                 .values()
                 .any(|failure| failure.resource_type == "Document" && failure.url == url);
         if document_navigation_failed(captured_main_document_completed, root_document_failed) {
-            conn.inner.dead.store(true, Ordering::Release);
+            conn.close();
             return Err(BrowserError::ConnectionDead {
                 backend: "chromium",
                 message: "page did not reach a complete HTTP document after navigation".into(),
@@ -2700,7 +2404,7 @@ impl Pool {
         // chrome-error://chromewebdata/, let render_inner retry this one
         // transient startup failure on a fresh dedicated tab transport.
         if captured_main_document.is_none() && url != "about:blank" {
-            conn.inner.dead.store(true, Ordering::Release);
+            conn.close();
             return Err(BrowserError::ConnectionDead {
                 backend: "chromium",
                 message: "page did not reach a complete HTTP document after navigation".into(),
@@ -3087,7 +2791,7 @@ impl Pool {
         let conn = CdpConnection::connect_with_metrics(
             &ws_url,
             Arc::clone(&self.cdp_metrics),
-            CdpConnectionRole::BrowserControl,
+            ConnectionRole::BrowserControl,
         )
         .await?;
         let browser_replaced = ws_url != state.browser_ws_url;
@@ -3145,13 +2849,7 @@ impl Pool {
         // retain the graceful per-target close behavior.
         if !owns_browser && let Some(conn) = &conn {
             for tab in active_tabs {
-                let _ = conn
-                    .command(
-                        None,
-                        "Target.closeTarget",
-                        obj(&[("targetId", str(&tab.target_id))]),
-                    )
-                    .await;
+                let _ = close_target(conn, &tab.target_id).await;
             }
         }
         // Drop conn first; dropping conn's write_tx signals the reader task
@@ -3279,24 +2977,12 @@ async fn read_response_body(
         .await
         .map_err(|_| BrowserError::PoolClosed)?;
     metrics.body_started();
-    let tab_in_flight = conn
-        .inner
-        .metrics
-        .response_body_in_flight
-        .fetch_add(1, Ordering::AcqRel)
-        + 1;
-    atomic_high_water(
-        &conn.inner.metrics.response_body_in_flight_high_water,
-        tab_in_flight,
-    );
-    let params = obj(&[("requestId", str(&request_id.request_id))]);
-    let result = match conn
-        .command(
-            Some(&request_id.session_id),
-            "Network.getResponseBody",
-            params,
-        )
-        .await
+    conn.metrics().body_in_flight_started();
+    let result = match network::methods::GetResponseBody::new(network::types::RequestId::new(
+        request_id.request_id.clone(),
+    ))
+    .send(&conn.session(&request_id.session_id))
+    .await
     {
         Ok(result) => match parse_response_body(&result) {
             Some(body) => Ok(BodyReadResult::Captured(CollectedResponse {
@@ -3319,10 +3005,7 @@ async fn read_response_body(
             error: error.to_string(),
         }),
     };
-    conn.inner
-        .metrics
-        .response_body_in_flight
-        .fetch_sub(1, Ordering::AcqRel);
+    conn.metrics().body_in_flight_finished();
     metrics.body_finished();
     result
 }
@@ -3672,31 +3355,30 @@ async fn capture_visual_stability(
 }
 
 async fn capture_screenshot(conn: &CdpConnection, session_id: &str) -> Option<Vec<u8>> {
-    let result = conn
-        .command(
-            Some(session_id),
-            "Page.captureScreenshot",
-            obj(&[
-                ("format", str("png")),
-                ("captureBeyondViewport", boolv(true)),
-                ("fromSurface", boolv(true)),
-            ]),
-        )
+    let result = page::methods::CaptureScreenshot::new()
+        .with_format(page::types::CaptureScreenshotFormat::Png)
+        .with_capture_beyond_viewport(true)
+        .with_from_surface(true)
+        .send(&conn.session(session_id))
         .await
         .ok()?;
-    let data = field_str(&result, "data")?;
-    base64::engine::general_purpose::STANDARD.decode(data).ok()
+    base64::engine::general_purpose::STANDARD
+        .decode(result.data)
+        .ok()
 }
 
 async fn capture_layout_metrics(conn: &CdpConnection, session_id: &str) -> Option<(u64, u64)> {
-    let result = conn
-        .command(Some(session_id), "Page.getLayoutMetrics", obj(&[]))
+    let result = page::methods::GetLayoutMetrics::new()
+        .send(&conn.session(session_id))
         .await
         .ok()?;
-    let content = get_field(&result, "contentSize");
+    // `content_size` (device pixels) is what this diagnostic has always read;
+    // `css_content_size` is a different unit, not a drop-in replacement.
+    #[allow(deprecated)]
+    let content = result.content_size;
     Some((
-        get_field(content, "width").as_u64().unwrap_or(0),
-        get_field(content, "height").as_u64().unwrap_or(0),
+        whole_u64(content.width).unwrap_or(0),
+        whole_u64(content.height).unwrap_or(0),
     ))
 }
 
@@ -3759,12 +3441,8 @@ fn should_collect_body(meta: &ResponseMeta) -> bool {
 }
 
 async fn deny_downloads(conn: &CdpConnection) {
-    let _ = conn
-        .command(
-            None,
-            "Browser.setDownloadBehavior",
-            obj(&[("behavior", str("deny"))]),
-        )
+    let _ = browser::methods::SetDownloadBehavior::new(browser::types::SetDownloadBehaviorBehavior::Deny)
+        .send(conn.transport())
         .await;
 }
 
@@ -3858,43 +3536,39 @@ impl DebugTrace {
         self.record("Page.frameNavigated", session_id, extra);
     }
 
-    fn record_network(&self, method: &str, event: &CdpEvent) {
+    /// Record one `Network.*` event in the trace bundle.
+    ///
+    /// The four recorded events carry different payload types, so the handler
+    /// that knows the concrete event fills in [`NetworkTraceFields`]; the trace
+    /// format itself stays in one place.
+    fn record_network(&self, method: &str, session_id: Option<&str>, fields: NetworkTraceFields<'_>) {
         if self.dir.is_none() {
             return;
         }
 
         let mut extra = json::Object::new();
-        if let Some(request_id) = field_str(&event.params, "requestId") {
-            extra.insert("requestId".into(), str(request_id));
-        }
-        if let Some(resource_type) = field_str(&event.params, "type") {
+        extra.insert("requestId".into(), str(fields.request_id));
+        if let Some(resource_type) = fields.resource_type {
             extra.insert("resourceType".into(), str(resource_type));
         }
-        if let Some(error_text) = field_str(&event.params, "errorText") {
+        if let Some(error_text) = fields.error_text {
             extra.insert("errorText".into(), str(error_text));
         }
-
-        let request = get_field(&event.params, "request");
-        if let Some(url) = field_str(request, "url") {
+        if let Some(url) = fields.url {
             extra.insert("url".into(), str(url));
         }
-
-        let response = get_field(&event.params, "response");
-        if let Some(url) = field_str(response, "url") {
-            extra.insert("url".into(), str(url));
-        }
-        if let Some(mime) = field_str(response, "mimeType") {
+        if let Some(mime) = fields.mime_type {
             extra.insert("mimeType".into(), str(mime));
         }
-        if let Some(status) = get_field(response, "status").as_u64() {
+        if let Some(status) = fields.status {
             extra.insert("status".into(), num(status));
         }
 
-        if field_str(&event.params, "type") == Some("Document") {
+        if fields.is_document {
             lock_named(&self.state, "trace.state").root_document_seen = true;
         }
 
-        self.record(method, event.session_id.as_deref(), extra);
+        self.record(method, session_id, extra);
     }
 
     fn record_phase(&self, phase: &str) {
@@ -3945,27 +3619,20 @@ impl DebugTrace {
         }
     }
 
-    fn record_target_attached(&self, event: &CdpEvent) {
+    fn record_target_attached(
+        &self,
+        parent_session_id: Option<&str>,
+        event: &target::events::AttachedToTarget,
+    ) {
         if self.dir.is_none() {
             return;
         }
 
         let mut extra = json::Object::new();
-        if let Some(session_id) = field_str(&event.params, "sessionId") {
-            extra.insert("childSessionId".into(), str(session_id));
-        }
-        let target = get_field(&event.params, "targetInfo");
-        if let Some(target_type) = field_str(target, "type") {
-            extra.insert("targetType".into(), str(target_type));
-        }
-        if let Some(url) = field_str(target, "url") {
-            extra.insert("url".into(), str(url));
-        }
-        self.record(
-            "Target.attachedToTarget",
-            event.session_id.as_deref(),
-            extra,
-        );
+        extra.insert("childSessionId".into(), str(event.session_id.as_str()));
+        extra.insert("targetType".into(), str(event.target_info.type_.as_str()));
+        extra.insert("url".into(), str(event.target_info.url.as_str()));
+        self.record("Target.attachedToTarget", parent_session_id, extra);
     }
 
     fn record_target_detached(&self, session_id: &str) {
@@ -4075,7 +3742,7 @@ async fn try_connect_existing(
     let conn = CdpConnection::connect_with_metrics(
         &ws_url,
         Arc::clone(cdp_metrics),
-        CdpConnectionRole::BrowserControl,
+        ConnectionRole::BrowserControl,
     )
     .await
     .ok()?;
@@ -4103,12 +3770,13 @@ async fn try_connect_existing(
 }
 
 async fn extension_target_count(conn: &CdpConnection) -> Result<usize, CdpError> {
-    let result = conn.command(None, "Target.getTargets", obj(&[])).await?;
-    Ok(value_array(get_field(&result, "targetInfos"))
+    let result = target::methods::GetTargets::default()
+        .send(conn.transport())
+        .await?;
+    Ok(result
+        .target_infos
         .iter()
-        .filter(|target| {
-            field_str(target, "url").is_some_and(|url| url.starts_with("chrome-extension://"))
-        })
+        .filter(|target| target.url.starts_with("chrome-extension://"))
         .count())
 }
 
@@ -4260,7 +3928,7 @@ async fn launch_managed_browser(
         let conn = match CdpConnection::connect_with_metrics(
             &browser_ws_url,
             Arc::clone(cdp_metrics),
-            CdpConnectionRole::BrowserControl,
+            ConnectionRole::BrowserControl,
         )
         .await
         {
@@ -4683,874 +4351,336 @@ fn parse_browser_ws_url(text: &str) -> Result<String, String> {
         .ok_or_else(|| "/json/version missing webSocketDebuggerUrl".into())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CdpErrorKind {
-    Protocol,
-    ConnectionDead,
-    ChannelClosed,
-    CommandTimeout,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct CdpError {
-    pub(crate) kind: CdpErrorKind,
-    pub(crate) message: String,
-    pub(crate) code: Option<i64>,
-}
-
-impl std::fmt::Display for CdpError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if let Some(code) = self.code {
-            write!(f, "CDP error {code}: {}", self.message)
-        } else {
-            write!(f, "CDP error: {}", self.message)
-        }
-    }
-}
-
-impl std::error::Error for CdpError {}
-
 impl From<CdpError> for BrowserError {
+    /// Preserve the historical public classification of CDP failures.
+    ///
+    /// `Protocol` keeps Chromium's code. `Decode` is new information — the
+    /// browser answered, but not in the shape the protocol describes — and is
+    /// reported as a protocol failure because the connection itself is
+    /// healthy. Everything else, including a refusal
+    /// ([`CdpErrorKind::Overloaded`]) and a detach
+    /// ([`CdpErrorKind::SessionClosed`]), leaves this render unable to trust
+    /// the connection, which is what `ConnectionDead` has always meant to
+    /// callers.
     fn from(value: CdpError) -> Self {
-        match value.kind {
-            CdpErrorKind::Protocol => BrowserError::Protocol {
+        match value.kind() {
+            CdpErrorKind::Protocol | CdpErrorKind::Decode | CdpErrorKind::Unsupported => {
+                BrowserError::Protocol {
+                    backend: "chromium",
+                    message: value.message().to_owned(),
+                    code: value.code(),
+                }
+            }
+            _ => BrowserError::ConnectionDead {
                 backend: "chromium",
-                message: value.message,
-                code: value.code,
-            },
-            CdpErrorKind::ConnectionDead
-            | CdpErrorKind::ChannelClosed
-            | CdpErrorKind::CommandTimeout => BrowserError::ConnectionDead {
-                backend: "chromium",
-                message: value.message,
+                message: value.to_string(),
             },
         }
     }
+}
+
+/// Decode dynamic cookie parameters and install them via `Network.setCookies`.
+///
+/// `cookies` arrives from a public caller (Python, or the crawler's generic
+/// surface) as untyped JSON; this is the one place that boundary meets the
+/// typed protocol, so a malformed cookie produces an explicit decode error
+/// instead of a silently dropped field.
+pub(crate) async fn set_cookies_command(
+    conn: &CdpConnection,
+    session_id: &str,
+    cookies: json::Value,
+) -> Result<(), CdpError> {
+    let cookies: Vec<network::types::CookieParam> =
+        serde_json::from_value(crate::cdp::bridge::from_miniserde(cookies))
+            .map_err(|error| CdpError::decode("Network.setCookies", error.to_string()))?;
+    network::methods::SetCookies::new(cookies)
+        .send(&conn.session(session_id))
+        .await
 }
 
 fn chromium_protocol_error(error: CdpError) -> BrowserError {
     error.into()
 }
 
+/// Budget for one command issued through [`CdpConnection::command`].
+///
+/// The pre-migration call sites all shared one 60s cap. The transport takes a
+/// per-command budget instead, so a migrated call site passes its own — or the
+/// connection default.
+const CDP_COMMAND_BUDGET: Duration = Duration::from_secs(60);
+
+/// A CDP connection as the browser layer holds it.
+///
+/// A thin facade over [`crate::cdp::Connection`]: the transport, its metrics,
+/// its reader and writer tasks, and its teardown all live in `crate::cdp`, and
+/// this type carries only what the render and crawler paths still need on top
+/// of it — a fixed command budget for the pre-migration call sites and the
+/// `miniserde`-facing adapters they use. Each adapter disappears as its call
+/// sites move to the generated bindings.
 #[derive(Clone)]
 pub(crate) struct CdpConnection {
-    inner: Arc<CdpInner>,
-    write_tx: Arc<CdpSender>,
-}
-
-struct CdpInner {
-    next_id: AtomicU64,
-    next_handler_id: AtomicU64,
-    pending: PendingRegistry,
-    handlers: Mutex<FxHashMap<String, Vec<RegisteredHandler>>>,
-    dead: AtomicBool,
-    metrics: Arc<CdpTransportMetrics>,
-    metrics_registry: Arc<CdpMetricsRegistry>,
-}
-
-struct Pending {
-    tx: oneshot::Sender<Result<json::Value, CdpError>>,
-    class: CdpCommandClass,
-    method: String,
-    session_id: Option<String>,
-    started: Instant,
-}
-
-struct PendingEvidence {
-    id: u64,
-    class: CdpCommandClass,
-    method: String,
-    session_id: Option<String>,
-    age_ms: u64,
-}
-
-struct PendingRegistry {
-    shards: [Mutex<FxHashMap<u64, Pending>>; CDP_PENDING_SHARDS],
-}
-
-impl PendingRegistry {
-    fn new() -> Self {
-        assert!(CDP_PENDING_SHARDS.is_power_of_two());
-        Self {
-            shards: std::array::from_fn(|_| Mutex::new(FxHashMap::default())),
-        }
-    }
-
-    fn shard(&self, id: u64) -> &Mutex<FxHashMap<u64, Pending>> {
-        &self.shards[id as usize & (CDP_PENDING_SHARDS - 1)]
-    }
-
-    fn insert(&self, id: u64, pending: Pending, metrics: &CdpTransportMetrics) {
-        let started = Instant::now();
-        let mut guard = match self.shard(id).try_lock() {
-            Ok(guard) => {
-                metrics.record_pending_lock(started, false);
-                guard
-            }
-            Err(std::sync::TryLockError::WouldBlock) => {
-                let guard = self.shard(id).lock().unwrap();
-                metrics.record_pending_lock(started, true);
-                guard
-            }
-            Err(std::sync::TryLockError::Poisoned(_)) => self.shard(id).lock().unwrap(),
-        };
-        guard.insert(id, pending);
-    }
-
-    fn take(&self, id: u64, metrics: &CdpTransportMetrics) -> Option<Pending> {
-        let started = Instant::now();
-        let mut guard = match self.shard(id).try_lock() {
-            Ok(guard) => {
-                metrics.record_pending_lock(started, false);
-                guard
-            }
-            Err(std::sync::TryLockError::WouldBlock) => {
-                let guard = self.shard(id).lock().unwrap();
-                metrics.record_pending_lock(started, true);
-                guard
-            }
-            Err(std::sync::TryLockError::Poisoned(_)) => self.shard(id).lock().unwrap(),
-        };
-        guard.remove(&id)
-    }
-
-    fn drain(&self, metrics: &CdpTransportMetrics) -> Vec<Pending> {
-        let mut all = Vec::new();
-        for shard in &self.shards {
-            let started = Instant::now();
-            let mut guard = match shard.try_lock() {
-                Ok(guard) => {
-                    metrics.record_pending_lock(started, false);
-                    guard
-                }
-                Err(std::sync::TryLockError::WouldBlock) => {
-                    let guard = shard.lock().unwrap();
-                    metrics.record_pending_lock(started, true);
-                    guard
-                }
-                Err(std::sync::TryLockError::Poisoned(_)) => shard.lock().unwrap(),
-            };
-            all.extend(guard.drain().map(|(_, pending)| pending));
-        }
-        all
-    }
-
-    fn len(&self) -> usize {
-        self.shards
-            .iter()
-            .map(|shard| lock_named(shard, "cdp.pending.shard").len())
-            .sum()
-    }
-
-    fn evidence(&self, limit: usize) -> Vec<PendingEvidence> {
-        let mut evidence = Vec::new();
-        for shard in &self.shards {
-            let pending = lock_named(shard, "cdp.pending.shard");
-            evidence.extend(pending.iter().map(|(id, pending)| {
-                PendingEvidence {
-                    id: *id,
-                    class: pending.class,
-                    method: pending.method.clone(),
-                    session_id: pending.session_id.clone(),
-                    age_ms: pending
-                        .started
-                        .elapsed()
-                        .as_millis()
-                        .min(u128::from(u64::MAX)) as u64,
-                }
-            }));
-        }
-        evidence.sort_by_key(|item| std::cmp::Reverse(item.age_ms));
-        evidence.truncate(limit);
-        evidence
-    }
-}
-
-struct RegisteredHandler {
-    id: u64,
-    handler: Arc<dyn Fn(CdpEvent) + Send + Sync>,
-}
-
-#[derive(Clone)]
-pub(crate) struct CdpEvent {
-    pub(crate) session_id: Option<String>,
-    pub(crate) params: json::Value,
-}
-
-pub(crate) struct HandlerGuard {
-    inner: Arc<CdpInner>,
-    method: String,
-    id: u64,
-}
-
-impl Drop for HandlerGuard {
-    fn drop(&mut self) {
-        let mut handlers = lock_named(&self.inner.handlers, "cdp.handlers");
-        if let Some(method_handlers) = handlers.get_mut(&self.method) {
-            method_handlers.retain(|handler| handler.id != self.id);
-            if method_handlers.is_empty() {
-                handlers.remove(&self.method);
-            }
-        }
-    }
-}
-
-impl Drop for CdpInner {
-    fn drop(&mut self) {
-        self.metrics.live_connections.fetch_sub(1, Ordering::AcqRel);
-        self.metrics_registry
-            .live_connections
-            .fetch_sub(1, Ordering::AcqRel);
-    }
+    transport: Arc<Connection>,
 }
 
 impl CdpConnection {
-    fn debug_evidence(&self) -> json::Value {
-        let mut evidence = json::Object::new();
-        evidence.insert("connectionId".into(), num(self.inner.metrics.connection_id));
-        evidence.insert("dead".into(), boolv(self.is_dead()));
-        evidence.insert(
-            "pendingCommands".into(),
-            num(self.inner.metrics.pending_commands.load(Ordering::Acquire)),
-        );
-        evidence.insert(
-            "writeQueueDepth".into(),
-            num(self.inner.metrics.write_queue_depth.load(Ordering::Acquire)),
-        );
-        evidence.insert(
-            "commandsTimedOut".into(),
-            num(self
-                .inner
-                .metrics
-                .commands_timed_out
-                .load(Ordering::Acquire)),
-        );
-        evidence.insert(
-            "lateResponses".into(),
-            num(self.inner.metrics.late_responses.load(Ordering::Acquire)),
-        );
-        let pending = self
-            .inner
-            .pending
-            .evidence(16)
-            .into_iter()
-            .map(|pending| {
-                let mut entry = json::Object::new();
-                entry.insert("id".into(), num(pending.id));
-                entry.insert("class".into(), str(pending.class.as_str()));
-                entry.insert("method".into(), str(&pending.method));
-                if let Some(session_id) = pending.session_id {
-                    entry.insert("sessionId".into(), str(&session_id));
-                }
-                entry.insert("ageMs".into(), num(pending.age_ms));
-                json::Value::Object(entry)
-            })
-            .collect();
-        evidence.insert("pending".into(), json::Value::Array(pending));
-        json::Value::Object(evidence)
-    }
-
-    fn same_connection(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.inner, &other.inner)
-    }
-
+    /// Connect with a private metrics registry.
     pub(crate) async fn connect(ws_url: &str) -> Result<Self, String> {
         Self::connect_with_metrics(
             ws_url,
-            Arc::new(CdpMetricsRegistry::default()),
-            CdpConnectionRole::BrowserControl,
+            Arc::new(CdpMetricsRegistry::new()),
+            ConnectionRole::BrowserControl,
         )
         .await
     }
 
+    /// Connect, registering the connection's telemetry with `registry`.
     async fn connect_with_metrics(
         ws_url: &str,
         registry: Arc<CdpMetricsRegistry>,
-        role: CdpConnectionRole,
+        role: ConnectionRole,
     ) -> Result<Self, String> {
-        // Chromium can accept a burst of target creation before all of the
-        // corresponding DevTools endpoints are ready to complete upgrades.
-        // Retry only transient upgrade pressure; each individual handshake
-        // remains bounded by `WS_HANDSHAKE_TIMEOUT` in `connect_ws_blocking`.
-        let mut last_error = None;
-        let mut connection = None;
-        for attempt in 0..3 {
-            match connect_ws(ws_url).await {
-                Ok(value) => {
-                    connection = Some(value);
-                    break;
-                }
-                Err(error) if is_transient_ws_upgrade_error(&error) && attempt < 2 => {
-                    last_error = Some(error);
-                    rt::sleep(Duration::from_millis(100 * (attempt + 1))).await;
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        let (read_ws, mut write_ws) = connection.ok_or_else(|| {
-            last_error.unwrap_or_else(|| "CDP WebSocket connection did not complete".to_owned())
-        })?;
-        write_ws.set_writev(true);
-        let metrics = registry.create_connection(role);
+        let options = ConnectionOptions::new(ws_url, role, registry);
+        let transport = Connection::connect(options)
+            .await
+            .map_err(|error| error.to_string())?;
         tracing::debug!(
-            connection_id = metrics.connection_id,
+            connection_id = transport.metrics().connection_id,
             role = role.as_str(),
             "CDP connection created"
         );
-        let inner = Arc::new(CdpInner {
-            next_id: AtomicU64::new(1),
-            next_handler_id: AtomicU64::new(1),
-            pending: PendingRegistry::new(),
-            handlers: Mutex::new(FxHashMap::default()),
-            dead: AtomicBool::new(false),
-            metrics: Arc::clone(&metrics),
-            metrics_registry: registry,
-        });
-        let (write_tx, write_rx) = crate::rt::sync::mpsc::unbounded_channel::<WriteItem>();
-        let write_tx = Arc::new(write_tx);
-        // Separate reader and writer tasks. The reader task calls read_frame
-        // in a loop — it is NEVER cancelled, which prevents the buffer-state
-        // corruption that occurs when select! drops read_frame mid-frame
-        // (payload bytes misinterpreted as the next frame header → "Reserved
-        // bits are not zero"). The writer task owns the write half and
-        // processes Text/Pong/Close items independently.
-        rt::spawn(reader_loop(
-            read_ws,
-            Arc::downgrade(&write_tx),
-            Arc::clone(&inner),
-        ));
-        rt::spawn(writer_loop(write_ws, write_rx, Arc::clone(&inner)));
-        Ok(CdpConnection { inner, write_tx })
+        Ok(Self {
+            transport: Arc::new(transport),
+        })
     }
 
+    /// The transport itself, for callers that speak the generated bindings.
+    pub(crate) fn transport(&self) -> &Connection {
+        &self.transport
+    }
+
+    /// A typed handle addressing one attached target.
+    pub(crate) fn session(&self, session_id: &str) -> Session {
+        self.transport.session(session_id.to_owned())
+    }
+
+    /// Send one command and return its raw result.
+    ///
+    /// This is the pre-migration surface: parameters and response are
+    /// `miniserde` values, converted at the boundary
+    /// ([`crate::cdp::bridge`]). Known commands use the generated bindings —
+    /// `self.transport().send_cmd(..)` or `self.session(id).send_cmd(..)` —
+    /// which is where call sites are moving.
     pub(crate) async fn command(
         &self,
         session_id: Option<&str>,
         method: &str,
         params: json::Value,
     ) -> Result<json::Value, CdpError> {
-        if self.inner.dead.load(Ordering::Acquire) {
-            return Err(CdpError {
-                kind: CdpErrorKind::ConnectionDead,
-                message: "CDP connection is dead".into(),
-                code: None,
-            });
-        }
-
-        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
-        let msg = build_command(id, session_id, method, &params);
-        let (tx, rx) = oneshot::channel();
-        let class = CdpCommandClass::for_method(method);
-        self.inner.pending.insert(
-            id,
-            Pending {
-                tx,
-                class,
-                method: method.to_string(),
-                session_id: session_id.map(str::to_string),
-                started: Instant::now(),
-            },
-            &self.inner.metrics,
-        );
-        let pending = self
-            .inner
-            .metrics
-            .pending_commands
-            .fetch_add(1, Ordering::AcqRel)
-            + 1;
-        atomic_high_water(&self.inner.metrics.pending_commands_high_water, pending);
-        self.inner
-            .metrics
-            .commands_started
-            .fetch_add(1, Ordering::Relaxed);
-        if class == CdpCommandClass::ResponseBody {
-            self.inner
-                .metrics
-                .response_body_commands
-                .fetch_add(1, Ordering::Relaxed);
-        }
-        let queue_depth = self
-            .inner
-            .metrics
-            .write_queue_depth
-            .fetch_add(1, Ordering::AcqRel)
-            + 1;
-        atomic_high_water(&self.inner.metrics.write_queue_high_water, queue_depth);
-        if let Err(e) = self.write_tx.send(WriteItem::Text(msg)) {
-            self.inner
-                .metrics
-                .write_queue_depth
-                .fetch_sub(1, Ordering::AcqRel);
-            if self.inner.pending.take(id, &self.inner.metrics).is_some() {
-                self.inner
-                    .metrics
-                    .pending_commands
-                    .fetch_sub(1, Ordering::AcqRel);
+        let params = crate::cdp::bridge::from_miniserde(params);
+        let response = match session_id {
+            Some(session_id) => {
+                self.transport
+                    .session(session_id.to_owned())
+                    .send_raw(method, Some(params), CDP_COMMAND_BUDGET)
+                    .await
             }
-            return Err(CdpError {
-                kind: CdpErrorKind::ChannelClosed,
-                message: format!("write channel closed: {e}"),
-                code: None,
-            });
-        }
-
-        match rt::timeout(Duration::from_secs(60), rx).await {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(CdpError {
-                kind: CdpErrorKind::ChannelClosed,
-                message: "response channel dropped".into(),
-                code: None,
-            }),
-            Err(_) => {
-                if self.inner.pending.take(id, &self.inner.metrics).is_some() {
-                    self.inner
-                        .metrics
-                        .pending_commands
-                        .fetch_sub(1, Ordering::AcqRel);
-                    self.inner
-                        .metrics
-                        .commands_timed_out
-                        .fetch_add(1, Ordering::Relaxed);
-                    match class {
-                        CdpCommandClass::ResponseBody => self
-                            .inner
-                            .metrics
-                            .response_body_commands_timed_out
-                            .fetch_add(1, Ordering::Relaxed),
-                        CdpCommandClass::Other => self
-                            .inner
-                            .metrics
-                            .other_commands_timed_out
-                            .fetch_add(1, Ordering::Relaxed),
-                    };
-                    self.inner.metrics_registry.record_command_timeout(
-                        &self.inner.metrics,
-                        method,
-                        class,
-                    );
-                }
-                Err(CdpError {
-                    kind: CdpErrorKind::CommandTimeout,
-                    message: "command timed out (60s)".into(),
-                    code: None,
-                })
+            None => {
+                self.transport
+                    .send_raw(method, Some(params), CDP_COMMAND_BUDGET)
+                    .await
             }
-        }
+        }?;
+        Ok(crate::cdp::bridge::to_miniserde(&response))
     }
 
+    /// Register a handler for one event method, in the pre-migration shape.
+    ///
+    /// Handlers used to run synchronously on the reader task, so a slow handler
+    /// stalled every command on the connection. Each handler now owns a raw
+    /// subscription and the task that pumps it: the reader only enqueues, so a
+    /// slow handler delays only itself. Dropping the guard stops the pump and
+    /// releases the subscription, which is the unregister operation callers
+    /// already rely on.
+    ///
+    /// The subscription is reliable: a handler that cannot keep up ends with
+    /// the loss recorded in the connection's metrics, rather than silently
+    /// missing events a caller believes it saw.
     pub(crate) fn add_handler<F>(&self, method: &str, handler: F) -> HandlerGuard
     where
         F: Fn(CdpEvent) + Send + Sync + 'static,
     {
-        let id = self.inner.next_handler_id.fetch_add(1, Ordering::Relaxed);
-        lock_named(&self.inner.handlers, "cdp.handlers")
-            .entry(method.to_string())
-            .or_default()
-            .push(RegisteredHandler {
-                id,
-                handler: Arc::new(handler),
-            });
-        HandlerGuard {
-            inner: Arc::clone(&self.inner),
-            method: method.to_string(),
-            id,
-        }
+        let stop = Arc::new(HandlerStop {
+            stopped: AtomicBool::new(false),
+            event: Event::new(),
+        });
+        let stream = match self.transport.observe(
+            ObserverScope::Method(Arc::from(method)),
+            SubscriptionConfig::default(),
+        ) {
+            Ok(stream) => stream,
+            Err(error) => {
+                // The connection is already terminal, so no event can arrive
+                // and the handler can never run — the same observable
+                // behaviour as registering on a connection that died a moment
+                // later. The guard must still be droppable.
+                tracing::warn!(
+                    method,
+                    error = %error,
+                    "handler registered on a closed CDP connection; it can never fire"
+                );
+                return HandlerGuard { stop };
+            }
+        };
+        let handler = Arc::new(handler);
+        let task_stop = Arc::clone(&stop);
+        rt::spawn(async move {
+            let mut stream = stream;
+            loop {
+                // The stop flag is armed before it is observed, so a stop that
+                // lands between the two is not missed.
+                let listener = task_stop.event.listen();
+                if task_stop.stopped.load(Ordering::Acquire) {
+                    break;
+                }
+                let wake = futures_lite::future::race(
+                    async { HandlerWake::Event(stream.next().await) },
+                    async {
+                        listener.await;
+                        HandlerWake::Stop
+                    },
+                )
+                .await;
+                match wake {
+                    HandlerWake::Event(Some(event)) => handler(CdpEvent::from(event)),
+                    // The subscription is done: the connection or session
+                    // ended, or the queue overflowed and the loss is counted.
+                    HandlerWake::Event(None) => break,
+                    HandlerWake::Stop => break,
+                }
+            }
+        });
+        HandlerGuard { stop }
     }
 
     pub(crate) fn is_dead(&self) -> bool {
-        self.inner.dead.load(Ordering::Acquire)
+        self.transport.is_closed()
     }
-}
 
-fn is_transient_ws_upgrade_error(error: &str) -> bool {
-    error.contains("Resource temporarily unavailable") || error.contains("timed out")
-}
-
-fn generate_websocket_key() -> String {
-    use base64::{Engine as _, engine::general_purpose::STANDARD};
-    let r: [u8; 16] = [
-        fastrand::u8(..),
-        fastrand::u8(..),
-        fastrand::u8(..),
-        fastrand::u8(..),
-        fastrand::u8(..),
-        fastrand::u8(..),
-        fastrand::u8(..),
-        fastrand::u8(..),
-        fastrand::u8(..),
-        fastrand::u8(..),
-        fastrand::u8(..),
-        fastrand::u8(..),
-        fastrand::u8(..),
-        fastrand::u8(..),
-        fastrand::u8(..),
-        fastrand::u8(..),
-    ];
-    STANDARD.encode(r)
-}
-
-async fn connect_ws(ws_url: &str) -> Result<(WsRead, WsWrite), String> {
-    // The WebSocket upgrade is connect + write_all + read-until-headers on
-    // a synchronous TCP socket; if DevTools accepts the connection but
-    // never replies, the read loop parks the executor thread forever (see
-    // docs/debugging.md). Push the entire blocking handshake onto a
-    // helper thread, then do the cheap `after_handshake_split` back on
-    // the executor.
-    let ws_url = ws_url.to_string();
-    let (read_conn, write_conn) = rt::spawn_blocking(move || connect_ws_blocking(&ws_url))
-        .await
-        .map_err(|_| "connect_ws: spawn_blocking panicked".to_string())??;
-
-    let read_stream = crate::rt::net::TcpStream::from_std(read_conn)
-        .map_err(|error| format!("connect_ws: async read stream: {error}"))?;
-    let write_stream = crate::rt::net::TcpStream::from_std(write_conn)
-        .map_err(|error| format!("connect_ws: async write stream: {error}"))?;
-
-    let (mut read_ws, write_ws) =
-        fastwebsockets::after_handshake_split(read_stream, write_stream, Role::Client);
-    read_ws.set_auto_close(false);
-    read_ws.set_auto_pong(false);
-    read_ws.set_max_message_size(512 * 1024 * 1024);
-
-    Ok((read_ws, write_ws))
-}
-
-/// Blocking WebSocket upgrade handshake. Returns two clones of the
-/// upgraded TCP socket (one for the read loop, one for the write loop).
-/// Bounded by `WS_HANDSHAKE_TIMEOUT` so a non-replying DevTools endpoint
-/// fails instead of parking forever.
-fn connect_ws_blocking(ws_url: &str) -> Result<(std::net::TcpStream, std::net::TcpStream), String> {
-    use std::io::{Read, Write};
-
-    const WS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-
-    let parsed = Url::parse(ws_url).map_err(|e| format!("invalid WebSocket URL: {e}"))?;
-    if parsed.scheme() != "ws" {
-        return Err("only ws:// Chromium DevTools URLs are supported".into());
+    /// Drive this connection to its terminal state.
+    ///
+    /// The render path uses this when a tab's transport must not be reused: the
+    /// socket is released, commands still in flight fail, and subscriptions
+    /// end. The first terminal reason wins, so a later failure cannot rewrite
+    /// why the connection closed.
+    pub(crate) fn close(&self) {
+        self.transport.close();
     }
-    let host = parsed
-        .host_str()
-        .ok_or("WebSocket URL missing host")?
-        .to_string();
-    let port = parsed
-        .port_or_known_default()
-        .ok_or("WebSocket URL missing port")?;
-    let addr = format!("{host}:{port}");
 
-    let path = if let Some(query) = parsed.query() {
-        format!("{}?{query}", parsed.path())
-    } else {
-        parsed.path().to_string()
-    };
+    pub(crate) fn metrics(&self) -> &Arc<CdpTransportMetrics> {
+        self.transport.metrics()
+    }
 
-    let mut stream =
-        std::net::TcpStream::connect(&addr).map_err(|e| format!("tcp connect: {e}"))?;
-    stream
-        .set_read_timeout(Some(WS_HANDSHAKE_TIMEOUT))
-        .map_err(|e| format!("set read timeout: {e}"))?;
-    stream
-        .set_write_timeout(Some(WS_HANDSHAKE_TIMEOUT))
-        .map_err(|e| format!("set write timeout: {e}"))?;
-
-    let key = generate_websocket_key();
-    let req = format!(
-        "GET {path} HTTP/1.1\r\n\
-         Host: {host}:{port}\r\n\
-         Upgrade: websocket\r\n\
-         Connection: upgrade\r\n\
-         Sec-WebSocket-Key: {key}\r\n\
-         Sec-WebSocket-Version: 13\r\n\
-         \r\n"
-    );
-    stream
-        .write_all(req.as_bytes())
-        .map_err(|e| format!("write upgrade request: {e}"))?;
-
-    let mut response = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        let n = stream
-            .read(&mut buf)
-            .map_err(|e| format!("read upgrade response: {e}"))?;
-        if n == 0 {
-            return Err("connection closed during upgrade".into());
+    /// This connection's transport diagnostics, in the shape the trace bundle
+    /// has always recorded them.
+    fn debug_evidence(&self) -> json::Value {
+        let mut evidence = crate::cdp::bridge::to_miniserde(&self.transport.metrics().evidence());
+        if let json::Value::Object(object) = &mut evidence {
+            object.insert("dead".into(), boolv(self.is_dead()));
         }
-        response.extend_from_slice(&buf[..n]);
-        if response.windows(4).any(|w| w == b"\r\n\r\n") {
-            break;
-        }
-    }
-    if !response.starts_with(b"HTTP/1.1 101") && !response.starts_with(b"HTTP/1.0 101") {
-        let body = String::from_utf8_lossy(&response);
-        return Err(format!("WebSocket upgrade failed: {body}"));
+        evidence
     }
 
-    // The handshake timeout must not leak into the long-lived async WebSocket
-    // connection. Otherwise an idle CDP socket returns EAGAIN after 10s and
-    // the reader falsely treats the healthy browser as disconnected.
-    stream
-        .set_read_timeout(None)
-        .map_err(|e| format!("clear read timeout: {e}"))?;
-    stream
-        .set_write_timeout(None)
-        .map_err(|e| format!("clear write timeout: {e}"))?;
-
-    let read_conn = stream
-        .try_clone()
-        .map_err(|e| format!("clone stream: {e}"))?;
-    let write_conn = stream
-        .try_clone()
-        .map_err(|e| format!("clone stream: {e}"))?;
-    Ok((read_conn, write_conn))
-}
-
-/// Reader task: owns the read half, loops on read_frame without ever
-/// cancelling it. Text frames are dispatched to handlers; Ping/Close are
-/// forwarded to the writer task via the write channel.
-async fn reader_loop(mut read_ws: WsRead, write_tx: Weak<CdpSender>, inner: Arc<CdpInner>) {
-    let result: Result<(), String> = async {
-        let mut noop = |_: fws::Frame<'_>| std::future::ready(Ok::<(), std::io::Error>(()));
-        loop {
-            match read_ws.read_frame(&mut noop).await {
-                Ok(frame) => match frame.opcode {
-                    OpCode::Text => {
-                        inner
-                            .metrics
-                            .messages_received
-                            .fetch_add(1, Ordering::Relaxed);
-                        let bytes = frame.payload.len() as u64;
-                        inner
-                            .metrics
-                            .bytes_received
-                            .fetch_add(bytes, Ordering::Relaxed);
-                        atomic_high_water(&inner.metrics.largest_received_message_bytes, bytes);
-                        let text = std::str::from_utf8(&frame.payload)
-                            .map_err(|e| format!("utf8: {e}"))?;
-                        handle_message(text, &inner);
-                    }
-                    OpCode::Ping => {
-                        let payload = frame.payload.to_vec();
-                        if let Some(write_tx) = write_tx.upgrade() {
-                            let _ = write_tx.send(WriteItem::Pong(payload));
-                        }
-                    }
-                    OpCode::Close => {
-                        if let Some(write_tx) = write_tx.upgrade() {
-                            let _ = write_tx.send(WriteItem::Close);
-                        }
-                        return Ok(());
-                    }
-                    _ => {}
-                },
-                Err(e) => {
-                    let err_str = e.to_string();
-                    // EOF without a Close frame is a clean shutdown when the
-                    // writer task has already sent a Close (e.g. on
-                    // CdpConnection drop or pool termination).
-                    if err_str.contains("Unexpected EOF") {
-                        return Ok(());
-                    }
-                    return Err(format!("ws read: {e}"));
-                }
-            }
-        }
-    }
-    .await;
-
-    mark_connection_dead(
-        &inner,
-        match &result {
-            Ok(()) => "CDP reader closed".to_string(),
-            Err(e) => format!("CDP reader exited: {e}"),
-        },
-    );
-    if let Err(e) = result {
-        tracing::warn!("CDP reader loop exited: {e}");
+    fn same_connection(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.transport, &other.transport)
     }
 }
 
-/// Writer task: owns the write half, drains the write channel and writes
-/// frames. Exits when the channel is closed (all CdpConnection clones
-// dropped) or a Close item is received.
-async fn writer_loop(
-    mut write_ws: WsWrite,
-    mut write_rx: crate::rt::sync::mpsc::UnboundedReceiver<WriteItem>,
-    inner: Arc<CdpInner>,
-) {
-    while let Some(item) = write_rx.recv().await {
-        let frame = match item {
-            WriteItem::Text(data) => {
-                inner
-                    .metrics
-                    .write_queue_depth
-                    .fetch_sub(1, Ordering::AcqRel);
-                inner.metrics.messages_sent.fetch_add(1, Ordering::Relaxed);
-                inner
-                    .metrics
-                    .bytes_sent
-                    .fetch_add(data.len() as u64, Ordering::Relaxed);
-                fws::Frame::text(data.into())
-            }
-            WriteItem::Pong(data) => {
-                inner.metrics.messages_sent.fetch_add(1, Ordering::Relaxed);
-                inner
-                    .metrics
-                    .bytes_sent
-                    .fetch_add(data.len() as u64, Ordering::Relaxed);
-                fws::Frame::pong(data.into())
-            }
-            WriteItem::Close => {
-                let _ = write_ws
-                    .write_frame(fws::Frame::close_raw(vec![].into()))
-                    .await;
-                return;
-            }
-        };
-        if let Err(e) = write_ws.write_frame(frame).await {
-            mark_connection_dead(&inner, format!("CDP writer exited: ws write: {e}"));
-            tracing::debug!("CDP writer loop exited: ws write: {e}");
-            return;
-        }
-    }
-    let _ = write_ws
-        .write_frame(fws::Frame::close_raw(vec![].into()))
-        .await;
+/// Which side of a handler's wait completed.
+enum HandlerWake {
+    /// The next observed event, or the end of the subscription.
+    Event(Option<CdpRawEvent>),
+    /// The handler's guard was dropped.
+    Stop,
 }
 
-/// One transport-half failure makes the connection unusable. Marking this
-/// once drains every command waiter immediately, so callers can reconnect
-/// rather than independently waiting through their command timeouts.
-fn mark_connection_dead(inner: &CdpInner, message: String) {
-    if !inner.dead.swap(true, Ordering::AcqRel) {
-        fail_pending(inner, message);
+/// The stop signal a [`HandlerGuard`] triggers on drop.
+struct HandlerStop {
+    stopped: AtomicBool,
+    event: Event,
+}
+
+/// Stops a handler's delivery task and releases its subscription.
+///
+/// Dropping the guard is the unregister operation, exactly as it was when
+/// handlers lived in a registry on the connection.
+pub(crate) struct HandlerGuard {
+    stop: Arc<HandlerStop>,
+}
+
+impl Drop for HandlerGuard {
+    fn drop(&mut self) {
+        self.stop.stopped.store(true, Ordering::Release);
+        self.stop.event.notify(usize::MAX);
     }
 }
 
-fn fail_pending(inner: &CdpInner, message: String) {
-    let pending = inner.pending.drain(&inner.metrics);
-    debug_assert_eq!(inner.pending.len(), 0);
-    inner
-        .metrics
-        .pending_commands
-        .fetch_sub(pending.len() as u64, Ordering::AcqRel);
-    for pending in pending {
-        let _ = pending.tx.send(Err(CdpError {
-            kind: CdpErrorKind::ConnectionDead,
-            message: message.clone(),
-            code: None,
-        }));
-    }
+/// One event, in the shape the pre-migration handlers take.
+#[derive(Clone)]
+pub(crate) struct CdpEvent {
+    pub(crate) session_id: Option<String>,
+    pub(crate) params: json::Value,
 }
 
-fn handle_message(text: &str, inner: &Arc<CdpInner>) {
-    let parse_started = Instant::now();
-    let value: json::Value = match json::from_str(text) {
-        Ok(value) => value,
-        Err(_) => {
-            tracing::warn!("CDP: failed to parse message: {text}");
-            return;
-        }
-    };
-    let parse_ns = parse_started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
-    inner
-        .metrics
-        .json_parse_ns
-        .fetch_add(parse_ns, Ordering::Relaxed);
-    atomic_high_water(&inner.metrics.json_parse_max_ns, parse_ns);
-
-    if let json::Value::Object(obj) = &value {
-        if let Some(id) = obj.get("id").and_then(value_u64) {
-            if let Some(pending) = inner.pending.take(id, &inner.metrics) {
-                inner
-                    .metrics
-                    .pending_commands
-                    .fetch_sub(1, Ordering::AcqRel);
-                resolve_pending(pending, obj, &inner.metrics, text.len() as u64);
-            } else {
-                // A timeout may have won the race with this response. This is
-                // an expected orphan, never an internally dropped response.
-                inner.metrics.late_responses.fetch_add(1, Ordering::Relaxed);
-            }
-            return;
-        }
-
-        if let Some(method) = obj.get("method").and_then(val_str) {
-            let params = obj.get("params").cloned().unwrap_or(json::Value::Null);
-            let session_id = obj.get("sessionId").and_then(val_str).map(str::to_string);
-            let event = CdpEvent { session_id, params };
-            let handlers = snapshot_handlers(&inner.handlers, method, &inner.metrics);
-            for handler in handlers {
-                handler(event.clone());
-            }
+impl From<CdpRawEvent> for CdpEvent {
+    fn from(event: CdpRawEvent) -> Self {
+        Self {
+            session_id: event.session_id.as_deref().map(str::to_owned),
+            params: crate::cdp::bridge::to_miniserde(&event.params),
         }
     }
 }
 
-fn snapshot_handlers(
-    handlers: &Mutex<FxHashMap<String, Vec<RegisteredHandler>>>,
-    method: &str,
-    metrics: &CdpTransportMetrics,
-) -> Vec<Arc<dyn Fn(CdpEvent) + Send + Sync>> {
-    let started = Instant::now();
-    let guard = match handlers.try_lock() {
-        Ok(guard) => {
-            metrics.record_handler_lock(started, false);
-            guard
-        }
-        Err(std::sync::TryLockError::WouldBlock) => {
-            let guard = handlers.lock().unwrap();
-            metrics.record_handler_lock(started, true);
-            guard
-        }
-        Err(std::sync::TryLockError::Poisoned(_)) => handlers.lock().unwrap(),
-    };
-    guard
-        .get(method)
-        .map(|handlers| {
-            handlers
-                .iter()
-                .map(|handler| Arc::clone(&handler.handler))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default()
-}
-
-fn resolve_pending(
-    pending: Pending,
-    obj: &json::Object,
-    metrics: &CdpTransportMetrics,
-    response_bytes: u64,
-) {
-    let _elapsed = pending.started.elapsed();
-    metrics.commands_completed.fetch_add(1, Ordering::Relaxed);
-    if pending.class == CdpCommandClass::ResponseBody {
-        metrics
-            .response_body_bytes
-            .fetch_add(response_bytes, Ordering::Relaxed);
-    }
-    if let Some(error) = obj.get("error") {
-        let message = field_str(error, "message").unwrap_or("unknown").to_string();
-        let code = get_field(error, "code").as_i64();
-        let _ = pending.tx.send(Err(CdpError {
-            kind: CdpErrorKind::Protocol,
-            message,
-            code,
-        }));
-    } else {
-        let result = obj.get("result").cloned().unwrap_or(json::Value::Null);
-        let _ = pending.tx.send(Ok(result));
+/// Evaluate `expression` and return its result object.
+///
+/// The envelope succeeding (`{id, result}`) does not mean the expression
+/// itself succeeded: Chromium reports a thrown JavaScript exception as
+/// `exceptionDetails` alongside a normal-looking `result`, so that is checked
+/// here rather than left for each caller to forget.
+pub(crate) async fn evaluate(
+    conn: &CdpConnection,
+    session_id: &str,
+    expression: &str,
+    await_promise: bool,
+) -> Result<runtime::types::RemoteObject, CdpError> {
+    let response = runtime::methods::Evaluate::new(expression)
+        .with_await_promise(await_promise)
+        .with_return_by_value(true)
+        .send(&conn.session(session_id))
+        .await?;
+    match response.exception_details {
+        Some(exception) => Err(evaluation_exception_error(&exception)),
+        None => Ok(response.result),
     }
 }
 
-fn build_command(id: u64, session_id: Option<&str>, method: &str, params: &json::Value) -> Vec<u8> {
-    let mut msg = json::Object::new();
-    msg.insert("id".into(), json::Value::Number(json::Number::U64(id)));
-    msg.insert("method".into(), str(method));
-    msg.insert("params".into(), params.clone());
-    if let Some(session_id) = session_id {
-        msg.insert("sessionId".into(), str(session_id));
+/// Render a thrown-exception `Runtime.evaluate` response as a `CdpError`.
+fn evaluation_exception_error(exception: &runtime::types::ExceptionDetails) -> CdpError {
+    let message = exception
+        .exception
+        .as_ref()
+        .and_then(|remote| remote.description.clone())
+        .unwrap_or_else(|| exception.text.clone());
+    CdpError::protocol(message, None, exception.exception_meta_data.clone())
+        .with_method("Runtime.evaluate")
+}
+
+/// A `RemoteObject`'s `value`, when the evaluated expression returned a
+/// string (as every `returnByValue` expression in this file does).
+fn remote_object_string(result: &runtime::types::RemoteObject) -> Option<String> {
+    match &result.value {
+        Some(serde_json::Value::String(value)) => Some(value.clone()),
+        _ => None,
     }
-    json::to_string(&json::Value::Object(msg)).into_bytes()
 }
 
 async fn eval_await(
@@ -5558,17 +4688,7 @@ async fn eval_await(
     session_id: &str,
     expression: &str,
 ) -> Result<(), CdpError> {
-    conn.command(
-        Some(session_id),
-        "Runtime.evaluate",
-        obj(&[
-            ("expression", str(expression)),
-            ("awaitPromise", boolv(true)),
-            ("returnByValue", boolv(true)),
-        ]),
-    )
-    .await
-    .map(|_| ())
+    evaluate(conn, session_id, expression, true).await.map(|_| ())
 }
 
 /// Optional capture fixups must never make an otherwise renderable page fail,
@@ -5587,7 +4707,7 @@ async fn eval_optional(
         extra.insert("phase".into(), str(phase));
         extra.insert("error".into(), str(&error.to_string()));
         trace.record("Runtime.evaluate.optional_failed", Some(session_id), extra);
-        if error.kind == CdpErrorKind::CommandTimeout {
+        if error.kind() == CdpErrorKind::Timeout {
             trace.write(&format!(
                 "optional Runtime.evaluate timed out during {phase}"
             ));
@@ -5624,20 +4744,8 @@ async fn eval_string(
     session_id: &str,
     expression: &str,
 ) -> Result<String, CdpError> {
-    let result = conn
-        .command(
-            Some(session_id),
-            "Runtime.evaluate",
-            obj(&[
-                ("expression", str(expression)),
-                ("awaitPromise", boolv(false)),
-                ("returnByValue", boolv(true)),
-            ]),
-        )
-        .await?;
-    Ok(val_str(get_field(get_field(&result, "result"), "value"))
-        .unwrap_or("")
-        .to_string())
+    let result = evaluate(conn, session_id, expression, false).await?;
+    Ok(remote_object_string(&result).unwrap_or_default())
 }
 
 async fn eval_string_await(
@@ -5645,20 +4753,8 @@ async fn eval_string_await(
     session_id: &str,
     expression: &str,
 ) -> Result<String, CdpError> {
-    let result = conn
-        .command(
-            Some(session_id),
-            "Runtime.evaluate",
-            obj(&[
-                ("expression", str(expression)),
-                ("awaitPromise", boolv(true)),
-                ("returnByValue", boolv(true)),
-            ]),
-        )
-        .await?;
-    Ok(val_str(get_field(get_field(&result, "result"), "value"))
-        .unwrap_or("")
-        .to_string())
+    let result = evaluate(conn, session_id, expression, true).await?;
+    Ok(remote_object_string(&result).unwrap_or_default())
 }
 
 async fn capture_page_fingerprint(
@@ -5971,14 +5067,15 @@ fn parse_combined_page_info(
     }
 }
 
-fn parse_response_body(result: &json::Value) -> Option<Vec<u8>> {
+fn parse_response_body(result: &network::responses::GetResponseBodyResponse) -> Option<Vec<u8>> {
     use base64::Engine;
 
-    let value = field_str(result, "body")?;
-    if get_field(result, "base64Encoded").as_bool() {
-        base64::engine::general_purpose::STANDARD.decode(value).ok()
+    if result.base64_encoded {
+        base64::engine::general_purpose::STANDARD
+            .decode(&result.body)
+            .ok()
     } else {
-        Some(value.as_bytes().to_vec())
+        Some(result.body.as_bytes().to_vec())
     }
 }
 
@@ -6016,6 +5113,16 @@ fn page_serialization_js() -> &'static str {
     include_str!("../js/generated/chromium/serialize_page.js")
 }
 
+/// A protocol float that the caller needs as a non-negative whole number.
+///
+/// The schema has no integer type, so byte counts and node counts arrive as
+/// `f64`. Chromium sends whole numbers; one that is not a non-negative whole
+/// number becomes `None`, exactly as it did when this was read out of untyped
+/// JSON with `as_u64`.
+fn whole_u64(value: f64) -> Option<u64> {
+    (value >= 0.0 && value.fract() == 0.0 && value < u64::MAX as f64).then_some(value as u64)
+}
+
 fn str(s: &str) -> json::Value {
     json::Value::String(s.to_string())
 }
@@ -6026,22 +5133,6 @@ fn num(n: u64) -> json::Value {
 
 fn boolv(v: bool) -> json::Value {
     json::Value::Bool(v)
-}
-
-fn obj(pairs: &[(&str, json::Value)]) -> json::Value {
-    let mut m = json::Object::new();
-    for (k, v) in pairs {
-        m.insert(k.to_string(), v.clone());
-    }
-    json::Value::Object(m)
-}
-
-fn json_array(values: Vec<json::Value>) -> json::Value {
-    let mut array = json::Array::new();
-    for value in values {
-        array.push(value);
-    }
-    json::Value::Array(array)
 }
 
 fn get_field<'a>(v: &'a json::Value, key: &str) -> &'a json::Value {
@@ -6058,35 +5149,31 @@ fn field_str<'a>(v: &'a json::Value, key: &str) -> Option<&'a str> {
     }
 }
 
-fn field_bool(v: &json::Value, key: &str) -> Option<bool> {
-    match v {
-        json::Value::Object(obj) => obj.get(key).and_then(|value| match value {
-            json::Value::Bool(value) => Some(*value),
-            _ => None,
-        }),
-        _ => None,
-    }
-}
-
-fn response_metadata(response: &json::Value) -> ResponseMetadata {
+/// The public metadata recorded for one response.
+///
+/// The protocol types the status line wider than a status code, so a value that
+/// is not a `u16` is reported as 200, exactly as it was when this was read out
+/// of untyped JSON.
+fn response_metadata(response: &network::types::Response) -> ResponseMetadata {
     ResponseMetadata {
-        status: get_field(response, "status")
-            .as_u64()
-            .and_then(|status| u16::try_from(status).ok())
-            .unwrap_or(200),
-        headers: response_headers(get_field(response, "headers")),
+        status: u16::try_from(response.status).unwrap_or(200),
+        headers: response_headers(&response.headers),
     }
 }
 
-fn response_headers(headers: &json::Value) -> Vec<ResponseHeader> {
-    let json::Value::Object(map) = headers else {
+/// The response's headers, which the protocol leaves as a free-form object.
+///
+/// Non-string header values are dropped: the public shape carries strings, and
+/// the wire has no header value that is not one.
+fn response_headers(headers: &network::types::Headers) -> Vec<ResponseHeader> {
+    let Some(map) = headers.as_object() else {
         return Vec::new();
     };
     map.iter()
         .filter_map(|(name, value)| {
             Some(ResponseHeader {
                 name: name.clone(),
-                value: val_str(value)?.to_string(),
+                value: value.as_str()?.to_string(),
             })
         })
         .collect()
@@ -6140,16 +5227,8 @@ fn hidden_content_bounds(v: &json::Value) -> Vec<HiddenContentBounds> {
         .collect()
 }
 
-fn value_u64(v: &json::Value) -> Option<u64> {
-    match v {
-        json::Value::Number(json::Number::U64(n)) => Some(*n),
-        _ => None,
-    }
-}
-
 trait JsonValueExt {
     fn as_bool(&self) -> bool;
-    fn as_i64(&self) -> Option<i64>;
     fn as_u64(&self) -> Option<u64>;
     fn as_f64(&self) -> Option<f64>;
 }
@@ -6157,15 +5236,6 @@ trait JsonValueExt {
 impl JsonValueExt for json::Value {
     fn as_bool(&self) -> bool {
         matches!(self, json::Value::Bool(true))
-    }
-
-    fn as_i64(&self) -> Option<i64> {
-        match self {
-            json::Value::Number(json::Number::I64(n)) => Some(*n),
-            json::Value::Number(json::Number::U64(n)) => i64::try_from(*n).ok(),
-            json::Value::Number(json::Number::F64(n)) => Some(*n as i64),
-            _ => None,
-        }
     }
 
     fn as_u64(&self) -> Option<u64> {
@@ -6228,13 +5298,7 @@ impl TabCleanupGuard {
             let Ok(_permit) = close_sem.acquire().await else {
                 return;
             };
-            let _ = browser_conn
-                .command(
-                    None,
-                    "Target.closeTarget",
-                    obj(&[("targetId", str(&target_id))]),
-                )
-                .await;
+            let _ = close_target(&browser_conn, &target_id).await;
         });
         self.disarmed = true;
     }
@@ -6256,15 +5320,17 @@ impl Drop for TabCleanupGuard {
             let Ok(_permit) = close_sem.acquire().await else {
                 return;
             };
-            let _ = browser_conn
-                .command(
-                    None,
-                    "Target.closeTarget",
-                    obj(&[("targetId", str(&target_id))]),
-                )
-                .await;
+            let _ = close_target(&browser_conn, &target_id).await;
         });
     }
+}
+
+/// `Target.closeTarget` on the browser-control connection, addressed by id.
+pub(crate) async fn close_target(conn: &CdpConnection, target_id: &str) -> Result<(), CdpError> {
+    target::methods::CloseTarget::new(target::types::TargetID::new(target_id.to_owned()))
+        .send(conn.transport())
+        .await
+        .map(|_| ())
 }
 
 impl<'a> ActiveRenderGuard<'a> {
@@ -6295,67 +5361,11 @@ impl Drop for ActiveRenderGuard<'_> {
 mod tests {
     use super::*;
 
-    fn test_inner() -> Arc<CdpInner> {
-        let registry = Arc::new(CdpMetricsRegistry::default());
-        Arc::new(CdpInner {
-            next_id: AtomicU64::new(1),
-            next_handler_id: AtomicU64::new(1),
-            pending: PendingRegistry::new(),
-            handlers: Mutex::new(FxHashMap::default()),
-            dead: AtomicBool::new(false),
-            metrics: Arc::new(CdpTransportMetrics::new(CdpConnectionRole::Tab)),
-            metrics_registry: registry,
-        })
-    }
-
-    #[test]
-    fn test_build_command_includes_session() {
-        let params = obj(&[("url", str("https://example.com"))]);
-        let msg =
-            String::from_utf8(build_command(7, Some("s1"), "Page.navigate", &params)).unwrap();
-        assert!(msg.contains("\"id\":7"));
-        assert!(msg.contains("\"method\":\"Page.navigate\""));
-        assert!(msg.contains("\"sessionId\":\"s1\""));
-    }
-
     #[test]
     fn completed_main_document_wins_over_later_document_failure() {
         assert!(!document_navigation_failed(true, true));
         assert!(document_navigation_failed(false, true));
         assert!(!document_navigation_failed(false, false));
-    }
-
-    #[test]
-    fn test_handle_message_routes_events_by_method_and_session() {
-        let inner = test_inner();
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        inner
-            .handlers
-            .lock()
-            .unwrap()
-            .entry("Network.responseReceived".into())
-            .or_default()
-            .push(RegisteredHandler {
-                id: 1,
-                handler: {
-                    let seen = Arc::clone(&seen);
-                    Arc::new(move |event| {
-                        seen.lock()
-                            .unwrap()
-                            .push(event.session_id.unwrap_or_default());
-                    })
-                },
-            });
-
-        handle_message(
-            r#"{"method":"Network.responseReceived","sessionId":"s1","params":{"requestId":"r1"}}"#,
-            &inner,
-        );
-        handle_message(
-            r#"{"method":"Page.loadEventFired","sessionId":"s2","params":{}}"#,
-            &inner,
-        );
-        assert_eq!(seen.lock().unwrap().as_slice(), ["s1"]);
     }
 
     #[test]
@@ -6370,95 +5380,6 @@ mod tests {
         assert!(!is_root_session("render-session", None));
     }
 
-    #[test]
-    fn test_handle_message_matches_command_response() {
-        let inner = test_inner();
-        let (tx, rx) = oneshot::channel();
-        inner.pending.insert(
-            9,
-            Pending {
-                tx,
-                class: CdpCommandClass::Other,
-                method: "Page.navigate".into(),
-                session_id: Some("render-session".into()),
-                started: Instant::now(),
-            },
-            &inner.metrics,
-        );
-        let evidence = inner.pending.evidence(16);
-        assert_eq!(evidence.len(), 1);
-        assert_eq!(evidence[0].method, "Page.navigate");
-        assert_eq!(evidence[0].session_id.as_deref(), Some("render-session"));
-        inner.metrics.pending_commands.store(1, Ordering::Release);
-        handle_message(r#"{"id":9,"result":{"sessionId":"abc"}}"#, &inner);
-        let result = futures_lite::future::block_on(rx).unwrap().unwrap();
-        assert_eq!(field_str(&result, "sessionId"), Some("abc"));
-    }
-
-    #[test]
-    fn writer_failure_marks_connection_dead_and_releases_pending_commands() {
-        let inner = test_inner();
-        let (tx, rx) = oneshot::channel();
-        inner.pending.insert(
-            7,
-            Pending {
-                tx,
-                class: CdpCommandClass::Other,
-                method: "Page.navigate".into(),
-                session_id: None,
-                started: Instant::now(),
-            },
-            &inner.metrics,
-        );
-        inner.metrics.pending_commands.store(1, Ordering::Release);
-
-        mark_connection_dead(&inner, "writer disconnected".to_string());
-        let error = futures_lite::future::block_on(rx)
-            .expect("pending sender must reply")
-            .expect_err("writer failure must fail pending command");
-        assert_eq!(error.kind, CdpErrorKind::ConnectionDead);
-        assert!(inner.dead.load(Ordering::Acquire));
-        assert_eq!(inner.pending.len(), 0);
-        assert_eq!(inner.metrics.pending_commands.load(Ordering::Acquire), 0);
-
-        // The reader can observe the same loss afterwards; the second state
-        // transition must be harmless and must not underflow metrics.
-        mark_connection_dead(&inner, "reader disconnected".to_string());
-        assert_eq!(inner.metrics.pending_commands.load(Ordering::Acquire), 0);
-    }
-
-    #[test]
-    fn event_callback_can_mutate_handler_registry() {
-        let inner = test_inner();
-        let weak_inner = Arc::downgrade(&inner);
-        inner
-            .handlers
-            .lock()
-            .unwrap()
-            .entry("Page.loadEventFired".into())
-            .or_default()
-            .push(RegisteredHandler {
-                id: 1,
-                handler: Arc::new(move |_| {
-                    weak_inner
-                        .upgrade()
-                        .unwrap()
-                        .handlers
-                        .lock()
-                        .unwrap()
-                        .entry("Page.loadEventFired".into())
-                        .or_default();
-                }),
-            });
-        handle_message(r#"{"method":"Page.loadEventFired","params":{}}"#, &inner);
-        assert_eq!(
-            inner
-                .metrics
-                .handler_lock_contentions
-                .load(Ordering::Acquire),
-            0
-        );
-    }
 
     #[test]
     fn test_parse_browser_ws_url() {
@@ -6584,7 +5505,10 @@ mod tests {
 
     #[test]
     fn test_parse_response_body_base64() {
-        let result = obj(&[("body", str("aGVsbG8=")), ("base64Encoded", boolv(true))]);
+        let result = network::responses::GetResponseBodyResponse {
+            body: "aGVsbG8=".to_string(),
+            base64_encoded: true,
+        };
         assert_eq!(parse_response_body(&result).unwrap(), b"hello");
     }
 
@@ -6835,48 +5759,29 @@ mod tests {
 
     #[test]
     fn test_ua_override_command_has_required_keys() {
-        // Build the Network.setUserAgentOverride params the same way
-        // render_target_inner does and verify the JSON contains all
-        // required fields. This prevents accidental field renames or
-        // removal that would silently stop the override from working.
-        let params = obj(&[
-            ("userAgent", str("test-ua/1.0")),
-            ("acceptLanguage", str("en-US,en;q=0.9")),
-            ("platform", str("MacIntel")),
-        ]);
-        let msg = String::from_utf8(build_command(
-            1,
-            Some("s1"),
+        // Serialize the same typed command render_target_inner sends and
+        // verify the wire method and params survive field renames. This is
+        // the typed-boundary replacement for a handwritten JSON assertion.
+        use shadowdriver_cdp_protocol::Method as _;
+        let cmd = network::methods::SetUserAgentOverride::new("test-ua/1.0")
+            .with_accept_language("en-US,en;q=0.9")
+            .with_platform("MacIntel");
+        assert_eq!(
+            network::methods::SetUserAgentOverride::METHOD,
             "Network.setUserAgentOverride",
-            &params,
-        ))
-        .unwrap();
-        assert!(
-            msg.contains("\"method\":\"Network.setUserAgentOverride\""),
             "UA override command must use Network.setUserAgentOverride method"
         );
-        assert!(
-            msg.contains("\"userAgent\""),
-            "UA override must include userAgent field"
-        );
-        assert!(
-            msg.contains("\"acceptLanguage\""),
-            "UA override must include acceptLanguage field"
-        );
-        assert!(
-            msg.contains("\"platform\""),
-            "UA override must include platform field"
-        );
-        assert!(
-            msg.contains("test-ua/1.0"),
+        let params = serde_json::to_value(&cmd).expect("UA override command must serialize");
+        assert_eq!(
+            params["userAgent"], "test-ua/1.0",
             "UA override must carry the user-provided UA string"
         );
-        assert!(
-            msg.contains("en-US,en;q=0.9"),
+        assert_eq!(
+            params["acceptLanguage"], "en-US,en;q=0.9",
             "UA override must set Accept-Language to en-US"
         );
-        assert!(
-            msg.contains("MacIntel"),
+        assert_eq!(
+            params["platform"], "MacIntel",
             "UA override must set platform to MacIntel"
         );
     }

@@ -38,7 +38,15 @@ profile = "dist"
 strip = true
 compatibility = "pypi"
 auditwheel = "repair"
-locked = true
+# Not `locked`: the release build compiles from a generated sdist, whose
+# workspace maturin trims to `py`'s actual path-dependency closure (dropping
+# the maintainer-only shadowdriver-cdp-codegen member and its exclusive
+# dependencies). `--locked` demands the checkout's Cargo.lock exactly match a
+# fresh resolve of that trimmed manifest, which it structurally cannot once
+# codegen's dependencies drop out. `offline` keeps the build hermetic (no
+# network access) while permitting cargo to reconcile the lock file for the
+# trimmed member set using the local registry cache.
+offline = true
 
 [tool.maturin.target.aarch64-apple-darwin]
 macos-deployment-target = "11.0"

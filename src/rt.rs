@@ -65,6 +65,18 @@ pub mod net {
         pub fn try_clone(&self) -> IoResult<Self> {
             Self::from_std(self.0.get_ref().try_clone()?)
         }
+
+        /// Shut the socket down in the requested direction(s).
+        ///
+        /// The CDP transport calls this to end a read that is parked in the
+        /// reactor: a reader cannot be cancelled mid-frame, so teardown
+        /// unblocks it at the socket instead of racing its future. Any
+        /// descriptor for the same socket can drive the shutdown, and the
+        /// wakeup happens on the socket itself, so the parked reader is woken
+        /// even though the caller holds a clone.
+        pub fn shutdown(&self, how: std::net::Shutdown) -> IoResult<()> {
+            self.0.get_ref().shutdown(how)
+        }
     }
 
     impl futures_lite::io::AsyncRead for TcpStream {

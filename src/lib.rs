@@ -1,4 +1,5 @@
 pub mod blocking;
+pub(crate) mod cdp;
 pub mod chromium;
 mod cookies;
 pub mod crawler;

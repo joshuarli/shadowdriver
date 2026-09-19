@@ -1,0 +1,120 @@
+//! Generated, runtime-neutral Chrome DevTools Protocol bindings.
+//!
+//! Everything under [`generated`] is emitted by
+//! `shadowdriver-cdp-codegen` from the pinned protocol snapshot; nothing in
+//! this crate knows about sockets, executors, browsers, or Python. It provides
+//! only the wire contract:
+//!
+//! - [`Method`] — a command's parameters and its associated response type.
+//! - [`Event`] — an event's payload type and its wire method name.
+//! - [`Sender`] — the minimal transport contract that command helpers and
+//!   event subscriptions are generic over. Shadowdriver's connection and
+//!   session handles implement it.
+//! - [`EventStream`], [`RawEventStream`], [`RawEvent`] — event delivery.
+//! - [`CdpError`] — shared failure taxonomy for protocol rejections, decode
+//!   failures, deadlines, cancellation, and closure.
+
+mod error;
+mod generated;
+
+pub use error::{CdpError, CdpErrorKind};
+pub use generated::*;
+
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+
+/// A CDP command: its parameters serialize into the `params` object of a
+/// request, and its associated response type deserializes the `result` object.
+pub trait Method: serde::Serialize + Send {
+    /// Response payload for this method.
+    type Response: serde::de::DeserializeOwned;
+
+    /// Wire method name, for example `Page.navigate`.
+    const METHOD: &'static str;
+
+    /// Validate parameters before they go on the wire.
+    ///
+    /// The default accepts everything; generated commands override this only
+    /// where the protocol schema states a constraint that JSON cannot carry.
+    fn validate(&self) -> Result<(), CdpError> {
+        Ok(())
+    }
+}
+
+/// A CDP event: its payload type and wire method name.
+pub trait Event: serde::de::DeserializeOwned + Send + 'static {
+    /// Wire method name, for example `Page.loadEventFired`.
+    const METHOD: &'static str;
+}
+
+/// The transport contract command helpers and subscriptions are generic over.
+///
+/// Implementations are shadowdriver's connection and session handles. The
+/// trait is deliberately narrow: send one command and await its associated
+/// response, or install one event subscription.
+pub trait Sender {
+    /// Send `command` and await its response.
+    fn send_cmd<M: Method>(
+        &self,
+        command: M,
+    ) -> impl std::future::Future<Output = Result<M::Response, CdpError>> + Send;
+
+    /// Install a typed subscription for `method` on this handle's scope.
+    ///
+    /// The returned stream yields decoded payloads in arrival order and
+    /// releases its listener when dropped.
+    fn event_stream<T: Event>(
+        &self,
+        method: &'static str,
+    ) -> impl std::future::Future<Output = Result<EventStream<T>, CdpError>> + Send;
+}
+
+/// A typed event stream. Dropping it releases the subscription.
+pub struct EventStream<T> {
+    inner: Pin<Box<dyn futures_lite::Stream<Item = Result<T, CdpError>> + Send>>,
+}
+
+impl<T> EventStream<T> {
+    pub fn new(inner: Pin<Box<dyn futures_lite::Stream<Item = Result<T, CdpError>> + Send>>) -> Self {
+        Self { inner }
+    }
+}
+
+impl<T> futures_lite::Stream for EventStream<T> {
+    type Item = Result<T, CdpError>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.inner.as_mut().poll_next(cx)
+    }
+}
+
+/// An inbound CDP event before typed payload decoding.
+///
+/// Raw observation preserves the semantic envelope — wire method, optional
+/// session id, and parameters — not the original bytes.
+#[derive(Debug, Clone)]
+pub struct RawEvent {
+    pub method: Arc<str>,
+    pub session_id: Option<Arc<str>>,
+    pub params: Arc<serde_json::Value>,
+}
+
+/// A stream of raw inbound CDP events matching an observer's pattern.
+pub struct RawEventStream {
+    inner: Pin<Box<dyn futures_lite::Stream<Item = RawEvent> + Send>>,
+}
+
+impl RawEventStream {
+    pub fn new(inner: Pin<Box<dyn futures_lite::Stream<Item = RawEvent> + Send>>) -> Self {
+        Self { inner }
+    }
+}
+
+impl futures_lite::Stream for RawEventStream {
+    type Item = RawEvent;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.inner.as_mut().poll_next(cx)
+    }
+}
