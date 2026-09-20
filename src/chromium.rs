@@ -5579,9 +5579,11 @@ mod tests {
             .iter()
             .find_map(|arg| arg.strip_prefix("--disable-features="))
             .expect("browser-extension-preserving launch should include disable-features");
-        assert!(!disable_features
-            .split(',')
-            .any(|feature| feature.starts_with("Extension")));
+        assert!(
+            !disable_features
+                .split(',')
+                .any(|feature| feature.starts_with("Extension"))
+        );
     }
 
     #[test]
@@ -5674,15 +5676,24 @@ mod tests {
             let environment = chromium_startup_environment(options).await.unwrap();
 
             assert!(environment.extensions.is_empty());
-            assert!(!environment
-                .args
-                .iter()
-                .any(|arg| arg.starts_with("--load-extension=")));
-            assert!(!environment.args.iter().any(|arg| arg == "--disable-extensions"));
-            assert!(!environment
-                .args
-                .iter()
-                .any(|arg| arg == "--disable-component-extensions-with-background-pages"));
+            assert!(
+                !environment
+                    .args
+                    .iter()
+                    .any(|arg| arg.starts_with("--load-extension="))
+            );
+            assert!(
+                !environment
+                    .args
+                    .iter()
+                    .any(|arg| arg == "--disable-extensions")
+            );
+            assert!(
+                !environment
+                    .args
+                    .iter()
+                    .any(|arg| arg == "--disable-component-extensions-with-background-pages")
+            );
             let _ = std::fs::remove_dir_all(root);
         });
     }

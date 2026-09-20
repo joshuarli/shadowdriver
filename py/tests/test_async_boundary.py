@@ -61,17 +61,17 @@ class TestDurationValidation:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("value", [-1.0, float("nan"), float("inf")])
     async def test_think_rejects_invalid_seconds(self, value: float) -> None:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="min_s"):
             await shadowdriver.think(min_s=value)
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="max_s"):
             await shadowdriver.think(max_s=value)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("value", [-1.0, float("nan"), float("inf")])
     async def test_window_wait_rejects_invalid_seconds(self, value: float, tmp_path: Path) -> None:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="poll_interval"):
             await shadowdriver.wait_browser_window_exit(profile_dir=tmp_path, poll_interval=value)
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="startup_timeout"):
             await shadowdriver.wait_browser_window_exit(profile_dir=tmp_path, startup_timeout=value)
 
 
