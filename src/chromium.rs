@@ -596,6 +596,11 @@ pub struct ChromiumStartupOptions {
     pub headless: bool,
     pub http_only: bool,
     pub ublock: bool,
+    /// Keep extensions supplied by the browser itself, such as Helium's
+    /// built-in uBlock Origin. This is distinct from loading an unpacked
+    /// extension: an empty unpacked-extension list normally disables all
+    /// extensions for a clean Chromium profile.
+    pub keep_browser_extensions: bool,
     pub extensions: Vec<PathBuf>,
 }
 
@@ -607,6 +612,7 @@ impl ChromiumStartupOptions {
             headless: true,
             http_only: false,
             ublock: true,
+            keep_browser_extensions: false,
             extensions: Vec::new(),
         }
     }
@@ -738,7 +744,7 @@ pub async fn chromium_startup_environment(
 ) -> Result<ChromiumStartupEnvironment, String> {
     let profile_dir = managed_profile_dir(&options.profile_root)?;
     let mut extensions = options.extensions;
-    if options.ublock {
+    if options.ublock && !options.keep_browser_extensions {
         let ublock = crate::ensure_ublock_origin()
             .await
             .map_err(|error| format!("prepare uBlock Origin: {error}"))?;
@@ -751,6 +757,7 @@ pub async fn chromium_startup_environment(
         options.headless,
         options.http_only,
         &extensions,
+        options.keep_browser_extensions,
     );
     Ok(ChromiumStartupEnvironment {
         binary: options.binary,
@@ -4058,7 +4065,7 @@ pub(crate) fn launch_chromium(
     if !extensions.is_empty() {
         set_developer_mode_pref(profile_dir);
     }
-    let args = chromium_args(profile_dir, port, headless, http_only, extensions);
+    let args = chromium_args(profile_dir, port, headless, http_only, extensions, false);
     launch_chromium_with_args(binary, profile_dir, &args)
 }
 
@@ -4097,6 +4104,7 @@ fn chromium_args(
     headless: bool,
     http_only: bool,
     extensions: &[PathBuf],
+    keep_browser_extensions: bool,
 ) -> Vec<String> {
     let mut args = Vec::new();
     if headless {
@@ -4114,7 +4122,9 @@ fn chromium_args(
     } else {
         "Translate,DialMediaRouteProvider,MediaRouter,OptimizationHints,GlobalMediaControls,PaintHolding,AvoidUnnecessaryBeforeUnloadCheckSync"
     };
-    let extension_disable_features = if extensions.is_empty() {
+    let extension_disable_features = if keep_browser_extensions {
+        ""
+    } else if extensions.is_empty() {
         ",ExtensionManifestV2Disabled"
     } else {
         ",ExtensionManifestV2Disabled,ExtensionDisableUnsupportedDeveloper"
@@ -4142,12 +4152,12 @@ fn chromium_args(
         "--disable-dev-shm-usage".to_string(),
         "about:blank".to_string(),
     ]);
-    if extensions.is_empty() {
+    if extensions.is_empty() && !keep_browser_extensions {
         args.push("--disable-background-networking".to_string());
         args.push("--disable-component-extensions-with-background-pages".to_string());
         args.push("--disable-component-update".to_string());
         args.push("--disable-extensions".to_string());
-    } else {
+    } else if !extensions.is_empty() {
         let extension_arg = extensions
             .iter()
             .map(|path| path.to_string_lossy())
@@ -5502,7 +5512,7 @@ mod tests {
 
     #[test]
     fn test_chromium_args_keep_sandbox() {
-        let args = chromium_args(Path::new("/tmp/profile"), 9222, true, false, &[]);
+        let args = chromium_args(Path::new("/tmp/profile"), 9222, true, false, &[], false);
         assert!(args.contains(&"--headless=new".to_string()));
         assert!(args.contains(&"--remote-debugging-port=9222".to_string()));
         assert!(args.contains(&"--user-data-dir=/tmp/profile".to_string()));
@@ -5514,7 +5524,14 @@ mod tests {
     #[test]
     fn test_chromium_args_load_extensions_when_configured() {
         let extensions = vec![PathBuf::from("/tmp/ext-a"), PathBuf::from("/tmp/ext-b")];
-        let args = chromium_args(Path::new("/tmp/profile"), 9222, true, false, &extensions);
+        let args = chromium_args(
+            Path::new("/tmp/profile"),
+            9222,
+            true,
+            false,
+            &extensions,
+            false,
+        );
         assert!(!args.iter().any(|arg| arg == "--disable-extensions"));
         assert!(
             !args
@@ -5537,6 +5554,34 @@ mod tests {
                 .split(',')
                 .any(|feature| feature == "ExtensionDisableUnsupportedDeveloper")
         );
+    }
+
+    #[test]
+    fn test_chromium_args_preserve_browser_extensions() {
+        let args = chromium_args(Path::new("/tmp/profile"), 9222, true, false, &[], true);
+
+        assert!(args.contains(&"--headless=new".to_string()));
+        assert!(args.contains(&"--remote-debugging-port=9222".to_string()));
+        assert!(!args.iter().any(|arg| arg == "--disable-extensions"));
+        assert!(
+            !args
+                .iter()
+                .any(|arg| arg == "--disable-background-networking")
+        );
+        assert!(
+            !args
+                .iter()
+                .any(|arg| arg == "--disable-component-extensions-with-background-pages")
+        );
+        assert!(!args.iter().any(|arg| arg == "--disable-component-update"));
+        assert!(!args.iter().any(|arg| arg.starts_with("--load-extension=")));
+        let disable_features = args
+            .iter()
+            .find_map(|arg| arg.strip_prefix("--disable-features="))
+            .expect("browser-extension-preserving launch should include disable-features");
+        assert!(!disable_features
+            .split(',')
+            .any(|feature| feature.starts_with("Extension")));
     }
 
     #[test]
@@ -5609,6 +5654,35 @@ mod tests {
                 format!("http://127.0.0.1:{}", environment.port)
             );
             assert_eq!(environment.profile_dir.parent(), Some(root.as_path()));
+            let _ = std::fs::remove_dir_all(root);
+        });
+    }
+
+    #[test]
+    fn test_startup_environment_preserves_browser_extensions_without_injecting_ublock() {
+        async_io::block_on(async {
+            let root = std::env::temp_dir().join(format!(
+                "shadowdriver-native-extensions-{}-{}",
+                std::process::id(),
+                fastrand::u64(..)
+            ));
+            let mut options = ChromiumStartupOptions::new(root.clone());
+            options.binary = PathBuf::from("/Applications/Helium.app/Contents/MacOS/Helium");
+            options.ublock = true;
+            options.keep_browser_extensions = true;
+
+            let environment = chromium_startup_environment(options).await.unwrap();
+
+            assert!(environment.extensions.is_empty());
+            assert!(!environment
+                .args
+                .iter()
+                .any(|arg| arg.starts_with("--load-extension=")));
+            assert!(!environment.args.iter().any(|arg| arg == "--disable-extensions"));
+            assert!(!environment
+                .args
+                .iter()
+                .any(|arg| arg == "--disable-component-extensions-with-background-pages"));
             let _ = std::fs::remove_dir_all(root);
         });
     }

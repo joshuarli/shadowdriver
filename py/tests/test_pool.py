@@ -403,6 +403,7 @@ class TestStartupEnvironmentHandoff:
             profile_root=tmp_path,
             ublock=False,
             http_only=True,
+            keep_browser_extensions=True,
         )
         assert isinstance(environment, shadowdriver.ChromiumStartupEnvironment)
         assert isinstance(environment.binary, Path)
@@ -412,6 +413,8 @@ class TestStartupEnvironmentHandoff:
         assert environment.http_only is True
         assert environment.headless is True
         assert environment.extensions == []
+        assert "--disable-extensions" not in environment.args
+        assert "--disable-component-extensions-with-background-pages" not in environment.args
         assert environment.control_url.startswith("http://127.0.0.1:")
         assert environment.control_url.endswith(str(environment.port))
 

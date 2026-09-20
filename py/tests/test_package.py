@@ -321,3 +321,4 @@ class TestApiSignatures:
         assert params["headless"].default is True
         assert params["http_only"].default is False
         assert params["ublock"].default is True
+        assert params["keep_browser_extensions"].default is False
