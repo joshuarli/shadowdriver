@@ -384,7 +384,7 @@ async fn ensure_ublock_origin() -> PyResult<PathBuf> {
 }
 
 #[pyfunction]
-#[pyo3(signature = (profile_root=None, binary=None, headless=true, http_only=false, ublock=true, extensions=None))]
+#[pyo3(signature = (profile_root=None, binary=None, headless=true, http_only=false, ublock=true, keep_browser_extensions=false, extensions=None))]
 /// Resolve the Chromium launch environment shadowdriver would use.
 ///
 /// The returned `ChromiumStartupEnvironment` is the same object type
@@ -400,6 +400,7 @@ async fn chromium_startup_environment(
     headless: bool,
     http_only: bool,
     ublock: bool,
+    keep_browser_extensions: bool,
     extensions: Option<Vec<PathBuf>>,
 ) -> PyResult<Py<pool::PyChromiumStartupEnvironment>> {
     let profile_root = profile_root.unwrap_or_else(managed_profile_dir);
@@ -408,6 +409,7 @@ async fn chromium_startup_environment(
     options.headless = headless;
     options.http_only = http_only;
     options.ublock = ublock;
+    options.keep_browser_extensions = keep_browser_extensions;
     options.extensions = extensions.unwrap_or_default();
     let environment = chromium_startup_environment_impl(options)
         .await

@@ -693,6 +693,7 @@ def chromium_startup_environment(
     headless: bool = True,
     http_only: bool = False,
     ublock: bool = True,
+    keep_browser_extensions: bool = False,
     extensions: Sequence[str | Path] | None = None,
 ) -> Awaitable[ChromiumStartupEnvironment]: ...
 
