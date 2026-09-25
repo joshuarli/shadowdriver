@@ -1,21 +1,3 @@
-//! A reviewed allowlist of production call sites that reach Chromium through
-//! a dynamic method string (`CdpConnection::command`, `Connection::send_raw`,
-//! `Session::send_raw`) instead of a generated typed command.
-//!
-//! plan.md's migration reaches completion only once every *known* CDP call
-//! goes through the generated bindings; the dynamic path survives solely
-//! where the caller is genuinely dynamic (an external caller choosing its own
-//! method at runtime) or is the escape hatch's own implementation. This test
-//! enumerates exactly those call sites so a new one — reintroducing a
-//! stringly-typed call for a command that has a generated equivalent — fails
-//! loudly instead of blending into the rest of the file.
-//!
-//! When a genuinely new dynamic entry point is added deliberately, update the
-//! matching [`Allowance`] (or add one) with a one-line reason. When an
-//! assertion here fails because a *known* CDP command is now reached
-//! dynamically, migrate that call site to the generated typed command
-//! instead of widening the allowlist.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
