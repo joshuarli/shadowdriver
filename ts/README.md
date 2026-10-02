@@ -41,8 +41,23 @@ the Python API's millisecond unit. Calls that download uBlock Origin need
 network permission. Browser launch needs Deno's process, filesystem, and local
 network permissions. No Node runtime or Selenium/WebDriver process is used.
 
-The TypeScript package mirrors the Python API's names and result shapes. The
-CDP transport is implemented in TypeScript; render readiness and telemetry
-currently provide a compact subset of the Rust driver's detailed evidence.
-The SDK also exports `sha256Hex` and `sha256HexSync` for deterministic hashing
-in Deno consumers.
+The TypeScript package mirrors Python API names and result shapes, and embeds
+the shared browser capture programs. Policy hashing, form values, shadow DOM,
+canvas artifacts, strict screenshot stability, and network restrictions have
+focused parity coverage. Browser recovery, detailed target evidence, CDP
+telemetry, and process/DOM statistics remain incomplete. Debug traces are
+rejected explicitly. See [SDK contracts](../docs/typescript.md) for these limits.
+
+```sh
+deno install
+deno task typecheck
+deno task test
+deno task test:browser
+```
+
+The strict check verifies generated CDP contracts and embedded browser scripts
+before checking the SDK and test sources with Deno and TypeScript 7. Unit tests
+use local WebSocket peers; browser tests use disposable profiles and localhost
+fixtures. Neither task runs stress gates or linting.
+
+The SDK also exports `sha256Hex` and `sha256HexSync` for deterministic hashing.

@@ -18,6 +18,9 @@ import {
   validateDuration,
 } from "./cdp.ts";
 import type { LaunchOptions } from "./cdp.ts";
+import { Browser as BrowserProtocol, Emulation, Input, Network, Page, Runtime, Target } from "./protocol.generated.ts";
+import type { CdpCommand } from "./protocol.ts";
+import { CAPTURE_BUILD_HASH, CAPTURE_COMPONENTS, DOCUMENT_START, FETCH_BYTES, STEALTH, TAB_READINESS } from "./browser_scripts.generated.ts";
 
 export const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36";
@@ -304,6 +307,7 @@ export class Browser {
   readonly #connection: CdpConnection;
   readonly #child: Deno.ChildProcess | undefined;
   readonly #profile_record: ProfileRecord | undefined;
+  readonly #temporaryProfile: boolean;
   readonly #tabs = new Set<Tab>();
   readonly #options: BrowserConnectOptions;
   #closed = false;
@@ -314,12 +318,18 @@ export class Browser {
     options: BrowserConnectOptions,
     child?: Deno.ChildProcess,
     record?: ProfileRecord,
+    temporaryProfile = false,
   ) {
     this.#connection = connection;
     this.profile_dir = profileDir;
-    this.#options = options;
+    this.#options = {
+      ...options,
+      ...(options.startup_environment === undefined ? {} : { headless: options.startup_environment.headless }),
+      extensions: [...(options.startup_environment?.extensions ?? options.extensions ?? [])],
+    };
     this.#child = child;
     this.#profile_record = record;
+    this.#temporaryProfile = temporaryProfile;
   }
 
   static async connect(options: BrowserConnectOptions = {}): Promise<Browser> {
@@ -328,62 +338,66 @@ export class Browser {
     let child: Deno.ChildProcess | undefined;
     let record: ProfileRecord | undefined;
     let controlUrl = options.control_url;
+    let temporaryProfile = false;
 
-    if (options.startup_environment !== undefined) {
-      const environment = options.startup_environment;
-      binary = environment.binary;
-      profileDir = environment.profile_dir;
-      await Deno.mkdir(profileDir, { recursive: true });
-      child = new Deno.Command(binary, {
-        args: environment.args,
-        stdin: "null",
-        stdout: "null",
-        stderr: "null",
-      }).spawn();
-      record = { pid: child.pid, port: environment.port };
-      controlUrl = environment.control_url;
-    } else if (controlUrl === undefined) {
-      const persistent = options.persistent ?? true;
-      if (!persistent) {
-        profileDir = await Deno.makeTempDir({ prefix: "shadowdriver-profile-" });
-      }
-      await Deno.mkdir(profileDir, { recursive: true });
-      const saved = persistent && !options.fresh_browser ? await readProfileRecord(profileDir) : undefined;
-      if (saved !== undefined) {
-        try {
-          const connection = await connectToBrowser(`http://127.0.0.1:${saved.port}`);
-          return new Browser(connection, profileDir, options, undefined, saved);
-        } catch {
-          await Deno.remove(profileRecordPath(profileDir)).catch(() => undefined);
-        }
-      }
-
-      const port = await allocatePort();
-      const extensions = [...(options.extensions ?? [])];
-      const args = chromium_args(profileDir, port, options.headless ?? true, false, extensions);
-      child = new Deno.Command(binary, {
-        args,
-        stdin: "null",
-        stdout: "null",
-        stderr: "null",
-      }).spawn();
-      record = { pid: child.pid, port };
-      controlUrl = `http://127.0.0.1:${port}`;
-      if (persistent) await saveProfileRecord(profileDir, record);
-    }
-
-    if (controlUrl === undefined) throw new BackendError("a Chromium control URL could not be resolved");
     try {
+      if (options.startup_environment !== undefined) {
+        const environment = options.startup_environment;
+        binary = environment.binary;
+        profileDir = environment.profile_dir;
+        await Deno.mkdir(profileDir, { recursive: true });
+        child = new Deno.Command(binary, {
+          args: environment.args,
+          stdin: "null",
+          stdout: "null",
+          stderr: "null",
+        }).spawn();
+        record = { pid: child.pid, port: environment.port };
+        controlUrl = environment.control_url;
+      } else if (controlUrl === undefined) {
+        const persistent = options.persistent ?? true;
+        if (!persistent && options.profile_dir === undefined) {
+          profileDir = await Deno.makeTempDir({ prefix: "shadowdriver-profile-" });
+          temporaryProfile = true;
+        }
+        await Deno.mkdir(profileDir, { recursive: true });
+        const saved = persistent && !options.fresh_browser ? await readProfileRecord(profileDir) : undefined;
+        if (saved !== undefined) {
+          try {
+            const connection = await connectToBrowser(`http://127.0.0.1:${saved.port}`);
+            return new Browser(connection, profileDir, options, undefined, saved);
+          } catch {
+            await Deno.remove(profileRecordPath(profileDir)).catch(() => undefined);
+          }
+        }
+
+        const port = await allocatePort();
+        const extensions = [...(options.extensions ?? [])];
+        const args = chromium_args(profileDir, port, options.headless ?? true, options.http_only ?? false, extensions);
+        child = new Deno.Command(binary, {
+          args,
+          stdin: "null",
+          stdout: "null",
+          stderr: "null",
+        }).spawn();
+        record = { pid: child.pid, port };
+        controlUrl = `http://127.0.0.1:${port}`;
+        if (persistent) await saveProfileRecord(profileDir, record);
+      }
+
+      if (controlUrl === undefined) throw new BackendError("a Chromium control URL could not be resolved");
       const connection = await connectToBrowser(controlUrl);
-      return new Browser(connection, profileDir, options, child, record);
+      return new Browser(connection, profileDir, options, child, record, temporaryProfile);
     } catch (error) {
-      child?.kill("SIGTERM");
+      if (child !== undefined) await stopChild(child);
+      if (temporaryProfile) await Deno.remove(profileDir, { recursive: true }).catch(() => undefined);
+      if (record !== undefined) await Deno.remove(profileRecordPath(profileDir)).catch(() => undefined);
       throw error;
     }
   }
 
-  async provenance(): Promise<BrowserProvenance> {
-    const version = await this.command("Browser.getVersion");
+  async provenance(signal?: AbortSignal): Promise<BrowserProvenance> {
+    const version = await this.#connection.send(BrowserProtocol.getVersion(), undefined, 30_000, signal);
     const extensions: ExtensionProvenance[] = [];
     for (const extensionPath of this.#options.extensions ?? []) {
       try {
@@ -418,45 +432,54 @@ export class Browser {
         timezone_id: this.#options.timezone_id ?? "America/Los_Angeles",
         user_agent: this.#options.user_agent ?? "",
       })),
-      capture_build_hash: await sha256Hex("shadowdriver-typescript-cdp-v1"),
+      capture_build_hash: CAPTURE_BUILD_HASH,
       observed_extension_ids: [],
       extensions,
-      capture_components: [],
+      capture_components: CAPTURE_COMPONENTS,
     };
   }
 
-  async new_tab(preload_script?: string, apply_stealth?: boolean): Promise<Tab> {
+  async new_tab(preload_script?: string, apply_stealth?: boolean, signal?: AbortSignal): Promise<Tab> {
     if (this.#closed) throw new BrowserInUseError("browser session is closed");
-    const target = await this.#connection.command("Target.createTarget", { url: "about:blank" });
+    const target = await this.#connection.send(Target.createTarget({ url: "about:blank" }), undefined, 30_000, signal, (result) => {
+      if (result.targetId !== "") void this.#connection.send(Target.closeTarget({ targetId: result.targetId }), undefined, 3000).catch(() => undefined);
+    });
     const targetId = jsonString(target, "targetId");
     if (targetId === "") throw new BackendError("Chromium did not return a page target id");
-    const attached = await this.#connection.command("Target.attachToTarget", { targetId, flatten: true });
-    const sessionId = jsonString(attached, "sessionId");
-    if (sessionId === "") throw new BackendError("Chromium did not return a target session id");
-    const tab = new Tab(this, this.#connection, targetId, sessionId);
+    let sessionId: string;
+    try {
+      const attached = await this.#connection.send(Target.attachToTarget({ targetId, flatten: true }), undefined, 30_000, signal);
+      sessionId = jsonString(attached, "sessionId");
+      if (sessionId === "") throw new BackendError("Chromium did not return a target session id");
+    } catch (error) {
+      await this.#connection.send(Target.closeTarget({ targetId }), undefined, 3000).catch(() => undefined);
+      throw error;
+    }
+    const tab = new Tab(this, this.#connection, targetId, sessionId, signal);
     this.#tabs.add(tab);
     try {
-      await tab.command("Page.enable");
-      await tab.command("Runtime.enable");
-      await tab.command("Network.enable", { maxTotalBufferSize: 64 * 1024 * 1024, maxResourceBufferSize: 16 * 1024 * 1024 });
-      await tab.command("Page.setLifecycleEventsEnabled", { enabled: true });
-      await tab.command("Emulation.setDeviceMetricsOverride", {
+      await tab.send(Page.enable());
+      await tab.send(Runtime.enable());
+      await tab.send(Network.enable({ maxTotalBufferSize: 64 * 1024 * 1024, maxResourceBufferSize: 16 * 1024 * 1024 }));
+      await tab.send(Page.setLifecycleEventsEnabled({ enabled: true }));
+      await tab.send(Emulation.setDeviceMetricsOverride({
         width: 1920,
         height: (this.#options.headless ?? true) ? 947 : 1080,
         deviceScaleFactor: 1,
         mobile: false,
-      });
-      await tab.command("Emulation.setLocaleOverride", { locale: this.#options.locale ?? "en-US" });
-      await tab.command("Emulation.setTimezoneOverride", { timezoneId: this.#options.timezone_id ?? "America/Los_Angeles" });
+      }));
+      await tab.send(Emulation.setLocaleOverride({ locale: this.#options.locale ?? "en-US" }));
+      await tab.send(Emulation.setTimezoneOverride({ timezoneId: this.#options.timezone_id ?? "America/Los_Angeles" }));
       const userAgent = this.#options.user_agent;
       if (userAgent !== undefined && userAgent !== "") {
-        await tab.command("Network.setUserAgentOverride", { userAgent });
+        await tab.send(Network.setUserAgentOverride({ userAgent }));
       }
       if (apply_stealth ?? this.#options.stealth ?? true) {
-        await tab.command("Page.addScriptToEvaluateOnNewDocument", { source: STEALTH_PRELOAD });
+        await tab.send(Page.addScriptToEvaluateOnNewDocument({ source: STEALTH }));
       }
+      await tab.send(Page.addScriptToEvaluateOnNewDocument({ source: DOCUMENT_START }));
       if (preload_script !== undefined) {
-        await tab.command("Page.addScriptToEvaluateOnNewDocument", { source: preload_script });
+        await tab.send(Page.addScriptToEvaluateOnNewDocument({ source: preload_script }));
       }
       return tab;
     } catch (error) {
@@ -469,6 +492,10 @@ export class Browser {
     return await this.#connection.command(method, params, undefined, timeout * 1000);
   }
 
+  async send<Result>(command: CdpCommand<Result>, timeout = 30): Promise<Result> {
+    return await this.#connection.send(command, undefined, timeout * 1000);
+  }
+
   async close(terminate = false): Promise<void> {
     if (this.#closed) return;
     for (const tab of [...this.#tabs]) await tab.close().catch(() => undefined);
@@ -478,35 +505,58 @@ export class Browser {
   }
 
   force_terminate(): void {
+    this.#closed = true;
     try {
       this.#child?.kill("SIGKILL");
     } catch {
       // A process that has already exited needs no further action.
     }
-    const pid = this.#profile_record?.pid;
-    if (pid !== undefined && this.#child === undefined) {
-      try {
-        Deno.kill(pid, "SIGKILL");
-      } catch {
-        // The saved process id may already be stale.
-      }
+    if (this.#profile_record !== undefined && this.#child === undefined) {
+      // A saved PID can be reused; the connected browser is the verified process identity.
+      void this.#connection.send(BrowserProtocol.close(), undefined, 1000).catch(() => undefined);
+    }
+    this.#connection.close();
+    if (this.#temporaryProfile && this.#child !== undefined) {
+      void this.#child.status.then(() => Deno.remove(this.profile_dir, { recursive: true })).catch(() => undefined);
     }
   }
 
   async terminate(): Promise<void> {
+    if (this.#child === undefined && this.#profile_record === undefined) {
+      this.#connection.close();
+      return;
+    }
     try {
-      if (this.#child !== undefined) this.#child.kill("SIGTERM");
-      else await this.#connection.command("Browser.close", {}, undefined, 3000);
+      if (this.#child !== undefined) {
+        await stopChild(this.#child);
+      }
+      else await this.#connection.send(BrowserProtocol.close(), undefined, 3000);
     } catch {
       this.force_terminate();
     }
     if (this.#profile_record !== undefined) {
       await Deno.remove(profileRecordPath(this.profile_dir)).catch(() => undefined);
     }
+    this.#connection.close();
+    if (this.#temporaryProfile) await Deno.remove(this.profile_dir, { recursive: true }).catch(() => undefined);
   }
 
   _connection(): CdpConnection {
     return this.#connection;
+  }
+
+  async _prepareChild(sessionId: string, type: string, signal: AbortSignal): Promise<void> {
+    const send = <Result>(command: CdpCommand<Result>): Promise<Result> => this.#connection.send(command, sessionId, 30_000, signal);
+    await send(Runtime.enable());
+    await send(Network.enable({ maxTotalBufferSize: 64 * 1024 * 1024, maxResourceBufferSize: 16 * 1024 * 1024 }));
+    if (this.#options.user_agent) await send(Network.setUserAgentOverride({ userAgent: this.#options.user_agent, acceptLanguage: this.#options.locale ?? "en-US" }));
+    if (type === "iframe" || type === "page") {
+      await send(Page.enable());
+      await send(Emulation.setLocaleOverride({ locale: this.#options.locale ?? "en-US" }));
+      await send(Emulation.setTimezoneOverride({ timezoneId: this.#options.timezone_id ?? "America/Los_Angeles" }));
+      if (this.#options.stealth ?? true) await send(Page.addScriptToEvaluateOnNewDocument({ source: STEALTH }));
+      await send(Page.addScriptToEvaluateOnNewDocument({ source: DOCUMENT_START }));
+    }
   }
 
   _forgetTab(tab: Tab): void {
@@ -514,47 +564,62 @@ export class Browser {
   }
 }
 
-const STEALTH_PRELOAD = `(() => {
-  Object.defineProperty(Navigator.prototype, "webdriver", { configurable: true, get: () => undefined });
-  Object.defineProperty(navigator, "languages", { configurable: true, get: () => ["en-US", "en"] });
-  Object.defineProperty(navigator, "plugins", { configurable: true, get: () => [1, 2, 3, 4, 5] });
-})();`;
-
 export class Tab {
   readonly context: string;
   readonly #browser: Browser;
   readonly #connection: CdpConnection;
   readonly #targetId: string;
   readonly #sessionId: string;
+  readonly #signal: AbortSignal;
+  readonly #lifetime = new AbortController();
+  readonly #sessions = new Set<string>();
+  readonly #childStarts = new Set<Promise<void>>();
+  #childFailure: unknown;
+  #mainFrameId = "";
   readonly #subscriptions: Array<() => void> = [];
   readonly #handlers = new Map<string, Set<(params: JSONValue) => unknown>>();
   #closed = false;
 
-  constructor(browser: Browser, connection: CdpConnection, targetId: string, sessionId: string) {
+  constructor(browser: Browser, connection: CdpConnection, targetId: string, sessionId: string, signal?: AbortSignal) {
     this.#browser = browser;
     this.#connection = connection;
     this.#targetId = targetId;
     this.#sessionId = sessionId;
+    this.#signal = signal === undefined ? this.#lifetime.signal : AbortSignal.any([signal, this.#lifetime.signal]);
+    this.#sessions.add(sessionId);
     this.context = sessionId;
   }
 
   async command(method: string, params: JSONValue = {}, timeout = 30): Promise<JSONValue> {
     if (this.#closed) throw new BrowserInUseError("tab is closed");
-    return await this.#connection.command(method, params, this.#sessionId, timeout * 1000);
+    return await this.#connection.command(method, params, this.#sessionId, timeout * 1000, this.#signal);
+  }
+
+  async send<Result>(command: CdpCommand<Result>, timeout = 30): Promise<Result> {
+    if (this.#closed) throw new BrowserInUseError("tab is closed");
+    if (this.#childFailure !== undefined) throw this.#childFailure;
+    return await this.#connection.send(command, this.#sessionId, timeout * 1000, this.#signal);
   }
 
   async navigate(url: string, wait: "none" | "interactive" | "complete" = "none", timeout = 15): Promise<void> {
     validateDuration(timeout, "timeout");
-    const eventName = wait === "interactive" ? "Page.domContentEventFired" : "Page.loadEventFired";
+    const eventName = wait === "interactive" ? Page.events.domContentEventFired : Page.events.loadEventFired;
     let unsubscribe: (() => void) | undefined;
     const event = wait === "none" ? undefined : new Promise<void>((resolve) => {
-      unsubscribe = this.#connection.on(eventName, () => resolve(), this.#sessionId);
+      unsubscribe = this.#connection.subscribe(eventName, () => resolve(), this.#sessionId);
     });
     try {
-      const result = await this.command("Page.navigate", { url });
+      const result = await this.send(Page.navigate({ url }), timeout);
+      this.#mainFrameId = result.frameId;
       const errorText = jsonString(result, "errorText");
       if (errorText !== "") throw new ProtocolError(`navigation failed for ${url}: ${errorText}`);
-      if (event !== undefined) await Promise.race([event, delay(timeout * 1000)]);
+      if (event !== undefined) {
+        const controller = new AbortController();
+        const abort = (): void => controller.abort(this.#signal?.reason);
+        this.#signal?.addEventListener("abort", abort, { once: true });
+        try { await Promise.race([event, delay(timeout * 1000, controller.signal)]); }
+        finally { controller.abort(); this.#signal?.removeEventListener("abort", abort); }
+      }
       if (wait === "complete") await this.ready(timeout);
     } finally {
       unsubscribe?.();
@@ -562,26 +627,37 @@ export class Tab {
   }
 
   async ready(timeout = 20): Promise<void> {
+    await this.#waitReady(timeout, false);
+  }
+
+  async _documentReady(timeout: number): Promise<void> {
+    await this.#waitReady(timeout, true);
+  }
+
+  async #waitReady(timeout: number, documentOnly: boolean): Promise<void> {
     validateDuration(timeout, "timeout");
-    const deadline = Date.now() + timeout * 1000;
-    while (Date.now() <= deadline) {
+    const deadline = performance.now() + timeout * 1000;
+    while (performance.now() < deadline) {
       try {
-        const state = await this.evaluate("document.readyState");
-        if (state === "complete") return;
-      } catch {
-        // A navigation can replace the execution context while it is polled.
+        const state = await this.evaluate(documentOnly ? "document.readyState" : TAB_READINESS, Math.max(0, (deadline - performance.now()) / 1000));
+        if (documentOnly ? state === "complete" : isRecord(state) && state.documentReady === true && ["pendingTimers", "pendingAnimationFrames", "pendingNetwork", "pendingXhr"].every((field) => state[field] === 0)) return;
+      } catch (error) {
+        this.#signal.throwIfAborted();
+        if (error instanceof Error && /execution context|cannot find context/i.test(error.message)) continue;
+        if (error instanceof Error && /timed out/i.test(error.message)) return;
+        throw error;
       }
-      await delay(50);
+      await delay(Math.min(100, Math.max(0, deadline - performance.now())), this.#signal);
     }
   }
 
-  async evaluate(js: string): Promise<JSONValue> {
-    const response = await this.command("Runtime.evaluate", {
+  async evaluate(js: string, timeout = 30): Promise<JSONValue> {
+    const response = await this.send(Runtime.evaluate({
       expression: js,
       awaitPromise: true,
       returnByValue: true,
       userGesture: true,
-    });
+    }), timeout);
     if (!isRecord(response)) return null;
     const details = response.exceptionDetails;
     if (details !== undefined) {
@@ -595,37 +671,32 @@ export class Tab {
   }
 
   async activate(): Promise<void> {
-    await this.#connection.command("Target.activateTarget", { targetId: this.#targetId });
+    await this.#connection.send(Target.activateTarget({ targetId: this.#targetId }));
   }
 
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
+    this.#lifetime.abort(new BrowserInUseError("tab is closed"));
     this.clear_handlers();
-    await this.#connection.command("Target.closeTarget", { targetId: this.#targetId }).catch(() => undefined);
+    await this.#connection.send(Target.closeTarget({ targetId: this.#targetId }), undefined, 3000).catch(() => undefined);
     this.#browser._forgetTab(this);
+    await Promise.allSettled(this.#childStarts);
   }
 
   async fetch_bytes(url: string): Promise<Uint8Array> {
     const encodedUrl = JSON.stringify(url);
-    const expression = `fetch(${encodedUrl}).then(async response => {
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      let binary = "";
-      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-        binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)));
-      }
-      return { status: response.status, body: btoa(binary) };
-    })`;
+    const expression = `(() => {\n${FETCH_BYTES}\nreturn __shadowdriverFetchBytes(${encodedUrl});\n})()`;
     const result = await this.evaluate(expression);
-    if (!isRecord(result) || typeof result.body !== "string") throw new ProtocolError(`fetch did not return bytes: ${url}`);
-    const binary = atob(result.body);
+    if (typeof result !== "string") throw new ProtocolError(`fetch did not return bytes: ${url}`);
+    const binary = atob(result);
     const body = new Uint8Array(binary.length);
     for (let index = 0; index < binary.length; index++) body[index] = binary.charCodeAt(index);
     return body;
   }
 
   async get_cookies(): Promise<JSONValue[]> {
-    const result = await this.command("Network.getAllCookies");
+    const result = await this.send(Network.getAllCookies());
     return jsonArray(result, "cookies");
   }
 
@@ -663,15 +734,15 @@ export class Tab {
       const path = pattern.pathname === "" ? "/*" : `${pattern.pathname.replace(/^\//, "/")}*`;
       return `${protocol}://${pattern.hostname}${path}`;
     });
-    await this.command("Network.setBlockedURLs", { urls: blockedURLs });
+    await this.send(Network.setBlockedURLs({ urls: blockedURLs }));
   }
 
   async human_click(x: number, y: number): Promise<void> {
-    await this.command("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    await this.send(Input.dispatchMouseEvent({ type: "mouseMoved", x, y }));
     await delay(45 + Math.random() * 90);
-    await this.command("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+    await this.send(Input.dispatchMouseEvent({ type: "mousePressed", x, y, button: "left", clickCount: 1 }));
     await delay(35 + Math.random() * 70);
-    await this.command("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+    await this.send(Input.dispatchMouseEvent({ type: "mouseReleased", x, y, button: "left", clickCount: 1 }));
   }
 
   async human_scroll(target_y: number): Promise<void> {
@@ -682,19 +753,57 @@ export class Tab {
     const steps = Math.max(1, Math.min(20, Math.ceil(Math.abs(distance) / 240)));
     for (let step = 1; step <= steps; step++) {
       const dy = distance / steps;
-      await this.command("Input.dispatchMouseEvent", {
+      await this.send(Input.dispatchMouseEvent({
         type: "mouseWheel",
         x: 400,
         y: 300,
         deltaX: 0,
         deltaY: dy,
-      });
+      }));
       await delay(12 + Math.random() * 28);
     }
   }
 
   _sessionId(): string {
     return this.#sessionId;
+  }
+
+  _mainFrame(): string { return this.#mainFrameId; }
+  _ownsSession(sessionId: string | undefined): boolean { return sessionId !== undefined && this.#sessions.has(sessionId); }
+
+  async _sendInSession<Result>(sessionId: string, command: CdpCommand<Result>): Promise<Result> {
+    return await this.#connection.send(command, sessionId, 30_000, this.#signal);
+  }
+
+  /** Child targets stay paused until their identity, instrumentation and request policy are installed. */
+  async _trackChildren(configure: (sessionId: string, type: string) => Promise<void>): Promise<void> {
+    this.#subscriptions.push(this.#connection.subscribe(Target.events.attachedToTarget, (params, parent) => {
+      if (!this._ownsSession(parent)) return;
+      const session = params.sessionId;
+      this.#sessions.add(session);
+      const task = (async () => {
+        try {
+          await this.#browser._prepareChild(session, params.targetInfo.type, this.#signal);
+          await configure(session, params.targetInfo.type);
+          await this._sendInSession(session, Target.setAutoAttach({ autoAttach: true, waitForDebuggerOnStart: true, flatten: true }));
+          await this._sendInSession(session, Runtime.runIfWaitingForDebugger());
+        } catch (error) {
+          if (!this.#closed && !this.#signal.aborted && this.#sessions.has(session)) this.#childFailure = error;
+          await this.#connection.send(Target.closeTarget({ targetId: params.targetInfo.targetId }), undefined, 3000).catch(() => undefined);
+        }
+      })();
+      this.#childStarts.add(task);
+      void task.finally(() => this.#childStarts.delete(task));
+    }));
+    this.#subscriptions.push(this.#connection.subscribe(Target.events.detachedFromTarget, (params, parent) => {
+      if (this._ownsSession(parent)) this.#sessions.delete(params.sessionId);
+    }));
+    await this.send(Target.setAutoAttach({ autoAttach: true, waitForDebuggerOnStart: true, flatten: true }));
+  }
+
+  async _childrenReady(): Promise<void> {
+    await Promise.all(this.#childStarts);
+    if (this.#childFailure !== undefined) throw this.#childFailure;
   }
 
   _connection(): CdpConnection {
@@ -751,18 +860,28 @@ function eventMapping(name: string): EventMapping {
 
 export class BrowserSessionContext {
   #pair: [Browser, Tab] | undefined;
+  #opening: Promise<[Browser, Tab]> | undefined;
+  #closing: Promise<void> | undefined;
 
   constructor(readonly options: BrowserConnectOptions = {}, readonly terminate = true) {}
 
   async enter(): Promise<[Browser, Tab]> {
+    await this.#closing;
     if (this.#pair !== undefined) return this.#pair;
-    const browser = await Browser.connect(this.options);
-    const tab = await browser.new_tab(undefined, this.options.stealth ?? true);
-    this.#pair = [browser, tab];
-    return this.#pair;
+    this.#opening ??= ensure_browser(this.options);
+    try { this.#pair = await this.#opening; return this.#pair; }
+    finally { this.#opening = undefined; }
   }
 
   async close(): Promise<void> {
+    if (this.#closing !== undefined) return await this.#closing;
+    this.#closing = this.#close();
+    try { await this.#closing; }
+    finally { this.#closing = undefined; }
+  }
+
+  async #close(): Promise<void> {
+    await this.#opening?.catch(() => undefined);
     const pair = this.#pair;
     this.#pair = undefined;
     if (pair === undefined) return;
@@ -777,8 +896,8 @@ export class BrowserSessionContext {
 
 export async function ensure_browser(options: BrowserConnectOptions = {}): Promise<[Browser, Tab]> {
   const browser = await Browser.connect(options);
-  const tab = await browser.new_tab(undefined, options.stealth ?? true);
-  return [browser, tab];
+  try { return [browser, await browser.new_tab(undefined, options.stealth ?? true)]; }
+  catch (error) { await browser.close(true); throw error; }
 }
 
 export function browser_session(options: BrowserConnectOptions & { terminate?: boolean } = {}): BrowserSessionContext {
@@ -820,7 +939,13 @@ export async function profile_process_commands(profileDir?: string): Promise<str
   const result = await new Deno.Command("ps", { args: ["ax", "-o", "pid=,command="], stdout: "piped", stderr: "null" }).output();
   if (!result.success) return [];
   const text = new TextDecoder().decode(result.stdout);
-  return text.split("\n").filter((line) => line.includes(profile) && /chrom|chrome/i.test(line));
+  const escapedProfile = profile.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const argument = new RegExp(`\\s--user-data-dir(?:=|\\s+)(?:${escapedProfile}|"${escapedProfile}"|'${escapedProfile}')(?=$|\\s+--)`);
+  return text.split("\n").filter((line) => {
+    const command = line.trim().replace(/^\d+\s+/, "");
+    const binary = command.split(/\s+--/, 1)[0] ?? "";
+    return /(?:^|\/)(?:google chrome|chrome|chromium)(?: helper(?: \([^)]*\))?)?"?$/i.test(binary) && argument.test(command);
+  });
 }
 
 export async function browser_log_tail(lines = 40, profileDir?: string): Promise<string> {
@@ -840,15 +965,6 @@ export async function browser_log_tail(lines = 40, profileDir?: string): Promise
 
 export async function kill(profileDir?: string): Promise<void> {
   const profile = expandHome(profileDir ?? await default_profile_dir());
-  const record = await readProfileRecord(profile);
-  if (record !== undefined) {
-    try {
-      Deno.kill(record.pid, "SIGTERM");
-    } catch {
-      // Ignore stale process records.
-    }
-    await Deno.remove(profileRecordPath(profile)).catch(() => undefined);
-  }
   for (const line of await profile_process_commands(profile)) {
     const pid = Number(line.trim().split(/\s+/, 1)[0]);
     if (Number.isSafeInteger(pid) && pid > 0 && pid !== Deno.pid) {
@@ -859,6 +975,7 @@ export async function kill(profileDir?: string): Promise<void> {
       }
     }
   }
+  await Deno.remove(profileRecordPath(profile)).catch(() => undefined);
 }
 
 export async function launch_browser_window(
@@ -942,4 +1059,15 @@ export function isBrowserError(error: unknown): error is BrowserInUseError | Bro
 
 export function ignoredBrowserError(error: unknown): Error {
   return asError(error, "browser operation failed");
+}
+
+async function stopChild(child: Deno.ChildProcess): Promise<void> {
+  try { child.kill("SIGTERM"); } catch { /* The owned process may have already exited. */ }
+  const controller = new AbortController();
+  try {
+    await Promise.race([child.status, delay(3000, controller.signal).then(() => {
+      try { child.kill("SIGKILL"); } catch { /* The process may exit before the signal. */ }
+    })]);
+    await child.status;
+  } finally { controller.abort(); }
 }

@@ -12,7 +12,7 @@ pooled-render API. It speaks CDP over a Deno WebSocket and starts Chromium
 through Deno's process APIs; it does not call the Rust extension. Its public
 operations return promises, while Effect 4 scopes browser and tab lifetimes
 inside the implementation. The TypeScript version exposes the same API names
-and data shapes, with a smaller readiness and telemetry implementation than
+and data shapes, with shared browser capture programs and a smaller telemetry implementation than
 the Rust-backed Python package. Its runtime boundary and checks are described
 in `typescript.md`.
 
@@ -200,6 +200,8 @@ SHA-256, and caches the unpacked extension under
 | `js/generated/` | Compiler-emitted standalone browser programs embedded at compile time; never hand-edit. Includes lifecycle, readiness, preload, capture, stealth, and scroll helpers. |
 | `py/src/lib.rs` | PyO3 wrappers and Python error mapping. Browser-touching methods are async-first. |
 | `ts/` | Direct Deno/TypeScript browser, tab, utility, and pooled-render implementation. |
+| `ts/src/protocol.generated.ts` | Generated CDP commands, events, and Effect Schema decoders from the pinned protocol snapshots. |
+| `ts/src/browser_scripts.generated.ts` | Embedded shared browser programs and their component hashes. |
 | `ts/src/cdp.ts` | Deno WebSocket CDP transport, event routing, and request correlation. |
 | `ts/src/browser.ts` | Chromium launch, browser and tab operations, and Python-compatible utility names. |
 | `ts/src/pool.ts` | Bounded rendering, resource collection, readiness, and TypeScript telemetry. |

@@ -67,3 +67,16 @@ stragglers, and clears markers only after the tracked PID is no longer alive.
 When a test is interrupted, run the cleanup test or inspect the disposable
 cache before starting another browser test. Never broaden cleanup to arbitrary
 Chromium processes.
+
+## TypeScript SDK checks
+
+From `ts/`, run `deno task typecheck` and `deno task test` for strict checks and
+local WebSocket regressions. `deno task test:browser` covers form values, shadow
+DOM, canvas capture, measured readiness, screenshot stability, redirects, HTTP
+metadata, page/worker/frame network policy, byte fetching, and temporary-profile
+cleanup. Browser fixtures use disposable profiles and local HTTP servers;
+these tasks contain no stress gates or public-site crawls.
+
+Set `SHADOWDRIVER_CHROMIUM_BINARY` when Chromium is outside the SDK's discovery
+paths. The test tasks grant their required Deno permissions explicitly and do
+not run formatters or linters.

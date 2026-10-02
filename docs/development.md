@@ -25,11 +25,15 @@ The Deno TypeScript SDK has its own dependency lock and strict compiler check:
 cd ts
 deno install
 deno task typecheck
+deno task test
 ```
 
 The SDK uses Deno runtime APIs and Effect 4 from the Deno npm import map. CI
 runs `deno ci` before the check so dependency installation fails if the
-committed lockfile is missing or stale. The Python wheel and Rust build do not
+committed lockfile is missing or stale. The check includes generated protocol
+and browser-program freshness. Use `deno task protocol:generate` or
+`deno task scripts:generate` from `ts/` to refresh those artifacts.
+The Python wheel and Rust build do not
 depend on this toolchain.
 
 `make lint` runs auto-fixing formatters and linters. Agents must not run it;

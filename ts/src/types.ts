@@ -109,13 +109,14 @@ export class BrowserError extends Error {
   }
 
   is_infrastructure(): boolean {
-    return this.kind === "timeout" || this.kind === "connection_dead" ||
+    return this.kind === "pool_closed" || this.kind === "connection_dead" ||
       this.kind === "browser_crashed" || this.kind === "backend";
   }
 
   is_transient_render_error(): boolean {
-    return this.kind === "timeout" || this.kind === "connection_dead" ||
-      this.kind === "browser_crashed";
+    if (this.kind === "not_html") return false;
+    if (this.kind === "http_status") return this.status === 408 || this.status === 425 || this.status === 429 || (this.status ?? 0) >= 500;
+    return true;
   }
 }
 
@@ -212,20 +213,25 @@ export class RenderPolicy {
   }
 
   stable_hash(): string {
-    const canonical = JSON.stringify({
-      settle: this.settle,
-      render_timeout: this.render_timeout,
-      scroll: this.scroll,
-      load_deferred_before_frames: this.load_deferred_before_frames,
-      collect_assets: this.collect_assets,
-      ignored_target_url_prefixes: [...this.ignored_target_url_prefixes].sort(),
-      network_access: this.network_access,
-      visual_stability: this.visual_stability,
-      visual_stability_tolerance_bytes: this.visual_stability_tolerance_bytes,
-      hooks: this.hooks,
-    });
-    return sha256HexSync(canonical);
+    const visual = {
+      layout_only: "LayoutOnly", strict_screenshot: "StrictScreenshot", disabled: "Disabled",
+    }[this.visual_stability];
+    let source = `schema=shadowdriver-render-policy-v1\\nsettle_ms=${Math.floor(this.settle * 1000)}\\nrender_timeout_ms=${Math.floor(this.render_timeout * 1000)}\\nscroll=${this.scroll}\\nload_deferred_before_frames=${this.load_deferred_before_frames}\\ncollect_assets=${this.collect_assets}\\nblock_unmatched_http=${this.network_access.block_unmatched_http}\\nvisual_stability=${visual}\\nvisual_stability_tolerance_bytes=${this.visual_stability_tolerance_bytes}`;
+    for (const prefix of [...this.ignored_target_url_prefixes].sort(compareUtf8)) source += `\\nprefix=${prefix}`;
+    for (const origin of [...this.network_access.allowed_http_origins].sort(compareUtf8)) source += `\\nallowed_http_origin=${origin}`;
+    for (const prefix of [...this.network_access.blocked_http_url_prefixes].sort(compareUtf8)) source += `\\nblocked_http_url_prefix=${prefix}`;
+    for (const hook of this.hooks) source += `\\nhook=${hook.id}|${hook.phase}|${hook.failure_policy}|${sha256HexSync(hook.source)}`;
+    return sha256HexSync(source);
   }
+}
+
+function compareUtf8(left: string, right: string): number {
+  const a = new TextEncoder().encode(left);
+  const b = new TextEncoder().encode(right);
+  for (let index = 0; index < Math.min(a.length, b.length); index++) {
+    if (a[index] !== b[index]) return a[index]! - b[index]!;
+  }
+  return a.length - b.length;
 }
 
 export class BrowserCommonOptions {
