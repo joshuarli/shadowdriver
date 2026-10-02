@@ -8,13 +8,15 @@ import {
   UblockError,
 } from "./types.ts";
 import type { JSONValue } from "./types.ts";
+import type { CdpCommand, CdpEvent } from "./protocol.ts";
 
-export type CdpHandler = (params: JSONValue) => void | Promise<void>;
+export type CdpHandler = (params: JSONValue, sessionId?: string) => void | Promise<void>;
 
 interface PendingCommand {
   resolve(value: JSONValue): void;
   reject(error: Error): void;
-  timer: ReturnType<typeof setTimeout>;
+  cleanup(): void;
+  lateResult?: (value: JSONValue) => void;
 }
 
 interface EventHandler {
@@ -42,6 +44,7 @@ function asJsonValue(value: unknown, description: string): JSONValue {
 export class CdpConnection {
   readonly #socket: WebSocket;
   readonly #pending = new Map<number, PendingCommand>();
+  readonly #lateResults = new Map<number, (value: JSONValue) => void>();
   readonly #handlers = new Map<string, Set<EventHandler>>();
   #nextId = 1;
   #closed = false;
@@ -75,28 +78,38 @@ export class CdpConnection {
     return new CdpConnection(socket);
   }
 
-  command(method: string, params: JSONValue = {}, sessionId?: string, timeout = 30_000): Promise<JSONValue> {
+  command(method: string, params: JSONValue = {}, sessionId?: string, timeout = 30_000, signal?: AbortSignal, lateResult?: (value: JSONValue) => void): Promise<JSONValue> {
     if (this.#closed || this.#socket.readyState !== WebSocket.OPEN) {
       return Promise.reject(new ProtocolError("CDP connection is closed"));
     }
     if (!Number.isFinite(timeout) || timeout < 0) {
       return Promise.reject(new RangeError("timeout must be a finite duration >= 0"));
     }
+    if (signal?.aborted) return Promise.reject(asError(signal.reason, "CDP command aborted"));
 
     const id = this.#nextId++;
     return new Promise<JSONValue>((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const cleanup = (): void => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
+      };
+      const fail = (error: Error): void => {
         this.#pending.delete(id);
-        reject(new BrowserError("timeout", `CDP command timed out: ${method}`, undefined, undefined, undefined, method));
-      }, timeout);
-      this.#pending.set(id, { resolve, reject, timer });
+        cleanup();
+        if (lateResult !== undefined) this.#lateResults.set(id, lateResult);
+        reject(error);
+      };
+      const abort = (): void => fail(asError(signal?.reason, "CDP command aborted"));
+      const timer = setTimeout(() => fail(new BrowserError("timeout", `CDP command timed out: ${method}`, undefined, undefined, undefined, "chromium")), Math.min(timeout, 2_147_483_647));
+      this.#pending.set(id, { resolve, reject, cleanup, ...(lateResult === undefined ? {} : { lateResult }) });
+      signal?.addEventListener("abort", abort, { once: true });
       const message = sessionId === undefined
         ? { id, method, params }
         : { id, method, params, sessionId };
       try {
         this.#socket.send(JSON.stringify(message));
       } catch (error) {
-        clearTimeout(timer);
+        cleanup();
         this.#pending.delete(id);
         reject(asError(error, `could not send CDP command ${method}`));
       }
@@ -112,6 +125,20 @@ export class CdpConnection {
       handlers.delete(handler);
       if (handlers.size === 0) this.#handlers.delete(method);
     };
+  }
+
+  async send<Result>(command: CdpCommand<Result>, sessionId?: string, timeout = 30_000, signal?: AbortSignal, lateResult?: (value: Result) => void): Promise<Result> {
+    const value = await this.command(command.method, command.params, sessionId, timeout, signal, lateResult === undefined ? undefined : (value) => lateResult(command.decode(value)));
+    return command.decode(value);
+  }
+
+  subscribe<Params>(event: CdpEvent<Params>, callback: (params: Params, sessionId?: string) => void | Promise<void>, sessionId?: string): () => void {
+    return this.on(event.method, (value, session) => {
+      let params: Params;
+      try { params = event.decode(value); }
+      catch (error) { this.#failAll(asError(error, "invalid CDP event")); return; }
+      return callback(params, session);
+    }, sessionId);
   }
 
   close(): void {
@@ -144,9 +171,24 @@ export class CdpConnection {
 
     if (typeof message.id === "number") {
       const pending = this.#pending.get(message.id);
-      if (pending === undefined) return;
+      if (pending === undefined) {
+        const lateResult = this.#lateResults.get(message.id);
+        this.#lateResults.delete(message.id);
+        if (lateResult !== undefined && isObject(message.result)) {
+          try { lateResult(asJsonValue(message.result, "late CDP result")); } catch { /* Cancellation cleanup is best effort. */ }
+        }
+        return;
+      }
       this.#pending.delete(message.id);
-      clearTimeout(pending.timer);
+      pending.cleanup();
+      if (("error" in message) === ("result" in message) || ("result" in message && !isObject(message.result))) {
+        pending.reject(new ProtocolError("CDP response must contain an object result or an error"));
+        return;
+      }
+      if ("error" in message && !isObject(message.error)) {
+        pending.reject(new ProtocolError("CDP sent a malformed command error"));
+        return;
+      }
       if (isObject(message.error)) {
         const errorMessage = typeof message.error.message === "string" ? message.error.message : "CDP command failed";
         pending.reject(new ProtocolError(errorMessage));
@@ -161,12 +203,14 @@ export class CdpConnection {
     }
 
     if (typeof message.method !== "string") return;
-    const params = asJsonValue(message.params ?? {}, "CDP event parameters");
+    let params: JSONValue;
+    try { params = asJsonValue(message.params ?? {}, "CDP event parameters"); }
+    catch (error) { this.#failAll(asError(error, "invalid CDP event")); return; }
     const sessionId = typeof message.sessionId === "string" ? message.sessionId : undefined;
     for (const handler of [...(this.#handlers.get(message.method) ?? [])]) {
       if (handler.sessionId !== undefined && handler.sessionId !== sessionId) continue;
       try {
-        const result = handler.callback(params);
+        const result = handler.callback(params, sessionId);
         if (result instanceof Promise) result.catch(() => undefined);
       } catch {
         // Event consumers cannot be allowed to stop response correlation.
@@ -175,11 +219,14 @@ export class CdpConnection {
   }
 
   #failAll(error: Error): void {
+    this.#closed = true;
+    if (this.#socket.readyState !== WebSocket.CLOSED) this.#socket.close();
     for (const pending of this.#pending.values()) {
-      clearTimeout(pending.timer);
+      pending.cleanup();
       pending.reject(error);
     }
     this.#pending.clear();
+    this.#lateResults.clear();
   }
 }
 
@@ -187,6 +234,7 @@ export interface LaunchOptions {
   binary?: string;
   profile_dir?: string;
   headless?: boolean;
+  http_only?: boolean;
   persistent?: boolean;
   stealth?: boolean;
   extensions?: readonly string[];
@@ -234,8 +282,14 @@ export function validateText(value: string, name: string): void {
   if (value.length === 0) throw new TypeError(`${name} must not be empty`);
 }
 
-export function delay(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, Math.max(0, milliseconds)));
+export function delay(milliseconds: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(asError(signal.reason, "operation aborted"));
+  return new Promise((resolve, reject) => {
+    const cleanup = (): void => signal?.removeEventListener("abort", abort);
+    const abort = (): void => { clearTimeout(timer); cleanup(); reject(asError(signal?.reason, "operation aborted")); };
+    const timer = setTimeout(() => { cleanup(); resolve(); }, Math.min(Math.max(0, milliseconds), 2_147_483_647));
+    signal?.addEventListener("abort", abort, { once: true });
+  });
 }
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {

@@ -1,9 +1,15 @@
 import { Effect } from "effect";
 import { Browser, DEFAULT_USER_AGENT } from "./browser.ts";
 import type { BrowserConnectOptions } from "./browser.ts";
-import { CdpConnection, delay, isRecord, jsonArray, jsonNumber, jsonString, validateDuration } from "./cdp.ts";
+import { CdpConnection, delay, ensureBrowserError, isRecord, jsonArray, jsonNumber, jsonString, validateDuration } from "./cdp.ts";
 import { run_effect, try_promise } from "./effect.ts";
-import { sha256Hex } from "./hash.ts";
+import { sha256Hex, sha256HexSync } from "./hash.ts";
+import { Semaphore } from "./semaphore.ts";
+import { Fetch, Network, Page, Storage, SystemInfo, Target } from "./protocol.generated.ts";
+import { DOM_SETTLE, FINAL_READINESS, FINGERPRINT, FORCE_LAZY, PRE_CAPTURE, PRELOAD, SCROLL, SERIALIZE } from "./browser_scripts.generated.ts";
+import { boundedText, parseCapture, parseFingerprint } from "./capture.ts";
+import { snapshotPolicy } from "./policy.ts";
+import { captureVisual } from "./visual.ts";
 import {
   BrowserCommonOptions,
   BrowserError,
@@ -18,7 +24,6 @@ import {
   RenderRequest,
   RenderStage,
   ScriptHook,
-  VisualStabilityMode,
 } from "./types.ts";
 import type {
   BrowserProvenance,
@@ -28,7 +33,6 @@ import type {
   ChromiumProcessStats,
   ChromiumStats,
   ChromiumTabStartupStats,
-  ChromiumTabStats,
   CollectedResponse,
   HookResult,
   JSONValue,
@@ -60,50 +64,14 @@ interface ResponseInfo {
   from_cache: boolean;
 }
 
-interface FingerprintPayload {
-  text: string;
-  element_count: number;
-  link_count: number;
-  image_count: number;
-  loaded_image_count: number;
-  stylesheet_count: number;
-  control_count: number;
-  document_width: number;
-  document_height: number;
-  viewport_width: number;
-  viewport_height: number;
-}
-
 type Mutable<T> = { -readonly [Key in keyof T]: T[Key] };
-
-class Semaphore {
-  readonly #limit: number;
-  #active = 0;
-  readonly #waiters: Array<() => void> = [];
-
-  constructor(limit: number) {
-    if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError("workers must be a positive integer");
-    this.#limit = limit;
-  }
-
-  async acquire(): Promise<() => void> {
-    if (this.#active >= this.#limit) await new Promise<void>((resolve) => this.#waiters.push(resolve));
-    this.#active += 1;
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      this.#active -= 1;
-      this.#waiters.shift()?.();
-    };
-  }
-}
 
 export class Pool {
   readonly #browser: Browser;
   readonly #common: BrowserCommonOptions;
   readonly #slots: Semaphore;
   readonly #startupStats: Mutable<ChromiumTabStartupStats>;
+  readonly #renderControllers = new Set<AbortController>();
   #closed = false;
   #active = 0;
   #highWater = 0;
@@ -117,10 +85,15 @@ export class Pool {
   }
 
   static async create(options: BrowserOptions): Promise<Pool> {
-    const common = options.common;
+    const common = new BrowserCommonOptions(options.common);
+    if (!Number.isSafeInteger(common.workers) || common.workers < 1) throw new RangeError("workers must be a positive integer");
     const backend = options.backend;
+    if (backend.debug_trace_dir !== undefined) throw new TypeError("debug_trace_dir is not supported by the TypeScript backend");
+    if (!Number.isSafeInteger(common.body_concurrency_per_tab) || common.body_concurrency_per_tab < 1) throw new RangeError("body_concurrency_per_tab must be a positive integer");
+    validateDuration(common.tab_jitter, "tab_jitter");
     const launchOptions: BrowserConnectOptions = {
       headless: common.headless,
+      http_only: common.http_only,
       persistent: !backend.fresh_browser,
       stealth: backend.stealth,
       locale: common.locale,
@@ -133,7 +106,9 @@ export class Pool {
     if (backend.startup_environment !== undefined) launchOptions.startup_environment = backend.startup_environment;
     launchOptions.extensions = backend.extensions;
     launchOptions.fresh_browser = backend.fresh_browser;
-    const browser = await Browser.connect(launchOptions);
+    let browser: Browser;
+    try { browser = await Browser.connect(launchOptions); }
+    catch (error) { throw new BrowserError("backend", error instanceof Error ? error.message : String(error), undefined, undefined, undefined, "chromium"); }
     return new Pool(browser, common);
   }
 
@@ -164,31 +139,40 @@ export class Pool {
     return await this.render_with(new RenderRequest(url, policy ?? this.default_render_policy()));
   }
 
-  async render_with(request: RenderRequest): Promise<RenderResult> {
+  async render_with(input: RenderRequest): Promise<RenderResult> {
+    const request = new RenderRequest(input.url, snapshotPolicy(input.policy));
     if (this.#closed) throw new BrowserError("pool_closed", "render pool is closed", request.url);
     validateDuration(request.policy.render_timeout, "render_timeout");
-    const release = await this.#slots.acquire();
-    const startedAt = performance.now();
-    this.#active += 1;
-    this.#highWater = Math.max(this.#highWater, this.#active);
-    this.#startupStats.started += 1;
-    this.#startupStats.in_flight = this.#active;
-    this.#startupStats.in_flight_high_water = this.#highWater;
-    let diagnostics = emptyDiagnostics(request.policy.stable_hash());
+    validateDuration(request.policy.settle, "settle");
+    const controller = new AbortController();
+    this.#renderControllers.add(controller);
+    const deadline = setTimeout(() => controller.abort(new BrowserError("timeout", `Chromium render timed out after ${request.policy.render_timeout}s`, request.url, undefined, undefined, "chromium")), Math.min(request.policy.render_timeout * 1000, 2_147_483_647));
+    let release: (() => void) | undefined;
+    let active = false;
+    const diagnostics = emptyDiagnostics(request.policy.stable_hash());
     try {
+      if (this.#common.tab_jitter > 0) await delay(Math.random() * this.#common.tab_jitter * 1000, controller.signal);
+      release = await this.#slots.acquire(controller.signal);
+      controller.signal.throwIfAborted();
+      if (this.#closed) throw new BrowserError("pool_closed", "render pool is closed", request.url);
+      this.#active += 1;
+      active = true;
+      this.#highWater = Math.max(this.#highWater, this.#active);
+      this.#startupStats.started += 1;
+      this.#startupStats.in_flight = this.#active;
+      this.#startupStats.in_flight_high_water = this.#highWater;
       const result = await run_effect(Effect.acquireUseRelease(
         try_promise(async () => {
           const createStartedAt = performance.now();
-          const tab = await this.#browser.new_tab(undefined, true);
+          const tab = await this.#browser.new_tab(undefined, undefined, controller.signal);
           this.#startupStats.target_create_count += 1;
           this.#startupStats.target_create_ns += elapsedNs(createStartedAt);
           return tab;
         }, normalizeError),
         (tab) => try_promise(async () => {
-          const captured = await this.#capture(tab, request, startedAt);
+          const captured = await this.#capture(tab, request, diagnostics, controller.signal);
+          this.#provenance ??= await this.#browser.provenance(controller.signal);
           this.#startupStats.completed += 1;
-          diagnostics = captured.diagnostics;
-          this.#provenance = await this.#browser.provenance();
           return captured;
         }, normalizeError),
         (tab) => Effect.promise(() => tab.close().catch(() => undefined)),
@@ -200,13 +184,15 @@ export class Pool {
       if (error instanceof RenderError) throw error;
       throw new RenderError(browserError, 1, diagnostics);
     } finally {
-      this.#active -= 1;
+      clearTimeout(deadline);
+      this.#renderControllers.delete(controller);
+      if (active) this.#active -= 1;
       this.#startupStats.in_flight = this.#active;
-      release();
+      release?.();
     }
   }
 
-  async #capture(tab: Awaited<ReturnType<Browser["new_tab"]>>, request: RenderRequest, startedAt: number): Promise<RenderResult> {
+  async #capture(tab: Awaited<ReturnType<Browser["new_tab"]>>, request: RenderRequest, diagnostics: RenderDiagnostics, signal: AbortSignal): Promise<RenderResult> {
     const { url, policy } = request;
     const timings: StageTiming[] = [];
     const hookResults: HookResult[] = [];
@@ -215,9 +201,19 @@ export class Pool {
     const responseByUrl = new Map<string, ResponseInfo>();
     const collectedResponses: CollectedResponse[] = [];
     const pendingBodyReads: Promise<void>[] = [];
+    const bodySlots = new Semaphore(this.#common.body_concurrency_per_tab);
+    const activeRequests = new Map<string, { url: string; type: string; session: string; frame: string }>();
+    let pendingBodies = 0;
+    const documentByFrame = new Map<string, ResponseMetadata>();
     let documentMetadata = createMetadata(0, []);
 
-    const responseReceived = tab._connection().on("Network.responseReceived", (params) => {
+    const requestStarted = tab._connection().subscribe(Network.events.requestWillBeSent, (params, sessionId) => {
+      if (!tab._ownsSession(sessionId)) return;
+      activeRequests.set(`${sessionId}:${params.requestId}`, { url: params.request.url, type: params.type ?? "Other", session: sessionId ?? "", frame: params.frameId ?? "" });
+    });
+
+    const responseReceived = tab._connection().subscribe(Network.events.responseReceived, (params, sessionId) => {
+      if (!tab._ownsSession(sessionId)) return;
       if (!isRecord(params)) return;
       const requestId = jsonString(params, "requestId");
       const response = params.response;
@@ -234,7 +230,7 @@ export class Pool {
         resource_type: jsonString(params, "type"),
         from_cache: response.fromDiskCache === true || response.fromServiceWorker === true,
       };
-      if (requestId !== "") responseByRequest.set(requestId, info);
+      if (requestId !== "") responseByRequest.set(`${sessionId}:${requestId}`, info);
       responseByUrl.set(urlValue, info);
       const observation: MutableObservation = {
         url: urlValue,
@@ -246,16 +242,23 @@ export class Pool {
         body_collected: false,
       };
       observations.push(observation);
-      if (info.resource_type === "Document" && urlValue === url) documentMetadata = metadata;
-    }, tab._sessionId());
-    const loadingFinished = tab._connection().on("Network.loadingFinished", (params) => {
+      if (info.resource_type === "Document" && sessionId === tab._sessionId() && params.frameId !== undefined) documentByFrame.set(params.frameId, metadata);
+    });
+    const loadingFinished = tab._connection().subscribe(Network.events.loadingFinished, (params, sessionId) => {
+      if (!tab._ownsSession(sessionId) || sessionId === undefined) return;
+      const activeKey = requestKey(activeRequests, sessionId, params.requestId);
+      if (activeKey !== undefined) activeRequests.delete(activeKey);
       if (!policy.collect_assets || !isRecord(params)) return;
       const requestId = jsonString(params, "requestId");
-      const info = responseByRequest.get(requestId);
-      if (info === undefined || info.resource_type === "Document" || info.from_cache) return;
+      const infoKey = requestKey(responseByRequest, sessionId, requestId);
+      const info = infoKey === undefined ? undefined : responseByRequest.get(infoKey);
+      if (info === undefined || info.resource_type === "Document") return;
+      pendingBodies++;
       const task = (async () => {
+        let release: (() => void) | undefined;
         try {
-          const bodyResult = await tab.command("Network.getResponseBody", { requestId });
+          release = await bodySlots.acquire(signal);
+          const bodyResult = await tab._sendInSession(sessionId, Network.getResponseBody({ requestId }));
           if (!isRecord(bodyResult)) return;
           const text = jsonString(bodyResult, "body");
           const base64Encoded = bodyResult.base64Encoded === true;
@@ -272,43 +275,83 @@ export class Pool {
           if (observation !== undefined) observation.body_collected = true;
         } catch {
           // Chromium may discard a body before the collection command is served.
+        } finally {
+          release?.();
+          pendingBodies--;
         }
       })();
       pendingBodyReads.push(task);
       return task;
-    }, tab._sessionId());
-    const loadingFailed = tab._connection().on("Network.loadingFailed", (params) => {
+    });
+    const loadingFailed = tab._connection().subscribe(Network.events.loadingFailed, (params, sessionId) => {
+      if (!tab._ownsSession(sessionId)) return;
+      const activeKey = requestKey(activeRequests, sessionId, params.requestId);
+      if (activeKey !== undefined) activeRequests.delete(activeKey);
       if (!isRecord(params)) return;
       const requestId = jsonString(params, "requestId");
-      const info = responseByRequest.get(requestId);
+      const info = responseByRequest.get(`${sessionId}:${requestId}`);
       if (info === undefined) return;
       const observation = observations.find((item) => item.url === info.url && item.resource_type === info.resource_type);
       if (observation !== undefined) {
         observation.failed = true;
         observation.failure_reason = jsonString(params, "errorText");
       }
-    }, tab._sessionId());
+    });
+
+    const networkPolicy = policy.network_access;
+    const restricted = networkPolicy.block_unmatched_http || networkPolicy.blocked_http_url_prefixes.length > 0;
+    const allowedOrigins = new Set(networkPolicy.allowed_http_origins.flatMap((raw) => {
+      try { const parsed = new URL(raw); return /^https?:$/.test(parsed.protocol) ? [parsed.origin] : []; }
+      catch { return []; }
+    }));
+    const paused = restricted ? tab._connection().subscribe(Fetch.events.requestPaused, async (params, sessionId) => {
+      if (!tab._ownsSession(sessionId) || sessionId === undefined) return;
+      const parsed = new URL(params.request.url);
+      const blocked = networkPolicy.blocked_http_url_prefixes.some((prefix) => prefix.startsWith("/") ? parsed.pathname.startsWith(prefix) : parsed.href.startsWith(prefix));
+      if (!blocked && (!networkPolicy.block_unmatched_http || allowedOrigins.has(parsed.origin))) {
+        await tab._sendInSession(sessionId, Fetch.continueRequest({ requestId: params.requestId }));
+      } else {
+        observations.push({ url: parsed.href, resource_type: params.resourceType, status: undefined, failed: true, failure_reason: "network_access_policy", from_cache: false, body_collected: false });
+        await tab._sendInSession(sessionId, Fetch.failRequest({ requestId: params.requestId, errorReason: "Aborted" }));
+      }
+    }) : undefined;
+    const enableNetworkPolicy = async (sessionId: string): Promise<void> => {
+      if (restricted) await tab._sendInSession(sessionId, Fetch.enable({ patterns: [{ urlPattern: "http://*", requestStage: "Request" }, { urlPattern: "https://*", requestStage: "Request" }] }));
+    };
 
     try {
+      await enableNetworkPolicy(tab._sessionId());
       const docHooks = policy.hooks.filter((hook) => hook.phase === HookPhase.DOCUMENT_START);
       for (const hook of docHooks) {
         const hookStarted = performance.now();
         try {
-          await tab.command("Page.addScriptToEvaluateOnNewDocument", { source: hook.source });
-          hookResults.push(makeHookResult(hook, "registered", elapsedMs(hookStarted), ""));
+          await tab.send(Page.addScriptToEvaluateOnNewDocument({ source: hook.source }));
+          hookResults.push(makeHookResult(hook, "installed", elapsedMs(hookStarted), ""));
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          hookResults.push(makeHookResult(hook, "failed", elapsedMs(hookStarted), message));
+          hookResults.push(makeHookResult(hook, hook.failure_policy === HookFailurePolicy.FAIL_RENDER ? "failed_render" : "continued", elapsedMs(hookStarted), message));
           if (hook.failure_policy === HookFailurePolicy.FAIL_RENDER) throw new BrowserError("protocol", `hook ${hook.id} failed: ${message}`, url);
         }
       }
+      await tab._trackChildren(async (sessionId, type) => {
+        // Worker HTTP requests are intercepted by their owning page; workers do not expose Fetch.
+        if (type === "iframe" || type === "page") await enableNetworkPolicy(sessionId);
+        if (type === "iframe" || type === "page") {
+          for (const hook of docHooks) await tab._sendInSession(sessionId, Page.addScriptToEvaluateOnNewDocument({ source: hook.source }));
+        }
+      });
 
       const navStart = performance.now();
       await tab.navigate(url, "none", policy.render_timeout);
       timings.push({ stage: RenderStage.NAVIGATION, elapsed_ms: elapsedMs(navStart) });
       const settleStart = performance.now();
-      await tab.ready(policy.render_timeout);
-      if (policy.settle > 0) await delay(policy.settle * 1000);
+      await tab._documentReady(Math.min(policy.render_timeout, 15));
+      documentMetadata = documentByFrame.get(tab._mainFrame()) ?? documentMetadata;
+      checkDocument(documentMetadata, url);
+      const hydrationStart = performance.now();
+      await optionalEvaluate(tab, FORCE_LAZY, signal);
+      timings.push({ stage: RenderStage.DEFERRED_HYDRATION, elapsed_ms: elapsedMs(hydrationStart) });
+      await settleDom(tab, policy.settle);
       timings.push({ stage: RenderStage.INITIAL_SETTLE, elapsed_ms: elapsedMs(settleStart) });
 
       for (const hook of policy.hooks.filter((item) => item.phase === HookPhase.AFTER_INITIAL_SETTLE)) {
@@ -316,63 +359,53 @@ export class Pool {
       }
       if (policy.scroll) {
         const scrollStart = performance.now();
-        await tab.evaluate(`(() => { const height = Math.max(document.body?.scrollHeight || 0, document.documentElement?.scrollHeight || 0); for (let y = 0; y < height; y += Math.max(320, innerHeight * 0.8)) { scrollTo(0, y); } scrollTo(0, 0); })()`);
-        await tab.ready(Math.min(policy.render_timeout, 15));
+        await tab.evaluate(SCROLL);
+        await settleDom(tab, policy.settle);
         timings.push({ stage: RenderStage.SCROLL, elapsed_ms: elapsedMs(scrollStart) });
       }
-      if (policy.load_deferred_before_frames) {
-        const deferredStart = performance.now();
-        await tab.evaluate(`(() => {
-          for (const element of document.querySelectorAll("img[loading=lazy], iframe[loading=lazy]")) element.loading = "eager";
-          for (const image of document.images) { if (image.dataset.src) image.src = image.dataset.src; if (image.dataset.srcset) image.srcset = image.dataset.srcset; }
-        })()`);
-        await tab.ready(Math.min(policy.render_timeout, 15));
-        timings.push({ stage: RenderStage.DEFERRED_HYDRATION, elapsed_ms: elapsedMs(deferredStart) });
-      }
+      const preloadStart = performance.now();
+      await tab.evaluate(PRELOAD);
+      timings.push({ stage: RenderStage.RESOURCE_PRELOAD, elapsed_ms: elapsedMs(preloadStart) });
+      const readinessStart = performance.now();
+      await optionalEvaluate(tab, PRE_CAPTURE, signal);
+      await optionalEvaluate(tab, FINAL_READINESS, signal);
+      timings.push({ stage: RenderStage.FINAL_READINESS, elapsed_ms: elapsedMs(readinessStart) });
       for (const hook of policy.hooks.filter((item) => item.phase === HookPhase.BEFORE_CAPTURE)) {
         await runHook(tab, hook, url, hookResults);
       }
+      const visual = await captureVisual(tab, policy, signal);
+      signal.throwIfAborted();
 
+      const fingerprintStart = performance.now();
+      const fingerprint = await parseFingerprint(await tab.evaluate(`(() => {\n${FINGERPRINT}\nreturn __shadowdriverPageFingerprint(262144);\n})()`));
+      timings.push({ stage: RenderStage.FINGERPRINT, elapsed_ms: elapsedMs(fingerprintStart) });
+      Object.assign(diagnostics, { fingerprint });
       const captureStart = performance.now();
-      const capture = await tab.evaluate(`(() => ({
-        html: document.documentElement ? document.documentElement.outerHTML : "",
-        final_url: location.href,
-        title: document.title || "",
-        canvas_data_uris: Array.from(document.querySelectorAll("canvas"), canvas => { try { return canvas.toDataURL("image/png"); } catch { return ""; } }).filter(Boolean),
-        fingerprint: {
-          text: document.body?.innerText || "",
-          element_count: document.querySelectorAll("*").length,
-          link_count: document.querySelectorAll("a[href]").length,
-          image_count: document.images.length,
-          loaded_image_count: Array.from(document.images).filter(image => image.complete && image.naturalWidth > 0).length,
-          stylesheet_count: document.styleSheets.length,
-          control_count: document.querySelectorAll("input, select, textarea, button").length,
-          document_width: Math.max(document.documentElement?.scrollWidth || 0, document.body?.scrollWidth || 0),
-          document_height: Math.max(document.documentElement?.scrollHeight || 0, document.body?.scrollHeight || 0),
-          viewport_width: innerWidth,
-          viewport_height: innerHeight
-        }
-      }))()`);
+      const captured = parseCapture(await tab.evaluate(SERIALIZE));
       timings.push({ stage: RenderStage.SERIALIZATION, elapsed_ms: elapsedMs(captureStart) });
-      const captured = asCapture(capture);
-      const fingerprint = await makeFingerprint(captured.fingerprint);
 
-      await delay(20);
       const bodyDrainStart = performance.now();
+      if (policy.collect_assets) {
+        let idleSince: number | undefined;
+        while (true) {
+          signal.throwIfAborted();
+          const active = [...activeRequests.values()].some((request) =>
+            request.type !== "WebSocket" && request.type !== "EventSource" && !policy.ignored_target_url_prefixes.some((prefix) => request.url.startsWith(prefix))
+          );
+          if (!active && pendingBodies === 0) idleSince ??= performance.now();
+          else idleSince = undefined;
+          if (idleSince !== undefined && performance.now() - idleSince >= 200) break;
+          await delay(50, signal);
+        }
+      }
       await Promise.allSettled(pendingBodyReads);
       timings.push({ stage: RenderStage.NETWORK_DRAIN, elapsed_ms: elapsedMs(bodyDrainStart) });
-      const documentInfo = responseByUrl.get(url);
-      if (documentInfo !== undefined) documentMetadata = documentInfo.metadata;
-      if (documentMetadata.status >= 400) {
-        throw new BrowserError("http_status", `HTTP ${documentMetadata.status} for ${url}`, url, documentMetadata.status, documentMetadata);
-      }
-      const contentType = documentMetadata.header("content-type") ?? "";
-      if (contentType !== "" && !/text\/html|application\/xhtml\+xml/i.test(contentType)) {
-        throw new BrowserError("not_html", `response is not HTML: ${contentType}`, url, documentMetadata.status, documentMetadata);
-      }
+      await tab._childrenReady();
+      documentMetadata = documentByFrame.get(tab._mainFrame()) ?? responseByUrl.get(captured.url)?.metadata ?? documentMetadata;
+      checkDocument(documentMetadata, url);
       const resultDiagnostics: RenderDiagnostics = {
         render_policy_hash: policy.stable_hash(),
-        stage_timings: [...timings, { stage: RenderStage.FINGERPRINT, elapsed_ms: 0 }],
+        stage_timings: timings,
         hook_results: hookResults,
         network_observations: observations.slice(0, 10_000).map(freezeObservation),
         network_observations_truncated: observations.length > 10_000,
@@ -382,24 +415,40 @@ export class Pool {
       const readiness = makeReadiness(
         ReadinessReason.STABLE,
         observations,
-        collectedResponses.length,
-        captured.fingerprint,
+        fingerprint,
+        captured.readiness,
       );
+      Object.assign(readiness, visual);
+      const networkReadiness: Pick<ReadinessSnapshot, "cdp_active_requests" | "cdp_open_streams" | "active_network"> = {
+        cdp_active_requests: activeRequests.size,
+        cdp_open_streams: [...activeRequests.values()].filter((entry) => entry.type === "WebSocket" || entry.type === "EventSource").length,
+        active_network: [...activeRequests.values()].map((entry) => ({ url: entry.url, resource_type: entry.type, target_type: entry.session === tab._sessionId() ? "page" : "unknown", session_id: entry.session, frame_id: entry.frame })),
+      };
+      Object.assign(readiness, networkReadiness);
       return {
         browser_generation: 1,
         html: captured.html,
-        final_url: captured.final_url,
+        final_url: captured.url,
         title: captured.title,
         collected_responses: collectedResponses,
         document_metadata: documentMetadata,
-        canvas_data_uris: captured.canvas_data_uris,
+        canvas_data_uris: captured.canvases,
         readiness,
         diagnostics: resultDiagnostics,
       };
     } finally {
+      Object.assign(diagnostics, {
+        stage_timings: timings,
+        hook_results: hookResults,
+        network_observations: observations.slice(0, 10_000).map(freezeObservation),
+        network_observations_truncated: observations.length > 10_000,
+        total_network_observation_count: observations.length,
+      });
       responseReceived();
+      requestStarted();
       loadingFinished();
       loadingFailed();
+      paused?.();
     }
   }
 
@@ -429,17 +478,17 @@ export class Pool {
     if (Array.isArray(cookies)) values = cookies;
     else if (isRecord(cookies) && Array.isArray(cookies.cookies)) values = cookies.cookies;
     else throw new TypeError("cookies must be an array or an object containing a cookies array");
-    await this.#browser.command("Storage.setCookies", { cookies: values });
+    await this.#browser.send(Storage.setCookies({ cookies: values.map(Network.parseCookieParam) }));
   }
 
   async chromium_stats(): Promise<ChromiumStats | undefined> {
     try {
-      const result = await this.#browser.command("Target.getTargets");
+      const result = await this.#browser.send(Target.getTargets());
       const targets = jsonArray(result, "targetInfos").filter(isRecord);
       const pageTargets = targets.filter((target) => target.type === "page");
       const processes: ChromiumProcessStats[] = [];
       try {
-        const processInfo = await this.#browser.command("SystemInfo.getProcessInfo");
+        const processInfo = await this.#browser.send(SystemInfo.getProcessInfo());
         for (const item of jsonArray(processInfo, "processInfo")) {
           if (!isRecord(item)) continue;
           processes.push({
@@ -459,7 +508,7 @@ export class Pool {
         worker_target_count: targets.filter((target) => target.type === "worker" || target.type === "service_worker").length,
         active_tab_count: this.#active,
         active_tab_high_water: this.#highWater,
-        tab_startup: this.#startupStats,
+        tab_startup: { ...this.#startupStats },
         cdp: zeroCdpStats(),
         open_fd_count: undefined,
         processes,
@@ -482,7 +531,7 @@ export class Pool {
     return {
       active_tab_count: this.#active,
       active_tab_high_water: this.#highWater,
-      tab_startup: this.#startupStats,
+      tab_startup: { ...this.#startupStats },
       cdp: zeroCdpStats(),
       browser_pid: undefined,
       browser_cpu_seconds: undefined,
@@ -496,10 +545,12 @@ export class Pool {
   async terminate(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
+    for (const controller of this.#renderControllers) controller.abort(new BrowserError("pool_closed", "render pool is closed"));
     await this.#browser.close(true);
   }
 
   force_terminate(): void {
+    for (const controller of this.#renderControllers) controller.abort(new BrowserError("pool_closed", "render pool is closed"));
     this.#browser.force_terminate();
     this.#closed = true;
   }
@@ -535,98 +586,35 @@ function parseNetscapeCookies(content: string): JSONValue[] {
   return cookies;
 }
 
-function asCapture(value: JSONValue): {
-  html: string;
-  final_url: string;
-  title: string;
-  canvas_data_uris: string[];
-  fingerprint: FingerprintPayload;
-} {
-  const empty: FingerprintPayload = {
-    text: "",
-    element_count: 0,
-    link_count: 0,
-    image_count: 0,
-    loaded_image_count: 0,
-    stylesheet_count: 0,
-    control_count: 0,
-    document_width: 0,
-    document_height: 0,
-    viewport_width: 0,
-    viewport_height: 0,
-  };
-  const fingerprint = isRecord(value) ? value.fingerprint : undefined;
-  return {
-    html: jsonString(value, "html"),
-    final_url: jsonString(value, "final_url"),
-    title: jsonString(value, "title"),
-    canvas_data_uris: jsonArray(value, "canvas_data_uris").filter((entry): entry is string => typeof entry === "string"),
-    fingerprint: {
-      ...empty,
-      text: jsonString(fingerprint ?? null, "text"),
-      element_count: jsonNumber(fingerprint ?? null, "element_count"),
-      link_count: jsonNumber(fingerprint ?? null, "link_count"),
-      image_count: jsonNumber(fingerprint ?? null, "image_count"),
-      loaded_image_count: jsonNumber(fingerprint ?? null, "loaded_image_count"),
-      stylesheet_count: jsonNumber(fingerprint ?? null, "stylesheet_count"),
-      control_count: jsonNumber(fingerprint ?? null, "control_count"),
-      document_width: jsonNumber(fingerprint ?? null, "document_width"),
-      document_height: jsonNumber(fingerprint ?? null, "document_height"),
-      viewport_width: jsonNumber(fingerprint ?? null, "viewport_width"),
-      viewport_height: jsonNumber(fingerprint ?? null, "viewport_height"),
-    },
-  };
+async function optionalEvaluate(tab: Awaited<ReturnType<Browser["new_tab"]>>, source: string, signal: AbortSignal): Promise<void> {
+  try { await tab.evaluate(source); }
+  catch { signal.throwIfAborted(); }
 }
 
-async function makeFingerprint(payload: FingerprintPayload): Promise<PageFingerprint> {
-  const text = payload.text;
-  const words = text.match(/\S+/gu) ?? [];
-  const visible_text_simhash = simhash(words);
-  return {
-    visible_text_sha256: await sha256Hex(text),
-    visible_text_simhash,
-    visible_text_bytes: new TextEncoder().encode(text).length,
-    visible_text_words: words.length,
-    element_count: payload.element_count,
-    link_count: payload.link_count,
-    image_count: payload.image_count,
-    loaded_image_count: payload.loaded_image_count,
-    stylesheet_count: payload.stylesheet_count,
-    control_count: payload.control_count,
-    document_width: payload.document_width,
-    document_height: payload.document_height,
-    viewport_width: payload.viewport_width,
-    viewport_height: payload.viewport_height,
-    text_truncated: false,
-  };
+async function settleDom(tab: Awaited<ReturnType<Browser["new_tab"]>>, seconds: number): Promise<void> {
+  if (seconds === 0) return;
+  const milliseconds = Math.floor(seconds * 1000);
+  await tab.evaluate(`(() => {\n${DOM_SETTLE}\nreturn __shadowdriverDomSettle(${milliseconds}, ${milliseconds + 5000});\n})()`);
 }
 
-function simhash(words: readonly string[]): bigint {
-  if (words.length === 0) return 0n;
-  const weights = new Array<number>(64).fill(0);
-  for (const word of words) {
-    let hash = 0xcbf29ce484222325n;
-    for (const byte of new TextEncoder().encode(word.toLowerCase())) {
-      hash ^= BigInt(byte);
-      hash = BigInt.asUintN(64, hash * 0x100000001b3n);
-    }
-    for (let bit = 0; bit < 64; bit++) weights[bit] = weights[bit]! + ((hash >> BigInt(bit)) & 1n ? 1 : -1);
-  }
-  let result = 0n;
-  for (let bit = 0; bit < 64; bit++) if (weights[bit]! >= 0) result |= 1n << BigInt(bit);
-  return result;
-}
+const readinessNumbers = [
+  "dom_mutations", "last_mutation_ms", "pending_timers", "pending_intervals", "pending_idle_callbacks",
+  "pending_animation_frames", "pending_network", "pending_images", "pending_videos", "pending_xhr",
+  "pending_web_sockets", "pending_event_sources", "pending_custom_elements", "pending_fonts", "pending_microtasks",
+  "outstanding_lazy_observers", "content_elements", "control_elements", "overlay_elements", "loading_elements",
+  "decorative_elements", "stylesheet_count", "unreadable_stylesheets", "hidden_content", "component_finalizations",
+  "activity_quiet_polls", "activity_deadline_ms", "stable_frames", "layout_shifts",
+] as const;
 
 function makeReadiness(
   reason: ReadinessReason,
   observations: readonly MutableObservation[],
-  bodyCount: number,
-  fingerprint: FingerprintPayload,
+  fingerprint: PageFingerprint,
+  payload: JSONValue,
 ): ReadinessSnapshot {
   const completed = observations.filter((item) => !item.failed).length;
   const failed = observations.filter((item) => item.failed).length;
-  const imageCount = observations.filter((item) => item.resource_type === "Image").length;
-  return {
+  const snapshot: Mutable<ReadinessSnapshot> = {
     termination: reason === ReadinessReason.STABLE ? "stable" : "deadline",
     termination_reason: reason,
     dom_mutations: 0,
@@ -681,14 +669,33 @@ function makeReadiness(
     stable_frames: 0,
     layout_shifts: 0,
     visual_capture_count: 0,
-    visual_stable: true,
-    visual_width: fingerprint.document_width,
-    visual_height: fingerprint.document_height,
+    visual_stable: false,
+    visual_width: 0,
+    visual_height: 0,
     visual_hashes: [],
-    visual_layout_stable: true,
-    visual_layout_width: fingerprint.document_width,
-    visual_layout_height: fingerprint.document_height,
+    visual_layout_stable: false,
+    visual_layout_width: 0,
+    visual_layout_height: 0,
   };
+  snapshot.termination = jsonString(payload, "termination", "unknown");
+  snapshot.termination_reason = Object.values(ReadinessReason).find((value) => value === jsonString(payload, "terminationReason")) ?? ReadinessReason.UNKNOWN;
+  for (const field of readinessNumbers) {
+    const browserName = field === "last_mutation_ms" ? "lastMutation" : field.replace(/_([a-z])/g, (_match, letter: string) => letter.toUpperCase());
+    snapshot[field] = Math.max(0, jsonNumber(payload, browserName));
+  }
+  const strings = (name: string): string[] => jsonArray(payload, name).filter((value): value is string => typeof value === "string");
+  snapshot.lazy_strategies = strings("lazyStrategies");
+  snapshot.policy_changes = strings("policyChanges");
+  snapshot.stylesheet_order = strings("stylesheetOrder");
+  snapshot.hidden_content_samples = strings("hiddenContentSamples");
+  snapshot.stylesheet_details = jsonArray(payload, "stylesheetDetails").map((item) => ({
+    url: jsonString(item, "url"), media: jsonString(item, "media"), disabled: isRecord(item) && item.disabled === true,
+    readable: isRecord(item) && item.readable === true, rule_count: jsonNumber(item, "ruleCount"), order: jsonNumber(item, "order"),
+  }));
+  snapshot.hidden_content_bounds = jsonArray(payload, "hiddenContentBounds").map((item) => ({
+    selector: jsonString(item, "selector"), x: jsonNumber(item, "x"), y: jsonNumber(item, "y"), width: jsonNumber(item, "width"), height: jsonNumber(item, "height"),
+  }));
+  return snapshot;
 }
 
 function emptyDiagnostics(policyHash: string): RenderDiagnostics {
@@ -701,6 +708,24 @@ function emptyDiagnostics(policyHash: string): RenderDiagnostics {
     total_network_observation_count: 0,
     fingerprint: undefined,
   };
+}
+
+function checkDocument(metadata: ResponseMetadata, url: string): void {
+  if ([404, 408, 410, 425, 429].includes(metadata.status) || metadata.status >= 500) {
+    throw new BrowserError("http_status", `HTTP ${metadata.status} for ${url}`, url, metadata.status, metadata);
+  }
+  const contentType = metadata.header("content-type") ?? "";
+  if (contentType !== "" && !/text\/html|application\/xhtml\+xml/i.test(contentType)) {
+    throw new BrowserError("not_html", `response is not HTML: ${contentType}`, url, metadata.status, metadata);
+  }
+}
+
+/** Attached frames and workers can finish a request begun by their owner session. */
+function requestKey<T>(entries: ReadonlyMap<string, T>, session: string | undefined, requestId: string): string | undefined {
+  const local = `${session}:${requestId}`;
+  if (entries.has(local)) return local;
+  const candidates = [...entries.keys()].filter((key) => key.endsWith(`:${requestId}`));
+  return candidates.length === 1 ? candidates[0] : undefined;
 }
 
 function createMetadata(status: number, headers: readonly ResponseHeader[]): ResponseMetadata {
@@ -739,7 +764,7 @@ function makeHookResult(hook: ScriptHook, outcome: string, elapsed_ms: number, e
   return {
     id: hook.id,
     phase: hook.phase,
-    source_hash: "",
+    source_hash: sha256HexSync(hook.source),
     elapsed_ms,
     outcome,
     result: "",
@@ -751,16 +776,16 @@ function makeHookResult(hook: ScriptHook, outcome: string, elapsed_ms: number, e
 async function runHook(tab: Awaited<ReturnType<Browser["new_tab"]>>, hook: ScriptHook, url: string, results: HookResult[]): Promise<void> {
   const started = performance.now();
   try {
-    const source = `((async () => { ${hook.source}\n })())`;
-    const result = await tab.evaluate(source);
+    const result = await tab.evaluate(hook.source);
+    const diagnostic = boundedText(typeof result === "string" ? result : "", 16 * 1024);
     results.push({
       id: hook.id,
       phase: hook.phase,
       source_hash: await sha256Hex(hook.source),
       elapsed_ms: elapsedMs(started),
-      outcome: "ok",
-      result: typeof result === "string" ? result.slice(0, 4096) : JSON.stringify(result),
-      result_truncated: typeof result === "string" && result.length > 4096,
+      outcome: "success",
+      result: diagnostic.text,
+      result_truncated: diagnostic.truncated,
       error: "",
     });
   } catch (error) {
@@ -770,7 +795,7 @@ async function runHook(tab: Awaited<ReturnType<Browser["new_tab"]>>, hook: Scrip
       phase: hook.phase,
       source_hash: await sha256Hex(hook.source),
       elapsed_ms: elapsedMs(started),
-      outcome: "failed",
+      outcome: hook.failure_policy === HookFailurePolicy.FAIL_RENDER ? "failed_render" : "continued",
       result: "",
       result_truncated: false,
       error: message,
@@ -794,8 +819,7 @@ function elapsedNs(startedAt: number): number {
 }
 
 function toBrowserError(error: unknown, url: string): BrowserError {
-  if (error instanceof BrowserError) return error;
-  return new BrowserError("protocol", error instanceof Error ? error.message : String(error), url);
+  return ensureBrowserError(error, url);
 }
 
 function normalizeError(error: unknown): Error {
