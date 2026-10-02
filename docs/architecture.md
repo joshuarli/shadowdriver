@@ -7,6 +7,15 @@ APIs through PyO3. The workspace has two additional members that produce the
 typed CDP protocol boundary the rest of the crate is built on; see
 [Protocol generation and the typed boundary](#protocol-generation-and-the-typed-boundary).
 
+The `ts/` package is a direct Deno implementation of the browser, tab, and
+pooled-render API. It speaks CDP over a Deno WebSocket and starts Chromium
+through Deno's process APIs; it does not call the Rust extension. Its public
+operations return promises, while Effect 4 scopes browser and tab lifetimes
+inside the implementation. The TypeScript version exposes the same API names
+and data shapes, with a smaller readiness and telemetry implementation than
+the Rust-backed Python package. Its runtime boundary and checks are described
+in `typescript.md`.
+
 ## Browser lifecycle
 
 Managed sessions use one Chromium child process and one browser-control CDP
@@ -190,5 +199,9 @@ SHA-256, and caches the unpacked extension under
 | `js/src/` | Canonical browser-side TypeScript sources and ambient browser-type declarations. |
 | `js/generated/` | Compiler-emitted standalone browser programs embedded at compile time; never hand-edit. Includes lifecycle, readiness, preload, capture, stealth, and scroll helpers. |
 | `py/src/lib.rs` | PyO3 wrappers and Python error mapping. Browser-touching methods are async-first. |
+| `ts/` | Direct Deno/TypeScript browser, tab, utility, and pooled-render implementation. |
+| `ts/src/cdp.ts` | Deno WebSocket CDP transport, event routing, and request correlation. |
+| `ts/src/browser.ts` | Chromium launch, browser and tab operations, and Python-compatible utility names. |
+| `ts/src/pool.ts` | Bounded rendering, resource collection, readiness, and TypeScript telemetry. |
 | `tests/` | Rust integration tests, fixtures, stress diagnostics, the migration-guard and no-Tokio audits, and managed-browser cleanup. |
 | `py/tests/` | Python smoke, error-path, extension, and cleanup tests. |

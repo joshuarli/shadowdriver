@@ -18,6 +18,7 @@ manual.
 - `cdp-performance.md` — dated performance investigation and outstanding
   measurements, not a general architecture contract.
 - `release.md` — Python wheel/sdist release gate and future publishing flow.
+- `typescript.md` — the Deno/TypeScript SDK, public API boundary, and its checks.
 
 The Python-facing API remains documented in `py/README.md`.
 

@@ -19,6 +19,19 @@ Run commands from the repository root unless noted otherwise.
 | Check generated bindings match the snapshot | `cargo run -p shadowdriver-cdp-codegen -- check` |
 | Move the pinned protocol snapshot (maintainer-only, network) | `cargo run -p shadowdriver-cdp-codegen -- update <immutable-commit>` |
 
+The Deno TypeScript SDK has its own dependency lock and strict compiler check:
+
+```sh
+cd ts
+deno install
+deno task typecheck
+```
+
+The SDK uses Deno runtime APIs and Effect 4 from the Deno npm import map. CI
+runs `deno ci` before the check so dependency installation fails if the
+committed lockfile is missing or stale. The Python wheel and Rust build do not
+depend on this toolchain.
+
 `make lint` runs auto-fixing formatters and linters. Agents must not run it;
 the repository workflow leaves formatting and lint verification to the user.
 
