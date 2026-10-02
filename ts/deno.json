@@ -1,0 +1,25 @@
+{
+  "nodeModulesDir": "auto",
+  "imports": {
+    "effect": "npm:effect@4.0.0",
+    "oxlint": "npm:oxlint@1.83.0",
+    "oxlint-tsgolint": "npm:oxlint-tsgolint@7.0.2002",
+    "typescript": "npm:typescript@7.0.2"
+  },
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "verbatimModuleSyntax": true,
+    "lib": ["deno.window", "dom", "dom.iterable", "esnext"]
+  },
+  "tasks": {
+    "check": "deno task typecheck && deno task lint && deno task test",
+    "lint": "deno run --allow-read --allow-env --allow-net npm:oxlint@1.83.0 --deny-warnings src",
+    "test": "deno test",
+    "typecheck": "deno check mod.ts && deno types > .deno.types.d.ts && deno run --allow-read --allow-env --allow-net --allow-run npm:typescript@7.0.2/tsc --project tsconfig.json"
+  },
+  "lock": true
+}
