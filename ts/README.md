@@ -49,10 +49,11 @@ telemetry, and process/DOM statistics remain incomplete. Debug traces are
 rejected explicitly. See [SDK contracts](../docs/typescript.md) for these limits.
 
 ```sh
-deno install
-deno task typecheck
-deno task test
-deno task test:browser
+deno task bootstrap
+pnpm install
+pnpm run typecheck
+pnpm run test
+pnpm run test:browser
 ```
 
 The strict check verifies generated CDP contracts and embedded browser scripts
