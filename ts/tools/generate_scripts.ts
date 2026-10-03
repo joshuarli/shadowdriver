@@ -28,5 +28,5 @@ output.push(`export const CAPTURE_BUILD_HASH = ${JSON.stringify(await sha256Hex(
 const generated = output.join("\n") + "\n";
 const target = new URL("src/browser_scripts.generated.ts", root);
 if (Deno.args.includes("--check")) {
-  if (await Deno.readTextFile(target) !== generated) throw new Error("embedded browser programs are stale; run deno task scripts:generate");
+  if (await Deno.readTextFile(target) !== generated) throw new Error("embedded browser programs are stale; run pnpm run scripts:generate");
 } else await Deno.writeTextFile(target, generated);
