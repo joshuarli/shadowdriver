@@ -1,11 +1,10 @@
-# Generated CDP bindings
+# CDP protocol generation
 
-Everything in this directory except this file is emitted by
-`shadowdriver-cdp-codegen` from the protocol snapshot pinned in
-`crates/shadowdriver-cdp-codegen/protocol/`. **Do not edit generated files by
-hand**: `cargo run -p shadowdriver-cdp-codegen -- check` fails when the
-committed bytes differ from what the emitter produces, and
-`crates/shadowdriver-cdp-codegen/tests/checked_in_bindings.rs` runs that check
+The Rust bindings in `crates/shadowdriver-cdp-protocol/src/generated/` are
+emitted by `shadowdriver-cdp-codegen` from the pinned snapshots in
+`crates/shadowdriver-cdp-codegen/protocol/`. Do not edit the generated Rust
+files by hand: `cargo run -p shadowdriver-cdp-codegen -- check` detects drift,
+and `crates/shadowdriver-cdp-codegen/tests/checked_in_bindings.rs` checks them
 in CI.
 
 ## Provenance
@@ -22,12 +21,13 @@ in CI.
 
 ## What was adopted, and what was changed
 
-Adopted from `cdpkit_codegen` unchanged: `parser.rs`, `semantic.rs`,
-`ident.rs`, the protocol fixtures and golden corpora, and the identifier and
-semantic test suites. Those files carry the upstream behaviour that decides
-wire names, Rust identifiers, open-versus-closed enums, and inline type
-naming; keeping them byte-identical keeps the generated surface reviewable
-against upstream.
+Adopted from `cdpkit_codegen` unchanged: `crates/shadowdriver-cdp-codegen/src/parser.rs`,
+`crates/shadowdriver-cdp-codegen/src/semantic.rs`,
+`crates/shadowdriver-cdp-codegen/src/ident.rs`, the protocol fixtures and
+golden corpora, and the identifier and semantic test suites. Those files
+determine wire names, Rust identifiers, open-versus-closed enums, and inline
+type naming; keeping them byte-identical keeps the generated surface
+reviewable against upstream.
 
 Changed for Shadowdriver:
 
@@ -35,12 +35,15 @@ Changed for Shadowdriver:
   removed: `reqwest` and `tokio` are gone from its dependency list, so the
   generator is not in any runtime dependency closure. Snapshot refresh
   (`update <commit>`) shells out to the system `curl` with an argument-safe,
-  HTTPS-only, time-bounded invocation (`fetch.rs`).
-- **No external formatter.** `output.rs` no longer invokes `rustfmt`/`rustup`.
+  HTTPS-only, time-bounded invocation in
+  `crates/shadowdriver-cdp-codegen/src/fetch.rs`.
+- **No external formatter.** `crates/shadowdriver-cdp-codegen/src/output.rs`
+  does not invoke `rustfmt` or `rustup`.
   The emitter produces final formatting directly and rejects carriage returns,
   so publication is deterministic and requires no toolchain beyond `rustc`.
-- **Multi-file emission.** `generator.rs` splits each domain into
-  `<domain>.rs` and writes a `mod.rs` module root with provenance constants.
+- **Multi-file emission.** `crates/shadowdriver-cdp-codegen/src/generator.rs`
+  splits each domain into `<domain>.rs` and writes a `mod.rs` module root with
+  provenance constants.
   Each domain file is the body of the upstream `pub mod <domain> { ... }`
   block de-indented by one level, so `use super::*` / `use super::super::*`
   resolve exactly as in the upstream single-file layout.
@@ -51,8 +54,9 @@ Changed for Shadowdriver:
   events gain `impl Event` plus a `subscribe` helper, and every `*Id` /
   `*Identifier` schema type becomes a `#[serde(transparent)]` newtype with
   `Display`, `FromStr`, `AsRef<str>`, and `From` conversions.
-- **Transactional publication.** `update.rs` stages the protocol snapshots and
-  every generated file in a single transaction (lock, staging, backup,
+- **Transactional publication.**
+  `crates/shadowdriver-cdp-codegen/src/update.rs` stages the protocol snapshots
+  and every generated file in a single transaction (lock, staging, backup,
   rollback, recovery-artifact detection) and prunes stale `.rs` files only
   after a fully successful commit.
 
@@ -66,7 +70,7 @@ cargo run -p shadowdriver-cdp-codegen -- generate
 cargo run -p shadowdriver-cdp-codegen -- check
 
 # Maintainer-only: move to a new upstream commit, then update
-# `PROTOCOL_REVISION` in crates/shadowdriver-cdp-codegen/src/snapshot.rs and
+# `PROTOCOL_REVISION` in `crates/shadowdriver-cdp-codegen/src/snapshot.rs` and
 # re-record digests with `shasum -a 256 browser_protocol.json js_protocol.json`.
 cargo run -p shadowdriver-cdp-codegen -- update <immutable-commit>
 ```
@@ -77,14 +81,13 @@ After `update`, verify the digests:
 cd crates/shadowdriver-cdp-codegen/protocol && shasum -a 256 -c SHA256SUMS
 ```
 
-## Layout
+## Generated layout
 
-- `mod.rs` — lint posture, serde prelude, `CDP_VERSION`, `CDP_PROTOCOL_REVISION`,
-  and one `pub mod <domain>;` per domain.
-- `<domain>.rs` — `types`, `commands` (as `methods`), `responses`, and `events`
-  for one CDP domain.
+- `crates/shadowdriver-cdp-protocol/src/generated/mod.rs` — lint posture,
+  serde prelude, protocol revision constants, and one module per domain.
+- `crates/shadowdriver-cdp-protocol/src/generated/<domain>.rs` — types,
+  commands, responses, and events for one CDP domain.
 
-A generation change is reviewed like any other source change: the diff of this
-directory is the public surface of the protocol layer, so a regeneration that
-touches hundreds of files should be its own reviewed commit with the protocol
-revision noted in the message.
+Review generated changes carefully: the generated directory is the public
+surface of the protocol layer, a regeneration can touch hundreds of files, and
+the protocol revision should be clear in the review.

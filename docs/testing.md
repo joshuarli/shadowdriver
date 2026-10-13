@@ -21,9 +21,9 @@ transport layers, without a live Chromium instance:
 
 - `crates/shadowdriver-cdp-codegen`'s own suite: parser/semantic/identifier
   tests, byte-identical golden output, interrupted-publication recovery, and
-  `tests/checked_in_bindings.rs` (fails if the committed `src/generated/**`
-  tree drifts from what `cargo run -p shadowdriver-cdp-codegen -- generate`
-  would emit).
+  `crates/shadowdriver-cdp-codegen/tests/checked_in_bindings.rs` (fails if
+  `crates/shadowdriver-cdp-protocol/src/generated/**` drifts from generator
+  output).
 - `src/cdp/connection.rs`'s `mod tests`: handshake/framing, correlation,
   cancellation, strict response envelopes, error-bearing events, liveness,
   and lifecycle, driven against
@@ -36,13 +36,6 @@ transport layers, without a live Chromium instance:
   that still reach Chromium through `CdpConnection::command`/`send_raw`
   instead of a generated typed command. Fails if a new dynamic call site
   appears anywhere else in `src/`, `py/src/`, or `src/blocking.rs`.
-
-A real-browser test discovering a bug in the typed transport (an empty-result
-decode failure, a silently-ignored `Page.navigate` `errorText`)
-is expected: those two categories of defect only show up once a real command
-round-trips through Chromium, which is why `docs/release.md`'s gate and any
-downstream Grab acceptance run the `#[ignore]`d suites before calling a change
-complete — `cargo test` alone does not exercise them.
 
 ## Isolation
 
@@ -70,12 +63,10 @@ Chromium processes.
 
 ## TypeScript SDK checks
 
-From `ts/`, run `deno task typecheck` and `deno task test` for strict checks and
-local WebSocket regressions. `deno task test:browser` covers form values, shadow
-DOM, canvas capture, measured readiness, screenshot stability, redirects, HTTP
-metadata, page/worker/frame network policy, byte fetching, and temporary-profile
-cleanup. Browser fixtures use disposable profiles and local HTTP servers;
-these tasks contain no stress gates or public-site crawls.
+From `ts/`, run `deno ci` before `deno task typecheck` and `deno task test`.
+`deno task test:browser` runs the browser suite for capture, readiness, network
+policy, and profile cleanup. Browser fixtures use disposable profiles and
+local HTTP servers; they contain no stress gates or public-site crawls.
 
 Set `SHADOWDRIVER_CHROMIUM_BINARY` when Chromium is outside the SDK's discovery
 paths. The test tasks grant their required Deno permissions explicitly and do
