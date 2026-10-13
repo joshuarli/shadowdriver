@@ -14,18 +14,22 @@ choice for this repository.
 
 ## Workflow
 
-Start the suspected test in the background, then sample the test process (not
-Cargo or Chromium):
+Keep diagnostic files under the repository's ignored `.work/` directory. Start
+the suspected test in the background, then sample the test process (not Cargo
+or Chromium):
 
 ```bash
+grep -qxF '/.work/' .git/info/exclude || printf '/.work/\n' >> .git/info/exclude
+mkdir -p .work/tmp
+export TMPDIR="$PWD/.work/tmp"
 nohup cargo test --test chromium_persistence -- --ignored --nocapture \
-  > /tmp/chromium_persistence.log 2>&1 &
+  > .work/tmp/chromium_persistence.log 2>&1 &
 echo "launcher pid: $!"
 sleep 8
 TESTPID=$(pgrep -f 'target/debug/deps/chromium_persistence' | head -1)
-sample "$TESTPID" 5 -mayDie -file /tmp/shadowdriver-sample.txt
+sample "$TESTPID" 5 -mayDie -file .work/tmp/shadowdriver-sample.txt
 rg -n 'shadowdriver|recvfrom|read|park|semaphore_timedwait|__ps' \
-  /tmp/shadowdriver-sample.txt | head -60
+  .work/tmp/shadowdriver-sample.txt | head -60
 ```
 
 After collecting evidence, stop the test and clean only the managed test

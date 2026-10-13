@@ -1,9 +1,6 @@
 # shadowdriver
 
-Python bindings for headless Chromium automation via CDP.
-
-Built on [PyO3](https://pyo3.rs/) — the Python layer is a thin wrapper around a
-native Rust driver with no intermediate Selenium or WebDriver server.
+Python API for headless Chromium automation over CDP.
 
 ## Installation
 
@@ -13,20 +10,11 @@ pip install shadowdriver
 uv add shadowdriver
 ```
 
-ShadowDriver requires Python ≥ 3.13 and supports GIL-enabled CPython on macOS
-11 or newer, with arm64 and x86_64 wheels. Chromium is an external prerequisite
-and is not bundled into the package.
-
-Chromium is selected in this order:
-
-1. `SHADOWDRIVER_CHROMIUM_BINARY`, when set to an explicit executable path.
-2. Standard macOS Chromium, Google Chrome, and Microsoft Edge application paths.
-3. Executables named `chromium`, `chromium-browser`, `google-chrome`,
-   `google-chrome-stable`, `chrome`, or `microsoft-edge` on `PATH`.
-
-The same resolver is used by `ensure_browser()` and
-`default_chromium_binary()`. A missing or unusable executable raises
-`BackendError` when a browser operation starts.
+Python 3.13 or newer is required. Wheels support GIL-enabled CPython on macOS
+11 or newer, arm64 and x86_64. Chromium is installed separately; set
+`SHADOWDRIVER_CHROMIUM_BINARY` to its executable path when automatic discovery
+does not find it. A missing or unusable executable raises `BackendError` when
+a browser operation starts.
 
 ## Quick start
 
@@ -154,10 +142,7 @@ tab2 = await browser.new_tab()
 tab3 = await browser.new_tab(preload_script="window.__custom = 1")
 ```
 
-Each call owns a distinct page target. The first tab may adopt Chromium's
-startup `about:blank` target; later calls always create a fresh target, even
-when an existing tab is still blank. This keeps tabs independent when they
-are allocated before concurrent workers begin navigating.
+Each call creates an independent page target.
 
 ## Raw commands
 
@@ -201,10 +186,6 @@ To unsubscribe, call `tab.clear_handlers()` or close the tab.
 Event names follow the WebDriver BiDi vocabulary; payloads are mapped from
 CDP internally.
 
-The following BiDi-era event names are no longer emitted:
-`browsingContext.navigationStarted`, `browsingContext.domContentLoaded`,
-`browsingContext.load`, `log.entryAdded`.
-
 ### Network observation pattern
 
 ```python
@@ -234,6 +215,7 @@ patterns = [
     {
         "protocol": "https",
         "hostname": "ads.example.com",
+        "pathname": "/",
     },
 ]
 await tab.block_requests(patterns)
@@ -261,22 +243,14 @@ browser, tab = await shadowdriver.ensure_browser(
 )
 ```
 
-When extensions are provided, Chromium is launched with `--load-extension`
-instead of `--disable-extensions`, and the managed profile is marked as using
-extension developer mode before launch. On startup and reconnection to a
-persistent profile, shadowdriver verifies that an extension background target
-is present before accepting the connection, preventing silent
-extension-free reuse.
-
 ### Version and cache
 
 ```python
 print(shadowdriver.UBLOCK_ORIGIN_VERSION)  # "1.72.0"
 ```
 
-The cache key is namespaced by version, so bumping `UBLOCK_ORIGIN_VERSION`
-triggers a fresh download. Cache lives under `~/.cache/shadowdriver/extensions/`
-(or `$SHADOWDRIVER_CACHE_DIR` if set).
+The cache is versioned under `~/.cache/shadowdriver/extensions/` (or
+`$SHADOWDRIVER_CACHE_DIR` if set).
 
 ### Error handling
 
@@ -295,7 +269,7 @@ You can also pass any unpacked Chrome extension directory directly:
 
 ```python
 browser, tab = await shadowdriver.ensure_browser(
-    extensions=[Path("/path/to/extension")],
+    extensions=["/path/to/extension"],
 )
 ```
 
@@ -334,8 +308,7 @@ await shadowdriver.kill()
 `Pool` is the long-lived alternative to `ensure_browser()`: one browser is
 reused across renders, and every render is described by a typed
 `RenderPolicy` and answered with typed evidence about the page, the network,
-and the browser that produced it. The session API above and the pool API share
-the same core; nothing here changes the behaviour of `ensure_browser()`.
+and the browser that produced it.
 
 ```python
 import asyncio
@@ -421,14 +394,9 @@ policy.hooks = [
 result = await pool.render("https://example.com", policy=policy)
 ```
 
-`RenderPolicy.stable_hash()` is the Rust-computed sha256 identity of the
-policy: it is what the render reports back as
-`result.diagnostics.render_policy_hash`, so a stored result can be tied to the
-exact policy that produced it. Prefix and origin lists are order-insensitive
-(they are sorted); hooks are not (they run in order, and the hash reflects
-that). `NetworkAccessPolicy(block_unmatched_http=False,
-allowed_http_origins=[], blocked_http_url_prefixes=[])` controls network
-access from the policy.
+`RenderPolicy.stable_hash()` is the policy identity reported in render
+diagnostics. Hook order affects the hash because hooks run in that order.
+`NetworkAccessPolicy` controls allowed origins and blocked URL prefixes.
 
 ### Render evidence
 
@@ -462,22 +430,19 @@ except shadowdriver.RenderError as failure:
         ...  # the browser, not the page, needs replacing
 ```
 
-`failure.error` is a `BrowserError` whose `kind` is one of `not_html`,
+`failure.error` is a typed `BrowserError`. Its `kind` is `not_html`,
 `http_status`, `timeout`, `pool_closed`, `connection_dead`, `protocol`,
-`browser_crashed`, or `backend`, with the payload fields for that kind
-populated (`url`, `status`, `response`, `backend`, `message`, `code`) and the
-rest `None`. `RenderError` is not a `BrowserError` and the pool's
-`BrowserError` is not the session API's `ProtocolError`/`BackendError`, so
-catching one never silently catches the other.
+`browser_crashed`, or `backend`. `RenderError` is separate from the session
+API's `ProtocolError` and `BackendError`.
 
-The two classifiers answer different questions and deliberately disagree:
+The error classifiers distinguish browser failures from retryable page errors:
 
 | Method | True when |
 |---|---|
 | `is_infrastructure()` | `pool_closed`, `connection_dead`, `browser_crashed`, `backend` — the browser must be replaced |
 | `is_transient_render_error()` | Anything worth retrying, including `http_status` 408/425/429/5xx and timeouts — but not 404/410 or `not_html` |
 
-A `500` is therefore transient but not infrastructure; a `404` is neither.
+A `500` is retryable but not an infrastructure failure; a `404` is neither.
 
 ### Cookies, statistics, and shutdown
 
@@ -499,34 +464,9 @@ it is meant to be called from a signal handler or an `except` block while the
 event loop is unavailable. `terminate()` remains the async, graceful
 counterpart.
 
-### Signatures
-
-```python
-class Pool:
-    @staticmethod
-    def create(options: BrowserOptions) -> Awaitable[Pool]: ...
-    def render(self, url: str, *, policy: RenderPolicy | None = None) -> Awaitable[RenderResult]: ...
-    def default_render_policy(self) -> RenderPolicy: ...
-    def provenance(self) -> Awaitable[BrowserProvenance]: ...
-    def provenance_for_generation(self, generation: int) -> BrowserProvenance | None: ...
-    def set_cookies_file(self, path: str | Path) -> Awaitable[None]: ...
-    def set_cookies(self, cookies: JSONValue) -> Awaitable[None]: ...
-    def chromium_stats(self) -> Awaitable[ChromiumStats | None]: ...
-    def chromium_live_stats(self) -> Awaitable[ChromiumLiveStats]: ...
-    def terminate(self) -> Awaitable[None]: ...
-    def force_terminate(self) -> None: ...
-```
-
-Everything except `default_render_policy()`, `provenance_for_generation()`, and
-`force_terminate()` is `async`. Duration fields (`settle`, `render_timeout`)
-are float seconds and are validated when they cross into Rust; list-valued
-fields are read as copies, so replace them by assignment rather than mutating
-in place; path fields read as `Path` and accept `str` or `PathLike`. The
-complete typed surface ships as `shadowdriver/_native.pyi`.
-
-The pool surface is covered by `py/tests/test_pool.py` (hermetic: options,
-policy hashing, error classification) and `py/tests/test_pool_render.py`
-(real browser; set `SHADOWDRIVER_POOL_BROWSER=1` to run it).
+Duration fields such as `settle` and `render_timeout` use seconds. List-valued
+options are read as copies, so replace them by assignment rather than
+mutating them in place.
 
 ## Interactive login windows
 
@@ -535,13 +475,8 @@ logging into a site) and `wait_browser_window_exit()` blocks until the
 window is closed. On macOS the browser is launched through LaunchServices
 so it becomes the foreground application and receives keyboard input.
 
-`wait_browser_window_exit()` distinguishes a manual window close from a
-crash and raises `BrowserCrashedError` with diagnostics (launch age, leftover
-singleton lock files, log tail) when it detects the latter. A browser that
-never comes up is always a crash. Leftover singleton lock files are the crash
-signal — Chromium removes them on a clean exit, so this catches both instant
-crashes and crashes that happen minutes after launch. An exit without crash
-artifacts is a normal close.
+`wait_browser_window_exit()` raises `BrowserCrashedError` with launch and log
+diagnostics when the browser exits unexpectedly.
 
 ```python
 await shadowdriver.launch_browser_window(
@@ -593,38 +528,7 @@ specify a custom profile:
 
 ```python
 browser, tab = await shadowdriver.ensure_browser(
-    profile_dir=Path("/path/to/custom/profile"),
+    profile_dir="/path/to/custom/profile",
     persistent=True,
 )
-```
-
-## Full example
-
-```python
-import asyncio
-from pathlib import Path
-
-import shadowdriver
-from shadowdriver import ProtocolError
-
-
-async def scrape():
-    async with shadowdriver.browser_session(
-        headless=True,
-        terminate=True,
-    ) as (browser, tab):
-        await tab.navigate("https://httpbin.org/links/10")
-
-        links = await tab.evaluate("Array.from(document.querySelectorAll('a')).map(a => a.href)")
-        print(f"Found {len(links)} links")
-
-        for i, url in enumerate(links[:3]):
-            await tab.navigate(url)
-            title = await tab.evaluate("document.title")
-            print(f"  [{i}] {title}")
-
-        return links
-
-
-asyncio.run(scrape())
 ```

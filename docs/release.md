@@ -4,6 +4,8 @@ ShadowDriver's public Python distribution is a mixed Python/Rust package. The
 public namespace is `shadowdriver`; the compiled PyO3 extension is the private
 `shadowdriver._native` module. Ordinary GIL-enabled CPython wheels use the
 stable `abi3-py313` ABI and target macOS 11 or newer on arm64 and x86_64.
+The public package re-exports the supported surface and ships `py.typed` and
+`_native.pyi`; keep those typing files synchronized with the bindings.
 
 Wheel users need Python and an externally installed Chromium. They do not need
 Rust, Cargo, Node, npm, TypeScript, or a ShadowDriver checkout. Browser scripts
@@ -17,9 +19,9 @@ Run the complete release gate from the repository root:
 make release-py
 ```
 
-The target checks TypeScript and generated output, runs non-mutating Rust and
-Python checks, builds an optimized wheel and sdist under `dist/`, verifies the
-wheel archive, installs the wheel into an isolated environment with
+The target checks browser-script TypeScript and generated JavaScript, runs
+Rust and Python checks, builds an optimized wheel and sdist under `dist/`,
+verifies the wheel archive, installs the wheel into an isolated environment with
 `--no-index --no-deps`, and runs the installed-package smoke test outside the
 checkout. It also inspects native dependencies on the current host where the
 platform provides the relevant tool.

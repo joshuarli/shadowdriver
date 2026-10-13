@@ -8,8 +8,8 @@
 //! invocation. The emitter produces final formatting directly, so no external
 //! formatter runs during generation.
 //!
-//! See `../shadowdriver-cdp-protocol/src/generated/README.md` for the
-//! regeneration procedure and the upstream provenance record.
+//! Generated bindings stay in the runtime-neutral protocol crate; ordinary
+//! generation reads its pinned snapshot without network access.
 
 mod error;
 mod fetch;

@@ -5,7 +5,7 @@ owns Chromium launch, CDP transport, page rendering, crawler sessions, and
 process cleanup. The `py` workspace member exposes the public browser and tab
 APIs through PyO3. The workspace has two additional members that produce the
 typed CDP protocol boundary the rest of the crate is built on; see
-[Protocol generation and the typed boundary](#protocol-generation-and-the-typed-boundary).
+[CDP protocol generation](cdp-protocol.md).
 
 The `ts/` package is a direct Deno implementation of the browser, tab, and
 pooled-render API. It speaks CDP over a Deno WebSocket and starts Chromium
@@ -29,43 +29,28 @@ Only a real process replacement advances the browser generation and causes the
 pool to capture new process provenance. Browser statistics remain available
 for evaluating future lifecycle changes.
 
-## Protocol generation and the typed boundary
+## Typed CDP boundary
 
-```text
-crates/
-  shadowdriver-cdp-codegen/    # publish=false; maintainer-only generator
-  shadowdriver-cdp-protocol/   # runtime-neutral generated bindings (Method, Event, Sender, CdpError)
-src/cdp/                       # shadowdriver-owned futures-lite transport
-  mod.rs        connection.rs        wire.rs        pending.rs        subscriptions.rs
-```
-
-`shadowdriver-cdp-codegen` is a workspace member but never a build/normal
-dependency of the runtime library: it emits `crates/shadowdriver-cdp-protocol/src/generated/**`
-from a pinned, offline `devtools-protocol` snapshot (`cargo run -p
-shadowdriver-cdp-codegen -- check` fails on drift; see that crate's
-`src/generated/README.md` for provenance, the upstream `cdpkit_codegen`
-adoption, and the regeneration procedure). `shadowdriver-cdp-protocol` depends
-on nothing but `serde`/`serde_json`: no executor, no WebSocket library, no
-PyO3, no generator. Every generated command implements `Method` (its wire
-method name and associated `Response` type); every generated event implements
-`Event`; `Sender` is the two-method trait (`send_cmd`, `event_stream`) that
-`src/cdp::{Connection, Session}` implement to make `SomeCommand::new(..).send(&session)`
-and `session.subscribe_typed::<SomeEvent>()` work without either side knowing
-about the other.
+Generated commands and events live in the runtime-neutral
+`shadowdriver-cdp-protocol` crate. The maintainer-only generator, pinned
+snapshots, and regeneration procedure are documented in
+[CDP protocol generation](cdp-protocol.md).
 
 `src/cdp/` is shadowdriver's own transport, built directly on `src/rt.rs`
 (`async-io`/`futures-lite`/`async-channel`, no Tokio): handshake and framing
 (`wire.rs`), request/response correlation with per-command absolute deadlines
 (`pending.rs`), typed and raw event delivery with bounded per-subscription
 queues (`subscriptions.rs`), and connection lifecycle (`connection.rs`).
-`Connection` and `Session` are handles — cloning one addresses the same
-underlying socket, and the reader/writer tasks hold only weak references, so
-dropping the last handle tears the connection down instead of leaking it
-through a task that owns itself. `crate::chromium::CdpConnection` is a thin
-compatibility facade over `src/cdp::Connection` that the browser and crawler
-layers use during migration; `.transport()`/`.session(id)` reach the typed
-API directly, and `.command()`/`send_raw()` are the reviewed dynamic escape
-hatch (see below).
+`Connection` and `Session` in `src/cdp/connection.rs` implement the generated
+protocol crate's `Sender` trait. Callers send typed commands with
+`SomeCommand::new(..).send(&session)` and subscribe to typed events with
+`session.subscribe_typed::<SomeEvent>()`. The handles share one socket when
+cloned, while reader/writer tasks hold weak references so dropping the last
+handle tears the connection down.
+`crate::chromium::CdpConnection` is a compatibility facade used by the browser
+and crawler layers. `.transport()` and `.session(id)` reach the typed API;
+`.command()` and `.send_raw()` are the reviewed dynamic escape hatch (see
+below).
 
 Generated `Connection::on_event` handlers share one reliable, bounded raw
 subscription and one dispatcher task per connection. The reader only routes an
@@ -93,8 +78,9 @@ method on the Python bindings.
 
 ## CDP transport
 
-`CdpConnection` is cloneable. Concurrent callers share its WebSocket, and
-monotonically increasing command IDs match responses to one-shot waiters.
+`CdpConnection` in `src/chromium.rs` is cloneable. Concurrent callers share
+its WebSocket, and monotonically increasing command IDs match responses to
+one-shot waiters.
 Read and write tasks own separate WebSocket halves so a cancelled read cannot
 corrupt the next frame. Every command carries one absolute deadline computed
 at entry, established before admission and carried through queueing, writing,
@@ -188,7 +174,7 @@ SHA-256, and caches the unpacked extension under
 | `src/cdp/metrics.rs` | Bounded connection/command telemetry (`CdpMetricsRegistry`, `CdpTransportMetrics`). |
 | `src/cdp/bridge.rs` | Structural `serde_json` ↔ `miniserde::json` conversion at the boundary between the typed transport and the still-`miniserde`-based render/crawler payloads. |
 | `src/cdp/testkit.rs` (test-only) | `FakePeer`: a real RFC 6455 server for transport tests, with no browser required. |
-| `crates/shadowdriver-cdp-codegen/` | Maintainer-only generator (`publish = false`); offline `generate`/`check`/`update`. See its `src/generated/README.md` for upstream provenance. |
+| `crates/shadowdriver-cdp-codegen/` | Maintainer-only generator (`publish = false`); offline `generate`/`check`/`update`. See [CDP protocol generation](cdp-protocol.md) for upstream provenance. |
 | `crates/shadowdriver-cdp-protocol/` | Generated, runtime-neutral CDP bindings (`Method`, `Event`, `Sender`, `CdpError`) plus `src/generated/<domain>.rs` per CDP domain. |
 | `src/blocking.rs` | Blocking adapters for async browser APIs and utility entry points. |
 | `src/cookies.rs` | Internal JSON and Netscape cookie-file parsing. |
