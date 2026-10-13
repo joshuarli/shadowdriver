@@ -2579,9 +2579,7 @@ pub mod types {
                 Self::ServiceWorkerVersionActivation => "ServiceWorkerVersionActivation",
                 Self::SessionRestored => "SessionRestored",
                 Self::ServiceWorkerPostMessage => "ServiceWorkerPostMessage",
-                Self::EnteredBackForwardCacheBeforeServiceWorkerHostAdded => {
-                    "EnteredBackForwardCacheBeforeServiceWorkerHostAdded"
-                }
+                Self::EnteredBackForwardCacheBeforeServiceWorkerHostAdded => "EnteredBackForwardCacheBeforeServiceWorkerHostAdded",
                 Self::RenderFrameHostReusedSameSite => "RenderFrameHostReused_SameSite",
                 Self::RenderFrameHostReusedCrossSite => "RenderFrameHostReused_CrossSite",
                 Self::ServiceWorkerClaim => "ServiceWorkerClaim",
@@ -2589,20 +2587,14 @@ pub mod types {
                 Self::HaveInnerContents => "HaveInnerContents",
                 Self::TimeoutPuttingInCache => "TimeoutPuttingInCache",
                 Self::BackForwardCacheDisabledByLowMemory => "BackForwardCacheDisabledByLowMemory",
-                Self::BackForwardCacheDisabledByCommandLine => {
-                    "BackForwardCacheDisabledByCommandLine"
-                }
-                Self::NetworkRequestDatapipeDrainedAsBytesConsumer => {
-                    "NetworkRequestDatapipeDrainedAsBytesConsumer"
-                }
+                Self::BackForwardCacheDisabledByCommandLine => "BackForwardCacheDisabledByCommandLine",
+                Self::NetworkRequestDatapipeDrainedAsBytesConsumer => "NetworkRequestDatapipeDrainedAsBytesConsumer",
                 Self::NetworkRequestRedirected => "NetworkRequestRedirected",
                 Self::NetworkRequestTimeout => "NetworkRequestTimeout",
                 Self::NetworkExceedsBufferLimit => "NetworkExceedsBufferLimit",
                 Self::NavigationCancelledWhileRestoring => "NavigationCancelledWhileRestoring",
                 Self::NotMostRecentNavigationEntry => "NotMostRecentNavigationEntry",
-                Self::BackForwardCacheDisabledForPrerender => {
-                    "BackForwardCacheDisabledForPrerender"
-                }
+                Self::BackForwardCacheDisabledForPrerender => "BackForwardCacheDisabledForPrerender",
                 Self::UserAgentOverrideDiffers => "UserAgentOverrideDiffers",
                 Self::ForegroundCacheLimit => "ForegroundCacheLimit",
                 Self::BrowsingInstanceNotSwapped => "BrowsingInstanceNotSwapped",
@@ -2612,14 +2604,10 @@ pub mod types {
                 Self::ServiceWorkerUnregistration => "ServiceWorkerUnregistration",
                 Self::CacheControlNoStore => "CacheControlNoStore",
                 Self::CacheControlNoStoreCookieModified => "CacheControlNoStoreCookieModified",
-                Self::CacheControlNoStoreHttpOnlyCookieModified => {
-                    "CacheControlNoStoreHTTPOnlyCookieModified"
-                }
+                Self::CacheControlNoStoreHttpOnlyCookieModified => "CacheControlNoStoreHTTPOnlyCookieModified",
                 Self::NoResponseHead => "NoResponseHead",
                 Self::Unknown => "Unknown",
-                Self::ActivationNavigationsDisallowedForBug1234857 => {
-                    "ActivationNavigationsDisallowedForBug1234857"
-                }
+                Self::ActivationNavigationsDisallowedForBug1234857 => "ActivationNavigationsDisallowedForBug1234857",
                 Self::ErrorDocument => "ErrorDocument",
                 Self::FencedFramesEmbedder => "FencedFramesEmbedder",
                 Self::CookieDisabled => "CookieDisabled",
@@ -2630,9 +2618,7 @@ pub mod types {
                 Self::WebViewJavaScriptObjectChanged => "WebViewJavaScriptObjectChanged",
                 Self::WebViewMessageListenerInjected => "WebViewMessageListenerInjected",
                 Self::WebViewSafeBrowsingAllowlistChanged => "WebViewSafeBrowsingAllowlistChanged",
-                Self::WebViewDocumentStartJavascriptChanged => {
-                    "WebViewDocumentStartJavascriptChanged"
-                }
+                Self::WebViewDocumentStartJavascriptChanged => "WebViewDocumentStartJavascriptChanged",
                 Self::WebSocket => "WebSocket",
                 Self::WebTransport => "WebTransport",
                 Self::WebRtc => "WebRTC",
@@ -2646,9 +2632,7 @@ pub mod types {
                 Self::RequestedMidiPermission => "RequestedMIDIPermission",
                 Self::RequestedAudioCapturePermission => "RequestedAudioCapturePermission",
                 Self::RequestedVideoCapturePermission => "RequestedVideoCapturePermission",
-                Self::RequestedBackForwardCacheBlockedSensors => {
-                    "RequestedBackForwardCacheBlockedSensors"
-                }
+                Self::RequestedBackForwardCacheBlockedSensors => "RequestedBackForwardCacheBlockedSensors",
                 Self::RequestedBackgroundWorkPermission => "RequestedBackgroundWorkPermission",
                 Self::BroadcastChannel => "BroadcastChannel",
                 Self::WebXr => "WebXR",
@@ -2673,17 +2657,13 @@ pub mod types {
                 Self::SpeechSynthesis => "SpeechSynthesis",
                 Self::KeyboardLock => "KeyboardLock",
                 Self::WebOtpService => "WebOTPService",
-                Self::OutstandingNetworkRequestDirectSocket => {
-                    "OutstandingNetworkRequestDirectSocket"
-                }
+                Self::OutstandingNetworkRequestDirectSocket => "OutstandingNetworkRequestDirectSocket",
                 Self::InjectedJavascript => "InjectedJavascript",
                 Self::InjectedStyleSheet => "InjectedStyleSheet",
                 Self::KeepaliveRequest => "KeepaliveRequest",
                 Self::IndexedDbEvent => "IndexedDBEvent",
                 Self::Dummy => "Dummy",
-                Self::JsNetworkRequestReceivedCacheControlNoStoreResource => {
-                    "JsNetworkRequestReceivedCacheControlNoStoreResource"
-                }
+                Self::JsNetworkRequestReceivedCacheControlNoStoreResource => "JsNetworkRequestReceivedCacheControlNoStoreResource",
                 Self::WebRtcUsedWithCcns => "WebRTCUsedWithCCNS",
                 Self::WebTransportUsedWithCcns => "WebTransportUsedWithCCNS",
                 Self::WebSocketUsedWithCcns => "WebSocketUsedWithCCNS",
@@ -2703,41 +2683,25 @@ pub mod types {
                 Self::ContentScreenReader => "ContentScreenReader",
                 Self::ContentDiscarded => "ContentDiscarded",
                 Self::EmbedderPopupBlockerTabHelper => "EmbedderPopupBlockerTabHelper",
-                Self::EmbedderSafeBrowsingTriggeredPopupBlocker => {
-                    "EmbedderSafeBrowsingTriggeredPopupBlocker"
-                }
+                Self::EmbedderSafeBrowsingTriggeredPopupBlocker => "EmbedderSafeBrowsingTriggeredPopupBlocker",
                 Self::EmbedderSafeBrowsingThreatDetails => "EmbedderSafeBrowsingThreatDetails",
                 Self::EmbedderAppBannerManager => "EmbedderAppBannerManager",
                 Self::EmbedderDomDistillerViewerSource => "EmbedderDomDistillerViewerSource",
-                Self::EmbedderDomDistillerSelfDeletingRequestDelegate => {
-                    "EmbedderDomDistillerSelfDeletingRequestDelegate"
-                }
+                Self::EmbedderDomDistillerSelfDeletingRequestDelegate => "EmbedderDomDistillerSelfDeletingRequestDelegate",
                 Self::EmbedderOomInterventionTabHelper => "EmbedderOomInterventionTabHelper",
                 Self::EmbedderOfflinePage => "EmbedderOfflinePage",
-                Self::EmbedderChromePasswordManagerClientBindCredentialManager => {
-                    "EmbedderChromePasswordManagerClientBindCredentialManager"
-                }
+                Self::EmbedderChromePasswordManagerClientBindCredentialManager => "EmbedderChromePasswordManagerClientBindCredentialManager",
                 Self::EmbedderPermissionRequestManager => "EmbedderPermissionRequestManager",
                 Self::EmbedderModalDialog => "EmbedderModalDialog",
                 Self::EmbedderExtensions => "EmbedderExtensions",
                 Self::EmbedderExtensionMessaging => "EmbedderExtensionMessaging",
-                Self::EmbedderExtensionMessagingForOpenPort => {
-                    "EmbedderExtensionMessagingForOpenPort"
-                }
-                Self::EmbedderExtensionSentMessageToCachedFrame => {
-                    "EmbedderExtensionSentMessageToCachedFrame"
-                }
+                Self::EmbedderExtensionMessagingForOpenPort => "EmbedderExtensionMessagingForOpenPort",
+                Self::EmbedderExtensionSentMessageToCachedFrame => "EmbedderExtensionSentMessageToCachedFrame",
                 Self::RequestedByWebViewClient => "RequestedByWebViewClient",
                 Self::PostMessageByWebViewClient => "PostMessageByWebViewClient",
-                Self::CacheControlNoStoreDeviceBoundSessionTerminated => {
-                    "CacheControlNoStoreDeviceBoundSessionTerminated"
-                }
-                Self::CacheLimitPrunedOnModerateMemoryPressure => {
-                    "CacheLimitPrunedOnModerateMemoryPressure"
-                }
-                Self::CacheLimitPrunedOnCriticalMemoryPressure => {
-                    "CacheLimitPrunedOnCriticalMemoryPressure"
-                }
+                Self::CacheControlNoStoreDeviceBoundSessionTerminated => "CacheControlNoStoreDeviceBoundSessionTerminated",
+                Self::CacheLimitPrunedOnModerateMemoryPressure => "CacheLimitPrunedOnModerateMemoryPressure",
+                Self::CacheLimitPrunedOnCriticalMemoryPressure => "CacheLimitPrunedOnCriticalMemoryPressure",
                 Self::UnknownValue(value) => value.as_str(),
             }
         }
@@ -2768,51 +2732,35 @@ pub mod types {
                 "ServiceWorkerVersionActivation" => Ok(Self::ServiceWorkerVersionActivation),
                 "SessionRestored" => Ok(Self::SessionRestored),
                 "ServiceWorkerPostMessage" => Ok(Self::ServiceWorkerPostMessage),
-                "EnteredBackForwardCacheBeforeServiceWorkerHostAdded" => {
-                    Ok(Self::EnteredBackForwardCacheBeforeServiceWorkerHostAdded)
-                }
+                "EnteredBackForwardCacheBeforeServiceWorkerHostAdded" => Ok(Self::EnteredBackForwardCacheBeforeServiceWorkerHostAdded),
                 "RenderFrameHostReused_SameSite" => Ok(Self::RenderFrameHostReusedSameSite),
                 "RenderFrameHostReused_CrossSite" => Ok(Self::RenderFrameHostReusedCrossSite),
                 "ServiceWorkerClaim" => Ok(Self::ServiceWorkerClaim),
                 "IgnoreEventAndEvict" => Ok(Self::IgnoreEventAndEvict),
                 "HaveInnerContents" => Ok(Self::HaveInnerContents),
                 "TimeoutPuttingInCache" => Ok(Self::TimeoutPuttingInCache),
-                "BackForwardCacheDisabledByLowMemory" => {
-                    Ok(Self::BackForwardCacheDisabledByLowMemory)
-                }
-                "BackForwardCacheDisabledByCommandLine" => {
-                    Ok(Self::BackForwardCacheDisabledByCommandLine)
-                }
-                "NetworkRequestDatapipeDrainedAsBytesConsumer" => {
-                    Ok(Self::NetworkRequestDatapipeDrainedAsBytesConsumer)
-                }
+                "BackForwardCacheDisabledByLowMemory" => Ok(Self::BackForwardCacheDisabledByLowMemory),
+                "BackForwardCacheDisabledByCommandLine" => Ok(Self::BackForwardCacheDisabledByCommandLine),
+                "NetworkRequestDatapipeDrainedAsBytesConsumer" => Ok(Self::NetworkRequestDatapipeDrainedAsBytesConsumer),
                 "NetworkRequestRedirected" => Ok(Self::NetworkRequestRedirected),
                 "NetworkRequestTimeout" => Ok(Self::NetworkRequestTimeout),
                 "NetworkExceedsBufferLimit" => Ok(Self::NetworkExceedsBufferLimit),
                 "NavigationCancelledWhileRestoring" => Ok(Self::NavigationCancelledWhileRestoring),
                 "NotMostRecentNavigationEntry" => Ok(Self::NotMostRecentNavigationEntry),
-                "BackForwardCacheDisabledForPrerender" => {
-                    Ok(Self::BackForwardCacheDisabledForPrerender)
-                }
+                "BackForwardCacheDisabledForPrerender" => Ok(Self::BackForwardCacheDisabledForPrerender),
                 "UserAgentOverrideDiffers" => Ok(Self::UserAgentOverrideDiffers),
                 "ForegroundCacheLimit" => Ok(Self::ForegroundCacheLimit),
                 "BrowsingInstanceNotSwapped" => Ok(Self::BrowsingInstanceNotSwapped),
-                "BackForwardCacheDisabledForDelegate" => {
-                    Ok(Self::BackForwardCacheDisabledForDelegate)
-                }
+                "BackForwardCacheDisabledForDelegate" => Ok(Self::BackForwardCacheDisabledForDelegate),
                 "UnloadHandlerExistsInMainFrame" => Ok(Self::UnloadHandlerExistsInMainFrame),
                 "UnloadHandlerExistsInSubFrame" => Ok(Self::UnloadHandlerExistsInSubFrame),
                 "ServiceWorkerUnregistration" => Ok(Self::ServiceWorkerUnregistration),
                 "CacheControlNoStore" => Ok(Self::CacheControlNoStore),
                 "CacheControlNoStoreCookieModified" => Ok(Self::CacheControlNoStoreCookieModified),
-                "CacheControlNoStoreHTTPOnlyCookieModified" => {
-                    Ok(Self::CacheControlNoStoreHttpOnlyCookieModified)
-                }
+                "CacheControlNoStoreHTTPOnlyCookieModified" => Ok(Self::CacheControlNoStoreHttpOnlyCookieModified),
                 "NoResponseHead" => Ok(Self::NoResponseHead),
                 "Unknown" => Ok(Self::Unknown),
-                "ActivationNavigationsDisallowedForBug1234857" => {
-                    Ok(Self::ActivationNavigationsDisallowedForBug1234857)
-                }
+                "ActivationNavigationsDisallowedForBug1234857" => Ok(Self::ActivationNavigationsDisallowedForBug1234857),
                 "ErrorDocument" => Ok(Self::ErrorDocument),
                 "FencedFramesEmbedder" => Ok(Self::FencedFramesEmbedder),
                 "CookieDisabled" => Ok(Self::CookieDisabled),
@@ -2822,21 +2770,13 @@ pub mod types {
                 "WebViewSettingsChanged" => Ok(Self::WebViewSettingsChanged),
                 "WebViewJavaScriptObjectChanged" => Ok(Self::WebViewJavaScriptObjectChanged),
                 "WebViewMessageListenerInjected" => Ok(Self::WebViewMessageListenerInjected),
-                "WebViewSafeBrowsingAllowlistChanged" => {
-                    Ok(Self::WebViewSafeBrowsingAllowlistChanged)
-                }
-                "WebViewDocumentStartJavascriptChanged" => {
-                    Ok(Self::WebViewDocumentStartJavascriptChanged)
-                }
+                "WebViewSafeBrowsingAllowlistChanged" => Ok(Self::WebViewSafeBrowsingAllowlistChanged),
+                "WebViewDocumentStartJavascriptChanged" => Ok(Self::WebViewDocumentStartJavascriptChanged),
                 "WebSocket" => Ok(Self::WebSocket),
                 "WebTransport" => Ok(Self::WebTransport),
                 "WebRTC" => Ok(Self::WebRtc),
-                "MainResourceHasCacheControlNoStore" => {
-                    Ok(Self::MainResourceHasCacheControlNoStore)
-                }
-                "MainResourceHasCacheControlNoCache" => {
-                    Ok(Self::MainResourceHasCacheControlNoCache)
-                }
+                "MainResourceHasCacheControlNoStore" => Ok(Self::MainResourceHasCacheControlNoStore),
+                "MainResourceHasCacheControlNoCache" => Ok(Self::MainResourceHasCacheControlNoCache),
                 "SubresourceHasCacheControlNoStore" => Ok(Self::SubresourceHasCacheControlNoStore),
                 "SubresourceHasCacheControlNoCache" => Ok(Self::SubresourceHasCacheControlNoCache),
                 "ContainsPlugins" => Ok(Self::ContainsPlugins),
@@ -2845,9 +2785,7 @@ pub mod types {
                 "RequestedMIDIPermission" => Ok(Self::RequestedMidiPermission),
                 "RequestedAudioCapturePermission" => Ok(Self::RequestedAudioCapturePermission),
                 "RequestedVideoCapturePermission" => Ok(Self::RequestedVideoCapturePermission),
-                "RequestedBackForwardCacheBlockedSensors" => {
-                    Ok(Self::RequestedBackForwardCacheBlockedSensors)
-                }
+                "RequestedBackForwardCacheBlockedSensors" => Ok(Self::RequestedBackForwardCacheBlockedSensors),
                 "RequestedBackgroundWorkPermission" => Ok(Self::RequestedBackgroundWorkPermission),
                 "BroadcastChannel" => Ok(Self::BroadcastChannel),
                 "WebXR" => Ok(Self::WebXr),
@@ -2872,17 +2810,13 @@ pub mod types {
                 "SpeechSynthesis" => Ok(Self::SpeechSynthesis),
                 "KeyboardLock" => Ok(Self::KeyboardLock),
                 "WebOTPService" => Ok(Self::WebOtpService),
-                "OutstandingNetworkRequestDirectSocket" => {
-                    Ok(Self::OutstandingNetworkRequestDirectSocket)
-                }
+                "OutstandingNetworkRequestDirectSocket" => Ok(Self::OutstandingNetworkRequestDirectSocket),
                 "InjectedJavascript" => Ok(Self::InjectedJavascript),
                 "InjectedStyleSheet" => Ok(Self::InjectedStyleSheet),
                 "KeepaliveRequest" => Ok(Self::KeepaliveRequest),
                 "IndexedDBEvent" => Ok(Self::IndexedDbEvent),
                 "Dummy" => Ok(Self::Dummy),
-                "JsNetworkRequestReceivedCacheControlNoStoreResource" => {
-                    Ok(Self::JsNetworkRequestReceivedCacheControlNoStoreResource)
-                }
+                "JsNetworkRequestReceivedCacheControlNoStoreResource" => Ok(Self::JsNetworkRequestReceivedCacheControlNoStoreResource),
                 "WebRTCUsedWithCCNS" => Ok(Self::WebRtcUsedWithCcns),
                 "WebTransportUsedWithCCNS" => Ok(Self::WebTransportUsedWithCcns),
                 "WebSocketUsedWithCCNS" => Ok(Self::WebSocketUsedWithCcns),
@@ -2902,41 +2836,25 @@ pub mod types {
                 "ContentScreenReader" => Ok(Self::ContentScreenReader),
                 "ContentDiscarded" => Ok(Self::ContentDiscarded),
                 "EmbedderPopupBlockerTabHelper" => Ok(Self::EmbedderPopupBlockerTabHelper),
-                "EmbedderSafeBrowsingTriggeredPopupBlocker" => {
-                    Ok(Self::EmbedderSafeBrowsingTriggeredPopupBlocker)
-                }
+                "EmbedderSafeBrowsingTriggeredPopupBlocker" => Ok(Self::EmbedderSafeBrowsingTriggeredPopupBlocker),
                 "EmbedderSafeBrowsingThreatDetails" => Ok(Self::EmbedderSafeBrowsingThreatDetails),
                 "EmbedderAppBannerManager" => Ok(Self::EmbedderAppBannerManager),
                 "EmbedderDomDistillerViewerSource" => Ok(Self::EmbedderDomDistillerViewerSource),
-                "EmbedderDomDistillerSelfDeletingRequestDelegate" => {
-                    Ok(Self::EmbedderDomDistillerSelfDeletingRequestDelegate)
-                }
+                "EmbedderDomDistillerSelfDeletingRequestDelegate" => Ok(Self::EmbedderDomDistillerSelfDeletingRequestDelegate),
                 "EmbedderOomInterventionTabHelper" => Ok(Self::EmbedderOomInterventionTabHelper),
                 "EmbedderOfflinePage" => Ok(Self::EmbedderOfflinePage),
-                "EmbedderChromePasswordManagerClientBindCredentialManager" => {
-                    Ok(Self::EmbedderChromePasswordManagerClientBindCredentialManager)
-                }
+                "EmbedderChromePasswordManagerClientBindCredentialManager" => Ok(Self::EmbedderChromePasswordManagerClientBindCredentialManager),
                 "EmbedderPermissionRequestManager" => Ok(Self::EmbedderPermissionRequestManager),
                 "EmbedderModalDialog" => Ok(Self::EmbedderModalDialog),
                 "EmbedderExtensions" => Ok(Self::EmbedderExtensions),
                 "EmbedderExtensionMessaging" => Ok(Self::EmbedderExtensionMessaging),
-                "EmbedderExtensionMessagingForOpenPort" => {
-                    Ok(Self::EmbedderExtensionMessagingForOpenPort)
-                }
-                "EmbedderExtensionSentMessageToCachedFrame" => {
-                    Ok(Self::EmbedderExtensionSentMessageToCachedFrame)
-                }
+                "EmbedderExtensionMessagingForOpenPort" => Ok(Self::EmbedderExtensionMessagingForOpenPort),
+                "EmbedderExtensionSentMessageToCachedFrame" => Ok(Self::EmbedderExtensionSentMessageToCachedFrame),
                 "RequestedByWebViewClient" => Ok(Self::RequestedByWebViewClient),
                 "PostMessageByWebViewClient" => Ok(Self::PostMessageByWebViewClient),
-                "CacheControlNoStoreDeviceBoundSessionTerminated" => {
-                    Ok(Self::CacheControlNoStoreDeviceBoundSessionTerminated)
-                }
-                "CacheLimitPrunedOnModerateMemoryPressure" => {
-                    Ok(Self::CacheLimitPrunedOnModerateMemoryPressure)
-                }
-                "CacheLimitPrunedOnCriticalMemoryPressure" => {
-                    Ok(Self::CacheLimitPrunedOnCriticalMemoryPressure)
-                }
+                "CacheControlNoStoreDeviceBoundSessionTerminated" => Ok(Self::CacheControlNoStoreDeviceBoundSessionTerminated),
+                "CacheLimitPrunedOnModerateMemoryPressure" => Ok(Self::CacheLimitPrunedOnModerateMemoryPressure),
+                "CacheLimitPrunedOnCriticalMemoryPressure" => Ok(Self::CacheLimitPrunedOnCriticalMemoryPressure),
                 _ => Ok(Self::UnknownValue(s.to_string())),
             }
         }
@@ -3049,6 +2967,7 @@ pub mod types {
         /// Array of children frame
         pub children: Vec<BackForwardCacheNotRestoredExplanationTree>,
     }
+
 }
 
 /// Response types returned by methods in this domain.
@@ -3236,13 +3155,14 @@ pub mod responses {
         /// The annotated page content as a base64 encoded protobuf. The format is defined by the `AnnotatedPageContent` message in components/optimization_guide/proto/features/common_quality_data.proto (Encoded as a base64 string when passed over JSON)
         pub content: String,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::responses;
     use super::types;
+    use super::responses;
 
     /// Deprecated, please use addScriptToEvaluateOnNewDocument instead.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
@@ -3259,10 +3179,7 @@ pub mod methods {
                 script_source: script_source.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::AddScriptToEvaluateOnLoadResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::AddScriptToEvaluateOnLoadResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3316,10 +3233,7 @@ pub mod methods {
             self.run_immediately = Some(run_immediately);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::AddScriptToEvaluateOnNewDocumentResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::AddScriptToEvaluateOnNewDocumentResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3332,16 +3246,15 @@ pub mod methods {
     /// Brings page to front (activates tab).
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct BringToFront {}
+    pub struct BringToFront {
+    }
 
     impl BringToFront {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3419,10 +3332,7 @@ pub mod methods {
             self.optimize_for_speed = Some(optimize_for_speed);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::CaptureScreenshotResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::CaptureScreenshotResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3444,17 +3354,16 @@ pub mod methods {
 
     impl CaptureSnapshot {
         pub fn new() -> Self {
-            Self { format: None }
+            Self {
+                format: None,
+            }
         }
 
         pub fn with_format(mut self, format: types::CaptureSnapshotFormat) -> Self {
             self.format = Some(format);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::CaptureSnapshotResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::CaptureSnapshotResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3470,16 +3379,15 @@ pub mod methods {
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct ClearDeviceMetricsOverride {}
+    pub struct ClearDeviceMetricsOverride {
+    }
 
     impl ClearDeviceMetricsOverride {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3495,16 +3403,15 @@ pub mod methods {
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct ClearDeviceOrientationOverride {}
+    pub struct ClearDeviceOrientationOverride {
+    }
 
     impl ClearDeviceOrientationOverride {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3519,16 +3426,15 @@ pub mod methods {
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct ClearGeolocationOverride {}
+    pub struct ClearGeolocationOverride {
+    }
 
     impl ClearGeolocationOverride {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3570,10 +3476,7 @@ pub mod methods {
             self.grant_univeral_access = Some(grant_univeral_access);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::CreateIsolatedWorldResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::CreateIsolatedWorldResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3603,10 +3506,7 @@ pub mod methods {
                 url: url.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3619,16 +3519,15 @@ pub mod methods {
     /// Disables page domain notifications.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3655,17 +3554,11 @@ pub mod methods {
             }
         }
 
-        pub fn with_enable_file_chooser_opened_event(
-            mut self,
-            enable_file_chooser_opened_event: bool,
-        ) -> Self {
+        pub fn with_enable_file_chooser_opened_event(mut self, enable_file_chooser_opened_event: bool) -> Self {
             self.enable_file_chooser_opened_event = Some(enable_file_chooser_opened_event);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3685,17 +3578,16 @@ pub mod methods {
 
     impl GetAppManifest {
         pub fn new() -> Self {
-            Self { manifest_id: None }
+            Self {
+                manifest_id: None,
+            }
         }
 
         pub fn with_manifest_id(mut self, manifest_id: impl Into<String>) -> Self {
             self.manifest_id = Some(manifest_id.into());
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetAppManifestResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetAppManifestResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3708,16 +3600,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetInstallabilityErrors {}
+    pub struct GetInstallabilityErrors {
+    }
 
     impl GetInstallabilityErrors {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetInstallabilityErrorsResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetInstallabilityErrorsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3732,16 +3623,15 @@ pub mod methods {
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetManifestIcons {}
+    pub struct GetManifestIcons {
+    }
 
     impl GetManifestIcons {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetManifestIconsResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetManifestIconsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3755,16 +3645,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetAppId {}
+    pub struct GetAppId {
+    }
 
     impl GetAppId {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetAppIdResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetAppIdResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3783,12 +3672,11 @@ pub mod methods {
 
     impl GetAdScriptAncestry {
         pub fn new(frame_id: types::FrameId) -> Self {
-            Self { frame_id }
+            Self {
+                frame_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetAdScriptAncestryResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetAdScriptAncestryResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3801,16 +3689,15 @@ pub mod methods {
     /// Returns present frame tree structure.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetFrameTree {}
+    pub struct GetFrameTree {
+    }
 
     impl GetFrameTree {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetFrameTreeResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetFrameTreeResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3823,16 +3710,15 @@ pub mod methods {
     /// Returns metrics relating to the layouting of the page, such as viewport bounds/scale.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetLayoutMetrics {}
+    pub struct GetLayoutMetrics {
+    }
 
     impl GetLayoutMetrics {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetLayoutMetricsResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetLayoutMetricsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3845,16 +3731,15 @@ pub mod methods {
     /// Returns navigation history for the current page.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetNavigationHistory {}
+    pub struct GetNavigationHistory {
+    }
 
     impl GetNavigationHistory {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetNavigationHistoryResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetNavigationHistoryResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3867,16 +3752,15 @@ pub mod methods {
     /// Resets navigation history for the current page.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct ResetNavigationHistory {}
+    pub struct ResetNavigationHistory {
+    }
 
     impl ResetNavigationHistory {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3904,10 +3788,7 @@ pub mod methods {
                 url: url.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetResourceContentResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetResourceContentResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3921,16 +3802,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetResourceTree {}
+    pub struct GetResourceTree {
+    }
 
     impl GetResourceTree {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetResourceTreeResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetResourceTreeResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -3963,10 +3843,7 @@ pub mod methods {
             self.prompt_text = Some(prompt_text.into());
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4027,10 +3904,7 @@ pub mod methods {
             self.referrer_policy = Some(referrer_policy);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::NavigateResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::NavigateResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4050,12 +3924,11 @@ pub mod methods {
 
     impl NavigateToHistoryEntry {
         pub fn new(entry_id: i64) -> Self {
-            Self { entry_id }
+            Self {
+                entry_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4234,10 +4107,7 @@ pub mod methods {
             self.generate_document_outline = Some(generate_document_outline);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::PrintToPdfResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::PrintToPdfResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4277,10 +4147,7 @@ pub mod methods {
             self
         }
 
-        pub fn with_script_to_evaluate_on_load(
-            mut self,
-            script_to_evaluate_on_load: impl Into<String>,
-        ) -> Self {
+        pub fn with_script_to_evaluate_on_load(mut self, script_to_evaluate_on_load: impl Into<String>) -> Self {
             self.script_to_evaluate_on_load = Some(script_to_evaluate_on_load.into());
             self
         }
@@ -4289,10 +4156,7 @@ pub mod methods {
             self.loader_id = Some(loader_id);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4313,12 +4177,11 @@ pub mod methods {
 
     impl RemoveScriptToEvaluateOnLoad {
         pub fn new(identifier: types::ScriptIdentifier) -> Self {
-            Self { identifier }
+            Self {
+                identifier,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4337,12 +4200,11 @@ pub mod methods {
 
     impl RemoveScriptToEvaluateOnNewDocument {
         pub fn new(identifier: types::ScriptIdentifier) -> Self {
-            Self { identifier }
+            Self {
+                identifier,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4363,12 +4225,11 @@ pub mod methods {
 
     impl ScreencastFrameAck {
         pub fn new(session_id: i64) -> Self {
-            Self { session_id }
+            Self {
+                session_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4398,11 +4259,7 @@ pub mod methods {
     }
 
     impl SearchInResource {
-        pub fn new(
-            frame_id: types::FrameId,
-            url: impl Into<String>,
-            query: impl Into<String>,
-        ) -> Self {
+        pub fn new(frame_id: types::FrameId, url: impl Into<String>, query: impl Into<String>) -> Self {
             Self {
                 frame_id,
                 url: url.into(),
@@ -4421,10 +4278,7 @@ pub mod methods {
             self.is_regex = Some(is_regex);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::SearchInResourceResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SearchInResourceResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4445,12 +4299,11 @@ pub mod methods {
 
     impl SetAdBlockingEnabled {
         pub fn new(enabled: bool) -> Self {
-            Self { enabled }
+            Self {
+                enabled,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4470,12 +4323,11 @@ pub mod methods {
 
     impl SetBypassCsp {
         pub fn new(enabled: bool) -> Self {
-            Self { enabled }
+            Self {
+                enabled,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4495,12 +4347,11 @@ pub mod methods {
 
     impl GetPermissionsPolicyState {
         pub fn new(frame_id: types::FrameId) -> Self {
-            Self { frame_id }
+            Self {
+                frame_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetPermissionsPolicyStateResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetPermissionsPolicyStateResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4520,12 +4371,11 @@ pub mod methods {
 
     impl GetOriginTrials {
         pub fn new(frame_id: types::FrameId) -> Self {
-            Self { frame_id }
+            Self {
+                frame_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetOriginTrialsResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetOriginTrialsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4624,10 +4474,7 @@ pub mod methods {
             self
         }
 
-        pub fn with_screen_orientation(
-            mut self,
-            screen_orientation: emulation::types::ScreenOrientation,
-        ) -> Self {
+        pub fn with_screen_orientation(mut self, screen_orientation: emulation::types::ScreenOrientation) -> Self {
             self.screen_orientation = Some(screen_orientation);
             self
         }
@@ -4636,10 +4483,7 @@ pub mod methods {
             self.viewport = Some(viewport);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4666,12 +4510,13 @@ pub mod methods {
 
     impl SetDeviceOrientationOverride {
         pub fn new(alpha: f64, beta: f64, gamma: f64) -> Self {
-            Self { alpha, beta, gamma }
+            Self {
+                alpha,
+                beta,
+                gamma,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4705,10 +4550,7 @@ pub mod methods {
             self.for_scripts = Some(for_scripts);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4729,12 +4571,11 @@ pub mod methods {
 
     impl SetFontSizes {
         pub fn new(font_sizes: types::FontSizes) -> Self {
-            Self { font_sizes }
+            Self {
+                font_sizes,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4761,10 +4602,7 @@ pub mod methods {
                 html: html.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4799,10 +4637,7 @@ pub mod methods {
             self.download_path = Some(download_path.into());
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4852,10 +4687,7 @@ pub mod methods {
             self.accuracy = Some(accuracy);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4875,12 +4707,11 @@ pub mod methods {
 
     impl SetLifecycleEventsEnabled {
         pub fn new(enabled: bool) -> Self {
-            Self { enabled }
+            Self {
+                enabled,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4912,17 +4743,11 @@ pub mod methods {
             }
         }
 
-        pub fn with_configuration(
-            mut self,
-            configuration: types::SetTouchEmulationEnabledConfiguration,
-        ) -> Self {
+        pub fn with_configuration(mut self, configuration: types::SetTouchEmulationEnabledConfiguration) -> Self {
             self.configuration = Some(configuration);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -4989,10 +4814,7 @@ pub mod methods {
             self.every_nth_frame = Some(every_nth_frame);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5005,16 +4827,15 @@ pub mod methods {
     /// Force the page stop all navigations and pending resource fetches.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct StopLoading {}
+    pub struct StopLoading {
+    }
 
     impl StopLoading {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5028,16 +4849,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Crash {}
+    pub struct Crash {
+    }
 
     impl Crash {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5050,16 +4870,15 @@ pub mod methods {
     /// Tries to close page, running its beforeunload hooks, if any.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Close {}
+    pub struct Close {
+    }
 
     impl Close {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5080,12 +4899,11 @@ pub mod methods {
 
     impl SetWebLifecycleState {
         pub fn new(state: types::SetWebLifecycleStateState) -> Self {
-            Self { state }
+            Self {
+                state,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5099,16 +4917,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct StopScreencast {}
+    pub struct StopScreencast {
+    }
 
     impl StopScreencast {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5128,12 +4945,11 @@ pub mod methods {
 
     impl ProduceCompilationCache {
         pub fn new(scripts: Vec<types::CompilationCacheParams>) -> Self {
-            Self { scripts }
+            Self {
+                scripts,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5160,10 +4976,7 @@ pub mod methods {
                 data: data.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5177,16 +4990,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct ClearCompilationCache {}
+    pub struct ClearCompilationCache {
+    }
 
     impl ClearCompilationCache {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5206,12 +5018,11 @@ pub mod methods {
 
     impl SetSpcTransactionMode {
         pub fn new(mode: types::SetSpcTransactionModeMode) -> Self {
-            Self { mode }
+            Self {
+                mode,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5231,12 +5042,11 @@ pub mod methods {
 
     impl SetRphRegistrationMode {
         pub fn new(mode: types::SetRphRegistrationModeMode) -> Self {
-            Self { mode }
+            Self {
+                mode,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5270,10 +5080,7 @@ pub mod methods {
             self.group = Some(group.into());
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5287,16 +5094,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct WaitForDebugger {}
+    pub struct WaitForDebugger {
+    }
 
     impl WaitForDebugger {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5329,10 +5135,7 @@ pub mod methods {
             self.cancel = Some(cancel);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5352,12 +5155,11 @@ pub mod methods {
 
     impl SetPrerenderingAllowed {
         pub fn new(is_allowed: bool) -> Self {
-            Self { is_allowed }
+            Self {
+                is_allowed,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5384,17 +5186,11 @@ pub mod methods {
             }
         }
 
-        pub fn with_include_actionable_information(
-            mut self,
-            include_actionable_information: bool,
-        ) -> Self {
+        pub fn with_include_actionable_information(mut self, include_actionable_information: bool) -> Self {
             self.include_actionable_information = Some(include_actionable_information);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetAnnotatedPageContentResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetAnnotatedPageContentResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -5403,6 +5199,7 @@ pub mod methods {
         type Response = responses::GetAnnotatedPageContentResponse;
         const METHOD: &'static str = "Page.getAnnotatedPageContent";
     }
+
 }
 
 /// CDP events for this domain.
@@ -5495,9 +5292,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("Page.frameClearedScheduledNavigation")
-                .await
+            target.event_stream("Page.frameClearedScheduledNavigation").await
         }
     }
 
@@ -5591,7 +5386,8 @@ pub mod events {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct FrameResized {}
+    pub struct FrameResized {
+    }
 
     impl crate::Event for FrameResized {
         const METHOD: &'static str = "Page.frameResized";
@@ -5786,7 +5582,8 @@ pub mod events {
     /// Fired when interstitial page was hidden
     #[derive(Debug, Clone, Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct InterstitialHidden {}
+    pub struct InterstitialHidden {
+    }
 
     impl crate::Event for InterstitialHidden {
         const METHOD: &'static str = "Page.interstitialHidden";
@@ -5803,7 +5600,8 @@ pub mod events {
     /// Fired when interstitial page was shown
     #[derive(Debug, Clone, Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct InterstitialShown {}
+    pub struct InterstitialShown {
+    }
 
     impl crate::Event for InterstitialShown {
         const METHOD: &'static str = "Page.interstitialShown";
@@ -5910,8 +5708,7 @@ pub mod events {
         /// Array of reasons why the page could not be cached. This must not be empty.
         pub not_restored_explanations: Vec<types::BackForwardCacheNotRestoredExplanation>,
         /// Tree structure of reasons why the page could not be cached for each frame.
-        pub not_restored_explanations_tree:
-            Option<types::BackForwardCacheNotRestoredExplanationTree>,
+        pub not_restored_explanations_tree: Option<types::BackForwardCacheNotRestoredExplanationTree>,
     }
 
     impl crate::Event for BackForwardCacheNotUsed {
@@ -6011,9 +5808,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("Page.screencastVisibilityChanged")
-                .await
+            target.event_stream("Page.screencastVisibilityChanged").await
         }
     }
 
@@ -6064,4 +5859,5 @@ pub mod events {
             target.event_stream("Page.compilationCacheProduced").await
         }
     }
+
 }

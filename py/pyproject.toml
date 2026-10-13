@@ -43,10 +43,9 @@ auditwheel = "repair"
 # the maintainer-only shadowdriver-cdp-codegen member and its exclusive
 # dependencies). `--locked` demands the checkout's Cargo.lock exactly match a
 # fresh resolve of that trimmed manifest, which it structurally cannot once
-# codegen's dependencies drop out. `offline` keeps the build hermetic (no
-# network access) while permitting cargo to reconcile the lock file for the
-# trimmed member set using the local registry cache.
-offline = true
+# codegen's dependencies drop out. Keep registry access enabled so a clean
+# sdist build can fetch its dependencies; maintainer builds opt into `--offline`
+# after populating the local cache.
 
 [tool.maturin.target.aarch64-apple-darwin]
 macos-deployment-target = "11.0"

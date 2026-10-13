@@ -366,6 +366,7 @@ pub mod types {
         pub min_value: f64,
         pub max_value: f64,
     }
+
 }
 
 /// Response types returned by methods in this domain.
@@ -378,27 +379,27 @@ pub mod responses {
     pub struct GetRealtimeDataResponse {
         pub realtime_data: types::ContextRealtimeData,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::responses;
     use super::types;
+    use super::responses;
 
     /// Enables the WebAudio domain and starts sending context lifetime events.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {}
+    pub struct Enable {
+    }
 
     impl Enable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -411,16 +412,15 @@ pub mod methods {
     /// Disables the WebAudio domain.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -439,12 +439,11 @@ pub mod methods {
 
     impl GetRealtimeData {
         pub fn new(context_id: types::GraphObjectId) -> Self {
-            Self { context_id }
+            Self {
+                context_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetRealtimeDataResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetRealtimeDataResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -453,6 +452,7 @@ pub mod methods {
         type Response = responses::GetRealtimeDataResponse;
         const METHOD: &'static str = "WebAudio.getRealtimeData";
     }
+
 }
 
 /// CDP events for this domain.
@@ -552,9 +552,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("WebAudio.audioListenerWillBeDestroyed")
-                .await
+            target.event_stream("WebAudio.audioListenerWillBeDestroyed").await
         }
     }
 
@@ -593,9 +591,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("WebAudio.audioNodeWillBeDestroyed")
-                .await
+            target.event_stream("WebAudio.audioNodeWillBeDestroyed").await
         }
     }
 
@@ -635,9 +631,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("WebAudio.audioParamWillBeDestroyed")
-                .await
+            target.event_stream("WebAudio.audioParamWillBeDestroyed").await
         }
     }
 
@@ -730,4 +724,5 @@ pub mod events {
             target.event_stream("WebAudio.nodeParamDisconnected").await
         }
     }
+
 }

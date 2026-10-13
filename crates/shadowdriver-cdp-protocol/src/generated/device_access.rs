@@ -130,6 +130,7 @@ pub mod types {
         /// Display name as it appears in a device request user prompt.
         pub name: String,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
@@ -140,16 +141,15 @@ pub mod methods {
     /// Enable events in this domain.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {}
+    pub struct Enable {
+    }
 
     impl Enable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -162,16 +162,15 @@ pub mod methods {
     /// Disable events in this domain.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -191,12 +190,12 @@ pub mod methods {
 
     impl SelectPrompt {
         pub fn new(id: types::RequestId, device_id: types::DeviceId) -> Self {
-            Self { id, device_id }
+            Self {
+                id,
+                device_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -215,12 +214,11 @@ pub mod methods {
 
     impl CancelPrompt {
         pub fn new(id: types::RequestId) -> Self {
-            Self { id }
+            Self {
+                id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -229,6 +227,7 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DeviceAccess.cancelPrompt";
     }
+
 }
 
 /// CDP events for this domain.
@@ -252,9 +251,8 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("DeviceAccess.deviceRequestPrompted")
-                .await
+            target.event_stream("DeviceAccess.deviceRequestPrompted").await
         }
     }
+
 }

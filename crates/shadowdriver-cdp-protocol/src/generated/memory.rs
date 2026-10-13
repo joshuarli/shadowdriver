@@ -83,6 +83,7 @@ pub mod types {
         /// Object count.
         pub count: i64,
     }
+
 }
 
 /// Response types returned by methods in this domain.
@@ -122,27 +123,27 @@ pub mod responses {
     pub struct GetSamplingProfileResponse {
         pub profile: types::SamplingProfile,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::responses;
     use super::types;
+    use super::responses;
 
     /// Retruns current DOM object counters.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetDomCounters {}
+    pub struct GetDomCounters {
+    }
 
     impl GetDomCounters {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetDomCountersResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetDomCountersResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -155,16 +156,15 @@ pub mod methods {
     /// Retruns DOM object counters after preparing renderer for leak detection.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetDomCountersForLeakDetection {}
+    pub struct GetDomCountersForLeakDetection {
+    }
 
     impl GetDomCountersForLeakDetection {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetDomCountersForLeakDetectionResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetDomCountersForLeakDetectionResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -177,16 +177,15 @@ pub mod methods {
     /// Prepares for leak detection by terminating workers, stopping spellcheckers, dropping non-essential internal caches, running garbage collections, etc.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct PrepareForLeakDetection {}
+    pub struct PrepareForLeakDetection {
+    }
 
     impl PrepareForLeakDetection {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -199,16 +198,15 @@ pub mod methods {
     /// Simulate OomIntervention by purging V8 memory.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct ForciblyPurgeJavaScriptMemory {}
+    pub struct ForciblyPurgeJavaScriptMemory {
+    }
 
     impl ForciblyPurgeJavaScriptMemory {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -228,12 +226,11 @@ pub mod methods {
 
     impl SetPressureNotificationsSuppressed {
         pub fn new(suppressed: bool) -> Self {
-            Self { suppressed }
+            Self {
+                suppressed,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -253,12 +250,11 @@ pub mod methods {
 
     impl SimulatePressureNotification {
         pub fn new(level: types::PressureLevel) -> Self {
-            Self { level }
+            Self {
+                level,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -297,10 +293,7 @@ pub mod methods {
             self.suppress_randomness = Some(suppress_randomness);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -313,16 +306,15 @@ pub mod methods {
     /// Stop collecting native memory profile.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct StopSampling {}
+    pub struct StopSampling {
+    }
 
     impl StopSampling {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -335,16 +327,15 @@ pub mod methods {
     /// Retrieve native memory allocations profile collected since renderer process startup.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetAllTimeSamplingProfile {}
+    pub struct GetAllTimeSamplingProfile {
+    }
 
     impl GetAllTimeSamplingProfile {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetAllTimeSamplingProfileResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetAllTimeSamplingProfileResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -357,16 +348,15 @@ pub mod methods {
     /// Retrieve native memory allocations profile collected since browser process startup.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetBrowserSamplingProfile {}
+    pub struct GetBrowserSamplingProfile {
+    }
 
     impl GetBrowserSamplingProfile {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetBrowserSamplingProfileResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetBrowserSamplingProfileResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -379,16 +369,15 @@ pub mod methods {
     /// Retrieve native memory allocations profile collected since last `startSampling` call.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetSamplingProfile {}
+    pub struct GetSamplingProfile {
+    }
 
     impl GetSamplingProfile {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetSamplingProfileResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetSamplingProfileResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -397,4 +386,5 @@ pub mod methods {
         type Response = responses::GetSamplingProfileResponse;
         const METHOD: &'static str = "Memory.getSamplingProfile";
     }
+
 }

@@ -7,10 +7,12 @@ general browser signal that proves an arbitrary site is finished. Timers,
 randomness, user input, live data, authentication, service workers, and
 external state can continue changing a page indefinitely.
 
-Browser response capture is strict. Coupled CDP network events are reduced in
-their wire order, response-body work has a bounded per-tab backlog, and a
-reliable event failure, a body-read failure, or an expired body drain makes the
-render fail instead of returning a partial response list as a complete capture.
+Coupled CDP network events are reduced in their wire order, and Rust
+response-body work has a bounded per-tab backlog. Rust fails the render when
+the connection dies or its body drain expires. Individual body-read failures,
+invalid body payloads, and full body-work backlogs can omit responses without
+failing the render; TypeScript also ignores individual body-read errors. A
+successful render therefore does not guarantee a complete response list.
 
 ## Render phases
 

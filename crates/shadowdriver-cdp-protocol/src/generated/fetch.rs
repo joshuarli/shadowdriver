@@ -225,6 +225,7 @@ pub mod types {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub password: Option<String>,
     }
+
 }
 
 /// Response types returned by methods in this domain.
@@ -246,27 +247,27 @@ pub mod responses {
     pub struct TakeResponseBodyAsStreamResponse {
         pub stream: io::types::StreamHandle,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::responses;
     use super::types;
+    use super::responses;
 
     /// Disables the fetch domain.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -305,10 +306,7 @@ pub mod methods {
             self.handle_auth_requests = Some(handle_auth_requests);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -329,19 +327,13 @@ pub mod methods {
     }
 
     impl FailRequest {
-        pub fn new(
-            request_id: types::RequestId,
-            error_reason: network::types::ErrorReason,
-        ) -> Self {
+        pub fn new(request_id: types::RequestId, error_reason: network::types::ErrorReason) -> Self {
             Self {
                 request_id,
                 error_reason,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -390,10 +382,7 @@ pub mod methods {
             self
         }
 
-        pub fn with_binary_response_headers(
-            mut self,
-            binary_response_headers: impl Into<String>,
-        ) -> Self {
+        pub fn with_binary_response_headers(mut self, binary_response_headers: impl Into<String>) -> Self {
             self.binary_response_headers = Some(binary_response_headers.into());
             self
         }
@@ -407,10 +396,7 @@ pub mod methods {
             self.response_phrase = Some(response_phrase.into());
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -480,10 +466,7 @@ pub mod methods {
             self.intercept_response = Some(intercept_response);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -504,19 +487,13 @@ pub mod methods {
     }
 
     impl ContinueWithAuth {
-        pub fn new(
-            request_id: types::RequestId,
-            auth_challenge_response: types::AuthChallengeResponse,
-        ) -> Self {
+        pub fn new(request_id: types::RequestId, auth_challenge_response: types::AuthChallengeResponse) -> Self {
             Self {
                 request_id,
                 auth_challenge_response,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -573,17 +550,11 @@ pub mod methods {
             self
         }
 
-        pub fn with_binary_response_headers(
-            mut self,
-            binary_response_headers: impl Into<String>,
-        ) -> Self {
+        pub fn with_binary_response_headers(mut self, binary_response_headers: impl Into<String>) -> Self {
             self.binary_response_headers = Some(binary_response_headers.into());
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -603,12 +574,11 @@ pub mod methods {
 
     impl GetResponseBody {
         pub fn new(request_id: types::RequestId) -> Self {
-            Self { request_id }
+            Self {
+                request_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetResponseBodyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetResponseBodyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -627,12 +597,11 @@ pub mod methods {
 
     impl TakeResponseBodyAsStream {
         pub fn new(request_id: types::RequestId) -> Self {
-            Self { request_id }
+            Self {
+                request_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::TakeResponseBodyAsStreamResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::TakeResponseBodyAsStreamResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -641,6 +610,7 @@ pub mod methods {
         type Response = responses::TakeResponseBodyAsStreamResponse;
         const METHOD: &'static str = "Fetch.takeResponseBodyAsStream";
     }
+
 }
 
 /// CDP events for this domain.
@@ -714,4 +684,5 @@ pub mod events {
             target.event_stream("Fetch.authRequired").await
         }
     }
+
 }

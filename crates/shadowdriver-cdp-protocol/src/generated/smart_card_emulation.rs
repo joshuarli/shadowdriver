@@ -408,6 +408,7 @@ pub mod types {
         pub event_count: i64,
         pub atr: String,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
@@ -418,16 +419,15 @@ pub mod methods {
     /// Enables the |SmartCardEmulation| domain.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {}
+    pub struct Enable {
+    }
 
     impl Enable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -440,16 +440,15 @@ pub mod methods {
     /// Disables the |SmartCardEmulation| domain.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -474,10 +473,7 @@ pub mod methods {
                 context_id,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -500,10 +496,7 @@ pub mod methods {
                 request_id: request_id.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -528,10 +521,7 @@ pub mod methods {
                 readers,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -550,19 +540,13 @@ pub mod methods {
     }
 
     impl ReportGetStatusChangeResult {
-        pub fn new(
-            request_id: impl Into<String>,
-            reader_states: Vec<types::ReaderStateOut>,
-        ) -> Self {
+        pub fn new(request_id: impl Into<String>, reader_states: Vec<types::ReaderStateOut>) -> Self {
             Self {
                 request_id: request_id.into(),
                 reader_states,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -587,10 +571,7 @@ pub mod methods {
                 handle,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -613,10 +594,7 @@ pub mod methods {
                 request_id: request_id.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -649,10 +627,7 @@ pub mod methods {
             self.active_protocol = Some(active_protocol);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -677,10 +652,7 @@ pub mod methods {
                 data: data.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -703,12 +675,7 @@ pub mod methods {
     }
 
     impl ReportStatusResult {
-        pub fn new(
-            request_id: impl Into<String>,
-            reader_name: impl Into<String>,
-            state: types::ConnectionState,
-            atr: impl Into<String>,
-        ) -> Self {
+        pub fn new(request_id: impl Into<String>, reader_name: impl Into<String>, state: types::ConnectionState, atr: impl Into<String>) -> Self {
             Self {
                 request_id: request_id.into(),
                 reader_name: reader_name.into(),
@@ -722,10 +689,7 @@ pub mod methods {
             self.protocol = Some(protocol);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -750,10 +714,7 @@ pub mod methods {
                 result_code,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -762,6 +723,7 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "SmartCardEmulation.reportError";
     }
+
 }
 
 /// CDP events for this domain.
@@ -784,9 +746,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("SmartCardEmulation.establishContextRequested")
-                .await
+            target.event_stream("SmartCardEmulation.establishContextRequested").await
         }
     }
 
@@ -806,9 +766,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("SmartCardEmulation.releaseContextRequested")
-                .await
+            target.event_stream("SmartCardEmulation.releaseContextRequested").await
         }
     }
 
@@ -828,9 +786,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("SmartCardEmulation.listReadersRequested")
-                .await
+            target.event_stream("SmartCardEmulation.listReadersRequested").await
         }
     }
 
@@ -853,9 +809,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("SmartCardEmulation.getStatusChangeRequested")
-                .await
+            target.event_stream("SmartCardEmulation.getStatusChangeRequested").await
         }
     }
 
@@ -875,9 +829,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("SmartCardEmulation.cancelRequested")
-                .await
+            target.event_stream("SmartCardEmulation.cancelRequested").await
         }
     }
 
@@ -900,9 +852,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("SmartCardEmulation.connectRequested")
-                .await
+            target.event_stream("SmartCardEmulation.connectRequested").await
         }
     }
 
@@ -923,9 +873,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("SmartCardEmulation.disconnectRequested")
-                .await
+            target.event_stream("SmartCardEmulation.disconnectRequested").await
         }
     }
 
@@ -947,9 +895,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("SmartCardEmulation.transmitRequested")
-                .await
+            target.event_stream("SmartCardEmulation.transmitRequested").await
         }
     }
 
@@ -971,9 +917,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("SmartCardEmulation.controlRequested")
-                .await
+            target.event_stream("SmartCardEmulation.controlRequested").await
         }
     }
 
@@ -994,9 +938,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("SmartCardEmulation.getAttribRequested")
-                .await
+            target.event_stream("SmartCardEmulation.getAttribRequested").await
         }
     }
 
@@ -1018,9 +960,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("SmartCardEmulation.setAttribRequested")
-                .await
+            target.event_stream("SmartCardEmulation.setAttribRequested").await
         }
     }
 
@@ -1040,9 +980,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("SmartCardEmulation.statusRequested")
-                .await
+            target.event_stream("SmartCardEmulation.statusRequested").await
         }
     }
 
@@ -1062,9 +1000,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("SmartCardEmulation.beginTransactionRequested")
-                .await
+            target.event_stream("SmartCardEmulation.beginTransactionRequested").await
         }
     }
 
@@ -1085,9 +1021,8 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("SmartCardEmulation.endTransactionRequested")
-                .await
+            target.event_stream("SmartCardEmulation.endTransactionRequested").await
         }
     }
+
 }

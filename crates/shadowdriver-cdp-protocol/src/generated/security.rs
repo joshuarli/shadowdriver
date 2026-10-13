@@ -306,6 +306,7 @@ pub mod types {
             f.write_str(self.as_ref())
         }
     }
+
 }
 
 /// CDP methods (commands) for this domain.
@@ -316,16 +317,15 @@ pub mod methods {
     /// Disables tracking security state changes.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -338,16 +338,15 @@ pub mod methods {
     /// Enables tracking security state changes.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {}
+    pub struct Enable {
+    }
 
     impl Enable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -367,12 +366,11 @@ pub mod methods {
 
     impl SetIgnoreCertificateErrors {
         pub fn new(ignore: bool) -> Self {
-            Self { ignore }
+            Self {
+                ignore,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -395,12 +393,12 @@ pub mod methods {
 
     impl HandleCertificateError {
         pub fn new(event_id: i64, action: types::CertificateErrorAction) -> Self {
-            Self { event_id, action }
+            Self {
+                event_id,
+                action,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -422,12 +420,11 @@ pub mod methods {
 
     impl SetOverrideCertificateErrors {
         pub fn new(override_: bool) -> Self {
-            Self { override_ }
+            Self {
+                override_,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -436,6 +433,7 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Security.setOverrideCertificateErrors";
     }
+
 }
 
 /// CDP events for this domain.
@@ -486,9 +484,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("Security.visibleSecurityStateChanged")
-                .await
+            target.event_stream("Security.visibleSecurityStateChanged").await
         }
     }
 
@@ -524,4 +520,5 @@ pub mod events {
             target.event_stream("Security.securityStateChanged").await
         }
     }
+
 }

@@ -245,9 +245,7 @@ pub mod types {
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "beforeScriptExecution" => Ok(Self::BeforeScriptExecution),
-                "beforeScriptWithSourceMapExecution" => {
-                    Ok(Self::BeforeScriptWithSourceMapExecution)
-                }
+                "beforeScriptWithSourceMapExecution" => Ok(Self::BeforeScriptWithSourceMapExecution),
                 _ => Err(s.to_string()),
             }
         }
@@ -719,6 +717,7 @@ pub mod types {
         /// Actual breakpoint location.
         pub location: Location,
     }
+
 }
 
 /// Response types returned by methods in this domain.
@@ -866,13 +865,14 @@ pub mod responses {
         /// Exception details if any. Only present when `status` is `CompileError`.
         pub exception_details: Option<runtime::types::ExceptionDetails>,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::responses;
     use super::types;
+    use super::responses;
 
     /// Continues execution until specific location is reached.
     #[derive(Debug, Clone, Serialize)]
@@ -892,17 +892,11 @@ pub mod methods {
             }
         }
 
-        pub fn with_target_call_frames(
-            mut self,
-            target_call_frames: types::ContinueToLocationTargetCallFrames,
-        ) -> Self {
+        pub fn with_target_call_frames(mut self, target_call_frames: types::ContinueToLocationTargetCallFrames) -> Self {
             self.target_call_frames = Some(target_call_frames);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -915,16 +909,15 @@ pub mod methods {
     /// Disables debugger for given page.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -955,10 +948,7 @@ pub mod methods {
             self.max_scripts_cache_size = Some(max_scripts_cache_size);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::EnableResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::EnableResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1051,10 +1041,7 @@ pub mod methods {
             self.timeout = Some(timeout);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::EvaluateOnCallFrameResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::EvaluateOnCallFrameResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1096,10 +1083,7 @@ pub mod methods {
             self.restrict_to_function = Some(restrict_to_function);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetPossibleBreakpointsResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetPossibleBreakpointsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1119,12 +1103,11 @@ pub mod methods {
 
     impl GetScriptSource {
         pub fn new(script_id: runtime::types::ScriptId) -> Self {
-            Self { script_id }
+            Self {
+                script_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetScriptSourceResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetScriptSourceResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1144,12 +1127,11 @@ pub mod methods {
 
     impl DisassembleWasmModule {
         pub fn new(script_id: runtime::types::ScriptId) -> Self {
-            Self { script_id }
+            Self {
+                script_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::DisassembleWasmModuleResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::DisassembleWasmModuleResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1173,10 +1155,7 @@ pub mod methods {
                 stream_id: stream_id.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::NextWasmDisassemblyChunkResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::NextWasmDisassemblyChunkResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1197,12 +1176,11 @@ pub mod methods {
 
     impl GetWasmBytecode {
         pub fn new(script_id: runtime::types::ScriptId) -> Self {
-            Self { script_id }
+            Self {
+                script_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetWasmBytecodeResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetWasmBytecodeResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1222,12 +1200,11 @@ pub mod methods {
 
     impl GetStackTrace {
         pub fn new(stack_trace_id: runtime::types::StackTraceId) -> Self {
-            Self { stack_trace_id }
+            Self {
+                stack_trace_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetStackTraceResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetStackTraceResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1240,16 +1217,15 @@ pub mod methods {
     /// Stops on the next JavaScript statement.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Pause {}
+    pub struct Pause {
+    }
 
     impl Pause {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1274,10 +1250,7 @@ pub mod methods {
                 parent_stack_trace_id,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1296,12 +1269,11 @@ pub mod methods {
 
     impl RemoveBreakpoint {
         pub fn new(breakpoint_id: types::BreakpointId) -> Self {
-            Self { breakpoint_id }
+            Self {
+                breakpoint_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1335,10 +1307,7 @@ pub mod methods {
             self.mode = Some(mode);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::RestartFrameResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::RestartFrameResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1368,10 +1337,7 @@ pub mod methods {
             self.terminate_on_resume = Some(terminate_on_resume);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1416,10 +1382,7 @@ pub mod methods {
             self.is_regex = Some(is_regex);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::SearchInContentResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SearchInContentResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1439,12 +1402,11 @@ pub mod methods {
 
     impl SetAsyncCallStackDepth {
         pub fn new(max_depth: i64) -> Self {
-            Self { max_depth }
+            Self {
+                max_depth,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1465,12 +1427,11 @@ pub mod methods {
 
     impl SetBlackboxExecutionContexts {
         pub fn new(unique_ids: Vec<String>) -> Self {
-            Self { unique_ids }
+            Self {
+                unique_ids,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1504,10 +1465,7 @@ pub mod methods {
             self.skip_anonymous = Some(skip_anonymous);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1528,19 +1486,13 @@ pub mod methods {
     }
 
     impl SetBlackboxedRanges {
-        pub fn new(
-            script_id: runtime::types::ScriptId,
-            positions: Vec<types::ScriptPosition>,
-        ) -> Self {
+        pub fn new(script_id: runtime::types::ScriptId, positions: Vec<types::ScriptPosition>) -> Self {
             Self {
                 script_id,
                 positions,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1573,10 +1525,7 @@ pub mod methods {
             self.condition = Some(condition.into());
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::SetBreakpointResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SetBreakpointResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1596,12 +1545,11 @@ pub mod methods {
 
     impl SetInstrumentationBreakpoint {
         pub fn new(instrumentation: types::SetInstrumentationBreakpointInstrumentation) -> Self {
-            Self { instrumentation }
+            Self {
+                instrumentation,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::SetInstrumentationBreakpointResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SetInstrumentationBreakpointResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1670,10 +1618,7 @@ pub mod methods {
             self.condition = Some(condition.into());
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::SetBreakpointByUrlResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SetBreakpointByUrlResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1707,10 +1652,7 @@ pub mod methods {
             self.condition = Some(condition.into());
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::SetBreakpointOnFunctionCallResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SetBreakpointOnFunctionCallResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1730,12 +1672,11 @@ pub mod methods {
 
     impl SetBreakpointsActive {
         pub fn new(active: bool) -> Self {
-            Self { active }
+            Self {
+                active,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1755,12 +1696,11 @@ pub mod methods {
 
     impl SetPauseOnExceptions {
         pub fn new(state: types::SetPauseOnExceptionsState) -> Self {
-            Self { state }
+            Self {
+                state,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1781,12 +1721,11 @@ pub mod methods {
 
     impl SetReturnValue {
         pub fn new(new_value: runtime::types::CallArgument) -> Self {
-            Self { new_value }
+            Self {
+                new_value,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1832,10 +1771,7 @@ pub mod methods {
             self.allow_top_frame_editing = Some(allow_top_frame_editing);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::SetScriptSourceResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SetScriptSourceResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1855,12 +1791,11 @@ pub mod methods {
 
     impl SetSkipAllPauses {
         pub fn new(skip: bool) -> Self {
-            Self { skip }
+            Self {
+                skip,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1885,12 +1820,7 @@ pub mod methods {
     }
 
     impl SetVariableValue {
-        pub fn new(
-            scope_number: i64,
-            variable_name: impl Into<String>,
-            new_value: runtime::types::CallArgument,
-            call_frame_id: types::CallFrameId,
-        ) -> Self {
+        pub fn new(scope_number: i64, variable_name: impl Into<String>, new_value: runtime::types::CallArgument, call_frame_id: types::CallFrameId) -> Self {
             Self {
                 scope_number,
                 variable_name: variable_name.into(),
@@ -1898,10 +1828,7 @@ pub mod methods {
                 call_frame_id,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1942,10 +1869,7 @@ pub mod methods {
             self.skip_list = Some(skip_list);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1958,16 +1882,15 @@ pub mod methods {
     /// Steps out of the function call.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct StepOut {}
+    pub struct StepOut {
+    }
 
     impl StepOut {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1989,17 +1912,16 @@ pub mod methods {
 
     impl StepOver {
         pub fn new() -> Self {
-            Self { skip_list: None }
+            Self {
+                skip_list: None,
+            }
         }
 
         pub fn with_skip_list(mut self, skip_list: Vec<types::LocationRange>) -> Self {
             self.skip_list = Some(skip_list);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2008,6 +1930,7 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Debugger.stepOver";
     }
+
 }
 
 /// CDP events for this domain.
@@ -2076,7 +1999,8 @@ pub mod events {
     /// Fired when the virtual machine resumed execution.
     #[derive(Debug, Clone, Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Resumed {}
+    pub struct Resumed {
+    }
 
     impl crate::Event for Resumed {
         const METHOD: &'static str = "Debugger.resumed";
@@ -2218,4 +2142,5 @@ pub mod events {
             target.event_stream("Debugger.scriptParsed").await
         }
     }
+
 }

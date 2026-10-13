@@ -15,6 +15,8 @@
 //!   failures, deadlines, cancellation, and closure.
 
 mod error;
+// The generator owns formatting inside this subtree; its freshness check guards those bytes.
+#[rustfmt::skip]
 mod generated;
 
 pub use error::{CdpError, CdpErrorKind};

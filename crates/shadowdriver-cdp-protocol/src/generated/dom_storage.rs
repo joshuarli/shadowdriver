@@ -26,6 +26,7 @@ pub mod types {
 
     /// DOM Storage item.
     pub type Item = Vec<String>;
+
 }
 
 /// Response types returned by methods in this domain.
@@ -38,13 +39,14 @@ pub mod responses {
     pub struct GetDomStorageItemsResponse {
         pub entries: Vec<types::Item>,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::responses;
     use super::types;
+    use super::responses;
 
     #[derive(Debug, Clone, Serialize)]
     #[serde(rename_all = "camelCase")]
@@ -54,12 +56,11 @@ pub mod methods {
 
     impl Clear {
         pub fn new(storage_id: types::StorageId) -> Self {
-            Self { storage_id }
+            Self {
+                storage_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -72,16 +73,15 @@ pub mod methods {
     /// Disables storage tracking, prevents storage events from being sent to the client.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -94,16 +94,15 @@ pub mod methods {
     /// Enables storage tracking, storage events will now be delivered to the client.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {}
+    pub struct Enable {
+    }
 
     impl Enable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -121,12 +120,11 @@ pub mod methods {
 
     impl GetDomStorageItems {
         pub fn new(storage_id: types::StorageId) -> Self {
-            Self { storage_id }
+            Self {
+                storage_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetDomStorageItemsResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetDomStorageItemsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -150,10 +148,7 @@ pub mod methods {
                 key: key.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -172,21 +167,14 @@ pub mod methods {
     }
 
     impl SetDomStorageItem {
-        pub fn new(
-            storage_id: types::StorageId,
-            key: impl Into<String>,
-            value: impl Into<String>,
-        ) -> Self {
+        pub fn new(storage_id: types::StorageId, key: impl Into<String>, value: impl Into<String>) -> Self {
             Self {
                 storage_id,
                 key: key.into(),
                 value: value.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -195,6 +183,7 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOMStorage.setDOMStorageItem";
     }
+
 }
 
 /// CDP events for this domain.
@@ -237,9 +226,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("DOMStorage.domStorageItemRemoved")
-                .await
+            target.event_stream("DOMStorage.domStorageItemRemoved").await
         }
     }
 
@@ -260,9 +247,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("DOMStorage.domStorageItemUpdated")
-                .await
+            target.event_stream("DOMStorage.domStorageItemUpdated").await
         }
     }
 
@@ -280,9 +265,8 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("DOMStorage.domStorageItemsCleared")
-                .await
+            target.event_stream("DOMStorage.domStorageItemsCleared").await
         }
     }
+
 }

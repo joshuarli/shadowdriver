@@ -201,6 +201,23 @@ impl PyTab {
         with_gil(|py| Ok(PyBytes::new(py, &body).unbind()))
     }
 
+    #[pyo3(signature = (request_id, *, max_bytes))]
+    async fn response_body(
+        &self,
+        request_id: String,
+        max_bytes: usize,
+    ) -> PyResult<Py<PyBytes>> {
+        if max_bytes == 0 {
+            return Err(PyValueError::new_err("max_bytes must be positive"));
+        }
+        let tab = self.inner.clone();
+        let body = tab
+            .response_body(&request_id, max_bytes)
+            .await
+            .map_err(to_py_err)?;
+        with_gil(|py| Ok(PyBytes::new(py, &body).unbind()))
+    }
+
     async fn get_cookies(&self) -> PyResult<Py<PyAny>> {
         let tab = self.inner.clone();
         let result = tab.get_cookies().await.map_err(to_py_err)?;
@@ -547,7 +564,9 @@ fn spawn_interactive(binary: &Path, profile_dir: &Path, args: &[String]) -> Resu
         .append(true)
         .open(profile_dir.join("chromium.log"))
         .map_err(|e| format!("open browser log: {e}"))?;
-    let _child = Command::new(binary)
+    use std::os::unix::process::CommandExt;
+    let mut child = Command::new(binary)
+        .process_group(0)
         .args(args)
         .stdout(Stdio::from(
             log.try_clone().map_err(|e| format!("clone log: {e}"))?,
@@ -556,6 +575,10 @@ fn spawn_interactive(binary: &Path, profile_dir: &Path, args: &[String]) -> Resu
         .stdin(Stdio::null())
         .spawn()
         .map_err(|e| format!("spawn {}: {e}", binary.display()))?;
+    ::shadowdriver::process::save_browser_pid(profile_dir, child.id());
+    std::thread::spawn(move || {
+        if let Err(error) = child.wait() { eprintln!("reap interactive Chromium: {error}"); }
+    });
     Ok(())
 }
 
@@ -878,18 +901,7 @@ fn managed_profile_dir() -> PathBuf {
 }
 
 fn profile_process_commands_for(profile_dir: &Path) -> Vec<String> {
-    let data_dir = profile_dir.to_string_lossy();
-    let Ok(output) = Command::new("ps")
-        .args(["ax", "-o", "pid=,command="])
-        .output()
-    else {
-        return Vec::new();
-    };
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter(|line| line.contains(&*data_dir))
-        .map(|line| line.trim().to_string())
-        .collect()
+    ::shadowdriver::process::profile_process_commands(profile_dir)
 }
 
 fn browser_log_tail_for(lines: usize, profile_dir: PathBuf) -> String {
@@ -915,37 +927,18 @@ fn browser_log_tail_for(lines: usize, profile_dir: PathBuf) -> String {
 }
 
 fn kill_profile(profile_dir: PathBuf) {
-    for command in profile_process_commands_for(&profile_dir) {
-        if let Some(pid) = command.split_whitespace().next() {
-            let _ = Command::new("kill").arg("-TERM").arg(pid).output();
-        }
-    }
-    for lock in [".parentlock", "lock"] {
-        let path = profile_dir.join(lock);
-        for _ in 0..20 {
-            if !path.exists() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(250));
-        }
-        if path.exists() {
-            let _ = std::fs::remove_file(&path);
-        }
-    }
-    let _ = std::fs::remove_file(profile_dir.join("browser-pid"));
-    let _ = std::fs::remove_file(profile_dir.join("devtools-port"));
-    let _ = std::fs::remove_file(profile_dir.join("DevToolsActivePort"));
+    ::shadowdriver::process::terminate_profile_processes(&profile_dir);
 }
 
 fn clip_log_line(line: &str) -> String {
     if line.len() <= 1000 {
         line.to_string()
     } else {
-        format!(
-            "{} ... {}",
-            &line[..700],
-            &line[line.len().saturating_sub(250)..]
-        )
+        let mut head = 700;
+        while !line.is_char_boundary(head) { head -= 1; }
+        let mut tail = line.len().saturating_sub(250);
+        while !line.is_char_boundary(tail) { tail += 1; }
+        format!("{} ... {}", &line[..head], &line[tail..])
     }
 }
 
@@ -1039,5 +1032,18 @@ fn to_py_err(err: CrawlerError) -> PyErr {
         CrawlerError::BrowserInUse(err) => BrowserInUseError::new_err(err.to_string()),
         CrawlerError::Protocol(err) => ProtocolError::new_err(err.message),
         CrawlerError::Backend(err) => BackendError::new_err(err.message),
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    #[test]
+    fn unicode_log_clipping_keeps_both_boundaries() {
+        let line = "€".repeat(501);
+        let clipped = super::clip_log_line(&line);
+        assert!(clipped.starts_with("€"));
+        assert!(clipped.ends_with("€"));
+        assert!(clipped.contains(" ... "));
+        assert!(clipped.len() <= 955);
     }
 }

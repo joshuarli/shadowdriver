@@ -106,6 +106,7 @@ pub mod types {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub backend_node_id: Option<dom::types::BackendNodeId>,
     }
+
 }
 
 /// Response types returned by methods in this domain.
@@ -119,13 +120,14 @@ pub mod responses {
         /// Array of relevant listeners.
         pub listeners: Vec<types::EventListener>,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::responses;
     use super::types;
+    use super::responses;
 
     /// Returns event listeners of the given object.
     #[derive(Debug, Clone, Serialize)]
@@ -159,10 +161,7 @@ pub mod methods {
             self.pierce = Some(pierce);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetEventListenersResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetEventListenersResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -185,12 +184,12 @@ pub mod methods {
 
     impl RemoveDomBreakpoint {
         pub fn new(node_id: dom::types::NodeId, type_: types::DOMBreakpointType) -> Self {
-            Self { node_id, type_ }
+            Self {
+                node_id,
+                type_,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -224,10 +223,7 @@ pub mod methods {
             self.target_name = Some(target_name.into());
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -254,10 +250,7 @@ pub mod methods {
                 event_name: event_name.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -277,12 +270,11 @@ pub mod methods {
 
     impl RemoveXhrBreakpoint {
         pub fn new(url: impl Into<String>) -> Self {
-            Self { url: url.into() }
+            Self {
+                url: url.into(),
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -303,12 +295,11 @@ pub mod methods {
 
     impl SetBreakOnCspViolation {
         pub fn new(violation_types: Vec<types::CSPViolationType>) -> Self {
-            Self { violation_types }
+            Self {
+                violation_types,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -331,12 +322,12 @@ pub mod methods {
 
     impl SetDomBreakpoint {
         pub fn new(node_id: dom::types::NodeId, type_: types::DOMBreakpointType) -> Self {
-            Self { node_id, type_ }
+            Self {
+                node_id,
+                type_,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -370,10 +361,7 @@ pub mod methods {
             self.target_name = Some(target_name.into());
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -400,10 +388,7 @@ pub mod methods {
                 event_name: event_name.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -423,12 +408,11 @@ pub mod methods {
 
     impl SetXhrBreakpoint {
         pub fn new(url: impl Into<String>) -> Self {
-            Self { url: url.into() }
+            Self {
+                url: url.into(),
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -437,4 +421,5 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "DOMDebugger.setXHRBreakpoint";
     }
+
 }

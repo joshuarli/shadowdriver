@@ -386,6 +386,7 @@ pub mod types {
         /// Bit field representing allowed drag operations. Copy = 1, Link = 2, Move = 16
         pub drag_operations_mask: i64,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
@@ -412,12 +413,7 @@ pub mod methods {
     }
 
     impl DispatchDragEvent {
-        pub fn new(
-            type_: types::DispatchDragEventType,
-            x: f64,
-            y: f64,
-            data: types::DragData,
-        ) -> Self {
+        pub fn new(type_: types::DispatchDragEventType, x: f64, y: f64, data: types::DragData) -> Self {
             Self {
                 type_,
                 x,
@@ -431,10 +427,7 @@ pub mod methods {
             self.modifiers = Some(modifiers);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -586,10 +579,7 @@ pub mod methods {
             self.commands = Some(commands);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -610,12 +600,11 @@ pub mod methods {
 
     impl InsertText {
         pub fn new(text: impl Into<String>) -> Self {
-            Self { text: text.into() }
+            Self {
+                text: text.into(),
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -664,10 +653,7 @@ pub mod methods {
             self.replacement_end = Some(replacement_end);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -814,17 +800,11 @@ pub mod methods {
             self
         }
 
-        pub fn with_pointer_type(
-            mut self,
-            pointer_type: types::DispatchMouseEventPointerType,
-        ) -> Self {
+        pub fn with_pointer_type(mut self, pointer_type: types::DispatchMouseEventPointerType) -> Self {
             self.pointer_type = Some(pointer_type);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -852,10 +832,7 @@ pub mod methods {
     }
 
     impl DispatchTouchEvent {
-        pub fn new(
-            type_: types::DispatchTouchEventType,
-            touch_points: Vec<types::TouchPoint>,
-        ) -> Self {
+        pub fn new(type_: types::DispatchTouchEventType, touch_points: Vec<types::TouchPoint>) -> Self {
             Self {
                 type_,
                 touch_points,
@@ -873,10 +850,7 @@ pub mod methods {
             self.timestamp = Some(timestamp);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -889,16 +863,15 @@ pub mod methods {
     /// Cancels any active dragging in the page.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct CancelDragging {}
+    pub struct CancelDragging {
+    }
 
     impl CancelDragging {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -940,12 +913,7 @@ pub mod methods {
     }
 
     impl EmulateTouchFromMouseEvent {
-        pub fn new(
-            type_: types::EmulateTouchFromMouseEventType,
-            x: i64,
-            y: i64,
-            button: types::MouseButton,
-        ) -> Self {
+        pub fn new(type_: types::EmulateTouchFromMouseEventType, x: i64, y: i64, button: types::MouseButton) -> Self {
             Self {
                 type_,
                 x,
@@ -983,10 +951,7 @@ pub mod methods {
             self.click_count = Some(click_count);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1006,12 +971,11 @@ pub mod methods {
 
     impl SetIgnoreInputEvents {
         pub fn new(ignore: bool) -> Self {
-            Self { ignore }
+            Self {
+                ignore,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1031,12 +995,11 @@ pub mod methods {
 
     impl SetInterceptDrags {
         pub fn new(enabled: bool) -> Self {
-            Self { enabled }
+            Self {
+                enabled,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1081,17 +1044,11 @@ pub mod methods {
             self
         }
 
-        pub fn with_gesture_source_type(
-            mut self,
-            gesture_source_type: types::GestureSourceType,
-        ) -> Self {
+        pub fn with_gesture_source_type(mut self, gesture_source_type: types::GestureSourceType) -> Self {
             self.gesture_source_type = Some(gesture_source_type);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1190,10 +1147,7 @@ pub mod methods {
             self
         }
 
-        pub fn with_gesture_source_type(
-            mut self,
-            gesture_source_type: types::GestureSourceType,
-        ) -> Self {
+        pub fn with_gesture_source_type(mut self, gesture_source_type: types::GestureSourceType) -> Self {
             self.gesture_source_type = Some(gesture_source_type);
             self
         }
@@ -1208,17 +1162,11 @@ pub mod methods {
             self
         }
 
-        pub fn with_interaction_marker_name(
-            mut self,
-            interaction_marker_name: impl Into<String>,
-        ) -> Self {
+        pub fn with_interaction_marker_name(mut self, interaction_marker_name: impl Into<String>) -> Self {
             self.interaction_marker_name = Some(interaction_marker_name.into());
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1269,17 +1217,11 @@ pub mod methods {
             self
         }
 
-        pub fn with_gesture_source_type(
-            mut self,
-            gesture_source_type: types::GestureSourceType,
-        ) -> Self {
+        pub fn with_gesture_source_type(mut self, gesture_source_type: types::GestureSourceType) -> Self {
             self.gesture_source_type = Some(gesture_source_type);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1288,6 +1230,7 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Input.synthesizeTapGesture";
     }
+
 }
 
 /// CDP events for this domain.
@@ -1314,4 +1257,5 @@ pub mod events {
             target.event_stream("Input.dragIntercepted").await
         }
     }
+
 }

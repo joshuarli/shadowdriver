@@ -17,6 +17,7 @@ pub mod types {
         /// Domain version.
         pub version: String,
     }
+
 }
 
 /// Response types returned by methods in this domain.
@@ -30,27 +31,27 @@ pub mod responses {
         /// List of supported domains.
         pub domains: Vec<types::Domain>,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::responses;
     use super::types;
+    use super::responses;
 
     /// Returns supported domains.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetDomains {}
+    pub struct GetDomains {
+    }
 
     impl GetDomains {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetDomainsResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetDomainsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -59,4 +60,5 @@ pub mod methods {
         type Response = responses::GetDomainsResponse;
         const METHOD: &'static str = "Schema.getDomains";
     }
+
 }

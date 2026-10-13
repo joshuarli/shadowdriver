@@ -849,8 +849,7 @@ pub mod types {
         pub debug_key: Option<UnsignedInt64AsBase10>,
         pub trigger_data_matching: AttributionReportingTriggerDataMatching,
         pub destination_limit_priority: SignedInt64AsBase10,
-        pub aggregatable_debug_reporting_config:
-            AttributionReportingAggregatableDebugReportingConfig,
+        pub aggregatable_debug_reporting_config: AttributionReportingAggregatableDebugReportingConfig,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub scopes_data: Option<AttributionScopesData>,
         pub max_event_level_reports: i64,
@@ -887,9 +886,7 @@ pub mod types {
                 Self::Success => "success",
                 Self::InternalError => "internalError",
                 Self::InsufficientSourceCapacity => "insufficientSourceCapacity",
-                Self::InsufficientUniqueDestinationCapacity => {
-                    "insufficientUniqueDestinationCapacity"
-                }
+                Self::InsufficientUniqueDestinationCapacity => "insufficientUniqueDestinationCapacity",
                 Self::ExcessiveReportingOrigins => "excessiveReportingOrigins",
                 Self::ProhibitedByBrowserPolicy => "prohibitedByBrowserPolicy",
                 Self::SuccessNoised => "successNoised",
@@ -901,9 +898,7 @@ pub mod types {
                 Self::ExceedsMaxScopesChannelCapacity => "exceedsMaxScopesChannelCapacity",
                 Self::ExceedsMaxTriggerStateCardinality => "exceedsMaxTriggerStateCardinality",
                 Self::ExceedsMaxEventStatesLimit => "exceedsMaxEventStatesLimit",
-                Self::DestinationPerDayReportingLimitReached => {
-                    "destinationPerDayReportingLimitReached"
-                }
+                Self::DestinationPerDayReportingLimitReached => "destinationPerDayReportingLimitReached",
                 Self::UnknownValue(value) => value.as_str(),
             }
         }
@@ -915,25 +910,19 @@ pub mod types {
                 "success" => Ok(Self::Success),
                 "internalError" => Ok(Self::InternalError),
                 "insufficientSourceCapacity" => Ok(Self::InsufficientSourceCapacity),
-                "insufficientUniqueDestinationCapacity" => {
-                    Ok(Self::InsufficientUniqueDestinationCapacity)
-                }
+                "insufficientUniqueDestinationCapacity" => Ok(Self::InsufficientUniqueDestinationCapacity),
                 "excessiveReportingOrigins" => Ok(Self::ExcessiveReportingOrigins),
                 "prohibitedByBrowserPolicy" => Ok(Self::ProhibitedByBrowserPolicy),
                 "successNoised" => Ok(Self::SuccessNoised),
                 "destinationReportingLimitReached" => Ok(Self::DestinationReportingLimitReached),
                 "destinationGlobalLimitReached" => Ok(Self::DestinationGlobalLimitReached),
                 "destinationBothLimitsReached" => Ok(Self::DestinationBothLimitsReached),
-                "reportingOriginsPerSiteLimitReached" => {
-                    Ok(Self::ReportingOriginsPerSiteLimitReached)
-                }
+                "reportingOriginsPerSiteLimitReached" => Ok(Self::ReportingOriginsPerSiteLimitReached),
                 "exceedsMaxChannelCapacity" => Ok(Self::ExceedsMaxChannelCapacity),
                 "exceedsMaxScopesChannelCapacity" => Ok(Self::ExceedsMaxScopesChannelCapacity),
                 "exceedsMaxTriggerStateCardinality" => Ok(Self::ExceedsMaxTriggerStateCardinality),
                 "exceedsMaxEventStatesLimit" => Ok(Self::ExceedsMaxEventStatesLimit),
-                "destinationPerDayReportingLimitReached" => {
-                    Ok(Self::DestinationPerDayReportingLimitReached)
-                }
+                "destinationPerDayReportingLimitReached" => Ok(Self::DestinationPerDayReportingLimitReached),
                 _ => Ok(Self::UnknownValue(s.to_string())),
             }
         }
@@ -1073,8 +1062,7 @@ pub mod types {
         pub source_registration_time_config: AttributionReportingSourceRegistrationTimeConfig,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub trigger_context_id: Option<String>,
-        pub aggregatable_debug_reporting_config:
-            AttributionReportingAggregatableDebugReportingConfig,
+        pub aggregatable_debug_reporting_config: AttributionReportingAggregatableDebugReportingConfig,
         pub scopes: Vec<String>,
         pub named_budgets: Vec<AttributionReportingNamedBudgetCandidate>,
     }
@@ -1137,9 +1125,7 @@ pub mod types {
                 "success" => Ok(Self::Success),
                 "successDroppedLowerPriority" => Ok(Self::SuccessDroppedLowerPriority),
                 "internalError" => Ok(Self::InternalError),
-                "noCapacityForAttributionDestination" => {
-                    Ok(Self::NoCapacityForAttributionDestination)
-                }
+                "noCapacityForAttributionDestination" => Ok(Self::NoCapacityForAttributionDestination),
                 "noMatchingSources" => Ok(Self::NoMatchingSources),
                 "deduplicated" => Ok(Self::Deduplicated),
                 "excessiveAttributions" => Ok(Self::ExcessiveAttributions),
@@ -1225,9 +1211,7 @@ pub mod types {
             match s {
                 "success" => Ok(Self::Success),
                 "internalError" => Ok(Self::InternalError),
-                "noCapacityForAttributionDestination" => {
-                    Ok(Self::NoCapacityForAttributionDestination)
-                }
+                "noCapacityForAttributionDestination" => Ok(Self::NoCapacityForAttributionDestination),
                 "noMatchingSources" => Ok(Self::NoMatchingSources),
                 "excessiveAttributions" => Ok(Self::ExcessiveAttributions),
                 "excessiveReportingOrigins" => Ok(Self::ExcessiveReportingOrigins),
@@ -1323,6 +1307,7 @@ pub mod types {
         /// The service sites of this set, along with the ccTLDs if there is any.
         pub service_sites: Vec<String>,
     }
+
 }
 
 /// Response types returned by methods in this domain.
@@ -1419,13 +1404,14 @@ pub mod responses {
         /// Array of matching URLs. If there is a primary pattern match for the first- party URL, only the first-party URL is returned in the array.
         pub matched_urls: Vec<String>,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::responses;
     use super::types;
+    use super::responses;
 
     /// Returns a storage key given a frame id. Deprecated. Please use Storage.getStorageKey instead.
     #[deprecated]
@@ -1437,12 +1423,11 @@ pub mod methods {
 
     impl GetStorageKeyForFrame {
         pub fn new(frame_id: page::types::FrameId) -> Self {
-            Self { frame_id }
+            Self {
+                frame_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetStorageKeyForFrameResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetStorageKeyForFrameResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1463,17 +1448,16 @@ pub mod methods {
 
     impl GetStorageKey {
         pub fn new() -> Self {
-            Self { frame_id: None }
+            Self {
+                frame_id: None,
+            }
         }
 
         pub fn with_frame_id(mut self, frame_id: page::types::FrameId) -> Self {
             self.frame_id = Some(frame_id);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetStorageKeyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetStorageKeyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1500,10 +1484,7 @@ pub mod methods {
                 storage_types: storage_types.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1530,10 +1511,7 @@ pub mod methods {
                 storage_types: storage_types.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1559,17 +1537,11 @@ pub mod methods {
             }
         }
 
-        pub fn with_browser_context_id(
-            mut self,
-            browser_context_id: browser::types::BrowserContextID,
-        ) -> Self {
+        pub fn with_browser_context_id(mut self, browser_context_id: browser::types::BrowserContextID) -> Self {
             self.browser_context_id = Some(browser_context_id);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetCookiesResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetCookiesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1598,17 +1570,11 @@ pub mod methods {
             }
         }
 
-        pub fn with_browser_context_id(
-            mut self,
-            browser_context_id: browser::types::BrowserContextID,
-        ) -> Self {
+        pub fn with_browser_context_id(mut self, browser_context_id: browser::types::BrowserContextID) -> Self {
             self.browser_context_id = Some(browser_context_id);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1634,17 +1600,11 @@ pub mod methods {
             }
         }
 
-        pub fn with_browser_context_id(
-            mut self,
-            browser_context_id: browser::types::BrowserContextID,
-        ) -> Self {
+        pub fn with_browser_context_id(mut self, browser_context_id: browser::types::BrowserContextID) -> Self {
             self.browser_context_id = Some(browser_context_id);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1668,10 +1628,7 @@ pub mod methods {
                 origin: origin.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetUsageAndQuotaResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetUsageAndQuotaResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1705,10 +1662,7 @@ pub mod methods {
             self.quota_size = Some(quota_size);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1732,10 +1686,7 @@ pub mod methods {
                 origin: origin.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1759,10 +1710,7 @@ pub mod methods {
                 storage_key: storage_key.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1786,10 +1734,7 @@ pub mod methods {
                 origin: origin.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1813,10 +1758,7 @@ pub mod methods {
                 storage_key: storage_key.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1840,10 +1782,7 @@ pub mod methods {
                 origin: origin.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1867,10 +1806,7 @@ pub mod methods {
                 storage_key: storage_key.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1894,10 +1830,7 @@ pub mod methods {
                 origin: origin.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1921,10 +1854,7 @@ pub mod methods {
                 storage_key: storage_key.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1938,16 +1868,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetTrustTokens {}
+    pub struct GetTrustTokens {
+    }
 
     impl GetTrustTokens {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetTrustTokensResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetTrustTokensResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1971,10 +1900,7 @@ pub mod methods {
                 issuer_origin: issuer_origin.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::ClearTrustTokensResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::ClearTrustTokensResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2000,10 +1926,7 @@ pub mod methods {
                 name: name.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetInterestGroupDetailsResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetInterestGroupDetailsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2023,12 +1946,11 @@ pub mod methods {
 
     impl SetInterestGroupTracking {
         pub fn new(enable: bool) -> Self {
-            Self { enable }
+            Self {
+                enable,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2048,12 +1970,11 @@ pub mod methods {
 
     impl SetInterestGroupAuctionTracking {
         pub fn new(enable: bool) -> Self {
-            Self { enable }
+            Self {
+                enable,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2077,10 +1998,7 @@ pub mod methods {
                 owner_origin: owner_origin.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetSharedStorageMetadataResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetSharedStorageMetadataResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2104,10 +2022,7 @@ pub mod methods {
                 owner_origin: owner_origin.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetSharedStorageEntriesResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetSharedStorageEntriesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2131,11 +2046,7 @@ pub mod methods {
     }
 
     impl SetSharedStorageEntry {
-        pub fn new(
-            owner_origin: impl Into<String>,
-            key: impl Into<String>,
-            value: impl Into<String>,
-        ) -> Self {
+        pub fn new(owner_origin: impl Into<String>, key: impl Into<String>, value: impl Into<String>) -> Self {
             Self {
                 owner_origin: owner_origin.into(),
                 key: key.into(),
@@ -2148,10 +2059,7 @@ pub mod methods {
             self.ignore_if_present = Some(ignore_if_present);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2177,10 +2085,7 @@ pub mod methods {
                 key: key.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2204,10 +2109,7 @@ pub mod methods {
                 owner_origin: owner_origin.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2231,10 +2133,7 @@ pub mod methods {
                 owner_origin: owner_origin.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2254,12 +2153,11 @@ pub mod methods {
 
     impl SetSharedStorageTracking {
         pub fn new(enable: bool) -> Self {
-            Self { enable }
+            Self {
+                enable,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2285,10 +2183,7 @@ pub mod methods {
                 enable,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2308,12 +2203,11 @@ pub mod methods {
 
     impl DeleteStorageBucket {
         pub fn new(bucket: types::StorageBucket) -> Self {
-            Self { bucket }
+            Self {
+                bucket,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2327,16 +2221,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct RunBounceTrackingMitigations {}
+    pub struct RunBounceTrackingMitigations {
+    }
 
     impl RunBounceTrackingMitigations {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::RunBounceTrackingMitigationsResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::RunBounceTrackingMitigationsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2357,12 +2250,11 @@ pub mod methods {
 
     impl SetAttributionReportingLocalTestingMode {
         pub fn new(enabled: bool) -> Self {
-            Self { enabled }
+            Self {
+                enabled,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2382,12 +2274,11 @@ pub mod methods {
 
     impl SetAttributionReportingTracking {
         pub fn new(enable: bool) -> Self {
-            Self { enable }
+            Self {
+                enable,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2401,16 +2292,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct SendPendingAttributionReports {}
+    pub struct SendPendingAttributionReports {
+    }
 
     impl SendPendingAttributionReports {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::SendPendingAttributionReportsResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SendPendingAttributionReportsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2424,16 +2314,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetRelatedWebsiteSets {}
+    pub struct GetRelatedWebsiteSets {
+    }
 
     impl GetRelatedWebsiteSets {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetRelatedWebsiteSetsResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetRelatedWebsiteSetsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2461,11 +2350,7 @@ pub mod methods {
                 third_party_urls,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetAffectedUrlsForThirdPartyCookieMetadataResponse, crate::CdpError>
-        {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetAffectedUrlsForThirdPartyCookieMetadataResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2491,10 +2376,7 @@ pub mod methods {
                 hashes,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2503,6 +2385,7 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Storage.setProtectedAudienceKAnonymity";
     }
+
 }
 
 /// CDP events for this domain.
@@ -2532,9 +2415,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("Storage.cacheStorageContentUpdated")
-                .await
+            target.event_stream("Storage.cacheStorageContentUpdated").await
         }
     }
 
@@ -2666,9 +2547,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("Storage.interestGroupAuctionEventOccurred")
-                .await
+            target.event_stream("Storage.interestGroupAuctionEventOccurred").await
         }
     }
 
@@ -2691,9 +2570,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("Storage.interestGroupAuctionNetworkRequestCreated")
-                .await
+            target.event_stream("Storage.interestGroupAuctionNetworkRequestCreated").await
         }
     }
 
@@ -2757,9 +2634,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("Storage.sharedStorageWorkletOperationExecutionFinished")
-                .await
+            target.event_stream("Storage.sharedStorageWorkletOperationExecutionFinished").await
         }
     }
 
@@ -2777,9 +2652,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("Storage.storageBucketCreatedOrUpdated")
-                .await
+            target.event_stream("Storage.storageBucketCreatedOrUpdated").await
         }
     }
 
@@ -2817,9 +2690,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("Storage.attributionReportingSourceRegistered")
-                .await
+            target.event_stream("Storage.attributionReportingSourceRegistered").await
         }
     }
 
@@ -2840,9 +2711,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("Storage.attributionReportingTriggerRegistered")
-                .await
+            target.event_stream("Storage.attributionReportingTriggerRegistered").await
         }
     }
 
@@ -2867,9 +2736,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("Storage.attributionReportingReportSent")
-                .await
+            target.event_stream("Storage.attributionReportingReportSent").await
         }
     }
 
@@ -2892,9 +2759,8 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("Storage.attributionReportingVerboseDebugReportSent")
-                .await
+            target.event_stream("Storage.attributionReportingVerboseDebugReportSent").await
         }
     }
+
 }

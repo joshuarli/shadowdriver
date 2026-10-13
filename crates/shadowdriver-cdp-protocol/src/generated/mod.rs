@@ -4,8 +4,8 @@
 
 #![allow(dead_code, unused_imports, deprecated, clippy::all)]
 
-use crate::Method;
 use serde::{Deserialize, Serialize};
+use crate::Method;
 
 /// CDP Protocol version (major.minor)
 pub const CDP_VERSION: &str = "1.3";
@@ -20,17 +20,15 @@ pub mod autofill;
 pub mod background_service;
 pub mod bluetooth_emulation;
 pub mod browser;
+pub mod css;
 pub mod cache_storage;
 pub mod cast;
-pub mod console;
-pub mod css;
-pub mod debugger;
-pub mod device_access;
-pub mod device_orientation;
 pub mod dom;
 pub mod dom_debugger;
 pub mod dom_snapshot;
 pub mod dom_storage;
+pub mod device_access;
+pub mod device_orientation;
 pub mod emulation;
 pub mod event_breakpoints;
 pub mod extensions;
@@ -38,25 +36,21 @@ pub mod fed_cm;
 pub mod fetch;
 pub mod file_system;
 pub mod headless_experimental;
-pub mod heap_profiler;
+pub mod io;
 pub mod indexed_db;
 pub mod input;
 pub mod inspector;
-pub mod io;
 pub mod layer_tree;
 pub mod log;
 pub mod media;
 pub mod memory;
 pub mod network;
 pub mod overlay;
+pub mod pwa;
 pub mod page;
 pub mod performance;
 pub mod performance_timeline;
 pub mod preload;
-pub mod profiler;
-pub mod pwa;
-pub mod runtime;
-pub mod schema;
 pub mod security;
 pub mod service_worker;
 pub mod smart_card_emulation;
@@ -67,3 +61,9 @@ pub mod tethering;
 pub mod tracing;
 pub mod web_audio;
 pub mod web_authn;
+pub mod console;
+pub mod debugger;
+pub mod heap_profiler;
+pub mod profiler;
+pub mod runtime;
+pub mod schema;

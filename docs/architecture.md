@@ -11,7 +11,7 @@ The `ts/` package is a direct Deno implementation of the browser, tab, and
 pooled-render API. It speaks CDP over a Deno WebSocket and starts Chromium
 through Deno's process APIs; it does not call the Rust extension. Its public
 operations return promises, while Effect 4 scopes browser and tab lifetimes
-inside the implementation. The TypeScript version exposes the same API names
+inside the implementation. The TypeScript version exposes the common browser API names
 and data shapes, with shared browser capture programs and a smaller telemetry implementation than
 the Rust-backed Python package. Its runtime boundary and checks are described
 in `typescript.md`.
@@ -23,6 +23,17 @@ connection. A pool semaphore bounds concurrent renders. Each render creates a
 dedicated page target and closes it during teardown rather than reusing page
 targets; long crawls showed renderer memory growth with target reuse even when
 the target count stayed flat.
+
+Crawler startup retains an owning child guard through blocking launch, DevTools
+discovery, connection, and initial-tab creation. Errors, cancellation, and the
+last owner dropping an unclosed owned session schedule termination and reaping.
+Explicit persistent `close(false)` leaves Chromium warm and retains a waiter
+for eventual exit; `close(true)` awaits termination and marker cleanup. Cleanup
+for one profile does not delay acquisition of an unrelated profile.
+
+Profile cleanup verifies the kernel-reported executable and exact
+`--user-data-dir` argument before signalling a process selected by a PID marker
+or process enumeration. It captures descendants before stopping the root.
 
 If a connection dies, the pool first reconnects to the same browser process.
 Only a real process replacement advances the browser generation and causes the

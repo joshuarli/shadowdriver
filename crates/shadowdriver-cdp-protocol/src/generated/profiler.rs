@@ -93,6 +93,7 @@ pub mod types {
         /// Functions contained in the script that has coverage data.
         pub functions: Vec<FunctionCoverage>,
     }
+
 }
 
 /// Response types returned by methods in this domain.
@@ -129,26 +130,26 @@ pub mod responses {
         /// Monotonically increasing time (in seconds) when the coverage update was taken in the backend.
         pub timestamp: f64,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::responses;
     use super::types;
+    use super::responses;
 
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -160,16 +161,15 @@ pub mod methods {
 
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {}
+    pub struct Enable {
+    }
 
     impl Enable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -182,16 +182,15 @@ pub mod methods {
     /// Collect coverage data for the current isolate. The coverage data may be incomplete due to garbage collection.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetBestEffortCoverage {}
+    pub struct GetBestEffortCoverage {
+    }
 
     impl GetBestEffortCoverage {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetBestEffortCoverageResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetBestEffortCoverageResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -211,12 +210,11 @@ pub mod methods {
 
     impl SetSamplingInterval {
         pub fn new(interval: i64) -> Self {
-            Self { interval }
+            Self {
+                interval,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -228,16 +226,15 @@ pub mod methods {
 
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Start {}
+    pub struct Start {
+    }
 
     impl Start {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -285,10 +282,7 @@ pub mod methods {
             self.allow_triggered_updates = Some(allow_triggered_updates);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::StartPreciseCoverageResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::StartPreciseCoverageResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -300,16 +294,15 @@ pub mod methods {
 
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Stop {}
+    pub struct Stop {
+    }
 
     impl Stop {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::StopResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::StopResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -322,16 +315,15 @@ pub mod methods {
     /// Disable precise code coverage. Disabling releases unnecessary execution count records and allows executing optimized code.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct StopPreciseCoverage {}
+    pub struct StopPreciseCoverage {
+    }
 
     impl StopPreciseCoverage {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -344,16 +336,15 @@ pub mod methods {
     /// Collect coverage data for the current isolate, and resets execution counters. Precise code coverage needs to have started.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct TakePreciseCoverage {}
+    pub struct TakePreciseCoverage {
+    }
 
     impl TakePreciseCoverage {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::TakePreciseCoverageResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::TakePreciseCoverageResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -362,6 +353,7 @@ pub mod methods {
         type Response = responses::TakePreciseCoverageResponse;
         const METHOD: &'static str = "Profiler.takePreciseCoverage";
     }
+
 }
 
 /// CDP events for this domain.
@@ -436,9 +428,8 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("Profiler.preciseCoverageDeltaUpdate")
-                .await
+            target.event_stream("Profiler.preciseCoverageDeltaUpdate").await
         }
     }
+
 }

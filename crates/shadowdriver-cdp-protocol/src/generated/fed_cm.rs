@@ -188,6 +188,7 @@ pub mod types {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub privacy_policy_url: Option<String>,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
@@ -214,10 +215,7 @@ pub mod methods {
             self.disable_rejection_delay = Some(disable_rejection_delay);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -229,16 +227,15 @@ pub mod methods {
 
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -262,10 +259,7 @@ pub mod methods {
                 account_index,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -289,10 +283,7 @@ pub mod methods {
                 dialog_button,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -311,21 +302,14 @@ pub mod methods {
     }
 
     impl OpenUrl {
-        pub fn new(
-            dialog_id: impl Into<String>,
-            account_index: i64,
-            account_url_type: types::AccountUrlType,
-        ) -> Self {
+        pub fn new(dialog_id: impl Into<String>, account_index: i64, account_url_type: types::AccountUrlType) -> Self {
             Self {
                 dialog_id: dialog_id.into(),
                 account_index,
                 account_url_type,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -355,10 +339,7 @@ pub mod methods {
             self.trigger_cooldown = Some(trigger_cooldown);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -371,16 +352,15 @@ pub mod methods {
     /// Resets the cooldown time, if any, to allow the next FedCM call to show a dialog even if one was recently dismissed by the user.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct ResetCooldown {}
+    pub struct ResetCooldown {
+    }
 
     impl ResetCooldown {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -389,6 +369,7 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "FedCm.resetCooldown";
     }
+
 }
 
 /// CDP events for this domain.
@@ -437,4 +418,5 @@ pub mod events {
             target.event_stream("FedCm.dialogClosed").await
         }
     }
+
 }

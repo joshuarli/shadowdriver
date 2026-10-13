@@ -422,71 +422,37 @@ pub mod types {
                 Self::InactivePageRestriction => "InactivePageRestriction",
                 Self::StartFailed => "StartFailed",
                 Self::TimeoutBackgrounded => "TimeoutBackgrounded",
-                Self::CrossSiteRedirectInInitialNavigation => {
-                    "CrossSiteRedirectInInitialNavigation"
-                }
-                Self::CrossSiteNavigationInInitialNavigation => {
-                    "CrossSiteNavigationInInitialNavigation"
-                }
-                Self::SameSiteCrossOriginRedirectNotOptInInInitialNavigation => {
-                    "SameSiteCrossOriginRedirectNotOptInInInitialNavigation"
-                }
-                Self::SameSiteCrossOriginNavigationNotOptInInInitialNavigation => {
-                    "SameSiteCrossOriginNavigationNotOptInInInitialNavigation"
-                }
-                Self::ActivationNavigationParameterMismatch => {
-                    "ActivationNavigationParameterMismatch"
-                }
+                Self::CrossSiteRedirectInInitialNavigation => "CrossSiteRedirectInInitialNavigation",
+                Self::CrossSiteNavigationInInitialNavigation => "CrossSiteNavigationInInitialNavigation",
+                Self::SameSiteCrossOriginRedirectNotOptInInInitialNavigation => "SameSiteCrossOriginRedirectNotOptInInInitialNavigation",
+                Self::SameSiteCrossOriginNavigationNotOptInInInitialNavigation => "SameSiteCrossOriginNavigationNotOptInInInitialNavigation",
+                Self::ActivationNavigationParameterMismatch => "ActivationNavigationParameterMismatch",
                 Self::ActivatedInBackground => "ActivatedInBackground",
                 Self::EmbedderHostDisallowed => "EmbedderHostDisallowed",
-                Self::ActivationNavigationDestroyedBeforeSuccess => {
-                    "ActivationNavigationDestroyedBeforeSuccess"
-                }
+                Self::ActivationNavigationDestroyedBeforeSuccess => "ActivationNavigationDestroyedBeforeSuccess",
                 Self::TabClosedByUserGesture => "TabClosedByUserGesture",
                 Self::TabClosedWithoutUserGesture => "TabClosedWithoutUserGesture",
-                Self::PrimaryMainFrameRendererProcessCrashed => {
-                    "PrimaryMainFrameRendererProcessCrashed"
-                }
-                Self::PrimaryMainFrameRendererProcessKilled => {
-                    "PrimaryMainFrameRendererProcessKilled"
-                }
+                Self::PrimaryMainFrameRendererProcessCrashed => "PrimaryMainFrameRendererProcessCrashed",
+                Self::PrimaryMainFrameRendererProcessKilled => "PrimaryMainFrameRendererProcessKilled",
                 Self::ActivationFramePolicyNotCompatible => "ActivationFramePolicyNotCompatible",
                 Self::PreloadingDisabled => "PreloadingDisabled",
                 Self::BatterySaverEnabled => "BatterySaverEnabled",
                 Self::ActivatedDuringMainFrameNavigation => "ActivatedDuringMainFrameNavigation",
                 Self::PreloadingUnsupportedByWebContents => "PreloadingUnsupportedByWebContents",
-                Self::CrossSiteRedirectInMainFrameNavigation => {
-                    "CrossSiteRedirectInMainFrameNavigation"
-                }
-                Self::CrossSiteNavigationInMainFrameNavigation => {
-                    "CrossSiteNavigationInMainFrameNavigation"
-                }
-                Self::SameSiteCrossOriginRedirectNotOptInInMainFrameNavigation => {
-                    "SameSiteCrossOriginRedirectNotOptInInMainFrameNavigation"
-                }
-                Self::SameSiteCrossOriginNavigationNotOptInInMainFrameNavigation => {
-                    "SameSiteCrossOriginNavigationNotOptInInMainFrameNavigation"
-                }
+                Self::CrossSiteRedirectInMainFrameNavigation => "CrossSiteRedirectInMainFrameNavigation",
+                Self::CrossSiteNavigationInMainFrameNavigation => "CrossSiteNavigationInMainFrameNavigation",
+                Self::SameSiteCrossOriginRedirectNotOptInInMainFrameNavigation => "SameSiteCrossOriginRedirectNotOptInInMainFrameNavigation",
+                Self::SameSiteCrossOriginNavigationNotOptInInMainFrameNavigation => "SameSiteCrossOriginNavigationNotOptInInMainFrameNavigation",
                 Self::MemoryPressureOnTrigger => "MemoryPressureOnTrigger",
                 Self::MemoryPressureAfterTriggered => "MemoryPressureAfterTriggered",
                 Self::PrerenderingDisabledByDevTools => "PrerenderingDisabledByDevTools",
                 Self::SpeculationRuleRemoved => "SpeculationRuleRemoved",
-                Self::ActivatedWithAuxiliaryBrowsingContexts => {
-                    "ActivatedWithAuxiliaryBrowsingContexts"
-                }
-                Self::MaxNumOfRunningEagerPrerendersExceeded => {
-                    "MaxNumOfRunningEagerPrerendersExceeded"
-                }
-                Self::MaxNumOfRunningNonEagerPrerendersExceeded => {
-                    "MaxNumOfRunningNonEagerPrerendersExceeded"
-                }
-                Self::MaxNumOfRunningEmbedderPrerendersExceeded => {
-                    "MaxNumOfRunningEmbedderPrerendersExceeded"
-                }
+                Self::ActivatedWithAuxiliaryBrowsingContexts => "ActivatedWithAuxiliaryBrowsingContexts",
+                Self::MaxNumOfRunningEagerPrerendersExceeded => "MaxNumOfRunningEagerPrerendersExceeded",
+                Self::MaxNumOfRunningNonEagerPrerendersExceeded => "MaxNumOfRunningNonEagerPrerendersExceeded",
+                Self::MaxNumOfRunningEmbedderPrerendersExceeded => "MaxNumOfRunningEmbedderPrerendersExceeded",
                 Self::PrerenderingUrlHasEffectiveUrl => "PrerenderingUrlHasEffectiveUrl",
-                Self::RedirectedPrerenderingUrlHasEffectiveUrl => {
-                    "RedirectedPrerenderingUrlHasEffectiveUrl"
-                }
+                Self::RedirectedPrerenderingUrlHasEffectiveUrl => "RedirectedPrerenderingUrlHasEffectiveUrl",
                 Self::ActivationUrlHasEffectiveUrl => "ActivationUrlHasEffectiveUrl",
                 Self::JavaScriptInterfaceAdded => "JavaScriptInterfaceAdded",
                 Self::JavaScriptInterfaceRemoved => "JavaScriptInterfaceRemoved",
@@ -538,77 +504,37 @@ pub mod types {
                 "InactivePageRestriction" => Ok(Self::InactivePageRestriction),
                 "StartFailed" => Ok(Self::StartFailed),
                 "TimeoutBackgrounded" => Ok(Self::TimeoutBackgrounded),
-                "CrossSiteRedirectInInitialNavigation" => {
-                    Ok(Self::CrossSiteRedirectInInitialNavigation)
-                }
-                "CrossSiteNavigationInInitialNavigation" => {
-                    Ok(Self::CrossSiteNavigationInInitialNavigation)
-                }
-                "SameSiteCrossOriginRedirectNotOptInInInitialNavigation" => {
-                    Ok(Self::SameSiteCrossOriginRedirectNotOptInInInitialNavigation)
-                }
-                "SameSiteCrossOriginNavigationNotOptInInInitialNavigation" => {
-                    Ok(Self::SameSiteCrossOriginNavigationNotOptInInInitialNavigation)
-                }
-                "ActivationNavigationParameterMismatch" => {
-                    Ok(Self::ActivationNavigationParameterMismatch)
-                }
+                "CrossSiteRedirectInInitialNavigation" => Ok(Self::CrossSiteRedirectInInitialNavigation),
+                "CrossSiteNavigationInInitialNavigation" => Ok(Self::CrossSiteNavigationInInitialNavigation),
+                "SameSiteCrossOriginRedirectNotOptInInInitialNavigation" => Ok(Self::SameSiteCrossOriginRedirectNotOptInInInitialNavigation),
+                "SameSiteCrossOriginNavigationNotOptInInInitialNavigation" => Ok(Self::SameSiteCrossOriginNavigationNotOptInInInitialNavigation),
+                "ActivationNavigationParameterMismatch" => Ok(Self::ActivationNavigationParameterMismatch),
                 "ActivatedInBackground" => Ok(Self::ActivatedInBackground),
                 "EmbedderHostDisallowed" => Ok(Self::EmbedderHostDisallowed),
-                "ActivationNavigationDestroyedBeforeSuccess" => {
-                    Ok(Self::ActivationNavigationDestroyedBeforeSuccess)
-                }
+                "ActivationNavigationDestroyedBeforeSuccess" => Ok(Self::ActivationNavigationDestroyedBeforeSuccess),
                 "TabClosedByUserGesture" => Ok(Self::TabClosedByUserGesture),
                 "TabClosedWithoutUserGesture" => Ok(Self::TabClosedWithoutUserGesture),
-                "PrimaryMainFrameRendererProcessCrashed" => {
-                    Ok(Self::PrimaryMainFrameRendererProcessCrashed)
-                }
-                "PrimaryMainFrameRendererProcessKilled" => {
-                    Ok(Self::PrimaryMainFrameRendererProcessKilled)
-                }
-                "ActivationFramePolicyNotCompatible" => {
-                    Ok(Self::ActivationFramePolicyNotCompatible)
-                }
+                "PrimaryMainFrameRendererProcessCrashed" => Ok(Self::PrimaryMainFrameRendererProcessCrashed),
+                "PrimaryMainFrameRendererProcessKilled" => Ok(Self::PrimaryMainFrameRendererProcessKilled),
+                "ActivationFramePolicyNotCompatible" => Ok(Self::ActivationFramePolicyNotCompatible),
                 "PreloadingDisabled" => Ok(Self::PreloadingDisabled),
                 "BatterySaverEnabled" => Ok(Self::BatterySaverEnabled),
-                "ActivatedDuringMainFrameNavigation" => {
-                    Ok(Self::ActivatedDuringMainFrameNavigation)
-                }
-                "PreloadingUnsupportedByWebContents" => {
-                    Ok(Self::PreloadingUnsupportedByWebContents)
-                }
-                "CrossSiteRedirectInMainFrameNavigation" => {
-                    Ok(Self::CrossSiteRedirectInMainFrameNavigation)
-                }
-                "CrossSiteNavigationInMainFrameNavigation" => {
-                    Ok(Self::CrossSiteNavigationInMainFrameNavigation)
-                }
-                "SameSiteCrossOriginRedirectNotOptInInMainFrameNavigation" => {
-                    Ok(Self::SameSiteCrossOriginRedirectNotOptInInMainFrameNavigation)
-                }
-                "SameSiteCrossOriginNavigationNotOptInInMainFrameNavigation" => {
-                    Ok(Self::SameSiteCrossOriginNavigationNotOptInInMainFrameNavigation)
-                }
+                "ActivatedDuringMainFrameNavigation" => Ok(Self::ActivatedDuringMainFrameNavigation),
+                "PreloadingUnsupportedByWebContents" => Ok(Self::PreloadingUnsupportedByWebContents),
+                "CrossSiteRedirectInMainFrameNavigation" => Ok(Self::CrossSiteRedirectInMainFrameNavigation),
+                "CrossSiteNavigationInMainFrameNavigation" => Ok(Self::CrossSiteNavigationInMainFrameNavigation),
+                "SameSiteCrossOriginRedirectNotOptInInMainFrameNavigation" => Ok(Self::SameSiteCrossOriginRedirectNotOptInInMainFrameNavigation),
+                "SameSiteCrossOriginNavigationNotOptInInMainFrameNavigation" => Ok(Self::SameSiteCrossOriginNavigationNotOptInInMainFrameNavigation),
                 "MemoryPressureOnTrigger" => Ok(Self::MemoryPressureOnTrigger),
                 "MemoryPressureAfterTriggered" => Ok(Self::MemoryPressureAfterTriggered),
                 "PrerenderingDisabledByDevTools" => Ok(Self::PrerenderingDisabledByDevTools),
                 "SpeculationRuleRemoved" => Ok(Self::SpeculationRuleRemoved),
-                "ActivatedWithAuxiliaryBrowsingContexts" => {
-                    Ok(Self::ActivatedWithAuxiliaryBrowsingContexts)
-                }
-                "MaxNumOfRunningEagerPrerendersExceeded" => {
-                    Ok(Self::MaxNumOfRunningEagerPrerendersExceeded)
-                }
-                "MaxNumOfRunningNonEagerPrerendersExceeded" => {
-                    Ok(Self::MaxNumOfRunningNonEagerPrerendersExceeded)
-                }
-                "MaxNumOfRunningEmbedderPrerendersExceeded" => {
-                    Ok(Self::MaxNumOfRunningEmbedderPrerendersExceeded)
-                }
+                "ActivatedWithAuxiliaryBrowsingContexts" => Ok(Self::ActivatedWithAuxiliaryBrowsingContexts),
+                "MaxNumOfRunningEagerPrerendersExceeded" => Ok(Self::MaxNumOfRunningEagerPrerendersExceeded),
+                "MaxNumOfRunningNonEagerPrerendersExceeded" => Ok(Self::MaxNumOfRunningNonEagerPrerendersExceeded),
+                "MaxNumOfRunningEmbedderPrerendersExceeded" => Ok(Self::MaxNumOfRunningEmbedderPrerendersExceeded),
                 "PrerenderingUrlHasEffectiveUrl" => Ok(Self::PrerenderingUrlHasEffectiveUrl),
-                "RedirectedPrerenderingUrlHasEffectiveUrl" => {
-                    Ok(Self::RedirectedPrerenderingUrlHasEffectiveUrl)
-                }
+                "RedirectedPrerenderingUrlHasEffectiveUrl" => Ok(Self::RedirectedPrerenderingUrlHasEffectiveUrl),
                 "ActivationUrlHasEffectiveUrl" => Ok(Self::ActivationUrlHasEffectiveUrl),
                 "JavaScriptInterfaceAdded" => Ok(Self::JavaScriptInterfaceAdded),
                 "JavaScriptInterfaceRemoved" => Ok(Self::JavaScriptInterfaceRemoved),
@@ -746,49 +672,27 @@ pub mod types {
                 Self::PrefetchFailedMimeNotSupported => "PrefetchFailedMIMENotSupported",
                 Self::PrefetchFailedNetError => "PrefetchFailedNetError",
                 Self::PrefetchFailedNon2Xx => "PrefetchFailedNon2XX",
-                Self::PrefetchEvictedAfterBrowsingDataRemoved => {
-                    "PrefetchEvictedAfterBrowsingDataRemoved"
-                }
-                Self::PrefetchEvictedAfterCandidateRemoved => {
-                    "PrefetchEvictedAfterCandidateRemoved"
-                }
+                Self::PrefetchEvictedAfterBrowsingDataRemoved => "PrefetchEvictedAfterBrowsingDataRemoved",
+                Self::PrefetchEvictedAfterCandidateRemoved => "PrefetchEvictedAfterCandidateRemoved",
                 Self::PrefetchEvictedForNewerPrefetch => "PrefetchEvictedForNewerPrefetch",
                 Self::PrefetchHeldback => "PrefetchHeldback",
                 Self::PrefetchIneligibleRetryAfter => "PrefetchIneligibleRetryAfter",
                 Self::PrefetchIsPrivacyDecoy => "PrefetchIsPrivacyDecoy",
                 Self::PrefetchIsStale => "PrefetchIsStale",
-                Self::PrefetchNotEligibleBrowserContextOffTheRecord => {
-                    "PrefetchNotEligibleBrowserContextOffTheRecord"
-                }
+                Self::PrefetchNotEligibleBrowserContextOffTheRecord => "PrefetchNotEligibleBrowserContextOffTheRecord",
                 Self::PrefetchNotEligibleDataSaverEnabled => "PrefetchNotEligibleDataSaverEnabled",
                 Self::PrefetchNotEligibleExistingProxy => "PrefetchNotEligibleExistingProxy",
                 Self::PrefetchNotEligibleHostIsNonUnique => "PrefetchNotEligibleHostIsNonUnique",
-                Self::PrefetchNotEligibleNonDefaultStoragePartition => {
-                    "PrefetchNotEligibleNonDefaultStoragePartition"
-                }
-                Self::PrefetchNotEligibleSameSiteCrossOriginPrefetchRequiredProxy => {
-                    "PrefetchNotEligibleSameSiteCrossOriginPrefetchRequiredProxy"
-                }
+                Self::PrefetchNotEligibleNonDefaultStoragePartition => "PrefetchNotEligibleNonDefaultStoragePartition",
+                Self::PrefetchNotEligibleSameSiteCrossOriginPrefetchRequiredProxy => "PrefetchNotEligibleSameSiteCrossOriginPrefetchRequiredProxy",
                 Self::PrefetchNotEligibleSchemeIsNotHttps => "PrefetchNotEligibleSchemeIsNotHttps",
                 Self::PrefetchNotEligibleUserHasCookies => "PrefetchNotEligibleUserHasCookies",
-                Self::PrefetchNotEligibleUserHasServiceWorker => {
-                    "PrefetchNotEligibleUserHasServiceWorker"
-                }
-                Self::PrefetchNotEligibleUserHasServiceWorkerNoFetchHandler => {
-                    "PrefetchNotEligibleUserHasServiceWorkerNoFetchHandler"
-                }
-                Self::PrefetchNotEligibleRedirectFromServiceWorker => {
-                    "PrefetchNotEligibleRedirectFromServiceWorker"
-                }
-                Self::PrefetchNotEligibleRedirectToServiceWorker => {
-                    "PrefetchNotEligibleRedirectToServiceWorker"
-                }
-                Self::PrefetchNotEligibleBatterySaverEnabled => {
-                    "PrefetchNotEligibleBatterySaverEnabled"
-                }
-                Self::PrefetchNotEligiblePreloadingDisabled => {
-                    "PrefetchNotEligiblePreloadingDisabled"
-                }
+                Self::PrefetchNotEligibleUserHasServiceWorker => "PrefetchNotEligibleUserHasServiceWorker",
+                Self::PrefetchNotEligibleUserHasServiceWorkerNoFetchHandler => "PrefetchNotEligibleUserHasServiceWorkerNoFetchHandler",
+                Self::PrefetchNotEligibleRedirectFromServiceWorker => "PrefetchNotEligibleRedirectFromServiceWorker",
+                Self::PrefetchNotEligibleRedirectToServiceWorker => "PrefetchNotEligibleRedirectToServiceWorker",
+                Self::PrefetchNotEligibleBatterySaverEnabled => "PrefetchNotEligibleBatterySaverEnabled",
+                Self::PrefetchNotEligiblePreloadingDisabled => "PrefetchNotEligiblePreloadingDisabled",
                 Self::PrefetchNotFinishedInTime => "PrefetchNotFinishedInTime",
                 Self::PrefetchNotStarted => "PrefetchNotStarted",
                 Self::PrefetchNotUsedCookiesChanged => "PrefetchNotUsedCookiesChanged",
@@ -810,55 +714,27 @@ pub mod types {
                 "PrefetchFailedMIMENotSupported" => Ok(Self::PrefetchFailedMimeNotSupported),
                 "PrefetchFailedNetError" => Ok(Self::PrefetchFailedNetError),
                 "PrefetchFailedNon2XX" => Ok(Self::PrefetchFailedNon2Xx),
-                "PrefetchEvictedAfterBrowsingDataRemoved" => {
-                    Ok(Self::PrefetchEvictedAfterBrowsingDataRemoved)
-                }
-                "PrefetchEvictedAfterCandidateRemoved" => {
-                    Ok(Self::PrefetchEvictedAfterCandidateRemoved)
-                }
+                "PrefetchEvictedAfterBrowsingDataRemoved" => Ok(Self::PrefetchEvictedAfterBrowsingDataRemoved),
+                "PrefetchEvictedAfterCandidateRemoved" => Ok(Self::PrefetchEvictedAfterCandidateRemoved),
                 "PrefetchEvictedForNewerPrefetch" => Ok(Self::PrefetchEvictedForNewerPrefetch),
                 "PrefetchHeldback" => Ok(Self::PrefetchHeldback),
                 "PrefetchIneligibleRetryAfter" => Ok(Self::PrefetchIneligibleRetryAfter),
                 "PrefetchIsPrivacyDecoy" => Ok(Self::PrefetchIsPrivacyDecoy),
                 "PrefetchIsStale" => Ok(Self::PrefetchIsStale),
-                "PrefetchNotEligibleBrowserContextOffTheRecord" => {
-                    Ok(Self::PrefetchNotEligibleBrowserContextOffTheRecord)
-                }
-                "PrefetchNotEligibleDataSaverEnabled" => {
-                    Ok(Self::PrefetchNotEligibleDataSaverEnabled)
-                }
+                "PrefetchNotEligibleBrowserContextOffTheRecord" => Ok(Self::PrefetchNotEligibleBrowserContextOffTheRecord),
+                "PrefetchNotEligibleDataSaverEnabled" => Ok(Self::PrefetchNotEligibleDataSaverEnabled),
                 "PrefetchNotEligibleExistingProxy" => Ok(Self::PrefetchNotEligibleExistingProxy),
-                "PrefetchNotEligibleHostIsNonUnique" => {
-                    Ok(Self::PrefetchNotEligibleHostIsNonUnique)
-                }
-                "PrefetchNotEligibleNonDefaultStoragePartition" => {
-                    Ok(Self::PrefetchNotEligibleNonDefaultStoragePartition)
-                }
-                "PrefetchNotEligibleSameSiteCrossOriginPrefetchRequiredProxy" => {
-                    Ok(Self::PrefetchNotEligibleSameSiteCrossOriginPrefetchRequiredProxy)
-                }
-                "PrefetchNotEligibleSchemeIsNotHttps" => {
-                    Ok(Self::PrefetchNotEligibleSchemeIsNotHttps)
-                }
+                "PrefetchNotEligibleHostIsNonUnique" => Ok(Self::PrefetchNotEligibleHostIsNonUnique),
+                "PrefetchNotEligibleNonDefaultStoragePartition" => Ok(Self::PrefetchNotEligibleNonDefaultStoragePartition),
+                "PrefetchNotEligibleSameSiteCrossOriginPrefetchRequiredProxy" => Ok(Self::PrefetchNotEligibleSameSiteCrossOriginPrefetchRequiredProxy),
+                "PrefetchNotEligibleSchemeIsNotHttps" => Ok(Self::PrefetchNotEligibleSchemeIsNotHttps),
                 "PrefetchNotEligibleUserHasCookies" => Ok(Self::PrefetchNotEligibleUserHasCookies),
-                "PrefetchNotEligibleUserHasServiceWorker" => {
-                    Ok(Self::PrefetchNotEligibleUserHasServiceWorker)
-                }
-                "PrefetchNotEligibleUserHasServiceWorkerNoFetchHandler" => {
-                    Ok(Self::PrefetchNotEligibleUserHasServiceWorkerNoFetchHandler)
-                }
-                "PrefetchNotEligibleRedirectFromServiceWorker" => {
-                    Ok(Self::PrefetchNotEligibleRedirectFromServiceWorker)
-                }
-                "PrefetchNotEligibleRedirectToServiceWorker" => {
-                    Ok(Self::PrefetchNotEligibleRedirectToServiceWorker)
-                }
-                "PrefetchNotEligibleBatterySaverEnabled" => {
-                    Ok(Self::PrefetchNotEligibleBatterySaverEnabled)
-                }
-                "PrefetchNotEligiblePreloadingDisabled" => {
-                    Ok(Self::PrefetchNotEligiblePreloadingDisabled)
-                }
+                "PrefetchNotEligibleUserHasServiceWorker" => Ok(Self::PrefetchNotEligibleUserHasServiceWorker),
+                "PrefetchNotEligibleUserHasServiceWorkerNoFetchHandler" => Ok(Self::PrefetchNotEligibleUserHasServiceWorkerNoFetchHandler),
+                "PrefetchNotEligibleRedirectFromServiceWorker" => Ok(Self::PrefetchNotEligibleRedirectFromServiceWorker),
+                "PrefetchNotEligibleRedirectToServiceWorker" => Ok(Self::PrefetchNotEligibleRedirectToServiceWorker),
+                "PrefetchNotEligibleBatterySaverEnabled" => Ok(Self::PrefetchNotEligibleBatterySaverEnabled),
+                "PrefetchNotEligiblePreloadingDisabled" => Ok(Self::PrefetchNotEligiblePreloadingDisabled),
                 "PrefetchNotFinishedInTime" => Ok(Self::PrefetchNotFinishedInTime),
                 "PrefetchNotStarted" => Ok(Self::PrefetchNotStarted),
                 "PrefetchNotUsedCookiesChanged" => Ok(Self::PrefetchNotUsedCookiesChanged),
@@ -897,6 +773,7 @@ pub mod types {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub activation_value: Option<String>,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
@@ -906,16 +783,15 @@ pub mod methods {
 
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {}
+    pub struct Enable {
+    }
 
     impl Enable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -927,16 +803,15 @@ pub mod methods {
 
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -945,6 +820,7 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Preload.disable";
     }
+
 }
 
 /// CDP events for this domain.
@@ -1008,9 +884,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("Preload.preloadEnabledStateUpdated")
-                .await
+            target.event_stream("Preload.preloadEnabledStateUpdated").await
         }
     }
 
@@ -1081,9 +955,8 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("Preload.preloadingAttemptSourcesUpdated")
-                .await
+            target.event_stream("Preload.preloadingAttemptSourcesUpdated").await
         }
     }
+
 }

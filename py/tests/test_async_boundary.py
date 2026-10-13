@@ -156,6 +156,25 @@ class TestErrorPropagation:
             )
 
 
+class TestResponseBody:
+    """Response body extraction accepts an explicit positive size bound."""
+
+    @pytest.mark.asyncio
+    async def test_limit_is_required_by_keyword_and_must_be_positive(self, tmp_path: Path) -> None:
+        browser, tab = await shadowdriver.ensure_browser(
+            profile_dir=tmp_path / "profile",
+            persistent=False,
+        )
+        try:
+            with pytest.raises(ValueError, match="max_bytes must be positive"):
+                await tab.response_body("request-id", max_bytes=0)
+            with pytest.raises(TypeError):
+                await tab.response_body("request-id", 1)  # type: ignore[call-arg]
+        finally:
+            await tab.close()
+            await browser.close(terminate=True)
+
+
 class TestCallbacks:
     """Python callback errors follow the documented contract: a raising
     callback must not crash the process, and async callbacks are scheduled
