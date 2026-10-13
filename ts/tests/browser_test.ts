@@ -13,6 +13,55 @@ Deno.test("Browser new_tab closes a target when attachment fails", async () => {
   } finally { await browser.close(); await peer.close(); }
 });
 
+Deno.test("Browser network response aliases share metadata and remain scoped to their tab session", async () => {
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Test.emitNetworkEvents") {
+      const params = {
+        requestId: "req-2",
+        type: "Media",
+        response: {
+          url: "https://example.com/v.mp4",
+          status: 206,
+          mimeType: "video/mp4",
+          headers: { "content-range": "bytes 0-9/100", "x-count": 2 },
+        },
+      };
+      peer.event(socket, "Network.responseReceived", params, command.sessionId);
+      peer.event(socket, "Network.responseReceived", params, "other-session");
+      peer.event(socket, "Network.loadingFinished", { requestId: "req-2", timestamp: 9 }, command.sessionId);
+      peer.event(socket, "Network.loadingFinished", { requestId: "req-2", timestamp: 9 }, "other-session");
+      peer.reply(command, socket);
+      return;
+    }
+    peer.respond(command, socket);
+  });
+  const browser = await Browser.connect({ control_url: peer.endpoint });
+  const tab = await browser.new_tab();
+  const started: unknown[] = [];
+  const completed: unknown[] = [];
+  const loadingFinished: unknown[] = [];
+  try {
+    tab.add_handler("network.responseStarted", (params) => started.push(params));
+    tab.add_handler("network.responseCompleted", (params) => completed.push(params));
+    tab.add_handler("Network.loadingFinished", (params) => loadingFinished.push(params));
+    await tab.command("Test.emitNetworkEvents");
+
+    const expected = [{
+      context: tab.context,
+      request: { request: "req-2", destination: "video" },
+      response: {
+        url: "https://example.com/v.mp4",
+        status: 206,
+        mimeType: "video/mp4",
+        headers: [{ name: "content-range", value: "bytes 0-9/100" }, { name: "x-count", value: "2" }],
+      },
+    }];
+    equal(started, expected);
+    equal(completed, expected);
+    equal(loadingFinished, [{ requestId: "req-2", timestamp: 9 }]);
+  } finally { await tab.close(); await browser.close(); await peer.close(); }
+});
+
 Deno.test("BrowserSessionContext shares one acquisition across concurrent enter calls", async () => {
   const peer = new CdpPeer();
   const context = browser_session({ control_url: peer.endpoint });

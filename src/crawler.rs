@@ -370,7 +370,7 @@ impl CrawlerSession {
                             .is_err()
                         {
                             process::terminate_profile_processes(&opts.profile_dir);
-                            crate::chromium::cleanup_chromium_profile(&opts.profile_dir);
+                            process::cleanup_chromium_profile(&opts.profile_dir);
                         } else {
                             return Ok(connect_chromium(
                                 conn,
@@ -397,7 +397,7 @@ impl CrawlerSession {
         }
 
         if opts.persistent {
-            crate::chromium::cleanup_chromium_profile(&opts.profile_dir);
+            process::cleanup_chromium_profile(&opts.profile_dir);
             if process::browser_pid_alive(&opts.profile_dir) {
                 return Err(CrawlerError::backend(
                     BackendErrorKind::Process,

@@ -679,13 +679,30 @@ impl BrowserChild {
     pub(crate) fn new(child: std::process::Child, profile: PathBuf) -> Self {
         Self { child: Some(child), profile }
     }
-    #[cfg(test)]
     pub(crate) fn id(&self) -> u32 { self.child.as_ref().unwrap().id() }
+    pub(crate) fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.child.as_mut().unwrap().try_wait()
+    }
     pub(crate) fn into_child(mut self) -> std::process::Child { self.child.take().unwrap() }
     pub(crate) async fn terminate(self) {
         let profile = self.profile.clone();
         drop(self);
         wait_for_browser_cleanup(&profile).await;
+    }
+}
+
+pub(crate) fn cleanup_chromium_profile(profile_dir: &Path) {
+    for file in &[
+        "SingletonLock",
+        "SingletonSocket",
+        "SingletonCookie",
+        "DevToolsActivePort",
+        "devtools-port",
+        "browser-pid",
+    ] {
+        let path = profile_dir.join(file);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&path);
     }
 }
 
@@ -696,9 +713,9 @@ fn reap_browser(mut child: std::process::Child, profile: PathBuf) {
     for descendant in descendants { kill_process(descendant); }
     if let Err(error) = child.wait() { tracing::error!(%error, "reap Chromium child failed"); return; }
     if read_browser_pid(&profile) == Some(pid) {
-        clear_browser_pid(&profile);
-        let _ = fs::remove_file(profile.join("devtools-port"));
-        let _ = fs::remove_file(profile.join("DevToolsActivePort"));
+        // Finish profile cleanup inside the registered reaper so a new
+        // launch cannot race old cleanup after acquiring the same profile.
+        cleanup_chromium_profile(&profile);
     }
 }
 

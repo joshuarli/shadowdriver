@@ -25,7 +25,7 @@ use crate::cdp::subscriptions::{ObserverScope, SubscriptionConfig};
 use crate::cdp::{
     CdpMetricsRegistry, CdpTransportMetrics, Connection, ConnectionOptions, ConnectionRole, Session,
 };
-use crate::process;
+use crate::process::{self, cleanup_chromium_profile};
 use crate::{
     ActiveNetworkSnapshot, BrowserCommonOptions, BrowserError, BrowserLaunchPolicy,
     BrowserSessionProvenance, CaptureComponentProvenance, ChromiumLiveStats, ChromiumProcessStats,
@@ -930,6 +930,8 @@ async fn observed_extension_ids(conn: &CdpConnection) -> Result<Vec<String>, Str
     Ok(ids)
 }
 
+type PoolTermination = Arc<crate::rt::sync::AsyncMutex<Option<rt::JoinHandle<()>>>>;
+
 pub struct Pool {
     opts: Options,
     sem: Arc<Semaphore>,
@@ -940,7 +942,8 @@ pub struct Pool {
     cdp_metrics: Arc<CdpMetricsRegistry>,
     active_tabs: Arc<crate::rt::sync::AsyncMutex<Vec<TabHandle>>>,
     active_tab_high_water: Arc<AtomicUsize>,
-    state: crate::rt::sync::AsyncMutex<BrowserState>,
+    state: Arc<crate::rt::sync::AsyncMutex<BrowserState>>,
+    termination: Mutex<Option<PoolTermination>>,
     /// Immutable snapshots, recorded once per process generation. Renders
     /// retain only the generation number to avoid copying provenance vectors
     /// on every page.
@@ -969,7 +972,7 @@ struct TabHandle {
 struct BrowserState {
     conn: Option<CdpConnection>,
     browser_ws_url: String,
-    child: Option<Child>,
+    child: Option<process::BrowserChild>,
     /// HTTP or ws control URL used to reconnect the WebSocket without
     /// relaunching the browser process. For a managed browser this is
     /// `http://127.0.0.1:{port}`; for `--control-url` it's the user-provided
@@ -1073,7 +1076,7 @@ impl Pool {
         let emergency_pid = state
             .child
             .as_ref()
-            .map(std::process::Child::id)
+            .map(process::BrowserChild::id)
             .unwrap_or_default();
         let emergency_owns_browser = state.owns_browser;
         let initial_provenance = state
@@ -1096,7 +1099,8 @@ impl Pool {
             cdp_metrics,
             active_tabs: Arc::new(crate::rt::sync::AsyncMutex::new(Vec::new())),
             active_tab_high_water: Arc::new(AtomicUsize::new(0)),
-            state: crate::rt::sync::AsyncMutex::new(state),
+            state: Arc::new(crate::rt::sync::AsyncMutex::new(state)),
+            termination: Mutex::new(None),
             provenance_by_generation: Mutex::new(provenance_by_generation),
             active: AtomicUsize::new(0),
             terminated: AtomicBool::new(false),
@@ -1309,7 +1313,7 @@ impl Pool {
             .len();
         let browser_pid = {
             let state = lock_async_named(&self.state, "pool.state").await;
-            state.child.as_ref().map(std::process::Child::id)
+            state.child.as_ref().map(process::BrowserChild::id)
         };
         let browser_pids = browser_pid
             .map(process::process_tree_pids)
@@ -2802,7 +2806,7 @@ impl Pool {
                 state
                     .child
                     .as_ref()
-                    .map(std::process::Child::id)
+                    .map(process::BrowserChild::id)
                     .unwrap_or_default(),
                 Ordering::Release,
             );
@@ -2852,79 +2856,67 @@ impl Pool {
         }
     }
 
-    /// Sync cleanup used by Drop. Uses get_mut() to avoid locking since we
-    /// have &mut self. Only meaningful when terminate() hasn't already run.
+    /// Start teardown without blocking the caller. The worker owns the state
+    /// until child reaping and profile cleanup complete, including after Drop.
     pub fn close(&mut self) {
-        if self.terminated.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        let state = self.state.get_mut();
-        state.conn.take();
-        if let Some(mut child) = state.child.take() {
-            process::kill_process_group(child.id());
-            let _ = child.wait();
-        }
-        if self.opts.control_url.is_none() && state.owns_browser {
-            process::terminate_profile_processes(&self.opts.profile_dir);
-            cleanup_chromium_profile(&self.opts.profile_dir);
-        }
+        self.start_termination();
     }
 
-    /// Async teardown — the primary shutdown path called after all workers
-    /// are joined. Always acquires the state lock (using .await, not
-    /// try_lock) so the WebSocket reader task is reliably signalled via
-    /// write_tx drop. The blocking process cleanup runs on a blocking
-    /// thread so it doesn't stall the async runtime.
-    pub async fn terminate(&self) {
-        if self.terminated.swap(true, Ordering::SeqCst) {
-            return;
+    fn start_termination(&self) -> PoolTermination {
+        let mut termination = self.termination.lock().unwrap();
+        if let Some(worker) = &*termination {
+            return worker.clone();
         }
-        let active_tabs = {
-            let mut active_tabs = lock_async_named(&self.active_tabs, "pool.active_tabs").await;
-            std::mem::take(&mut *active_tabs)
-        };
-        let (conn, child, owns_browser) = {
-            let mut state = lock_async_named(&self.state, "pool.state").await;
-            (state.conn.take(), state.child.take(), state.owns_browser)
-        };
-        // A managed browser is about to be terminated below. Closing a large
-        // active set one Target.closeTarget command at a time can itself hang
-        // teardown behind the saturated control transport, and has no effect
-        // on the final browser state. An externally controlled browser must
-        // retain the graceful per-target close behavior.
-        if !owns_browser && let Some(conn) = &conn {
-            for tab in active_tabs {
-                let _ = close_target(conn, &tab.target_id).await;
+        // Publish shutdown before the worker waits for locks, preventing
+        // concurrent renders from admitting work or launching a replacement.
+        self.terminated.store(true, Ordering::SeqCst);
+        let state = self.state.clone();
+        let active_tabs = self.active_tabs.clone();
+        let worker = rt::spawn(async move {
+            let active_tabs = {
+                let mut tabs = active_tabs.lock().await;
+                std::mem::take(&mut *tabs)
+            };
+            let (conn, child, owns_browser) = {
+                let mut state = state.lock().await;
+                (state.conn.take(), state.child.take(), state.owns_browser)
+            };
+            // External browsers retain graceful per-target closure. Managed
+            // targets end with their process, avoiding a saturated transport.
+            if !owns_browser && let Some(conn) = &conn {
+                for tab in active_tabs {
+                    let _ = close_target(conn, &tab.target_id).await;
+                }
+            }
+            drop(conn);
+            if let Some(child) = child {
+                child.terminate().await;
+            }
+
+        });
+        let worker = Arc::new(crate::rt::sync::AsyncMutex::new(Some(worker)));
+        *termination = Some(worker.clone());
+        worker
+    }
+
+    /// Stop admission and await the shared teardown worker. Cancelling a
+    /// waiter leaves cleanup running; subsequent calls await the same worker.
+    pub async fn terminate(&self) {
+        let worker = self.start_termination();
+        let mut pending = worker.lock().await;
+        if let Some(task) = pending.as_mut() {
+            if let Err(error) = task.await {
+                tracing::error!(%error, "browser teardown worker failed");
             }
         }
-        // Drop conn first; dropping conn's write_tx signals the reader task
-        // to send a close frame and exit.
-        drop(conn);
-        if let Some(mut child) = child {
-            let pid = child.id();
-            rt::spawn_blocking(move || {
-                process::kill_process_group(pid);
-            })
-            .await
-            .ok();
-            let _ = child.wait();
-        }
-        if self.opts.control_url.is_none() && owns_browser {
-            let profile_dir = self.opts.profile_dir.clone();
-            rt::spawn_blocking(move || {
-                process::terminate_profile_processes(&profile_dir);
-                cleanup_chromium_profile(&profile_dir);
-            })
-            .await
-            .ok();
-        }
+        *pending = None;
     }
 }
 
 impl Drop for Pool {
     fn drop(&mut self) {
-        // close() checks the terminated flag, so if terminate().await
-        // already ran this is a cheap no-op.
+        // Starting teardown again reuses the existing worker. Dropping its
+        // handle detaches it, so cancellation never interrupts cleanup.
         self.close();
     }
 }
@@ -4001,7 +3993,7 @@ async fn launch_managed_browser(
         return Ok(BrowserState {
             conn: Some(conn),
             browser_ws_url,
-            child: Some(child.into_child()),
+            child: Some(child),
             control_url: format!("http://127.0.0.1:{port}"),
             owns_browser: true,
             generation: 0,
@@ -4209,20 +4201,6 @@ fn set_developer_mode_pref(profile_dir: &Path) {
         .and_then(|mut file| file.write_all(json_bytes.as_bytes()));
 }
 
-pub(crate) fn cleanup_chromium_profile(profile_dir: &Path) {
-    for file in &[
-        "SingletonLock",
-        "SingletonSocket",
-        "SingletonCookie",
-        "DevToolsActivePort",
-        "devtools-port",
-        "browser-pid",
-    ] {
-        let path = profile_dir.join(file);
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_dir_all(&path);
-    }
-}
 
 fn managed_profile_dir(root: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(root).map_err(|e| format!("create Chromium profile root: {e}"))?;
@@ -5439,6 +5417,166 @@ impl Drop for ActiveRenderGuard<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ownership_test_pool(profile: PathBuf, child: process::BrowserChild) -> Pool {
+        let pid = child.id();
+        Pool {
+            opts: Options {
+                common: BrowserCommonOptions {
+                    headless: true,
+                    workers: 1,
+                    settle: Duration::from_secs(1),
+                    render_timeout: Duration::from_secs(30),
+                    scroll: false,
+                    locale: "en-US".to_string(),
+                    timezone_id: "America/Los_Angeles".to_string(),
+                    load_deferred_before_frames: true,
+                    document_start_hooks: Vec::new(),
+                    pre_capture_hooks: Vec::new(),
+                    http_only: false,
+                    collect_assets: true,
+                    body_concurrency_per_tab: 2,
+                    ignored_target_url_prefixes: Vec::new(),
+                    tab_jitter: Duration::ZERO,
+                    visual_stability: crate::VisualStabilityMode::LayoutOnly,
+                    visual_stability_tolerance_bytes: 0,
+                },
+                binary: PathBuf::from("unused"), profile_dir: profile.clone(), control_url: None,
+                fresh_browser: true, extensions: Vec::new(), stealth: false,
+                debug_trace_dir: None, user_agent: String::new(), startup_environment: None,
+            },
+            sem: Arc::new(Semaphore::new(1)), get_body_sem: Arc::new(Semaphore::new(1)),
+            tab_connect_sem: Arc::new(Semaphore::new(1)), tab_close_sem: Arc::new(Semaphore::new(1)),
+            tab_startup_metrics: Arc::new(TabStartupMetrics::new(1)),
+            cdp_metrics: Arc::new(CdpMetricsRegistry::default()),
+            active_tabs: Arc::new(rt::sync::AsyncMutex::new(Vec::new())),
+            active_tab_high_water: Arc::new(AtomicUsize::new(0)),
+            state: Arc::new(rt::sync::AsyncMutex::new(BrowserState {
+                conn: None, browser_ws_url: String::new(), child: Some(child),
+                control_url: String::new(), owns_browser: true, generation: 0, provenance: None,
+            })),
+            termination: Mutex::new(None),
+            provenance_by_generation: Mutex::new(FxHashMap::default()),
+            active: AtomicUsize::new(0), terminated: AtomicBool::new(false),
+            emergency: Arc::new(EmergencyTermination {
+                pid: AtomicU32::new(pid), owns_browser: AtomicBool::new(true),
+                stopping: AtomicBool::new(false),
+            }),
+        }
+    }
+
+    #[test]
+    fn cancelled_browser_state_initialization_reaps_child() {
+        let profile = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".work/tmp").join(format!("shadowdriver-state-cancel-{}", std::process::id()));
+        std::fs::create_dir_all(&profile).unwrap();
+        let child = process::BrowserChild::new(
+            Command::new("sleep").arg("60").process_group(0).spawn().unwrap(), profile.clone(),
+        );
+        let pid = child.id();
+        process::save_browser_pid(&profile, pid);
+        let state = BrowserState {
+            conn: None, browser_ws_url: String::new(), child: Some(child),
+            control_url: String::new(), owns_browser: true, generation: 0, provenance: None,
+        };
+        let reaped = async_io::block_on(async {
+            let mut initializing = Box::pin(async move {
+                let state = state;
+                futures_lite::future::pending::<()>().await;
+                state
+            });
+            assert!(futures_lite::future::poll_once(&mut initializing).await.is_none());
+            drop(initializing);
+            process::wait_for_browser_cleanup(&profile).await;
+            rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid as i32).unwrap()).is_err() && !profile.join("browser-pid").exists()
+        });
+        std::fs::remove_dir_all(profile).unwrap();
+        assert!(reaped, "cancelled state initialization abandoned its child");
+    }
+
+    #[test]
+    fn cancelled_pool_termination_can_be_awaited_again() {
+        let profile = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".work/tmp").join(format!("shadowdriver-pool-cancel-{}", std::process::id()));
+        std::fs::create_dir_all(&profile).unwrap();
+        let child = process::BrowserChild::new(
+            Command::new("sleep").arg("60").process_group(0).spawn().unwrap(), profile.clone(),
+        );
+        let pid = child.id();
+        process::save_browser_pid(&profile, pid);
+        let pool = ownership_test_pool(profile.clone(), child);
+        let reaped = async_io::block_on(async {
+            let held = pool.active_tabs.lock().await;
+            let mut closing = Box::pin(pool.terminate());
+            assert!(futures_lite::future::poll_once(&mut closing).await.is_none());
+            drop(closing);
+            drop(held);
+            pool.terminate().await;
+            rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid as i32).unwrap()).is_err() && !profile.join("browser-pid").exists()
+        });
+        drop(pool);
+        std::fs::remove_dir_all(profile).unwrap();
+        assert!(reaped, "cancelled pool termination abandoned its child");
+    }
+
+    #[test]
+    fn dropped_pool_keeps_teardown_until_child_is_reaped() {
+        let profile = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".work/tmp")
+            .join(format!("shadowdriver-pool-drop-{}", std::process::id()));
+        std::fs::create_dir_all(&profile).unwrap();
+        let child = process::BrowserChild::new(
+            Command::new("sleep").arg("60").process_group(0).spawn().unwrap(), profile.clone(),
+        );
+        let pid = child.id();
+        process::save_browser_pid(&profile, pid);
+        std::fs::write(profile.join("SingletonLock"), "owned").unwrap();
+        let pool = ownership_test_pool(profile.clone(), child);
+        async_io::block_on(async {
+            let state = pool.state.clone();
+            let held = state.lock().await;
+            let worker = pool.start_termination();
+            drop(pool);
+            // Drop must finish even while the worker cannot take the state.
+            assert!(held.child.is_some());
+            drop(held);
+            let mut task = worker.lock().await;
+            task.as_mut().unwrap().await.unwrap();
+            *task = None;
+        });
+        assert!(rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid as i32).unwrap()).is_err());
+        assert!(!profile.join("browser-pid").exists());
+        assert!(!profile.join("SingletonLock").exists());
+        std::fs::remove_dir_all(profile).unwrap();
+    }
+
+    #[test]
+    fn external_browser_termination_preserves_process_and_profile() {
+        let profile = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".work/tmp")
+            .join(format!("shadowdriver-pool-external-{}", std::process::id()));
+        std::fs::create_dir_all(&profile).unwrap();
+        let child = process::BrowserChild::new(
+            Command::new("sleep").arg("60").process_group(0).spawn().unwrap(), profile.clone(),
+        );
+        let pid = child.id();
+        process::save_browser_pid(&profile, pid);
+        std::fs::write(profile.join("SingletonLock"), "owned").unwrap();
+        let mut pool = ownership_test_pool(profile.clone(), child);
+        pool.opts.control_url = Some("ws://external".into());
+        let child = async_io::block_on(async {
+            let child = {
+                let mut state = pool.state.lock().await;
+                state.owns_browser = false;
+                state.child.take().unwrap()
+            };
+            pool.terminate().await;
+            child
+        });
+        let survived = rustix::process::test_kill_process(
+            rustix::process::Pid::from_raw(pid as i32).unwrap(),
+        ).is_ok() && profile.join("browser-pid").exists() && profile.join("SingletonLock").exists();
+        drop(pool);
+        async_io::block_on(child.terminate());
+        std::fs::remove_dir_all(profile).unwrap();
+        assert!(survived, "pool terminated an externally owned browser");
+    }
 
     #[test]
     fn completed_main_document_wins_over_later_document_failure() {

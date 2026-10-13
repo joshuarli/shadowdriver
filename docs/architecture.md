@@ -35,6 +35,12 @@ Profile cleanup verifies the kernel-reported executable and exact
 `--user-data-dir` argument before signalling a process selected by a PID marker
 or process enumeration. It captures descendants before stopping the root.
 
+Rust pools retain the managed-child guard through initialization and browser
+replacement. `Pool::terminate().await` waits for a shared teardown worker; a
+cancelled waiter leaves cleanup running, and dropping the pool detaches the
+worker without blocking. The Python pool bridge also keeps its underlying
+operation running when the Python await is cancelled.
+
 If a connection dies, the pool first reconnects to the same browser process.
 Only a real process replacement advances the browser generation and causes the
 pool to capture new process provenance. Browser statistics remain available

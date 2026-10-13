@@ -11,7 +11,9 @@ import { boundedText, parseCapture, parseFingerprint } from "./capture.ts";
 import { snapshotPolicy } from "./policy.ts";
 import { captureVisual } from "./visual.ts";
 import {
+  BackendError,
   BrowserCommonOptions,
+  BrowserCrashedError,
   BrowserError,
   BrowserOptions,
   ChromiumBackendOptions,
@@ -57,6 +59,7 @@ interface MutableObservation {
 }
 
 interface ResponseInfo {
+  sessionId: string;
   url: string;
   content_type: string;
   metadata: ResponseMetadata;
@@ -108,7 +111,7 @@ export class Pool {
     launchOptions.fresh_browser = backend.fresh_browser;
     let browser: Browser;
     try { browser = await Browser.connect(launchOptions); }
-    catch (error) { throw new BrowserError("backend", error instanceof Error ? error.message : String(error), undefined, undefined, undefined, "chromium"); }
+    catch (error) { throw browserAcquisitionError(error); }
     return new Pool(browser, common);
   }
 
@@ -213,7 +216,7 @@ export class Pool {
     });
 
     const responseReceived = tab._connection().subscribe(Network.events.responseReceived, (params, sessionId) => {
-      if (!tab._ownsSession(sessionId)) return;
+      if (sessionId === undefined || !tab._ownsSession(sessionId)) return;
       if (!isRecord(params)) return;
       const requestId = jsonString(params, "requestId");
       const response = params.response;
@@ -224,6 +227,7 @@ export class Pool {
       const headers = headersFromJson(response.headers);
       const metadata = createMetadata(status, headers);
       const info: ResponseInfo = {
+        sessionId,
         url: urlValue,
         content_type: contentType,
         metadata,
@@ -258,7 +262,7 @@ export class Pool {
         let release: (() => void) | undefined;
         try {
           release = await bodySlots.acquire(signal);
-          const bodyResult = await tab._sendInSession(sessionId, Network.getResponseBody({ requestId }));
+          const bodyResult = await tab._sendInSession(info.sessionId, Network.getResponseBody({ requestId }));
           if (!isRecord(bodyResult)) return;
           const text = jsonString(bodyResult, "body");
           const base64Encoded = bodyResult.base64Encoded === true;
@@ -333,12 +337,15 @@ export class Pool {
           if (hook.failure_policy === HookFailurePolicy.FAIL_RENDER) throw new BrowserError("protocol", `hook ${hook.id} failed: ${message}`, url);
         }
       }
-      await tab._trackChildren(async (sessionId, type) => {
-        // Worker HTTP requests are intercepted by their owning page; workers do not expose Fetch.
-        if (type === "iframe" || type === "page") await enableNetworkPolicy(sessionId);
-        if (type === "iframe" || type === "page") {
-          for (const hook of docHooks) await tab._sendInSession(sessionId, Page.addScriptToEvaluateOnNewDocument({ source: hook.source }));
-        }
+      await tab._trackChildren({
+        pauseOnStart: policy.load_deferred_before_frames || restricted,
+        configure: async (sessionId, type) => {
+          // Worker HTTP requests are intercepted by their owning page; workers do not expose Fetch.
+          if (type === "iframe" || type === "page") await enableNetworkPolicy(sessionId);
+          if (type === "iframe" || type === "page") {
+            for (const hook of docHooks) await tab._sendInSession(sessionId, Page.addScriptToEvaluateOnNewDocument({ source: hook.source }));
+          }
+        },
       });
 
       const navStart = performance.now();
@@ -820,6 +827,15 @@ function elapsedNs(startedAt: number): number {
 
 function toBrowserError(error: unknown, url: string): BrowserError {
   return ensureBrowserError(error, url);
+}
+
+function browserAcquisitionError(error: unknown): BrowserError {
+  if (error instanceof BackendError || error instanceof BrowserCrashedError || error instanceof BrowserError) {
+    return ensureBrowserError(error);
+  }
+  const failure = new BrowserError("backend", error instanceof Error ? error.message : String(error), undefined, undefined, undefined, "chromium");
+  Object.defineProperty(failure, "cause", { value: error });
+  return failure;
 }
 
 function normalizeError(error: unknown): Error {

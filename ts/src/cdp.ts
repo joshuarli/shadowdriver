@@ -7,7 +7,7 @@ import {
   ProtocolError,
   UblockError,
 } from "./types.ts";
-import type { JSONValue } from "./types.ts";
+import type { BrowserErrorKind, JSONValue } from "./types.ts";
 import type { CdpCommand, CdpEvent } from "./protocol.ts";
 
 export type CdpHandler = (params: JSONValue, sessionId?: string) => void | Promise<void>;
@@ -314,6 +314,8 @@ export async function resolveControlEndpoint(controlUrl: string): Promise<string
 export function ensureBrowserError(error: unknown, url?: string): BrowserError {
   if (error instanceof BrowserError) return error;
   const message = error instanceof Error ? error.message : String(error);
+  if (error instanceof BackendError) return browserErrorWithCause("backend", error, url);
+  if (error instanceof BrowserCrashedError) return browserErrorWithCause("browser_crashed", error, url);
   if (/closed|websocket|connection/i.test(message)) {
     return new BrowserError("connection_dead", message, url, undefined, undefined, "chromium");
   }
@@ -321,6 +323,12 @@ export function ensureBrowserError(error: unknown, url?: string): BrowserError {
     return new BrowserError("backend", message, url, undefined, undefined, "chromium");
   }
   return new BrowserError("protocol", message, url, undefined, undefined, "chromium");
+}
+
+function browserErrorWithCause(kind: BrowserErrorKind, cause: Error, url?: string): BrowserError {
+  const error = new BrowserError(kind, cause.message, url, undefined, undefined, "chromium");
+  Object.defineProperty(error, "cause", { value: cause });
+  return error;
 }
 
 export function browserFailure(error: unknown): Error {
