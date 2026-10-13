@@ -66,6 +66,7 @@ pub mod types {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub layout_shift_details: Option<LayoutShift>,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
@@ -83,12 +84,11 @@ pub mod methods {
 
     impl Enable {
         pub fn new(event_types: Vec<String>) -> Self {
-            Self { event_types }
+            Self {
+                event_types,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -97,6 +97,7 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "PerformanceTimeline.enable";
     }
+
 }
 
 /// CDP events for this domain.
@@ -119,9 +120,8 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("PerformanceTimeline.timelineEventAdded")
-                .await
+            target.event_stream("PerformanceTimeline.timelineEventAdded").await
         }
     }
+
 }

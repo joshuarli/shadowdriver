@@ -22,10 +22,7 @@ pub mod methods {
                 event_name: event_name.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -49,10 +46,7 @@ pub mod methods {
                 event_name: event_name.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -65,16 +59,15 @@ pub mod methods {
     /// Removes all breakpoints
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -83,4 +76,5 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "EventBreakpoints.disable";
     }
+
 }

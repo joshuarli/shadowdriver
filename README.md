@@ -65,13 +65,13 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 ## Deno TypeScript
 
-Install Deno 2 separately. The TypeScript SDK is source in this repository.
+Install Deno 2 and pnpm 11.0.2 separately. The TypeScript SDK is source in this repository.
 From a checkout, install its dependencies and import `./mod.ts` from a file in
 `ts/`:
 
 ```sh
 cd ts
-deno ci
+pnpm install --frozen-lockfile
 ```
 
 ```ts

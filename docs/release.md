@@ -39,21 +39,14 @@ license entry from the individual Cargo package listing because maturin combines
 the workspace and Python crate lists; the repository root and `py/LICENSE`
 remain present and identical in the source distribution.
 
-Building the wheel *from* the generated sdist is a second, separate build:
-maturin trims the sdist's workspace `Cargo.toml` to `py`'s actual
-path-dependency closure, which drops `shadowdriver-cdp-codegen` (the runtime
-crate does not depend on it) — but ships this checkout's untrimmed
-`Cargo.lock` alongside it. A `--locked` build of that trimmed manifest cannot
-succeed: the lock file necessarily contains entries (`fs2`, `tempfile`, and
-codegen's other exclusive dependencies) that the trimmed member set no longer
-resolves, and `syn`'s single remaining version loses its disambiguating
-`syn 2.0.118` key once codegen's own `syn 3.0.6` requirement drops out. `[tool.maturin]`
-in `py/pyproject.toml` therefore sets `offline = true` instead of `locked =
-true` for this build: still no network access, but cargo may reconcile the
-lock file for the trimmed member set using the local registry cache. This
-does not weaken the everyday `uv sync`/`maturin develop` path, which builds
-directly from the untrimmed checkout and still matches its `Cargo.lock`
-exactly.
+Maturin trims a generated sdist's workspace to the Python crate's runtime
+path-dependency closure while retaining the checkout's Cargo.lock. Cargo may
+need to reconcile that lock with the trimmed workspace, so source builds do
+not force `--locked`. Clean source installations permit registry access to
+fetch crates; package-wide offline mode is disabled. The maintainer release
+command still passes `--offline` after the checkout checks have populated the
+local Cargo cache. Ordinary checkout builds can use `--locked` against the
+untrimmed workspace.
 
 ## Future publishing
 

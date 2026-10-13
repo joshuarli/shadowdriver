@@ -10,7 +10,7 @@ Run commands from the repository root unless noted otherwise.
 | Optimized Rust build | `cargo build --profile dist` |
 | Build browser scripts | `npm --prefix js run build` |
 | Check browser scripts | `npm --prefix js ci && npm --prefix js run check` |
-| Check the Deno SDK | `cd ts && deno ci && deno task typecheck && deno task test` |
+| Check the Deno SDK | `cd ts && pnpm install --frozen-lockfile && pnpm run typecheck && pnpm run test` |
 | Regenerate CDP bindings offline | `cargo run -p shadowdriver-cdp-codegen -- generate` |
 | Check generated CDP bindings | `cargo run -p shadowdriver-cdp-codegen -- check` |
 | Refresh the pinned CDP snapshot | `cargo run -p shadowdriver-cdp-codegen -- update <immutable-commit>` |
@@ -20,11 +20,12 @@ Run commands from the repository root unless noted otherwise.
 [release](release.md). `make lint` runs auto-fixing formatters and linters, so
 it is not a check-only command.
 
-The Deno SDK reads its package scripts from `ts/package.json` and installs
-dependencies from the checked-in lockfile with `deno ci`. To refresh its
+The Deno SDK uses Deno at runtime and pnpm 11.0.2 for dependency installation
+and package scripts. `pnpm install --frozen-lockfile` installs from
+`ts/pnpm-lock.yaml`; Deno lockfile generation is disabled. To refresh its
 embedded browser programs, rebuild `js/generated/` first, then run
-`deno task scripts:generate` from `ts/`. Refresh protocol bindings from the
-pinned snapshots with `deno task protocol:generate` from `ts/`.
+`pnpm run scripts:generate` from `ts/`. Refresh protocol bindings from the
+pinned snapshots with `pnpm run protocol:generate` from `ts/`.
 
 ## Boundaries
 

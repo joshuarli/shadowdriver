@@ -171,6 +171,7 @@ pub mod types {
         /// Specifies cumulative CPU usage in seconds across all threads of the process since the process start.
         pub cpu_time: f64,
     }
+
 }
 
 /// Response types returned by methods in this domain.
@@ -203,27 +204,27 @@ pub mod responses {
         /// An array of process info blocks.
         pub process_info: Vec<types::ProcessInfo>,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::responses;
     use super::types;
+    use super::responses;
 
     /// Returns information about the system.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetInfo {}
+    pub struct GetInfo {
+    }
 
     impl GetInfo {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetInfoResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetInfoResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -246,10 +247,7 @@ pub mod methods {
                 feature_state: feature_state.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetFeatureStateResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetFeatureStateResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -262,16 +260,15 @@ pub mod methods {
     /// Returns information about all running processes.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetProcessInfo {}
+    pub struct GetProcessInfo {
+    }
 
     impl GetProcessInfo {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetProcessInfoResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetProcessInfoResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -280,4 +277,5 @@ pub mod methods {
         type Response = responses::GetProcessInfoResponse;
         const METHOD: &'static str = "SystemInfo.getProcessInfo";
     }
+
 }

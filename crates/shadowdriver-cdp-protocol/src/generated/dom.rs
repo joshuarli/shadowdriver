@@ -723,6 +723,7 @@ pub mod types {
         /// Computed style property value.
         pub value: String,
     }
+
 }
 
 /// Response types returned by methods in this domain.
@@ -961,13 +962,14 @@ pub mod responses {
         /// List of popovers that were closed in order to respect popover stacking order.
         pub node_ids: Vec<types::NodeId>,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::responses;
     use super::types;
+    use super::responses;
 
     /// Collects class names for the node with given id and all of it's child nodes.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
@@ -980,12 +982,11 @@ pub mod methods {
 
     impl CollectClassNamesFromSubtree {
         pub fn new(node_id: types::NodeId) -> Self {
-            Self { node_id }
+            Self {
+                node_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::CollectClassNamesFromSubtreeResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::CollectClassNamesFromSubtreeResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1022,10 +1023,7 @@ pub mod methods {
             self.insert_before_node_id = Some(insert_before_node_id);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::CopyToResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::CopyToResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1091,10 +1089,7 @@ pub mod methods {
             self.pierce = Some(pierce);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::DescribeNodeResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::DescribeNodeResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1151,10 +1146,7 @@ pub mod methods {
             self.rect = Some(rect);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1167,16 +1159,15 @@ pub mod methods {
     /// Disables DOM agent for the given page.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1201,10 +1192,7 @@ pub mod methods {
                 search_id: search_id.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1231,17 +1219,11 @@ pub mod methods {
             }
         }
 
-        pub fn with_include_whitespace(
-            mut self,
-            include_whitespace: types::EnableIncludeWhitespace,
-        ) -> Self {
+        pub fn with_include_whitespace(mut self, include_whitespace: types::EnableIncludeWhitespace) -> Self {
             self.include_whitespace = Some(include_whitespace);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1289,10 +1271,7 @@ pub mod methods {
             self.object_id = Some(object_id);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1312,12 +1291,11 @@ pub mod methods {
 
     impl GetAttributes {
         pub fn new(node_id: types::NodeId) -> Self {
-            Self { node_id }
+            Self {
+                node_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetAttributesResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetAttributesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1365,10 +1343,7 @@ pub mod methods {
             self.object_id = Some(object_id);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetBoxModelResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetBoxModelResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1417,10 +1392,7 @@ pub mod methods {
             self.object_id = Some(object_id);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetContentQuadsResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetContentQuadsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1459,10 +1431,7 @@ pub mod methods {
             self.pierce = Some(pierce);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetDocumentResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetDocumentResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1502,10 +1471,7 @@ pub mod methods {
             self.pierce = Some(pierce);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetFlattenedDocumentResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetFlattenedDocumentResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1530,10 +1496,7 @@ pub mod methods {
     }
 
     impl GetNodesForSubtreeByStyle {
-        pub fn new(
-            node_id: types::NodeId,
-            computed_styles: Vec<types::CSSComputedStyleProperty>,
-        ) -> Self {
+        pub fn new(node_id: types::NodeId, computed_styles: Vec<types::CSSComputedStyleProperty>) -> Self {
             Self {
                 node_id,
                 computed_styles,
@@ -1545,10 +1508,7 @@ pub mod methods {
             self.pierce = Some(pierce);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetNodesForSubtreeByStyleResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetNodesForSubtreeByStyleResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1585,10 +1545,7 @@ pub mod methods {
             }
         }
 
-        pub fn with_include_user_agent_shadow_dom(
-            mut self,
-            include_user_agent_shadow_dom: bool,
-        ) -> Self {
+        pub fn with_include_user_agent_shadow_dom(mut self, include_user_agent_shadow_dom: bool) -> Self {
             self.include_user_agent_shadow_dom = Some(include_user_agent_shadow_dom);
             self
         }
@@ -1597,10 +1554,7 @@ pub mod methods {
             self.ignore_pointer_events_none = Some(ignore_pointer_events_none);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetNodeForLocationResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetNodeForLocationResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1659,10 +1613,7 @@ pub mod methods {
             self.include_shadow_dom = Some(include_shadow_dom);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetOuterHtmlResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetOuterHtmlResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1683,12 +1634,11 @@ pub mod methods {
 
     impl GetRelayoutBoundary {
         pub fn new(node_id: types::NodeId) -> Self {
-            Self { node_id }
+            Self {
+                node_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetRelayoutBoundaryResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetRelayoutBoundaryResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1719,10 +1669,7 @@ pub mod methods {
                 to_index,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetSearchResultsResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetSearchResultsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1736,16 +1683,15 @@ pub mod methods {
     /// Redirected by CDP to the `Overlay` domain.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct HideHighlight {}
+    pub struct HideHighlight {
+    }
 
     impl HideHighlight {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1759,16 +1705,15 @@ pub mod methods {
     /// Redirected by CDP to the `Overlay` domain.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct HighlightNode {}
+    pub struct HighlightNode {
+    }
 
     impl HighlightNode {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1782,16 +1727,15 @@ pub mod methods {
     /// Redirected by CDP to the `Overlay` domain.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct HighlightRect {}
+    pub struct HighlightRect {
+    }
 
     impl HighlightRect {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1805,16 +1749,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct MarkUndoableState {}
+    pub struct MarkUndoableState {
+    }
 
     impl MarkUndoableState {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1850,10 +1793,7 @@ pub mod methods {
             self.insert_before_node_id = Some(insert_before_node_id);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::MoveToResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::MoveToResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1884,17 +1824,11 @@ pub mod methods {
             }
         }
 
-        pub fn with_include_user_agent_shadow_dom(
-            mut self,
-            include_user_agent_shadow_dom: bool,
-        ) -> Self {
+        pub fn with_include_user_agent_shadow_dom(mut self, include_user_agent_shadow_dom: bool) -> Self {
             self.include_user_agent_shadow_dom = Some(include_user_agent_shadow_dom);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::PerformSearchResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::PerformSearchResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1915,12 +1849,11 @@ pub mod methods {
 
     impl PushNodeByPathToFrontend {
         pub fn new(path: impl Into<String>) -> Self {
-            Self { path: path.into() }
+            Self {
+                path: path.into(),
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::PushNodeByPathToFrontendResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::PushNodeByPathToFrontendResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1941,12 +1874,11 @@ pub mod methods {
 
     impl PushNodesByBackendIdsToFrontend {
         pub fn new(backend_node_ids: Vec<types::BackendNodeId>) -> Self {
-            Self { backend_node_ids }
+            Self {
+                backend_node_ids,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::PushNodesByBackendIdsToFrontendResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::PushNodesByBackendIdsToFrontendResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1973,10 +1905,7 @@ pub mod methods {
                 selector: selector.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::QuerySelectorResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::QuerySelectorResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2003,10 +1932,7 @@ pub mod methods {
                 selector: selector.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::QuerySelectorAllResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::QuerySelectorAllResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2020,16 +1946,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetTopLayerElements {}
+    pub struct GetTopLayerElements {
+    }
 
     impl GetTopLayerElements {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetTopLayerElementsResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetTopLayerElementsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2052,12 +1977,12 @@ pub mod methods {
 
     impl GetElementByRelation {
         pub fn new(node_id: types::NodeId, relation: types::GetElementByRelationRelation) -> Self {
-            Self { node_id, relation }
+            Self {
+                node_id,
+                relation,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetElementByRelationResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetElementByRelationResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2071,16 +1996,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Redo {}
+    pub struct Redo {
+    }
 
     impl Redo {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2107,10 +2031,7 @@ pub mod methods {
                 name: name.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2130,12 +2051,11 @@ pub mod methods {
 
     impl RemoveNode {
         pub fn new(node_id: types::NodeId) -> Self {
-            Self { node_id }
+            Self {
+                node_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2177,10 +2097,7 @@ pub mod methods {
             self.pierce = Some(pierce);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2200,12 +2117,11 @@ pub mod methods {
 
     impl RequestNode {
         pub fn new(object_id: runtime::types::RemoteObjectId) -> Self {
-            Self { object_id }
+            Self {
+                object_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::RequestNodeResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::RequestNodeResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2258,17 +2174,11 @@ pub mod methods {
             self
         }
 
-        pub fn with_execution_context_id(
-            mut self,
-            execution_context_id: runtime::types::ExecutionContextId,
-        ) -> Self {
+        pub fn with_execution_context_id(mut self, execution_context_id: runtime::types::ExecutionContextId) -> Self {
             self.execution_context_id = Some(execution_context_id);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::ResolveNodeResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::ResolveNodeResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2291,21 +2201,14 @@ pub mod methods {
     }
 
     impl SetAttributeValue {
-        pub fn new(
-            node_id: types::NodeId,
-            name: impl Into<String>,
-            value: impl Into<String>,
-        ) -> Self {
+        pub fn new(node_id: types::NodeId, name: impl Into<String>, value: impl Into<String>) -> Self {
             Self {
                 node_id,
                 name: name.into(),
                 value: value.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2341,10 +2244,7 @@ pub mod methods {
             self.name = Some(name.into());
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2395,10 +2295,7 @@ pub mod methods {
             self.object_id = Some(object_id);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2419,12 +2316,11 @@ pub mod methods {
 
     impl SetNodeStackTracesEnabled {
         pub fn new(enable: bool) -> Self {
-            Self { enable }
+            Self {
+                enable,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2445,12 +2341,11 @@ pub mod methods {
 
     impl GetNodeStackTraces {
         pub fn new(node_id: types::NodeId) -> Self {
-            Self { node_id }
+            Self {
+                node_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetNodeStackTracesResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetNodeStackTracesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2471,12 +2366,11 @@ pub mod methods {
 
     impl GetFileInfo {
         pub fn new(object_id: runtime::types::RemoteObjectId) -> Self {
-            Self { object_id }
+            Self {
+                object_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetFileInfoResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetFileInfoResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2490,16 +2384,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetDetachedDomNodes {}
+    pub struct GetDetachedDomNodes {
+    }
 
     impl GetDetachedDomNodes {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetDetachedDomNodesResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetDetachedDomNodesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2520,12 +2413,11 @@ pub mod methods {
 
     impl SetInspectedNode {
         pub fn new(node_id: types::NodeId) -> Self {
-            Self { node_id }
+            Self {
+                node_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2552,10 +2444,7 @@ pub mod methods {
                 name: name.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::SetNodeNameResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SetNodeNameResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2582,10 +2471,7 @@ pub mod methods {
                 value: value.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2613,10 +2499,7 @@ pub mod methods {
                 outer_html: outer_html.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2630,16 +2513,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Undo {}
+    pub struct Undo {
+    }
 
     impl Undo {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2659,12 +2541,11 @@ pub mod methods {
 
     impl GetFrameOwner {
         pub fn new(frame_id: page::types::FrameId) -> Self {
-            Self { frame_id }
+            Self {
+                frame_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetFrameOwnerResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetFrameOwnerResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2728,10 +2609,7 @@ pub mod methods {
             self.queries_anchored = Some(queries_anchored);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetContainerForNodeResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetContainerForNodeResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2752,13 +2630,11 @@ pub mod methods {
 
     impl GetQueryingDescendantsForContainer {
         pub fn new(node_id: types::NodeId) -> Self {
-            Self { node_id }
+            Self {
+                node_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetQueryingDescendantsForContainerResponse, crate::CdpError>
-        {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetQueryingDescendantsForContainerResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2792,10 +2668,7 @@ pub mod methods {
             self.anchor_specifier = Some(anchor_specifier.into());
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetAnchorElementResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetAnchorElementResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2818,12 +2691,12 @@ pub mod methods {
 
     impl ForceShowPopover {
         pub fn new(node_id: types::NodeId, enable: bool) -> Self {
-            Self { node_id, enable }
+            Self {
+                node_id,
+                enable,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::ForceShowPopoverResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::ForceShowPopoverResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2832,6 +2705,7 @@ pub mod methods {
         type Response = responses::ForceShowPopoverResponse;
         const METHOD: &'static str = "DOM.forceShowPopover";
     }
+
 }
 
 /// CDP events for this domain.
@@ -3025,7 +2899,8 @@ pub mod events {
     /// Fired when `Document` has been totally updated. Node ids are no longer valid.
     #[derive(Debug, Clone, Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct DocumentUpdated {}
+    pub struct DocumentUpdated {
+    }
 
     impl crate::Event for DocumentUpdated {
         const METHOD: &'static str = "DOM.documentUpdated";
@@ -3087,7 +2962,8 @@ pub mod events {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct TopLayerElementsUpdated {}
+    pub struct TopLayerElementsUpdated {
+    }
 
     impl crate::Event for TopLayerElementsUpdated {
         const METHOD: &'static str = "DOM.topLayerElementsUpdated";
@@ -3143,9 +3019,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("DOM.affectedByStartingStylesFlagUpdated")
-                .await
+            target.event_stream("DOM.affectedByStartingStylesFlagUpdated").await
         }
     }
 
@@ -3239,4 +3113,5 @@ pub mod events {
             target.event_stream("DOM.shadowRootPushed").await
         }
     }
+
 }

@@ -87,7 +87,11 @@ fn format_rust_source_with(source: &str) -> Result<Vec<u8>, OutputError> {
     if source.contains('\r') {
         return Err(OutputError::LineEndings);
     }
-    Ok(source.as_bytes().to_vec())
+    let source = source.trim_end_matches('\n');
+    let mut output = Vec::with_capacity(source.len() + 1);
+    output.extend_from_slice(source.as_bytes());
+    output.push(b'\n');
+    Ok(output)
 }
 
 #[cfg(test)]
@@ -973,6 +977,17 @@ mod review_tests {
             format_rust_source("pub mod page {\r\n}\r\n"),
             Err(OutputError::LineEndings)
         ));
+    }
+
+    #[test]
+    fn emitter_normalizes_trailing_blank_lines_without_changing_indentation() {
+        let source = "pub mod page {\n    use super::*;\n}\n\n\n";
+        let expected = "pub mod page {\n    use super::*;\n}\n";
+        assert_eq!(format_rust_source(source).unwrap(), expected.as_bytes());
+        assert_eq!(
+            format_rust_source("pub mod empty {}").unwrap(),
+            b"pub mod empty {}\n"
+        );
     }
 
     #[test]

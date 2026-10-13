@@ -6,7 +6,7 @@ Headless Chromium automation for Rust, Python, and Deno callers, driven directly
 
 - Build: `cargo build`; browser scripts: `npm --prefix js run build`; Python release: `make release-py`.
 - Test: `cargo test --locked --workspace`; Python: `uv --directory py run pytest`; both: `make test`.
-- Check browser scripts: `npm --prefix js ci && npm --prefix js run check`; check Deno: `cd ts && deno ci && deno task typecheck && deno task test`.
+- Check browser scripts: `npm --prefix js ci && npm --prefix js run check`; check Deno: `cd ts && pnpm install --frozen-lockfile && pnpm run typecheck && pnpm run test`.
 - Check generated CDP bindings: `cargo run -p shadowdriver-cdp-codegen -- check`.
 - Do not run formatters, linters, or pre-commit hooks.
 

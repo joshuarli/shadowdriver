@@ -155,6 +155,7 @@ pub mod types {
         /// `AnimationEffect`'s timing function.
         pub easing: String,
     }
+
 }
 
 /// Response types returned by methods in this domain.
@@ -182,27 +183,27 @@ pub mod responses {
         /// Corresponding remote object.
         pub remote_object: runtime::types::RemoteObject,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::responses;
     use super::types;
+    use super::responses;
 
     /// Disables animation domain notifications.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -215,16 +216,15 @@ pub mod methods {
     /// Enables animation domain notifications.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {}
+    pub struct Enable {
+    }
 
     impl Enable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -244,12 +244,11 @@ pub mod methods {
 
     impl GetCurrentTime {
         pub fn new(id: impl Into<String>) -> Self {
-            Self { id: id.into() }
+            Self {
+                id: id.into(),
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetCurrentTimeResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetCurrentTimeResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -262,16 +261,15 @@ pub mod methods {
     /// Gets the playback rate of the document timeline.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetPlaybackRate {}
+    pub struct GetPlaybackRate {
+    }
 
     impl GetPlaybackRate {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetPlaybackRateResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetPlaybackRateResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -291,12 +289,11 @@ pub mod methods {
 
     impl ReleaseAnimations {
         pub fn new(animations: Vec<String>) -> Self {
-            Self { animations }
+            Self {
+                animations,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -320,10 +317,7 @@ pub mod methods {
                 animation_id: animation_id.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::ResolveAnimationResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::ResolveAnimationResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -350,10 +344,7 @@ pub mod methods {
                 current_time,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -375,12 +366,12 @@ pub mod methods {
 
     impl SetPaused {
         pub fn new(animations: Vec<String>, paused: bool) -> Self {
-            Self { animations, paused }
+            Self {
+                animations,
+                paused,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -400,12 +391,11 @@ pub mod methods {
 
     impl SetPlaybackRate {
         pub fn new(playback_rate: f64) -> Self {
-            Self { playback_rate }
+            Self {
+                playback_rate,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -435,10 +425,7 @@ pub mod methods {
                 delay,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -447,6 +434,7 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Animation.setTiming";
     }
+
 }
 
 /// CDP events for this domain.
@@ -533,4 +521,5 @@ pub mod events {
             target.event_stream("Animation.animationUpdated").await
         }
     }
+
 }

@@ -91,3 +91,5 @@ cd crates/shadowdriver-cdp-codegen/protocol && shasum -a 256 -c SHA256SUMS
 Review generated changes carefully: the generated directory is the public
 surface of the protocol layer, a regeneration can touch hundreds of files, and
 the protocol revision should be clear in the review.
+
+The runtime crate marks the generated module as a rustfmt skip boundary. The emitter owns its formatting and emits exactly one final newline; the byte-for-byte freshness check remains the authority for generated files.

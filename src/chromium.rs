@@ -3912,6 +3912,7 @@ async fn launch_managed_browser(
     opts: &Options,
     cdp_metrics: &Arc<CdpMetricsRegistry>,
 ) -> Result<BrowserState, String> {
+    process::wait_for_browser_cleanup(&opts.profile_dir).await;
     // Move the blocking process termination off the async runtime so the
     // caller (connection()) doesn't hold the state lock across a multi-
     // second std::thread::sleep.
@@ -3934,7 +3935,8 @@ async fn launch_managed_browser(
         let extensions = opts.extensions.clone();
         let headless = opts.common.headless;
         let http_only = opts.common.http_only;
-        let mut child = rt::spawn_blocking(move || match environment {
+        let child = rt::spawn_blocking(move || {
+            let child = match environment {
             Some(environment) => launch_chromium_with_args(
                 &environment.binary,
                 &environment.profile_dir,
@@ -3948,28 +3950,20 @@ async fn launch_managed_browser(
                 http_only,
                 &extensions,
             ),
+            }?;
+            let pid = child.id();
+            let child = process::BrowserChild::new(child, profile_dir.clone());
+            process::save_browser_pid(&profile_dir, pid);
+            Ok::<_, String>(child)
         })
         .await
         .map_err(|e| format!("spawn Chromium: {e}"))??;
-        process::save_browser_pid(&opts.profile_dir, child.id());
         let browser_ws_url =
             match poll_devtools(port, &opts.profile_dir, Duration::from_secs(15)).await {
                 Ok(url) => url,
                 Err(e) => {
                     last_error = Some(e);
-                    let pid = child.id();
-                    rt::spawn_blocking(move || {
-                        process::kill_process_group(pid);
-                    })
-                    .await
-                    .ok();
-                    let _ = child.wait();
-                    let pd = opts.profile_dir.clone();
-                    rt::spawn_blocking(move || {
-                        process::terminate_profile_processes(&pd);
-                    })
-                    .await
-                    .ok();
+                    child.terminate().await;
                     continue;
                 }
             };
@@ -3978,19 +3972,7 @@ async fn launch_managed_browser(
                 "Chromium DevTools port {port} is not owned by profile {}",
                 opts.profile_dir.display()
             ));
-            let pid = child.id();
-            rt::spawn_blocking(move || {
-                process::kill_process_group(pid);
-            })
-            .await
-            .ok();
-            let _ = child.wait();
-            let pd = opts.profile_dir.clone();
-            rt::spawn_blocking(move || {
-                process::terminate_profile_processes(&pd);
-            })
-            .await
-            .ok();
+            child.terminate().await;
             continue;
         }
         let conn = match CdpConnection::connect_with_metrics(
@@ -4003,19 +3985,7 @@ async fn launch_managed_browser(
             Ok(conn) => conn,
             Err(e) => {
                 last_error = Some(e);
-                let pid = child.id();
-                rt::spawn_blocking(move || {
-                    process::kill_process_group(pid);
-                })
-                .await
-                .ok();
-                let _ = child.wait();
-                let pd = opts.profile_dir.clone();
-                rt::spawn_blocking(move || {
-                    process::terminate_profile_processes(&pd);
-                })
-                .await
-                .ok();
+                child.terminate().await;
                 continue;
             }
         };
@@ -4024,26 +3994,14 @@ async fn launch_managed_browser(
                 require_extension_target(&conn, &opts.profile_dir, &opts.extensions).await
         {
             last_error = Some(error);
-            let pid = child.id();
-            rt::spawn_blocking(move || {
-                process::kill_process_group(pid);
-            })
-            .await
-            .ok();
-            let _ = child.wait();
-            let pd = opts.profile_dir.clone();
-            rt::spawn_blocking(move || {
-                process::terminate_profile_processes(&pd);
-            })
-            .await
-            .ok();
+            child.terminate().await;
             continue;
         }
         save_devtools_port(&opts.profile_dir, port);
         return Ok(BrowserState {
             conn: Some(conn),
             browser_ws_url,
-            child: Some(child),
+            child: Some(child.into_child()),
             control_url: format!("http://127.0.0.1:{port}"),
             owns_browser: true,
             generation: 0,

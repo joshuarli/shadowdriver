@@ -2,13 +2,13 @@
 
 The Deno SDK source lives in this repository's `ts/` directory. It drives
 Chromium through CDP and does not need Node.js or Selenium at runtime. Install
-Deno 2 and Chromium separately.
+Deno 2 and Chromium separately; use pnpm 11.0.2 to install dependencies.
 
 From a checkout, install the locked dependencies:
 
 ```sh
 cd ts
-deno ci
+pnpm install --frozen-lockfile
 ```
 
 Save this as `example.ts` in `ts/` and run it with Deno:

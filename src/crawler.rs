@@ -206,6 +206,14 @@ struct ChromiumSessionInner {
     provenance: Mutex<Option<BrowserSessionProvenance>>,
 }
 
+impl Drop for ChromiumSessionInner {
+    fn drop(&mut self) {
+        if let Some(child) = self.child.get_mut().unwrap().take() {
+            drop(process::BrowserChild::new(child, self.profile_dir.clone()));
+        }
+    }
+}
+
 struct TabCreationState {
     // Target allocation is serialized so only the first allocation can adopt
     // Chromium's startup page; later allocations always create their own
@@ -302,6 +310,7 @@ impl CrawlerSession {
     }
 
     pub async fn ensure_chromium(opts: ChromiumSessionOptions) -> Result<Self, CrawlerError> {
+        process::wait_for_browser_cleanup(&opts.profile_dir).await;
         let provenance_config = CrawlerProvenanceConfig::from_options(&opts)?;
         if let Some(control_url) = &opts.control_url {
             let browser_ws_url = crate::chromium::resolve_browser_ws_url(control_url)
@@ -399,7 +408,8 @@ impl CrawlerSession {
                 ));
             }
         } else {
-            process::terminate_profile_processes(&opts.profile_dir);
+            let profile = opts.profile_dir.clone();
+            let _ = rt::spawn_blocking(move || process::terminate_profile_processes(&profile)).await;
         }
 
         let port = process::free_port()
@@ -408,21 +418,19 @@ impl CrawlerSession {
         let profile_dir = opts.profile_dir.clone();
         let extensions = opts.extensions.clone();
         let child = rt::spawn_blocking(move || {
-            crate::chromium::launch_chromium(
-                &binary,
-                &profile_dir,
-                port,
-                opts.headless,
-                false,
-                &extensions,
-            )
+            let child = crate::chromium::launch_chromium(
+                &binary, &profile_dir, port, opts.headless, false, &extensions,
+            )?;
+            let pid = child.id();
+            let child = process::BrowserChild::new(child, profile_dir.clone());
+            process::save_browser_pid(&profile_dir, pid);
+            Ok::<_, String>(child)
         })
         .await
         .map_err(|e| {
             CrawlerError::backend(BackendErrorKind::Process, format!("spawn Chromium: {e}"))
         })?
         .map_err(|message| CrawlerError::backend(BackendErrorKind::Process, message))?;
-        process::save_browser_pid(&opts.profile_dir, child.id());
         let browser_ws_url =
             crate::chromium::poll_devtools(port, &opts.profile_dir, Duration::from_secs(15))
                 .await
@@ -449,15 +457,14 @@ impl CrawlerSession {
             )
             .await
         {
-            let _ = rt::spawn_blocking(move || process::kill_process_group(child.id())).await;
-            process::terminate_profile_processes(&opts.profile_dir);
+            child.terminate().await;
             return Err(CrawlerError::backend(BackendErrorKind::Startup, message));
         }
         crate::chromium::save_devtools_port(&opts.profile_dir, port);
         Ok(connect_chromium(
             conn,
             &opts.profile_dir,
-            Some(child),
+            Some(child.into_child()),
             opts.persistent,
             None,
             provenance_config,
@@ -501,12 +508,23 @@ impl CrawlerSession {
             let _ = crate::chromium::close_target(&inner.conn, &target_id).await;
         }
         inner.internal_handlers.lock().unwrap().clear();
-        inner.child.lock().unwrap().take();
+        let child = inner.child.lock().unwrap().take();
         if inner.control_url.is_none() && (terminate || !inner.persistent) {
-            process::terminate_profile_processes(&inner.profile_dir);
-            if !inner.persistent {
-                let _ = std::fs::remove_dir_all(&inner.profile_dir);
+            let profile = inner.profile_dir.clone();
+            if let Some(child) = child {
+                process::BrowserChild::new(child, profile.clone()).terminate().await;
+            } else {
+                let cleanup_profile = profile.clone();
+                let _ = rt::spawn_blocking(move || process::terminate_profile_processes(&cleanup_profile)).await;
             }
+            if !inner.persistent {
+                let _ = rt::spawn_blocking(move || std::fs::remove_dir_all(profile)).await;
+            }
+        } else if let Some(mut child) = child {
+            // Keep the browser warm, but retain a waiter so eventual exit is reaped.
+            std::thread::spawn(move || {
+                if let Err(error) = child.wait() { tracing::error!(%error, "reap warm browser failed"); }
+            });
         }
         // For close(false) on a persistent session, leave the
         // devtools-port/browser-pid rendezvous files in place. The
@@ -589,7 +607,15 @@ impl CrawlerTab {
     }
 
     pub fn add_handler(&self, method: &str, handler: EventHandler) -> CrawlerEventHandlerGuard {
-        self.session.add_handler(method, handler)
+        let conn = self.session.inner.conn.clone();
+        CrawlerEventHandlerGuard {
+            _inner: add_chromium_handler_for_session(
+                &conn,
+                method,
+                Some(&self.context),
+                handler,
+            ),
+        }
     }
 
     pub async fn add_preload_script(&self, script: &str) -> Result<bool, CrawlerError> {
@@ -681,6 +707,29 @@ impl CrawlerTab {
                     format!("decode fetch_bytes result: {e}"),
                 )
             })
+    }
+
+    /// Read a completed network response body and reject results above the
+    /// caller's positive byte limit before decoding a base64 payload.
+    pub async fn response_body(
+        &self,
+        request_id: &str,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, CrawlerError> {
+        if max_bytes == 0 {
+            return Err(CrawlerError::protocol(
+                ProtocolErrorKind::Protocol,
+                "max_bytes must be positive",
+            ));
+        }
+
+        let response = network::methods::GetResponseBody::new(network::types::RequestId::new(
+            request_id.to_owned(),
+        ))
+        .send(&self.session.inner.conn.session(&self.context))
+        .await
+        .map_err(CrawlerError::from)?;
+        decode_response_body(response.body, response.base64_encoded, max_bytes)
     }
 
     pub async fn get_cookies(&self) -> Result<json::Value, CrawlerError> {
@@ -959,6 +1008,15 @@ fn tab_readiness_ready(value: &json::Value) -> bool {
 }
 
 fn add_chromium_handler(conn: &CdpConnection, method: &str, handler: EventHandler) -> HandlerGuard {
+    add_chromium_handler_for_session(conn, method, None, handler)
+}
+
+fn add_chromium_handler_for_session(
+    conn: &CdpConnection,
+    method: &str,
+    session_id: Option<&str>,
+    handler: EventHandler,
+) -> HandlerGuard {
     let cdp_method = match method {
         "network.beforeRequestSent" => "Network.requestWillBeSent",
         "network.responseStarted" | "network.responseCompleted" => "Network.responseReceived",
@@ -966,10 +1024,78 @@ fn add_chromium_handler(conn: &CdpConnection, method: &str, handler: EventHandle
         _ => method,
     };
     let generic_method = method.to_string();
+    let session_id = session_id.map(str::to_owned);
     conn.add_handler(cdp_method, move |event| {
+        if session_id
+            .as_deref()
+            .is_some_and(|expected| event.session_id.as_deref() != Some(expected))
+        {
+            return;
+        }
         let params = cdp_event_to_generic(&generic_method, event);
         handler(params);
     })
+}
+
+fn decode_response_body(
+    body: String,
+    base64_encoded: bool,
+    max_bytes: usize,
+) -> Result<Vec<u8>, CrawlerError> {
+    if max_bytes == 0 {
+        return Err(CrawlerError::protocol(
+            ProtocolErrorKind::Protocol,
+            "max_bytes must be positive",
+        ));
+    }
+    if !base64_encoded {
+        if body.len() > max_bytes {
+            return Err(response_body_limit_error(max_bytes));
+        }
+        return Ok(body.into_bytes());
+    }
+
+    let decoded_len = base64_decoded_len(body.as_bytes()).ok_or_else(|| {
+        CrawlerError::protocol(
+            ProtocolErrorKind::Decode,
+            "decode Network.getResponseBody result: invalid base64 length",
+        )
+    })?;
+    if decoded_len > max_bytes {
+        return Err(response_body_limit_error(max_bytes));
+    }
+    base64::engine::general_purpose::STANDARD
+        .decode(body)
+        .map_err(|error| {
+            CrawlerError::protocol(
+                ProtocolErrorKind::Decode,
+                format!("decode Network.getResponseBody result: {error}"),
+            )
+        })
+}
+
+fn base64_decoded_len(encoded: &[u8]) -> Option<usize> {
+    if encoded.len() % 4 != 0 {
+        return None;
+    }
+    let padding = encoded
+        .iter()
+        .rev()
+        .take_while(|byte| **byte == b'=')
+        .count();
+    if padding > 2 {
+        return None;
+    }
+    (encoded.len() / 4)
+        .checked_mul(3)?
+        .checked_sub(padding)
+}
+
+fn response_body_limit_error(max_bytes: usize) -> CrawlerError {
+    CrawlerError::protocol(
+        ProtocolErrorKind::BrowserLimit,
+        format!("response body exceeds the {max_bytes}-byte limit"),
+    )
 }
 
 /// Map a CDP event to the generic network-event payload shape exposed to
@@ -1182,6 +1308,120 @@ impl JsonExt for json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cdp::testkit::{FakePeer, Handshake};
+    use serde_json::json;
+
+    fn connected_fake_peer(peer: &FakePeer) -> CdpConnection {
+        async_io::block_on(async {
+            let connection = CdpConnection::connect(peer.url())
+                .await
+                .expect("connect to the fake CDP peer");
+            assert_eq!(
+                peer.handshake().await,
+                "GET /devtools/browser/fake HTTP/1.1"
+            );
+            connection
+        })
+    }
+
+    fn test_tab(conn: CdpConnection, context: &str) -> CrawlerTab {
+        CrawlerTab {
+            session: CrawlerSession {
+                inner: Arc::new(ChromiumSessionInner {
+                    conn,
+                    profile_dir: PathBuf::new(),
+                    child: Mutex::new(None),
+                    targets: Mutex::new(FxHashMap::default()),
+                    tab_creation: crate::rt::sync::AsyncMutex::new(TabCreationState {
+                        startup_target_claimed: false,
+                    }),
+                    internal_handlers: Mutex::new(Vec::new()),
+                    persistent: true,
+                    control_url: None,
+                    provenance_config: CrawlerProvenanceConfig {
+                        launch_policy: BrowserLaunchPolicy {
+                            headless: true,
+                            http_only: false,
+                            stealth: true,
+                            user_agent: String::new(),
+                            locale: String::new(),
+                            timezone_id: String::new(),
+                            load_deferred_before_frames: false,
+                            collect_assets: false,
+                            viewport_width: DEFAULT_WIDTH,
+                            viewport_height: DEFAULT_HEIGHT,
+                        },
+                        extensions: Vec::new(),
+                    },
+                    provenance: Mutex::new(None),
+                }),
+            },
+            context: context.to_owned(),
+        }
+    }
+
+    fn close_test_connection(tab: CrawlerTab) {
+        let transport = tab.session.inner.conn.transport().clone();
+        drop(tab);
+        transport.close();
+        async_io::block_on(transport.closed());
+    }
+
+    fn request_id(request: &str) -> u64 {
+        serde_json::from_str::<serde_json::Value>(request)
+            .expect("command JSON")
+            .get("id")
+            .and_then(serde_json::Value::as_u64)
+            .expect("command id")
+    }
+
+    #[test]
+    fn cancelled_crawler_discovery_reaps_owned_child() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("crawler-cancel-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let binary = root.join("fake-browser");
+        std::fs::write(&binary, "#!/bin/sh\nexec sleep 60\n").unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let profile = root.join("profile");
+        let (started_tx, started_rx) = rt::sync::oneshot::channel();
+        let observed_profile = profile.clone();
+        let watcher = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                if let Ok(text) = std::fs::read_to_string(observed_profile.join("browser-pid")) {
+                    if let Ok(pid) = text.parse::<u32>() {
+                        let _ = started_tx.send(pid);
+                        return;
+                    }
+                }
+                assert!(std::time::Instant::now() < deadline, "browser did not spawn");
+                std::thread::yield_now();
+            }
+        });
+        let pid = async_io::block_on(async {
+            let startup = CrawlerSession::ensure_chromium(ChromiumSessionOptions::new(binary, profile.clone()));
+            futures_lite::future::race(async {
+                let result = startup.await;
+                panic!("startup completed before cancellation: {:?}", result.err());
+            }, async { started_rx.await.unwrap() }).await
+        });
+        watcher.join().unwrap();
+        // Cancellation can also drop the blocking launch receiver before
+        // its worker hands over the guard. Wait for that ownership unwind.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        async_io::block_on(async {
+            while profile.join("browser-pid").exists() {
+                process::wait_for_browser_cleanup(&profile).await;
+                assert!(std::time::Instant::now() < deadline, "cancelled browser marker survived");
+                futures_lite::future::yield_now().await;
+            }
+        });
+        assert!(!profile.join("browser-pid").exists());
+        assert!(rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid as i32).unwrap()).is_err(),
+            "cancelled child was not reaped");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn chromium_before_request_maps_to_generic_shape() {
@@ -1234,6 +1474,10 @@ mod tests {
         let mapped = cdp_event_to_generic("network.responseCompleted", event);
 
         assert_eq!(field_str(&mapped, "context"), Some("session-2"));
+        assert_eq!(
+            field_str(get_field(&mapped, "request"), "request"),
+            Some("req-2")
+        );
         assert_eq!(
             field_str(get_field(&mapped, "request"), "destination"),
             Some("video")
@@ -1292,6 +1536,203 @@ mod tests {
             expression.contains("return __shadowdriverFetchBytes"),
             "the CDP expression must evaluate to the helper promise"
         );
+    }
+
+    #[test]
+    fn response_body_uses_the_tab_session_and_decodes_base64() {
+        let peer = FakePeer::start(Handshake::Valid);
+        let tab = test_tab(connected_fake_peer(&peer), "session-a");
+        let request_tab = tab.clone();
+        let operation = crate::rt::spawn(async move {
+            request_tab.response_body("request-a", 5).await
+        });
+
+        async_io::block_on(async {
+            let command = peer.read_text().await;
+            let command_json: serde_json::Value =
+                serde_json::from_str(&command).expect("command JSON");
+            assert_eq!(command_json["method"], "Network.getResponseBody");
+            assert_eq!(command_json["sessionId"], "session-a");
+            assert_eq!(command_json["params"]["requestId"], "request-a");
+            peer.reply(
+                request_id(&command),
+                json!({"body": "aGVsbG8=", "base64Encoded": true}),
+            )
+            .await;
+        });
+
+        assert_eq!(
+            async_io::block_on(operation)
+                .expect("operation task")
+                .expect("response body"),
+            b"hello"
+        );
+        assert_eq!(
+            tab.session
+                .inner
+                .conn
+                .transport()
+                .metrics()
+                .evidence()["responseBodyCommands"],
+            1
+        );
+        close_test_connection(tab);
+    }
+
+    #[test]
+    fn response_body_rejects_oversized_payload_and_zero_limit_without_a_command() {
+        let peer = FakePeer::start(Handshake::Valid);
+        let tab = test_tab(connected_fake_peer(&peer), "session-a");
+
+        let error = async_io::block_on(tab.response_body("request-a", 0))
+            .expect_err("zero is not a valid response body limit");
+        assert!(matches!(
+            error,
+            CrawlerError::Protocol(ProtocolError {
+                kind: ProtocolErrorKind::Protocol,
+                ..
+            })
+        ));
+        assert_eq!(
+            tab.session
+                .inner
+                .conn
+                .transport()
+                .metrics()
+                .evidence()["responseBodyCommands"],
+            0
+        );
+
+        let request_tab = tab.clone();
+        let operation = crate::rt::spawn(async move {
+            request_tab.response_body("request-b", 5).await
+        });
+        async_io::block_on(async {
+            let command = peer.read_text().await;
+            let command_json: serde_json::Value =
+                serde_json::from_str(&command).expect("command JSON");
+            assert_eq!(command_json["method"], "Network.getResponseBody");
+            assert_eq!(command_json["params"]["requestId"], "request-b");
+            peer.reply(
+                request_id(&command),
+                json!({"body": "YWJjZGVm", "base64Encoded": true}),
+            )
+            .await;
+        });
+        let error = async_io::block_on(operation)
+            .expect("operation task")
+            .expect_err("six bytes exceed the five-byte limit");
+        assert!(matches!(
+            error,
+            CrawlerError::Protocol(ProtocolError {
+                kind: ProtocolErrorKind::BrowserLimit,
+                ..
+            })
+        ));
+        assert_eq!(
+            tab.session
+                .inner
+                .conn
+                .transport()
+                .metrics()
+                .evidence()["responseBodyCommands"],
+            1
+        );
+        close_test_connection(tab);
+    }
+
+    #[test]
+    fn response_body_preserves_protocol_errors_without_replaying_the_command() {
+        let peer = FakePeer::start(Handshake::Valid);
+        let tab = test_tab(connected_fake_peer(&peer), "session-a");
+        let request_tab = tab.clone();
+        let operation = crate::rt::spawn(async move {
+            request_tab.response_body("request-a", 32).await
+        });
+
+        async_io::block_on(async {
+            let command = peer.read_text().await;
+            let command_json: serde_json::Value =
+                serde_json::from_str(&command).expect("command JSON");
+            assert_eq!(command_json["method"], "Network.getResponseBody");
+            assert_eq!(command_json["params"]["requestId"], "request-a");
+            peer.reply_error(
+                request_id(&command),
+                -32000,
+                "No resource with given identifier",
+            )
+            .await;
+        });
+
+        let error = async_io::block_on(operation)
+            .expect("operation task")
+            .expect_err("CDP protocol error should be returned");
+        assert!(matches!(
+            error,
+            CrawlerError::Protocol(ProtocolError {
+                kind: ProtocolErrorKind::Protocol,
+                code: Some(-32000),
+                ..
+            })
+        ));
+        assert_eq!(
+            tab.session
+                .inner
+                .conn
+                .transport()
+                .metrics()
+                .evidence()["responseBodyCommands"],
+            1,
+            "one failed request must not be replayed"
+        );
+        close_test_connection(tab);
+    }
+
+    #[test]
+    fn tab_handlers_receive_only_events_from_their_session() {
+        let peer = FakePeer::start(Handshake::Valid);
+        let connection = connected_fake_peer(&peer);
+        let tab_a = test_tab(connection.clone(), "session-a");
+        let tab_b = test_tab(connection, "session-b");
+        let (events_a_tx, events_a_rx) = async_channel::bounded::<String>(2);
+        let (events_b_tx, events_b_rx) = async_channel::bounded::<String>(2);
+        let handler_a = tab_a.add_handler(
+            "Network.loadingFinished",
+            Box::new(move |event| {
+                let _ = events_a_tx.try_send(field_str(&event, "requestId").unwrap_or("").into());
+            }),
+        );
+        let handler_b = tab_b.add_handler(
+            "Network.loadingFinished",
+            Box::new(move |event| {
+                let _ = events_b_tx.try_send(field_str(&event, "requestId").unwrap_or("").into());
+            }),
+        );
+
+        async_io::block_on(async {
+            peer.send_event(
+                "Network.loadingFinished",
+                Some("session-b"),
+                json!({"requestId": "same-request-id"}),
+            )
+            .await;
+            assert_eq!(events_b_rx.recv().await.unwrap(), "same-request-id");
+            assert!(events_a_rx.try_recv().is_err());
+
+            peer.send_event(
+                "Network.loadingFinished",
+                Some("session-a"),
+                json!({"requestId": "same-request-id"}),
+            )
+            .await;
+            assert_eq!(events_a_rx.recv().await.unwrap(), "same-request-id");
+            assert!(events_b_rx.try_recv().is_err());
+        });
+
+        drop(handler_a);
+        drop(handler_b);
+        close_test_connection(tab_a);
+        drop(tab_b);
     }
 
     #[test]

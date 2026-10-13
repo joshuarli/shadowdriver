@@ -57,6 +57,7 @@ pub mod types {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub optimize_for_speed: Option<bool>,
     }
+
 }
 
 /// Response types returned by methods in this domain.
@@ -72,13 +73,14 @@ pub mod responses {
         /// Base64-encoded image data of the screenshot, if one was requested and successfully taken. (Encoded as a base64 string when passed over JSON)
         pub screenshot_data: Option<String>,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::responses;
     use super::types;
+    use super::responses;
 
     /// Sends a BeginFrame to the target and returns when the frame was completed. Optionally captures a screenshot from the resulting frame. Requires that the target was created with enabled BeginFrameControl. Designed for use with --run-all-compositor-stages-before-draw, see also <https://goo.gle/chrome-headless-rendering> for more background.
     #[derive(Debug, Clone, Default, Serialize)]
@@ -127,10 +129,7 @@ pub mod methods {
             self.screenshot = Some(screenshot);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::BeginFrameResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::BeginFrameResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -144,16 +143,15 @@ pub mod methods {
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -167,16 +165,15 @@ pub mod methods {
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {}
+    pub struct Enable {
+    }
 
     impl Enable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -185,4 +182,5 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "HeadlessExperimental.enable";
     }
+
 }

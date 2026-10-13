@@ -284,6 +284,7 @@ pub mod types {
             f.write_str(self.as_ref())
         }
     }
+
 }
 
 /// Response types returned by methods in this domain.
@@ -313,27 +314,27 @@ pub mod responses {
         /// True iff the global memory dump succeeded.
         pub success: bool,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::responses;
     use super::types;
+    use super::responses;
 
     /// Stop trace events collection.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct End {}
+    pub struct End {
+    }
 
     impl End {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -347,16 +348,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetCategories {}
+    pub struct GetCategories {
+    }
 
     impl GetCategories {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetCategoriesResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetCategoriesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -370,16 +370,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetTrackEventDescriptor {}
+    pub struct GetTrackEventDescriptor {
+    }
 
     impl GetTrackEventDescriptor {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetTrackEventDescriptorResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetTrackEventDescriptorResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -404,10 +403,7 @@ pub mod methods {
                 sync_id: sync_id.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -443,17 +439,11 @@ pub mod methods {
             self
         }
 
-        pub fn with_level_of_detail(
-            mut self,
-            level_of_detail: types::MemoryDumpLevelOfDetail,
-        ) -> Self {
+        pub fn with_level_of_detail(mut self, level_of_detail: types::MemoryDumpLevelOfDetail) -> Self {
             self.level_of_detail = Some(level_of_detail);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::RequestMemoryDumpResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::RequestMemoryDumpResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -528,10 +518,7 @@ pub mod methods {
             self
         }
 
-        pub fn with_buffer_usage_reporting_interval(
-            mut self,
-            buffer_usage_reporting_interval: f64,
-        ) -> Self {
+        pub fn with_buffer_usage_reporting_interval(mut self, buffer_usage_reporting_interval: f64) -> Self {
             self.buffer_usage_reporting_interval = Some(buffer_usage_reporting_interval);
             self
         }
@@ -546,10 +533,7 @@ pub mod methods {
             self
         }
 
-        pub fn with_stream_compression(
-            mut self,
-            stream_compression: types::StreamCompression,
-        ) -> Self {
+        pub fn with_stream_compression(mut self, stream_compression: types::StreamCompression) -> Self {
             self.stream_compression = Some(stream_compression);
             self
         }
@@ -568,10 +552,7 @@ pub mod methods {
             self.tracing_backend = Some(tracing_backend);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -580,6 +561,7 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Tracing.start";
     }
+
 }
 
 /// CDP events for this domain.
@@ -656,4 +638,5 @@ pub mod events {
             target.event_stream("Tracing.tracingComplete").await
         }
     }
+
 }

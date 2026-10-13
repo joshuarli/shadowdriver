@@ -63,8 +63,8 @@ Chromium processes.
 
 ## TypeScript SDK checks
 
-From `ts/`, run `deno ci` before `deno task typecheck` and `deno task test`.
-`deno task test:browser` runs the browser suite for capture, readiness, network
+From `ts/`, run `pnpm install --frozen-lockfile` before `pnpm run typecheck` and `pnpm run test`.
+`pnpm run test:browser` runs the browser suite for capture, readiness, network
 policy, and profile cleanup. Browser fixtures use disposable profiles and
 local HTTP servers; they contain no stress gates or public-site crawls.
 

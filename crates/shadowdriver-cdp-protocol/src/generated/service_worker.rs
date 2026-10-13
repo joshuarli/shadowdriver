@@ -214,6 +214,7 @@ pub mod types {
         pub line_number: i64,
         pub column_number: i64,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
@@ -230,21 +231,14 @@ pub mod methods {
     }
 
     impl DeliverPushMessage {
-        pub fn new(
-            origin: impl Into<String>,
-            registration_id: types::RegistrationID,
-            data: impl Into<String>,
-        ) -> Self {
+        pub fn new(origin: impl Into<String>, registration_id: types::RegistrationID, data: impl Into<String>) -> Self {
             Self {
                 origin: origin.into(),
                 registration_id,
                 data: data.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -256,16 +250,15 @@ pub mod methods {
 
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -285,12 +278,7 @@ pub mod methods {
     }
 
     impl DispatchSyncEvent {
-        pub fn new(
-            origin: impl Into<String>,
-            registration_id: types::RegistrationID,
-            tag: impl Into<String>,
-            last_chance: bool,
-        ) -> Self {
+        pub fn new(origin: impl Into<String>, registration_id: types::RegistrationID, tag: impl Into<String>, last_chance: bool) -> Self {
             Self {
                 origin: origin.into(),
                 registration_id,
@@ -298,10 +286,7 @@ pub mod methods {
                 last_chance,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -320,21 +305,14 @@ pub mod methods {
     }
 
     impl DispatchPeriodicSyncEvent {
-        pub fn new(
-            origin: impl Into<String>,
-            registration_id: types::RegistrationID,
-            tag: impl Into<String>,
-        ) -> Self {
+        pub fn new(origin: impl Into<String>, registration_id: types::RegistrationID, tag: impl Into<String>) -> Self {
             Self {
                 origin: origin.into(),
                 registration_id,
                 tag: tag.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -346,16 +324,15 @@ pub mod methods {
 
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {}
+    pub struct Enable {
+    }
 
     impl Enable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -377,10 +354,7 @@ pub mod methods {
                 force_update_on_page_load,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -403,10 +377,7 @@ pub mod methods {
                 scope_url: scope_url.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -429,10 +400,7 @@ pub mod methods {
                 scope_url: scope_url.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -444,16 +412,15 @@ pub mod methods {
 
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct StopAllWorkers {}
+    pub struct StopAllWorkers {
+    }
 
     impl StopAllWorkers {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -475,10 +442,7 @@ pub mod methods {
                 version_id: version_id.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -501,10 +465,7 @@ pub mod methods {
                 scope_url: scope_url.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -527,10 +488,7 @@ pub mod methods {
                 scope_url: scope_url.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -539,6 +497,7 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "ServiceWorker.updateRegistration";
     }
+
 }
 
 /// CDP events for this domain.
@@ -560,9 +519,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("ServiceWorker.workerErrorReported")
-                .await
+            target.event_stream("ServiceWorker.workerErrorReported").await
         }
     }
 
@@ -580,9 +537,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("ServiceWorker.workerRegistrationUpdated")
-                .await
+            target.event_stream("ServiceWorker.workerRegistrationUpdated").await
         }
     }
 
@@ -600,9 +555,8 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("ServiceWorker.workerVersionUpdated")
-                .await
+            target.event_stream("ServiceWorker.workerVersionUpdated").await
         }
     }
+
 }

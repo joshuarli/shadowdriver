@@ -1206,6 +1206,7 @@ pub mod types {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub debugger_id: Option<UniqueDebuggerId>,
     }
+
 }
 
 /// Response types returned by methods in this domain.
@@ -1310,13 +1311,14 @@ pub mod responses {
     pub struct GetExceptionDetailsResponse {
         pub exception_details: Option<types::ExceptionDetails>,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::responses;
     use super::types;
+    use super::responses;
 
     /// Add handler to promise with given promise object id.
     #[derive(Debug, Clone, Serialize)]
@@ -1350,10 +1352,7 @@ pub mod methods {
             self.generate_preview = Some(generate_preview);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::AwaitPromiseResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::AwaitPromiseResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1465,10 +1464,7 @@ pub mod methods {
             self
         }
 
-        pub fn with_execution_context_id(
-            mut self,
-            execution_context_id: types::ExecutionContextId,
-        ) -> Self {
+        pub fn with_execution_context_id(mut self, execution_context_id: types::ExecutionContextId) -> Self {
             self.execution_context_id = Some(execution_context_id);
             self
         }
@@ -1488,17 +1484,11 @@ pub mod methods {
             self
         }
 
-        pub fn with_serialization_options(
-            mut self,
-            serialization_options: types::SerializationOptions,
-        ) -> Self {
+        pub fn with_serialization_options(mut self, serialization_options: types::SerializationOptions) -> Self {
             self.serialization_options = Some(serialization_options);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::CallFunctionOnResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::CallFunctionOnResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1525,11 +1515,7 @@ pub mod methods {
     }
 
     impl CompileScript {
-        pub fn new(
-            expression: impl Into<String>,
-            source_url: impl Into<String>,
-            persist_script: bool,
-        ) -> Self {
+        pub fn new(expression: impl Into<String>, source_url: impl Into<String>, persist_script: bool) -> Self {
             Self {
                 expression: expression.into(),
                 source_url: source_url.into(),
@@ -1538,17 +1524,11 @@ pub mod methods {
             }
         }
 
-        pub fn with_execution_context_id(
-            mut self,
-            execution_context_id: types::ExecutionContextId,
-        ) -> Self {
+        pub fn with_execution_context_id(mut self, execution_context_id: types::ExecutionContextId) -> Self {
             self.execution_context_id = Some(execution_context_id);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::CompileScriptResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::CompileScriptResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1561,16 +1541,15 @@ pub mod methods {
     /// Disables reporting of execution contexts creation.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1583,16 +1562,15 @@ pub mod methods {
     /// Discards collected exceptions and console API calls.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct DiscardConsoleEntries {}
+    pub struct DiscardConsoleEntries {
+    }
 
     impl DiscardConsoleEntries {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1605,16 +1583,15 @@ pub mod methods {
     /// Enables reporting of execution contexts creation by means of `executionContextCreated` event. When the reporting gets enabled the event will be sent immediately for each existing execution context.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {}
+    pub struct Enable {
+    }
 
     impl Enable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1769,10 +1746,7 @@ pub mod methods {
             self
         }
 
-        pub fn with_allow_unsafe_eval_blocked_by_csp(
-            mut self,
-            allow_unsafe_eval_blocked_by_csp: bool,
-        ) -> Self {
+        pub fn with_allow_unsafe_eval_blocked_by_csp(mut self, allow_unsafe_eval_blocked_by_csp: bool) -> Self {
             self.allow_unsafe_eval_blocked_by_csp = Some(allow_unsafe_eval_blocked_by_csp);
             self
         }
@@ -1782,17 +1756,11 @@ pub mod methods {
             self
         }
 
-        pub fn with_serialization_options(
-            mut self,
-            serialization_options: types::SerializationOptions,
-        ) -> Self {
+        pub fn with_serialization_options(mut self, serialization_options: types::SerializationOptions) -> Self {
             self.serialization_options = Some(serialization_options);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::EvaluateResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::EvaluateResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1806,16 +1774,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetIsolateId {}
+    pub struct GetIsolateId {
+    }
 
     impl GetIsolateId {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetIsolateIdResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetIsolateIdResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1829,16 +1796,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetHeapUsage {}
+    pub struct GetHeapUsage {
+    }
 
     impl GetHeapUsage {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetHeapUsageResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetHeapUsageResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1897,17 +1863,11 @@ pub mod methods {
             self
         }
 
-        pub fn with_non_indexed_properties_only(
-            mut self,
-            non_indexed_properties_only: bool,
-        ) -> Self {
+        pub fn with_non_indexed_properties_only(mut self, non_indexed_properties_only: bool) -> Self {
             self.non_indexed_properties_only = Some(non_indexed_properties_only);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetPropertiesResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetPropertiesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1933,17 +1893,11 @@ pub mod methods {
             }
         }
 
-        pub fn with_execution_context_id(
-            mut self,
-            execution_context_id: types::ExecutionContextId,
-        ) -> Self {
+        pub fn with_execution_context_id(mut self, execution_context_id: types::ExecutionContextId) -> Self {
             self.execution_context_id = Some(execution_context_id);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GlobalLexicalScopeNamesResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GlobalLexicalScopeNamesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1975,10 +1929,7 @@ pub mod methods {
             self.object_group = Some(object_group.into());
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::QueryObjectsResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::QueryObjectsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1998,12 +1949,11 @@ pub mod methods {
 
     impl ReleaseObject {
         pub fn new(object_id: types::RemoteObjectId) -> Self {
-            Self { object_id }
+            Self {
+                object_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2027,10 +1977,7 @@ pub mod methods {
                 object_group: object_group.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2043,16 +1990,15 @@ pub mod methods {
     /// Tells inspected instance to run if it was waiting for debugger to attach.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct RunIfWaitingForDebugger {}
+    pub struct RunIfWaitingForDebugger {
+    }
 
     impl RunIfWaitingForDebugger {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2106,10 +2052,7 @@ pub mod methods {
             }
         }
 
-        pub fn with_execution_context_id(
-            mut self,
-            execution_context_id: types::ExecutionContextId,
-        ) -> Self {
+        pub fn with_execution_context_id(mut self, execution_context_id: types::ExecutionContextId) -> Self {
             self.execution_context_id = Some(execution_context_id);
             self
         }
@@ -2143,10 +2086,7 @@ pub mod methods {
             self.await_promise = Some(await_promise);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::RunScriptResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::RunScriptResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2167,12 +2107,11 @@ pub mod methods {
 
     impl SetAsyncCallStackDepth {
         pub fn new(max_depth: i64) -> Self {
-            Self { max_depth }
+            Self {
+                max_depth,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2191,12 +2130,11 @@ pub mod methods {
 
     impl SetCustomObjectFormatterEnabled {
         pub fn new(enabled: bool) -> Self {
-            Self { enabled }
+            Self {
+                enabled,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2215,12 +2153,11 @@ pub mod methods {
 
     impl SetMaxCallStackSizeToCapture {
         pub fn new(size: i64) -> Self {
-            Self { size }
+            Self {
+                size,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2234,16 +2171,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct TerminateExecution {}
+    pub struct TerminateExecution {
+    }
 
     impl TerminateExecution {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2277,25 +2213,16 @@ pub mod methods {
             }
         }
 
-        pub fn with_execution_context_id(
-            mut self,
-            execution_context_id: types::ExecutionContextId,
-        ) -> Self {
+        pub fn with_execution_context_id(mut self, execution_context_id: types::ExecutionContextId) -> Self {
             self.execution_context_id = Some(execution_context_id);
             self
         }
 
-        pub fn with_execution_context_name(
-            mut self,
-            execution_context_name: impl Into<String>,
-        ) -> Self {
+        pub fn with_execution_context_name(mut self, execution_context_name: impl Into<String>) -> Self {
             self.execution_context_name = Some(execution_context_name.into());
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2314,12 +2241,11 @@ pub mod methods {
 
     impl RemoveBinding {
         pub fn new(name: impl Into<String>) -> Self {
-            Self { name: name.into() }
+            Self {
+                name: name.into(),
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2340,12 +2266,11 @@ pub mod methods {
 
     impl GetExceptionDetails {
         pub fn new(error_object_id: types::RemoteObjectId) -> Self {
-            Self { error_object_id }
+            Self {
+                error_object_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetExceptionDetailsResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetExceptionDetailsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2354,6 +2279,7 @@ pub mod methods {
         type Response = responses::GetExceptionDetailsResponse;
         const METHOD: &'static str = "Runtime.getExceptionDetails";
     }
+
 }
 
 /// CDP events for this domain.
@@ -2499,16 +2425,15 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("Runtime.executionContextDestroyed")
-                .await
+            target.event_stream("Runtime.executionContextDestroyed").await
         }
     }
 
     /// Issued when all executionContexts were cleared in browser
     #[derive(Debug, Clone, Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct ExecutionContextsCleared {}
+    pub struct ExecutionContextsCleared {
+    }
 
     impl crate::Event for ExecutionContextsCleared {
         const METHOD: &'static str = "Runtime.executionContextsCleared";
@@ -2518,9 +2443,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("Runtime.executionContextsCleared")
-                .await
+            target.event_stream("Runtime.executionContextsCleared").await
         }
     }
 
@@ -2546,4 +2469,5 @@ pub mod events {
             target.event_stream("Runtime.inspectRequested").await
         }
     }
+
 }

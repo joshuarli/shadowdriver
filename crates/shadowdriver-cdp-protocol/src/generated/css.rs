@@ -964,6 +964,7 @@ pub mod types {
         /// New style text.
         pub text: String,
     }
+
 }
 
 /// Response types returned by methods in this domain.
@@ -1203,13 +1204,14 @@ pub mod responses {
         /// Monotonically increasing time, in seconds.
         pub timestamp: f64,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::responses;
     use super::types;
+    use super::responses;
 
     /// Inserts a new rule with the given `ruleText` in a stylesheet with given `styleSheetId`, at the position specified by `location`.
     #[derive(Debug, Clone, Serialize)]
@@ -1228,11 +1230,7 @@ pub mod methods {
     }
 
     impl AddRule {
-        pub fn new(
-            style_sheet_id: dom::types::StyleSheetId,
-            rule_text: impl Into<String>,
-            location: types::SourceRange,
-        ) -> Self {
+        pub fn new(style_sheet_id: dom::types::StyleSheetId, rule_text: impl Into<String>, location: types::SourceRange) -> Self {
             Self {
                 style_sheet_id,
                 rule_text: rule_text.into(),
@@ -1241,17 +1239,11 @@ pub mod methods {
             }
         }
 
-        pub fn with_node_for_property_syntax_validation(
-            mut self,
-            node_for_property_syntax_validation: dom::types::NodeId,
-        ) -> Self {
+        pub fn with_node_for_property_syntax_validation(mut self, node_for_property_syntax_validation: dom::types::NodeId) -> Self {
             self.node_for_property_syntax_validation = Some(node_for_property_syntax_validation);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::AddRuleResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::AddRuleResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1270,12 +1262,11 @@ pub mod methods {
 
     impl CollectClassNames {
         pub fn new(style_sheet_id: dom::types::StyleSheetId) -> Self {
-            Self { style_sheet_id }
+            Self {
+                style_sheet_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::CollectClassNamesResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::CollectClassNamesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1308,10 +1299,7 @@ pub mod methods {
             self.force = Some(force);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::CreateStyleSheetResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::CreateStyleSheetResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1324,16 +1312,15 @@ pub mod methods {
     /// Disables the CSS agent for the given page.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1346,16 +1333,15 @@ pub mod methods {
     /// Enables the CSS agent for the given page. Clients should not assume that the CSS agent has been enabled until the result of this command is received.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {}
+    pub struct Enable {
+    }
 
     impl Enable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1382,10 +1368,7 @@ pub mod methods {
                 forced_pseudo_classes,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1407,12 +1390,12 @@ pub mod methods {
 
     impl ForceStartingStyle {
         pub fn new(node_id: dom::types::NodeId, forced: bool) -> Self {
-            Self { node_id, forced }
+            Self {
+                node_id,
+                forced,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1431,12 +1414,11 @@ pub mod methods {
 
     impl GetBackgroundColors {
         pub fn new(node_id: dom::types::NodeId) -> Self {
-            Self { node_id }
+            Self {
+                node_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetBackgroundColorsResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetBackgroundColorsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1455,12 +1437,11 @@ pub mod methods {
 
     impl GetComputedStyleForNode {
         pub fn new(node_id: dom::types::NodeId) -> Self {
-            Self { node_id }
+            Self {
+                node_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetComputedStyleForNodeResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetComputedStyleForNodeResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1515,10 +1496,7 @@ pub mod methods {
             self.pseudo_identifier = Some(pseudo_identifier.into());
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::ResolveValuesResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::ResolveValuesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1543,10 +1521,7 @@ pub mod methods {
                 value: value.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetLonghandPropertiesResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetLonghandPropertiesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1565,12 +1540,11 @@ pub mod methods {
 
     impl GetInlineStylesForNode {
         pub fn new(node_id: dom::types::NodeId) -> Self {
-            Self { node_id }
+            Self {
+                node_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetInlineStylesForNodeResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetInlineStylesForNodeResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1590,12 +1564,11 @@ pub mod methods {
 
     impl GetAnimatedStylesForNode {
         pub fn new(node_id: dom::types::NodeId) -> Self {
-            Self { node_id }
+            Self {
+                node_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetAnimatedStylesForNodeResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetAnimatedStylesForNodeResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1614,12 +1587,11 @@ pub mod methods {
 
     impl GetMatchedStylesForNode {
         pub fn new(node_id: dom::types::NodeId) -> Self {
-            Self { node_id }
+            Self {
+                node_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetMatchedStylesForNodeResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetMatchedStylesForNodeResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1633,16 +1605,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetEnvironmentVariables {}
+    pub struct GetEnvironmentVariables {
+    }
 
     impl GetEnvironmentVariables {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetEnvironmentVariablesResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetEnvironmentVariablesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1655,16 +1626,15 @@ pub mod methods {
     /// Returns all media queries parsed by the rendering engine.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetMediaQueries {}
+    pub struct GetMediaQueries {
+    }
 
     impl GetMediaQueries {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetMediaQueriesResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetMediaQueriesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1683,12 +1653,11 @@ pub mod methods {
 
     impl GetPlatformFontsForNode {
         pub fn new(node_id: dom::types::NodeId) -> Self {
-            Self { node_id }
+            Self {
+                node_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetPlatformFontsForNodeResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetPlatformFontsForNodeResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1707,12 +1676,11 @@ pub mod methods {
 
     impl GetStyleSheetText {
         pub fn new(style_sheet_id: dom::types::StyleSheetId) -> Self {
-            Self { style_sheet_id }
+            Self {
+                style_sheet_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetStyleSheetTextResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetStyleSheetTextResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1732,12 +1700,11 @@ pub mod methods {
 
     impl GetLayersForNode {
         pub fn new(node_id: dom::types::NodeId) -> Self {
-            Self { node_id }
+            Self {
+                node_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetLayersForNodeResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetLayersForNodeResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1757,19 +1724,13 @@ pub mod methods {
     }
 
     impl GetLocationForSelector {
-        pub fn new(
-            style_sheet_id: dom::types::StyleSheetId,
-            selector_text: impl Into<String>,
-        ) -> Self {
+        pub fn new(style_sheet_id: dom::types::StyleSheetId, selector_text: impl Into<String>) -> Self {
             Self {
                 style_sheet_id,
                 selector_text: selector_text.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetLocationForSelectorResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetLocationForSelectorResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1790,17 +1751,16 @@ pub mod methods {
 
     impl TrackComputedStyleUpdatesForNode {
         pub fn new() -> Self {
-            Self { node_id: None }
+            Self {
+                node_id: None,
+            }
         }
 
         pub fn with_node_id(mut self, node_id: dom::types::NodeId) -> Self {
             self.node_id = Some(node_id);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1824,10 +1784,7 @@ pub mod methods {
                 properties_to_track,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1841,16 +1798,15 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct TakeComputedStyleUpdates {}
+    pub struct TakeComputedStyleUpdates {
+    }
 
     impl TakeComputedStyleUpdates {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::TakeComputedStyleUpdatesResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::TakeComputedStyleUpdatesResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1871,21 +1827,14 @@ pub mod methods {
     }
 
     impl SetEffectivePropertyValueForNode {
-        pub fn new(
-            node_id: dom::types::NodeId,
-            property_name: impl Into<String>,
-            value: impl Into<String>,
-        ) -> Self {
+        pub fn new(node_id: dom::types::NodeId, property_name: impl Into<String>, value: impl Into<String>) -> Self {
             Self {
                 node_id,
                 property_name: property_name.into(),
                 value: value.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1905,21 +1854,14 @@ pub mod methods {
     }
 
     impl SetPropertyRulePropertyName {
-        pub fn new(
-            style_sheet_id: dom::types::StyleSheetId,
-            range: types::SourceRange,
-            property_name: impl Into<String>,
-        ) -> Self {
+        pub fn new(style_sheet_id: dom::types::StyleSheetId, range: types::SourceRange, property_name: impl Into<String>) -> Self {
             Self {
                 style_sheet_id,
                 range,
                 property_name: property_name.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::SetPropertyRulePropertyNameResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SetPropertyRulePropertyNameResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1939,21 +1881,14 @@ pub mod methods {
     }
 
     impl SetKeyframeKey {
-        pub fn new(
-            style_sheet_id: dom::types::StyleSheetId,
-            range: types::SourceRange,
-            key_text: impl Into<String>,
-        ) -> Self {
+        pub fn new(style_sheet_id: dom::types::StyleSheetId, range: types::SourceRange, key_text: impl Into<String>) -> Self {
             Self {
                 style_sheet_id,
                 range,
                 key_text: key_text.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::SetKeyframeKeyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SetKeyframeKeyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1973,21 +1908,14 @@ pub mod methods {
     }
 
     impl SetMediaText {
-        pub fn new(
-            style_sheet_id: dom::types::StyleSheetId,
-            range: types::SourceRange,
-            text: impl Into<String>,
-        ) -> Self {
+        pub fn new(style_sheet_id: dom::types::StyleSheetId, range: types::SourceRange, text: impl Into<String>) -> Self {
             Self {
                 style_sheet_id,
                 range,
                 text: text.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::SetMediaTextResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SetMediaTextResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2008,21 +1936,14 @@ pub mod methods {
     }
 
     impl SetContainerQueryText {
-        pub fn new(
-            style_sheet_id: dom::types::StyleSheetId,
-            range: types::SourceRange,
-            text: impl Into<String>,
-        ) -> Self {
+        pub fn new(style_sheet_id: dom::types::StyleSheetId, range: types::SourceRange, text: impl Into<String>) -> Self {
             Self {
                 style_sheet_id,
                 range,
                 text: text.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::SetContainerQueryTextResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SetContainerQueryTextResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2043,21 +1964,14 @@ pub mod methods {
     }
 
     impl SetSupportsText {
-        pub fn new(
-            style_sheet_id: dom::types::StyleSheetId,
-            range: types::SourceRange,
-            text: impl Into<String>,
-        ) -> Self {
+        pub fn new(style_sheet_id: dom::types::StyleSheetId, range: types::SourceRange, text: impl Into<String>) -> Self {
             Self {
                 style_sheet_id,
                 range,
                 text: text.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::SetSupportsTextResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SetSupportsTextResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2078,21 +1992,14 @@ pub mod methods {
     }
 
     impl SetScopeText {
-        pub fn new(
-            style_sheet_id: dom::types::StyleSheetId,
-            range: types::SourceRange,
-            text: impl Into<String>,
-        ) -> Self {
+        pub fn new(style_sheet_id: dom::types::StyleSheetId, range: types::SourceRange, text: impl Into<String>) -> Self {
             Self {
                 style_sheet_id,
                 range,
                 text: text.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::SetScopeTextResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SetScopeTextResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2112,21 +2019,14 @@ pub mod methods {
     }
 
     impl SetRuleSelector {
-        pub fn new(
-            style_sheet_id: dom::types::StyleSheetId,
-            range: types::SourceRange,
-            selector: impl Into<String>,
-        ) -> Self {
+        pub fn new(style_sheet_id: dom::types::StyleSheetId, range: types::SourceRange, selector: impl Into<String>) -> Self {
             Self {
                 style_sheet_id,
                 range,
                 selector: selector.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::SetRuleSelectorResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SetRuleSelectorResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2151,10 +2051,7 @@ pub mod methods {
                 text: text.into(),
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::SetStyleSheetTextResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SetStyleSheetTextResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2183,17 +2080,11 @@ pub mod methods {
             }
         }
 
-        pub fn with_node_for_property_syntax_validation(
-            mut self,
-            node_for_property_syntax_validation: dom::types::NodeId,
-        ) -> Self {
+        pub fn with_node_for_property_syntax_validation(mut self, node_for_property_syntax_validation: dom::types::NodeId) -> Self {
             self.node_for_property_syntax_validation = Some(node_for_property_syntax_validation);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::SetStyleTextsResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::SetStyleTextsResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2206,16 +2097,15 @@ pub mod methods {
     /// Enables the selector recording.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct StartRuleUsageTracking {}
+    pub struct StartRuleUsageTracking {
+    }
 
     impl StartRuleUsageTracking {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2228,16 +2118,15 @@ pub mod methods {
     /// Stop tracking rule usage and return the list of rules that were used since last call to `takeCoverageDelta` (or since start of coverage instrumentation).
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct StopRuleUsageTracking {}
+    pub struct StopRuleUsageTracking {
+    }
 
     impl StopRuleUsageTracking {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::StopRuleUsageTrackingResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::StopRuleUsageTrackingResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2250,16 +2139,15 @@ pub mod methods {
     /// Obtain list of rules that became used since last call to this method (or since start of coverage instrumentation).
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct TakeCoverageDelta {}
+    pub struct TakeCoverageDelta {
+    }
 
     impl TakeCoverageDelta {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::TakeCoverageDeltaResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::TakeCoverageDeltaResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2280,12 +2168,11 @@ pub mod methods {
 
     impl SetLocalFontsEnabled {
         pub fn new(enabled: bool) -> Self {
-            Self { enabled }
+            Self {
+                enabled,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -2294,6 +2181,7 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "CSS.setLocalFontsEnabled";
     }
+
 }
 
 /// CDP events for this domain.
@@ -2324,7 +2212,8 @@ pub mod events {
     /// Fires whenever a MediaQuery result changes (for example, after a browser window has been resized.) The current implementation considers only viewport-dependent media features.
     #[derive(Debug, Clone, Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct MediaQueryResultChanged {}
+    pub struct MediaQueryResultChanged {
+    }
 
     impl crate::Event for MediaQueryResultChanged {
         const METHOD: &'static str = "CSS.mediaQueryResultChanged";
@@ -2416,4 +2305,5 @@ pub mod events {
             target.event_stream("CSS.computedStyleUpdated").await
         }
     }
+
 }

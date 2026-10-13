@@ -1,3 +1,4 @@
+import { resolveEndpointWithRetry } from "./browser_discovery.ts";
 import {
   BackendError,
   BrowserCrashedError,
@@ -278,29 +279,6 @@ async function connectToBrowser(controlUrl: string): Promise<CdpConnection> {
   return await CdpConnection.connect(endpoint);
 }
 
-async function resolveEndpointWithRetry(controlUrl: string, timeoutMs: number): Promise<string> {
-  if (controlUrl.startsWith("ws://") || controlUrl.startsWith("wss://")) return controlUrl;
-  const deadline = Date.now() + timeoutMs;
-  let lastError: unknown;
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(`${controlUrl.replace(/\/$/, "")}/json/version`);
-      if (response.ok) {
-        const payload: unknown = await response.json();
-        if (typeof payload === "object" && payload !== null) {
-          const endpoint = (payload as Record<string, unknown>).webSocketDebuggerUrl;
-          if (typeof endpoint === "string") return endpoint;
-        }
-        throw new BackendError("DevTools endpoint did not return a WebSocket URL");
-      }
-      lastError = new BackendError(`DevTools endpoint returned HTTP ${response.status}`);
-    } catch (error) {
-      lastError = error;
-    }
-    await delay(100);
-  }
-  throw new BackendError(`Chromium did not become ready: ${String(lastError ?? "timed out")}`);
-}
 
 export class Browser {
   readonly profile_dir: string;

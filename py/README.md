@@ -129,6 +129,19 @@ Returns deserialized JSON values (strings, numbers, booleans, lists, dicts).
 body = await tab.fetch_bytes("https://example.com/image.png")
 ```
 
+To read a response already received by the tab, wait for its raw
+`Network.loadingFinished` event, then use its `requestId`:
+
+```python
+body = await tab.response_body(request_id, max_bytes=64 * 1024 * 1024)
+```
+
+The limit is required, keyword-only, and positive. Oversized responses fail
+before base64 decoding; Chromium/CDP errors propagate without replaying the
+request. CDP still delivers the complete encoded response string before this
+limit can be checked. Tab handlers receive only their tab's session events;
+browser-level handlers remain broadcast.
+
 ### Cookies
 
 ```python
@@ -180,11 +193,13 @@ To unsubscribe, call `tab.clear_handlers()` or close the tab.
 |---|---|
 | `network.beforeRequestSent` | Fires before each network request |
 | `network.responseStarted` | Response headers received |
-| `network.responseCompleted` | Response body complete |
+| `network.responseCompleted` | Response metadata alias of `network.responseStarted` |
 | `network.fetchError` | Network-level error (DNS, TCP, TLS) |
 
 Event names follow the WebDriver BiDi vocabulary; payloads are mapped from
-CDP internally.
+CDP internally. For body completion, subscribe to raw `Network.loadingFinished`
+and read the response with `tab.response_body()`; the metadata alias does not
+prove that its body is available.
 
 ### Network observation pattern
 

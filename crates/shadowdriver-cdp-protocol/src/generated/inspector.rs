@@ -11,16 +11,15 @@ pub mod methods {
     /// Disables inspector domain notifications.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -33,16 +32,15 @@ pub mod methods {
     /// Enables inspector domain notifications.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {}
+    pub struct Enable {
+    }
 
     impl Enable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -51,6 +49,7 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Inspector.enable";
     }
+
 }
 
 /// CDP events for this domain.
@@ -80,7 +79,8 @@ pub mod events {
     /// Fired when debugging target has crashed
     #[derive(Debug, Clone, Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct TargetCrashed {}
+    pub struct TargetCrashed {
+    }
 
     impl crate::Event for TargetCrashed {
         const METHOD: &'static str = "Inspector.targetCrashed";
@@ -97,7 +97,8 @@ pub mod events {
     /// Fired when debugging target has reloaded after crash
     #[derive(Debug, Clone, Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct TargetReloadedAfterCrash {}
+    pub struct TargetReloadedAfterCrash {
+    }
 
     impl crate::Event for TargetReloadedAfterCrash {
         const METHOD: &'static str = "Inspector.targetReloadedAfterCrash";
@@ -107,9 +108,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("Inspector.targetReloadedAfterCrash")
-                .await
+            target.event_stream("Inspector.targetReloadedAfterCrash").await
         }
     }
 
@@ -117,7 +116,8 @@ pub mod events {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct WorkerScriptLoaded {}
+    pub struct WorkerScriptLoaded {
+    }
 
     impl crate::Event for WorkerScriptLoaded {
         const METHOD: &'static str = "Inspector.workerScriptLoaded";
@@ -130,4 +130,5 @@ pub mod events {
             target.event_stream("Inspector.workerScriptLoaded").await
         }
     }
+
 }

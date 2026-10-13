@@ -98,6 +98,7 @@ pub mod types {
         pub head: SamplingHeapProfileNode,
         pub samples: Vec<SamplingHeapProfileSample>,
     }
+
 }
 
 /// Response types returned by methods in this domain.
@@ -132,13 +133,14 @@ pub mod responses {
         /// Recorded sampling heap profile.
         pub profile: types::SamplingHeapProfile,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::responses;
     use super::types;
+    use super::responses;
 
     /// Enables console to refer to the node with given id via $x (see Command Line API for more details $x functions).
     #[derive(Debug, Clone, Serialize)]
@@ -150,12 +152,11 @@ pub mod methods {
 
     impl AddInspectedHeapObject {
         pub fn new(heap_object_id: types::HeapSnapshotObjectId) -> Self {
-            Self { heap_object_id }
+            Self {
+                heap_object_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -167,16 +168,15 @@ pub mod methods {
 
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct CollectGarbage {}
+    pub struct CollectGarbage {
+    }
 
     impl CollectGarbage {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -188,16 +188,15 @@ pub mod methods {
 
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -209,16 +208,15 @@ pub mod methods {
 
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {}
+    pub struct Enable {
+    }
 
     impl Enable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -237,12 +235,11 @@ pub mod methods {
 
     impl GetHeapObjectId {
         pub fn new(object_id: runtime::types::RemoteObjectId) -> Self {
-            Self { object_id }
+            Self {
+                object_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetHeapObjectIdResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetHeapObjectIdResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -273,10 +270,7 @@ pub mod methods {
             self.object_group = Some(object_group.into());
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetObjectByHeapObjectIdResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetObjectByHeapObjectIdResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -288,16 +282,15 @@ pub mod methods {
 
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct GetSamplingProfile {}
+    pub struct GetSamplingProfile {
+    }
 
     impl GetSamplingProfile {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetSamplingProfileResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetSamplingProfileResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -346,27 +339,16 @@ pub mod methods {
             self
         }
 
-        pub fn with_include_objects_collected_by_major_gc(
-            mut self,
-            include_objects_collected_by_major_gc: bool,
-        ) -> Self {
-            self.include_objects_collected_by_major_gc =
-                Some(include_objects_collected_by_major_gc);
+        pub fn with_include_objects_collected_by_major_gc(mut self, include_objects_collected_by_major_gc: bool) -> Self {
+            self.include_objects_collected_by_major_gc = Some(include_objects_collected_by_major_gc);
             self
         }
 
-        pub fn with_include_objects_collected_by_minor_gc(
-            mut self,
-            include_objects_collected_by_minor_gc: bool,
-        ) -> Self {
-            self.include_objects_collected_by_minor_gc =
-                Some(include_objects_collected_by_minor_gc);
+        pub fn with_include_objects_collected_by_minor_gc(mut self, include_objects_collected_by_minor_gc: bool) -> Self {
+            self.include_objects_collected_by_minor_gc = Some(include_objects_collected_by_minor_gc);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -394,10 +376,7 @@ pub mod methods {
             self.track_allocations = Some(track_allocations);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -409,16 +388,15 @@ pub mod methods {
 
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct StopSampling {}
+    pub struct StopSampling {
+    }
 
     impl StopSampling {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::StopSamplingResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::StopSamplingResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -462,10 +440,7 @@ pub mod methods {
             self
         }
 
-        pub fn with_treat_global_objects_as_roots(
-            mut self,
-            treat_global_objects_as_roots: bool,
-        ) -> Self {
+        pub fn with_treat_global_objects_as_roots(mut self, treat_global_objects_as_roots: bool) -> Self {
             self.treat_global_objects_as_roots = Some(treat_global_objects_as_roots);
             self
         }
@@ -479,10 +454,7 @@ pub mod methods {
             self.expose_internals = Some(expose_internals);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -526,10 +498,7 @@ pub mod methods {
             self
         }
 
-        pub fn with_treat_global_objects_as_roots(
-            mut self,
-            treat_global_objects_as_roots: bool,
-        ) -> Self {
+        pub fn with_treat_global_objects_as_roots(mut self, treat_global_objects_as_roots: bool) -> Self {
             self.treat_global_objects_as_roots = Some(treat_global_objects_as_roots);
             self
         }
@@ -543,10 +512,7 @@ pub mod methods {
             self.expose_internals = Some(expose_internals);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -555,6 +521,7 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "HeapProfiler.takeHeapSnapshot";
     }
+
 }
 
 /// CDP events for this domain.
@@ -576,9 +543,7 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("HeapProfiler.addHeapSnapshotChunk")
-                .await
+            target.event_stream("HeapProfiler.addHeapSnapshotChunk").await
         }
     }
 
@@ -638,15 +603,14 @@ pub mod events {
         pub async fn subscribe(
             target: &(impl crate::Sender + Sync),
         ) -> Result<crate::EventStream<Self>, crate::CdpError> {
-            target
-                .event_stream("HeapProfiler.reportHeapSnapshotProgress")
-                .await
+            target.event_stream("HeapProfiler.reportHeapSnapshotProgress").await
         }
     }
 
     #[derive(Debug, Clone, Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct ResetProfiles {}
+    pub struct ResetProfiles {
+    }
 
     impl crate::Event for ResetProfiles {
         const METHOD: &'static str = "HeapProfiler.resetProfiles";
@@ -659,4 +623,5 @@ pub mod events {
             target.event_stream("HeapProfiler.resetProfiles").await
         }
     }
+
 }

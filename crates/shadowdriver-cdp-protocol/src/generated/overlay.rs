@@ -281,8 +281,7 @@ pub mod types {
         pub contrast_algorithm: Option<ContrastAlgorithm>,
         /// The container query container highlight configuration (default: all transparent).
         #[serde(skip_serializing_if = "Option::is_none")]
-        pub container_query_container_highlight_config:
-            Option<ContainerQueryContainerHighlightConfig>,
+        pub container_query_container_highlight_config: Option<ContainerQueryContainerHighlightConfig>,
     }
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -477,6 +476,7 @@ pub mod types {
             f.write_str(self.as_ref())
         }
     }
+
 }
 
 /// Response types returned by methods in this domain.
@@ -504,27 +504,27 @@ pub mod responses {
         /// Source order highlight data for the node id provided.
         pub highlight: serde_json::Value,
     }
+
 }
 
 /// CDP methods (commands) for this domain.
 pub mod methods {
     use super::super::*;
-    use super::responses;
     use super::types;
+    use super::responses;
 
     /// Disables domain notifications.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Disable {}
+    pub struct Disable {
+    }
 
     impl Disable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -537,16 +537,15 @@ pub mod methods {
     /// Enables domain notifications.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Enable {}
+    pub struct Enable {
+    }
 
     impl Enable {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -606,10 +605,7 @@ pub mod methods {
             self.show_accessibility_info = Some(show_accessibility_info);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetHighlightObjectForTestResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetHighlightObjectForTestResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -629,12 +625,11 @@ pub mod methods {
 
     impl GetGridHighlightObjectsForTest {
         pub fn new(node_ids: Vec<dom::types::NodeId>) -> Self {
-            Self { node_ids }
+            Self {
+                node_ids,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetGridHighlightObjectsForTestResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetGridHighlightObjectsForTestResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -654,13 +649,11 @@ pub mod methods {
 
     impl GetSourceOrderHighlightObjectForTest {
         pub fn new(node_id: dom::types::NodeId) -> Self {
-            Self { node_id }
+            Self {
+                node_id,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<responses::GetSourceOrderHighlightObjectForTestResponse, crate::CdpError>
-        {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<responses::GetSourceOrderHighlightObjectForTestResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -673,16 +666,15 @@ pub mod methods {
     /// Hides any highlight.
     #[derive(Debug, Clone, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct HideHighlight {}
+    pub struct HideHighlight {
+    }
 
     impl HideHighlight {
         pub fn new() -> Self {
-            Self {}
+            Self {
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -721,17 +713,11 @@ pub mod methods {
             self
         }
 
-        pub fn with_content_outline_color(
-            mut self,
-            content_outline_color: dom::types::RGBA,
-        ) -> Self {
+        pub fn with_content_outline_color(mut self, content_outline_color: dom::types::RGBA) -> Self {
             self.content_outline_color = Some(content_outline_color);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -791,10 +777,7 @@ pub mod methods {
             self.selector = Some(selector.into());
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -836,10 +819,7 @@ pub mod methods {
             self.outline_color = Some(outline_color);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -890,10 +870,7 @@ pub mod methods {
             self.outline_color = Some(outline_color);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -944,10 +921,7 @@ pub mod methods {
             self.object_id = Some(object_id);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -980,10 +954,7 @@ pub mod methods {
             self.highlight_config = Some(highlight_config);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1003,12 +974,11 @@ pub mod methods {
 
     impl SetShowAdHighlights {
         pub fn new(show: bool) -> Self {
-            Self { show }
+            Self {
+                show,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1028,17 +998,16 @@ pub mod methods {
 
     impl SetPausedInDebuggerMessage {
         pub fn new() -> Self {
-            Self { message: None }
+            Self {
+                message: None,
+            }
         }
 
         pub fn with_message(mut self, message: impl Into<String>) -> Self {
             self.message = Some(message.into());
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1058,12 +1027,11 @@ pub mod methods {
 
     impl SetShowDebugBorders {
         pub fn new(show: bool) -> Self {
-            Self { show }
+            Self {
+                show,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1083,12 +1051,11 @@ pub mod methods {
 
     impl SetShowFpsCounter {
         pub fn new(show: bool) -> Self {
-            Self { show }
+            Self {
+                show,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1112,10 +1079,7 @@ pub mod methods {
                 grid_node_highlight_configs,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1138,10 +1102,7 @@ pub mod methods {
                 flex_node_highlight_configs,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1164,10 +1125,7 @@ pub mod methods {
                 scroll_snap_highlight_configs,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1185,17 +1143,12 @@ pub mod methods {
     }
 
     impl SetShowContainerQueryOverlays {
-        pub fn new(
-            container_query_highlight_configs: Vec<types::ContainerQueryHighlightConfig>,
-        ) -> Self {
+        pub fn new(container_query_highlight_configs: Vec<types::ContainerQueryHighlightConfig>) -> Self {
             Self {
                 container_query_highlight_configs,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1215,12 +1168,11 @@ pub mod methods {
 
     impl SetShowPaintRects {
         pub fn new(result: bool) -> Self {
-            Self { result }
+            Self {
+                result,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1240,12 +1192,11 @@ pub mod methods {
 
     impl SetShowLayoutShiftRegions {
         pub fn new(result: bool) -> Self {
-            Self { result }
+            Self {
+                result,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1265,12 +1216,11 @@ pub mod methods {
 
     impl SetShowScrollBottleneckRects {
         pub fn new(show: bool) -> Self {
-            Self { show }
+            Self {
+                show,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1291,12 +1241,11 @@ pub mod methods {
 
     impl SetShowHitTestBorders {
         pub fn new(show: bool) -> Self {
-            Self { show }
+            Self {
+                show,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1316,12 +1265,11 @@ pub mod methods {
 
     impl SetShowWebVitals {
         pub fn new(show: bool) -> Self {
-            Self { show }
+            Self {
+                show,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1341,12 +1289,11 @@ pub mod methods {
 
     impl SetShowViewportSizeOnResize {
         pub fn new(show: bool) -> Self {
-            Self { show }
+            Self {
+                show,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1367,17 +1314,16 @@ pub mod methods {
 
     impl SetShowHinge {
         pub fn new() -> Self {
-            Self { hinge_config: None }
+            Self {
+                hinge_config: None,
+            }
         }
 
         pub fn with_hinge_config(mut self, hinge_config: types::HingeConfig) -> Self {
             self.hinge_config = Some(hinge_config);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1396,17 +1342,12 @@ pub mod methods {
     }
 
     impl SetShowIsolatedElements {
-        pub fn new(
-            isolated_element_highlight_configs: Vec<types::IsolatedElementHighlightConfig>,
-        ) -> Self {
+        pub fn new(isolated_element_highlight_configs: Vec<types::IsolatedElementHighlightConfig>) -> Self {
             Self {
                 isolated_element_highlight_configs,
             }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1432,17 +1373,11 @@ pub mod methods {
             }
         }
 
-        pub fn with_window_controls_overlay_config(
-            mut self,
-            window_controls_overlay_config: types::WindowControlsOverlayConfig,
-        ) -> Self {
+        pub fn with_window_controls_overlay_config(mut self, window_controls_overlay_config: types::WindowControlsOverlayConfig) -> Self {
             self.window_controls_overlay_config = Some(window_controls_overlay_config);
             self
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -1451,6 +1386,7 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Overlay.setShowWindowControlsOverlay";
     }
+
 }
 
 /// CDP events for this domain.
@@ -1520,7 +1456,8 @@ pub mod events {
     /// Fired when user cancels the inspect mode.
     #[derive(Debug, Clone, Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct InspectModeCanceled {}
+    pub struct InspectModeCanceled {
+    }
 
     impl crate::Event for InspectModeCanceled {
         const METHOD: &'static str = "Overlay.inspectModeCanceled";
@@ -1533,4 +1470,5 @@ pub mod events {
             target.event_stream("Overlay.inspectModeCanceled").await
         }
     }
+
 }

@@ -18,12 +18,11 @@ pub mod methods {
 
     impl Bind {
         pub fn new(port: i64) -> Self {
-            Self { port }
+            Self {
+                port,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -43,12 +42,11 @@ pub mod methods {
 
     impl Unbind {
         pub fn new(port: i64) -> Self {
-            Self { port }
+            Self {
+                port,
+            }
         }
-        pub async fn send(
-            self,
-            target: &(impl crate::Sender + Sync),
-        ) -> Result<crate::EmptyResponse, crate::CdpError> {
+        pub async fn send(self, target: &(impl crate::Sender + Sync)) -> Result<crate::EmptyResponse, crate::CdpError> {
             target.send_cmd(self).await
         }
     }
@@ -57,6 +55,7 @@ pub mod methods {
         type Response = crate::EmptyResponse;
         const METHOD: &'static str = "Tethering.unbind";
     }
+
 }
 
 /// CDP events for this domain.
@@ -84,4 +83,5 @@ pub mod events {
             target.event_stream("Tethering.accepted").await
         }
     }
+
 }

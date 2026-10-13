@@ -28,6 +28,11 @@ The SDK does not implement browser recovery or native render retries. Target
 evidence and CDP/process statistics are partial, document-start hook results
 only confirm installation, and debug traces are rejected before launch.
 
+DevTools HTTP discovery uses one absolute deadline for both request headers
+and JSON response-body reading. Rust/Python crawler tabs additionally expose
+`response_body(request_id, max_bytes)`; that convenience method is not currently
+part of the Deno SDK.
+
 ## Generated boundaries
 
 Known CDP commands and events use `ts/src/protocol.generated.ts`, generated
@@ -49,10 +54,10 @@ After changing browser source, run from the repository root:
 ```sh
 npm --prefix js run build
 cd ts
-deno task scripts:generate
+pnpm run scripts:generate
 ```
 
-After changing a pinned protocol snapshot, run `deno task protocol:generate`
+After changing a pinned protocol snapshot, run `pnpm run protocol:generate`
 from `ts/`. Do not edit generated TypeScript files by hand.
 
 ## Checks
@@ -60,14 +65,14 @@ from `ts/`. Do not edit generated TypeScript files by hand.
 From `ts/`, install dependencies and run the local checks:
 
 ```sh
-deno ci
-deno task typecheck
-deno task test
+pnpm install --frozen-lockfile
+pnpm run typecheck
+pnpm run test
 ```
 
 `typecheck` checks generated protocol and browser-program freshness, Deno
 imports, and TypeScript sources. `test` exercises local WebSocket peers without
-Chromium. `deno task test:browser` runs the browser tests and requires local
+Chromium. `pnpm run test:browser` runs the browser tests and requires local
 Chromium; set `SHADOWDRIVER_CHROMIUM_BINARY` when it is outside discovery
 paths. Browser tests use disposable profiles and local HTTP servers. uBlock
 setup requires outbound network access.
