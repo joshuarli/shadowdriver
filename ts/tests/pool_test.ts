@@ -1,4 +1,4 @@
-import { BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, HookFailurePolicy, HookPhase, NetworkAccessPolicy, Pool, RenderError, RenderPolicy, ScriptHook, sha256HexSync } from "../mod.ts";
+import { BackendError, BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, HookFailurePolicy, HookPhase, NetworkAccessPolicy, Pool, RenderError, RenderPolicy, ScriptHook, sha256HexSync } from "../mod.ts";
 import { CdpPeer, assert, equal, rejects } from "./support.ts";
 
 function options(peer: CdpPeer, workers = 1): BrowserOptions {
@@ -67,6 +67,40 @@ Deno.test("Pool enforces allowed HTTP origins and blocked path prefixes before n
   } finally { await pool.terminate(); await peer.close(); }
 });
 
+Deno.test("Pool applies deferred frame loading policy to root and child auto-attach", async () => {
+  for (const scenario of [
+    { loadDeferredBeforeFrames: false, restricted: false, pause: false },
+    { loadDeferredBeforeFrames: true, restricted: false, pause: true },
+    { loadDeferredBeforeFrames: false, restricted: true, pause: true },
+  ]) {
+    const peer = new CdpPeer((command, peer, socket) => {
+      if (command.method === "Target.setAutoAttach" && command.sessionId === "session-target-1") {
+        peer.reply(command, socket);
+        peer.event(socket, "Target.attachedToTarget", {
+          sessionId: "frame-session",
+          targetInfo: { targetId: "frame-target", type: "iframe", title: "", url: "about:blank", attached: true, canAccessOpener: false },
+          waitingForDebugger: command.params.waitForDebuggerOnStart === true,
+        }, command.sessionId);
+        return;
+      }
+      peer.respond(command, socket);
+    });
+    const pool = await Pool.create(options(peer));
+    const policy = new RenderPolicy({
+      settle: 0,
+      scroll: false,
+      load_deferred_before_frames: scenario.loadDeferredBeforeFrames,
+      ...(scenario.restricted ? { network_access: new NetworkAccessPolicy(true, ["https://example.com"]) } : {}),
+    });
+    try {
+      await pool.render("https://example.com/", policy);
+      const attachCommands = peer.commands.filter((command) => command.method === "Target.setAutoAttach");
+      equal(attachCommands.map((command) => command.params.waitForDebuggerOnStart), [scenario.pause, scenario.pause]);
+      equal(peer.commands.filter((command) => command.method === "Runtime.runIfWaitingForDebugger").length, scenario.pause ? 1 : 0);
+    } finally { await pool.terminate(); await peer.close(); }
+  }
+});
+
 Deno.test("Pool terminate leaves an externally controlled browser running", async () => {
   const peer = new CdpPeer();
   const pool = await Pool.create(options(peer));
@@ -126,6 +160,98 @@ Deno.test("Pool bounds response body collection by body_concurrency_per_tab", as
     const result = await pool.render("https://example.com/");
     equal(highWater, 1);
     equal(result.collected_responses.length, 3);
+  } finally { await pool.terminate(); await peer.close(); }
+});
+
+Deno.test("Pool retrieves a cross-session response body from the response's owning session", async () => {
+  let childReady!: () => void;
+  const ready = new Promise<void>((resolve) => { childReady = resolve; });
+  const peer = new CdpPeer(async (command, peer, socket) => {
+    if (command.method === "Target.setAutoAttach" && command.sessionId === "session-target-1") {
+      peer.reply(command, socket);
+      peer.event(socket, "Target.attachedToTarget", {
+        sessionId: "frame-session",
+        targetInfo: { targetId: "frame-target", type: "iframe", title: "", url: "about:blank", attached: true, canAccessOpener: false },
+        waitingForDebugger: command.params.waitForDebuggerOnStart === true,
+      }, command.sessionId);
+      return;
+    }
+    if (command.method === "Runtime.runIfWaitingForDebugger" && command.sessionId === "frame-session") {
+      childReady();
+      peer.respond(command, socket);
+      return;
+    }
+    if (command.method === "Target.setAutoAttach" && command.sessionId === "frame-session") {
+      childReady();
+      peer.respond(command, socket);
+      return;
+    }
+    if (command.method === "Page.navigate") {
+      peer.event(socket, "Network.responseReceived", {
+        requestId: "document", type: "Document", frameId: "main", loaderId: "loader", timestamp: 0, hasExtraInfo: false,
+        response: { url: "https://example.com/", status: 200, statusText: "OK", mimeType: "text/html", charset: "utf-8", headers: { "Content-Type": "text/html" }, connectionReused: false, connectionId: 0, encodedDataLength: 1, securityState: "secure" },
+      }, command.sessionId);
+      peer.event(socket, "Network.requestWillBeSent", {
+        requestId: "asset", loaderId: "loader", redirectHasExtraInfo: false, documentURL: "https://example.com/", timestamp: 0, wallTime: 0,
+        request: { url: "https://example.com/asset.png", method: "GET", headers: {}, initialPriority: "High", referrerPolicy: "no-referrer" }, initiator: { type: "parser" }, type: "Image",
+      }, command.sessionId);
+      peer.event(socket, "Network.responseReceived", {
+        requestId: "asset", type: "Image", loaderId: "loader", timestamp: 0, hasExtraInfo: false,
+        response: { url: "https://example.com/asset.png", status: 200, statusText: "OK", mimeType: "image/png", charset: "", headers: {}, connectionReused: false, connectionId: 0, encodedDataLength: 1, securityState: "secure" },
+      }, command.sessionId);
+      await ready;
+      peer.event(socket, "Network.loadingFinished", { requestId: "asset", timestamp: 0, encodedDataLength: 1 }, "frame-session");
+      peer.event(socket, "Network.loadingFinished", { requestId: "document", timestamp: 0, encodedDataLength: 1 }, command.sessionId);
+      peer.reply(command, socket, { frameId: "main" });
+      return;
+    }
+    if (command.method === "Network.getResponseBody") {
+      if (command.sessionId !== "session-target-1") {
+        socket.send(JSON.stringify({ id: command.id, error: { code: -1, message: "body belongs to the root session" } }));
+        return;
+      }
+      peer.reply(command, socket, { body: "YQ==", base64Encoded: true });
+      return;
+    }
+    peer.respond(command, socket);
+  });
+  const pool = await Pool.create(options(peer));
+  try {
+    const result = await pool.render("https://example.com/");
+    equal(result.collected_responses.map((response) => response.url), ["https://example.com/asset.png"]);
+    equal(new TextDecoder().decode(result.collected_responses[0]?.body), "a");
+    equal(peer.commands.filter((command) => command.method === "Network.getResponseBody").map((command) => command.sessionId), ["session-target-1"]);
+  } finally { await pool.terminate(); await peer.close(); }
+});
+
+Deno.test("Pool classifies structured backend and browser-crash errors without dropping their cause", async () => {
+  const { ensureBrowserError } = await import("../src/cdp.ts");
+  const { BrowserCrashedError } = await import("../mod.ts");
+  const backend = new BackendError("backend connection closed during target setup");
+  const backendError = ensureBrowserError(backend, "https://example.com/");
+  equal(backendError.kind, "backend");
+  assert(backendError.is_infrastructure());
+  assert(backendError.cause === backend);
+
+  const crashed = new BrowserCrashedError("Chromium WebSocket connection dropped during startup");
+  const crashedError = ensureBrowserError(crashed, "https://example.com/");
+  equal(crashedError.kind, "browser_crashed");
+  assert(crashedError.is_infrastructure());
+  assert(crashedError.cause === crashed);
+});
+
+Deno.test("Pool maps an empty Chromium target id to the backend render category", async () => {
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Target.createTarget") peer.reply(command, socket, { targetId: "" });
+    else peer.respond(command, socket);
+  });
+  const pool = await Pool.create(options(peer));
+  try {
+    const error = await rejects(() => pool.render("https://example.com/"), (error) => error instanceof RenderError);
+    assert(error instanceof RenderError);
+    equal(error.error.kind, "backend");
+    assert(error.error.is_infrastructure());
+    assert(error.error.cause instanceof BackendError);
   } finally { await pool.terminate(); await peer.close(); }
 });
 

@@ -684,8 +684,8 @@ export class Tab {
     handlers.add(callback);
     this.#handlers.set(method, handlers);
     if (handlers.size !== 1) return;
-    const unsubscribe = this.#connection.on(mapping.cdpName, (params) => {
-      const converted = mapping.convert(params);
+    const unsubscribe = this.#connection.on(mapping.cdpName, (params, sessionId) => {
+      const converted = mapping.convert(params, sessionId);
       for (const handler of [...(this.#handlers.get(method) ?? [])]) {
         try {
           const result = handler(converted);
@@ -753,8 +753,11 @@ export class Tab {
     return await this.#connection.send(command, sessionId, 30_000, this.#signal);
   }
 
-  /** Child targets stay paused until their identity, instrumentation and request policy are installed. */
-  async _trackChildren(configure: (sessionId: string, type: string) => Promise<void>): Promise<void> {
+  /** Child targets stay paused when capture needs setup before their first frame runs. */
+  async _trackChildren(options: {
+    pauseOnStart: boolean;
+    configure(sessionId: string, type: string): Promise<void>;
+  }): Promise<void> {
     this.#subscriptions.push(this.#connection.subscribe(Target.events.attachedToTarget, (params, parent) => {
       if (!this._ownsSession(parent)) return;
       const session = params.sessionId;
@@ -762,9 +765,9 @@ export class Tab {
       const task = (async () => {
         try {
           await this.#browser._prepareChild(session, params.targetInfo.type, this.#signal);
-          await configure(session, params.targetInfo.type);
-          await this._sendInSession(session, Target.setAutoAttach({ autoAttach: true, waitForDebuggerOnStart: true, flatten: true }));
-          await this._sendInSession(session, Runtime.runIfWaitingForDebugger());
+          await options.configure(session, params.targetInfo.type);
+          await this._sendInSession(session, Target.setAutoAttach({ autoAttach: true, waitForDebuggerOnStart: options.pauseOnStart, flatten: true }));
+          if (options.pauseOnStart) await this._sendInSession(session, Runtime.runIfWaitingForDebugger());
         } catch (error) {
           if (!this.#closed && !this.#signal.aborted && this.#sessions.has(session)) this.#childFailure = error;
           await this.#connection.send(Target.closeTarget({ targetId: params.targetInfo.targetId }), undefined, 3000).catch(() => undefined);
@@ -776,7 +779,7 @@ export class Tab {
     this.#subscriptions.push(this.#connection.subscribe(Target.events.detachedFromTarget, (params, parent) => {
       if (this._ownsSession(parent)) this.#sessions.delete(params.sessionId);
     }));
-    await this.send(Target.setAutoAttach({ autoAttach: true, waitForDebuggerOnStart: true, flatten: true }));
+    await this.send(Target.setAutoAttach({ autoAttach: true, waitForDebuggerOnStart: options.pauseOnStart, flatten: true }));
   }
 
   async _childrenReady(): Promise<void> {
@@ -791,7 +794,41 @@ export class Tab {
 
 interface EventMapping {
   cdpName: string;
-  convert(params: JSONValue): JSONValue;
+  convert(params: JSONValue, sessionId?: string): JSONValue;
+}
+
+function responseMetadataEvent(params: JSONValue, sessionId?: string): JSONValue {
+  const event = isRecord(params) ? params : {};
+  const response = event.response !== undefined && isRecord(event.response) ? event.response : {};
+  const rawHeaders = response.headers !== undefined && isRecord(response.headers) ? response.headers : {};
+  return {
+    context: sessionId ?? "",
+    request: {
+      request: typeof event.requestId === "string" ? event.requestId : "",
+      destination: resourceDestination(typeof event.type === "string" ? event.type : ""),
+    },
+    response: {
+      url: typeof response.url === "string" ? response.url : "",
+      status: response.status ?? null,
+      mimeType: typeof response.mimeType === "string" ? response.mimeType : "",
+      headers: Object.entries(rawHeaders).map(([name, value]) => ({
+        name,
+        value: typeof value === "string" ? value : JSON.stringify(value) ?? "",
+      })),
+    },
+  };
+}
+
+function resourceDestination(type: string): string {
+  switch (type) {
+    case "Image": return "image";
+    case "Media": return "video";
+    case "Font": return "font";
+    case "Stylesheet": return "style";
+    case "Script": return "script";
+    case "Document": return "document";
+    default: return "";
+  }
 }
 
 function eventMapping(name: string): EventMapping {
@@ -806,21 +843,10 @@ function eventMapping(name: string): EventMapping {
         }),
       };
     case "network.responseStarted":
-      return {
-        cdpName: "Network.responseReceived",
-        convert: (params) => ({
-          request: isRecord(params) ? params.request ?? {} : {},
-          response: isRecord(params) ? params.response ?? {} : {},
-          resourceType: isRecord(params) ? params.type ?? "" : "",
-        }),
-      };
     case "network.responseCompleted":
       return {
-        cdpName: "Network.loadingFinished",
-        convert: (params) => ({
-          request: isRecord(params) ? { requestId: params.requestId ?? "" } : {},
-          timestamp: isRecord(params) ? params.timestamp ?? 0 : 0,
-        }),
+        cdpName: "Network.responseReceived",
+        convert: responseMetadataEvent,
       };
     case "network.fetchError":
       return {

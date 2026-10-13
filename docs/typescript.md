@@ -16,7 +16,15 @@ screenshot stability, and page/frame/worker network controls. A render
 deadline cancels slot acquisition and outstanding CDP commands, then awaits
 tab cleanup. `body_concurrency_per_tab` bounds response-body reads. The drain
 waits for finite requests and queued reads; open streams and ignored URL
-prefixes do not hold it open.
+prefixes do not hold it open. Newly attached targets pause before execution
+when `load_deferred_before_frames` is enabled or network policy needs setup.
+
+`Tab.add_handler()` maps `network.responseStarted` and
+`network.responseCompleted` to the same response metadata shape:
+`context`, `request` (`request`, `destination`), and `response` (`url`,
+`status`, `mimeType`, and `{name, value}` headers). Both aliases are scoped to
+the tab's CDP session. Subscribe to raw `Network.loadingFinished` for body
+completion; its callback receives the original CDP payload.
 
 Terminating a pool attached through `control_url` disconnects it and leaves
 external Chromium running. Owned browser processes are awaited during
