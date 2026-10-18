@@ -1,12 +1,6 @@
 Prefix: SHD
 Next: 12
 
-### SHD-6 · P2 · Tab creation hides required initialization failures
-- **Area:** Errors; **Where:** `src/crawler.rs:901-921`
-- **Problem:** Domain enablement, document-start scripts, caller preload scripts, and viewport setup discard errors, then return `Ok(tab)`. Callers can receive incomplete setup and an attached target may remain after failure.
-- **Recommendation:** Propagate initialization errors and close the target before returning failure.
-- **Fix with:** `error-model`, `lifecycle-concurrency`; **Effort:** M
-
 ### SHD-7 · P2 · Navigation reports success when its wait condition times out
 - **Area:** Errors; **Where:** `src/crawler.rs:575-583`, `ts/src/browser.ts:920-939,953-964`
 - **Problem:** Rust `ready` returns `Ok(())` after its deadline. TypeScript load and readiness deadlines also expire without rejection, so `wait: "complete"` can resolve early and may spend the full timeout in both phases.
