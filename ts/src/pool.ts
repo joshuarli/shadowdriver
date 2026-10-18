@@ -456,10 +456,7 @@ export class Pool {
 
     const networkPolicy = policy.network_access;
     const restricted = networkPolicy.block_unmatched_http || networkPolicy.blocked_http_url_prefixes.length > 0;
-    const allowedOrigins = new Set(networkPolicy.allowed_http_origins.flatMap((raw) => {
-      try { const parsed = new URL(raw); return /^https?:$/.test(parsed.protocol) ? [parsed.origin] : []; }
-      catch { return []; }
-    }));
+    const allowedOrigins = new Set(networkPolicy.allowed_http_origins.map((origin) => new URL(origin).origin));
     const paused = restricted ? tab._connection().subscribe(Fetch.events.requestPaused, async (params, sessionId) => {
       if (!tab._ownsSession(sessionId) || sessionId === undefined) return;
       const parsed = new URL(params.request.url);

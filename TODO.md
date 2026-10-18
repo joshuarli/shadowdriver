@@ -1,12 +1,6 @@
 Prefix: SHD
 Next: 12
 
-### SHD-5 · P2 · Path-bearing allowed origins widen network access
-- **Area:** Security; **Where:** `ts/src/types.ts:203-207`, `ts/src/pool.ts:457-467`
-- **Problem:** The parser stores only `new URL(raw).origin`; `https://example.com/private` therefore allows every path on that origin when unmatched HTTP is blocked.
-- **Recommendation:** Require HTTP(S) origins without credentials, path, query, or fragment; reject invalid entries before rendering.
-- **Fix with:** `make-invalid-states-unrepresentable`, `api-surface-and-module-boundaries`; **Effort:** S
-
 ### SHD-6 · P2 · Tab creation hides required initialization failures
 - **Area:** Errors; **Where:** `src/crawler.rs:901-921`
 - **Problem:** Domain enablement, document-start scripts, caller preload scripts, and viewport setup discard errors, then return `Ok(tab)`. Callers can receive incomplete setup and an attached target may remain after failure.

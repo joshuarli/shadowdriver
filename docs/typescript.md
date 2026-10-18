@@ -24,6 +24,13 @@ ignored URL prefixes do not hold it open. Newly attached targets pause before
 execution when `load_deferred_before_frames` is enabled or network policy needs
 setup.
 
+`NetworkAccessPolicy.allowed_http_origins` accepts HTTP(S) origins such as
+`https://example.com` or `http://localhost:8080/`. A trailing root slash is
+optional. Entries with credentials, a non-root path, a query, or a fragment
+raise `TypeError` during construction or assignment, before rendering. Failed
+assignments preserve the previous allowed origins. Allowed origins grant access
+to every path on that origin. Use `blocked_http_url_prefixes` to block paths.
+
 `Tab.add_handler()` maps `network.responseStarted` and
 `network.responseCompleted` to the same response metadata shape:
 `context`, `request` (`request`, `destination`), and `response` (`url`,

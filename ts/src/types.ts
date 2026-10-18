@@ -193,6 +193,7 @@ export class ScriptHook {
   ) {}
 }
 
+/** Construction and allowed_http_origins assignments throw TypeError for entries other than HTTP(S) origins with an optional root slash. */
 export class NetworkAccessPolicy {
   block_unmatched_http: boolean;
   #allowedHttpOrigins: string[];
@@ -204,15 +205,25 @@ export class NetworkAccessPolicy {
     blocked_http_url_prefixes: readonly string[] = [],
   ) {
     this.block_unmatched_http = block_unmatched_http;
-    this.#allowedHttpOrigins = [...allowed_http_origins];
+    this.#allowedHttpOrigins = validateHttpOrigins(allowed_http_origins);
     this.#blockedHttpUrlPrefixes = [...blocked_http_url_prefixes];
   }
 
   get allowed_http_origins(): string[] { return [...this.#allowedHttpOrigins]; }
-  set allowed_http_origins(value: readonly string[]) { this.#allowedHttpOrigins = [...value]; }
+  set allowed_http_origins(value: readonly string[]) { this.#allowedHttpOrigins = validateHttpOrigins(value); }
 
   get blocked_http_url_prefixes(): string[] { return [...this.#blockedHttpUrlPrefixes]; }
   set blocked_http_url_prefixes(value: readonly string[]) { this.#blockedHttpUrlPrefixes = [...value]; }
+}
+
+function validateHttpOrigins(origins: readonly string[]): string[] {
+  return origins.map((origin) => {
+    if (!/^https?:\/\/[^\s/@?#\\]+\/?$/i.test(origin)) {
+      throw new TypeError("allowed_http_origins entries must be HTTP(S) origins without credentials, path, query, or fragment");
+    }
+    new URL(origin);
+    return origin;
+  });
 }
 
 export class RenderPolicy {
