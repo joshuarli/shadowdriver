@@ -7,12 +7,6 @@ Next: 12
 - **Recommendation:** Seed distinct non-null scan values and assert the exact imported row.
 - **Fix with:** `test-audit`; **Effort:** S
 
-### SHD-10 · P2 · Asset collection suppresses unexpected failures
-- **Area:** Capture reliability; **Where:** `ts/src/pool.ts:413-435`
-- **Problem:** The catch suppresses failures from cancellation, CDP retrieval, and decoding, while the comment covers only Chromium discarding a body. Rendering continues with the response absent and its observation marked `body_collected: false`; whether this causes a final mirror miss depends on later download fallback.
-- **Recommendation:** Handle the known discarded-body error as best-effort and surface other failures or explicit omission diagnostics.
-- **Fix with:** `error-model`, `comment-cleanup`; **Effort:** M
-
 ### SHD-11 · P2 · State cleanup can reopen an incompatible database
 - **Area:** Persistence; **Where:** `grab/src/seen.ts:342-346,956`
 - **Problem:** `remove` suppresses every deletion error, including removal of an incompatible main database. If deletion fails while that file remains writable, `open` can initialize it and set the current schema version while preserving incompatible tables. This failure path is source-inferred and not runtime-proven.
