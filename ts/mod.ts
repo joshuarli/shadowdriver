@@ -1,3 +1,5 @@
+import { SHADOWDRIVER_VERSION } from "./src/version.ts";
+
 export * from "./src/types.ts";
 export {
   Browser,
@@ -25,4 +27,5 @@ export {
 export type { BrowserConnectOptions } from "./src/browser.ts";
 export { Pool } from "./src/pool.ts";
 export { sha256Hex, sha256HexSync } from "./src/hash.ts";
-export const __version__ = "0.1.0";
+
+export const __version__ = SHADOWDRIVER_VERSION;

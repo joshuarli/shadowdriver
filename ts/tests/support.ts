@@ -63,6 +63,7 @@ export class CdpPeer {
     switch (command.method) {
       case "Target.createTarget": this.reply(command, socket, { targetId: `target-${++this.#target}` }); return;
       case "Target.attachToTarget": this.reply(command, socket, { sessionId: `session-${String(command.params.targetId)}` }); return;
+      case "Target.getTargets": this.reply(command, socket, { targetInfos: [] }); return;
       case "Browser.getVersion": this.reply(command, socket, { product: "Chromium/test", revision: "test", protocolVersion: "1.3", userAgent: "test", jsVersion: "test" }); return;
       case "Page.addScriptToEvaluateOnNewDocument": this.reply(command, socket, { identifier: "script" }); return;
       case "Target.closeTarget": this.reply(command, socket, { success: true }); return;
@@ -87,12 +88,16 @@ export class CdpPeer {
     }
   }
 
-  async close(): Promise<void> {
+  async disconnect(): Promise<void> {
     await Promise.all([...this.#sockets].map((socket) => new Promise<void>((resolve) => {
       if (socket.readyState === WebSocket.CLOSED) { resolve(); return; }
       socket.addEventListener("close", () => resolve(), { once: true });
       socket.close();
     })));
+  }
+
+  async close(): Promise<void> {
+    await this.disconnect();
     await this.#server.shutdown();
   }
 }

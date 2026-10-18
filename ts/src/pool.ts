@@ -1,15 +1,16 @@
 import { Effect } from "effect";
-import { Browser, DEFAULT_USER_AGENT } from "./browser.ts";
+import { BROWSER_CHROMIUM_SNAPSHOT, BROWSER_LIVE_SNAPSHOT, BROWSER_NEW_TAB_WITH_STARTUP_TELEMETRY, Browser, DEFAULT_USER_AGENT, browser_recovery_state } from "./browser.ts";
 import type { BrowserConnectOptions } from "./browser.ts";
 import { CdpConnection, delay, ensureBrowserError, isRecord, jsonArray, jsonNumber, jsonString, validateDuration } from "./cdp.ts";
 import { run_effect, try_promise } from "./effect.ts";
 import { sha256Hex, sha256HexSync } from "./hash.ts";
 import { Semaphore } from "./semaphore.ts";
-import { Fetch, Network, Page, Storage, SystemInfo, Target } from "./protocol.generated.ts";
+import { Fetch, Network, Page, Storage, Target } from "./protocol.generated.ts";
 import { DOM_SETTLE, FINAL_READINESS, FINGERPRINT, FORCE_LAZY, PRE_CAPTURE, PRELOAD, SCROLL, SERIALIZE } from "./browser_scripts.generated.ts";
 import { boundedText, parseCapture, parseFingerprint } from "./capture.ts";
 import { snapshotPolicy } from "./policy.ts";
 import { captureVisual } from "./visual.ts";
+import { RenderTrace } from "./debug_trace.ts";
 import {
   BackendError,
   BrowserCommonOptions,
@@ -17,6 +18,7 @@ import {
   BrowserError,
   BrowserOptions,
   ChromiumBackendOptions,
+  ChromiumStartupEnvironment,
   HookFailurePolicy,
   HookPhase,
   NetworkAccessPolicy,
@@ -29,10 +31,7 @@ import {
 } from "./types.ts";
 import type {
   BrowserProvenance,
-  CdpCommandTimeout,
-  CdpStats,
   ChromiumLiveStats,
-  ChromiumProcessStats,
   ChromiumStats,
   ChromiumTabStartupStats,
   CollectedResponse,
@@ -61,37 +60,94 @@ interface MutableObservation {
 interface ResponseInfo {
   sessionId: string;
   url: string;
+  frame_id: string;
   content_type: string;
   metadata: ResponseMetadata;
   resource_type: string;
   from_cache: boolean;
 }
 
+class IncompleteDocumentNavigationError extends BrowserError {
+  constructor(url: string) {
+    super("connection_dead", "page did not reach a complete HTTP document after navigation", url, undefined, undefined, "chromium");
+  }
+}
+
 type Mutable<T> = { -readonly [Key in keyof T]: T[Key] };
 
+type StartupTimingStage = "queue_wait" | "target_create" | "websocket_connect" | "target_attach" | "target_preparation";
+
+const NETWORK_IDLE_MS = 200;
+const NETWORK_IDLE_MAX_WAIT_MS = 5_000;
+const NETWORK_REQUEST_MAX_AGE_MS = 10_000;
+const NETWORK_IDLE_POLL_MS = 100;
+const DEFAULT_TAB_STARTUP_CONCURRENCY = 8;
+
+function recordStartupTiming(stats: Mutable<ChromiumTabStartupStats>, stage: StartupTimingStage, durationNs: number): void {
+  switch (stage) {
+    case "queue_wait":
+      stats.queue_wait_ns += durationNs;
+      stats.queue_wait_max_ns = Math.max(stats.queue_wait_max_ns, durationNs);
+      stats.queue_wait_count++;
+      return;
+    case "target_create":
+      stats.target_create_ns += durationNs;
+      stats.target_create_max_ns = Math.max(stats.target_create_max_ns, durationNs);
+      stats.target_create_count++;
+      return;
+    case "websocket_connect":
+      stats.websocket_connect_ns += durationNs;
+      stats.websocket_connect_max_ns = Math.max(stats.websocket_connect_max_ns, durationNs);
+      stats.websocket_connect_count++;
+      return;
+    case "target_attach":
+      stats.target_attach_ns += durationNs;
+      stats.target_attach_max_ns = Math.max(stats.target_attach_max_ns, durationNs);
+      stats.target_attach_count++;
+      return;
+    case "target_preparation":
+      stats.target_preparation_ns += durationNs;
+      stats.target_preparation_max_ns = Math.max(stats.target_preparation_max_ns, durationNs);
+      stats.target_preparation_count++;
+      return;
+  }
+}
+
 export class Pool {
-  readonly #browser: Browser;
+  #browser: Browser;
+  readonly #browserOptions: BrowserConnectOptions;
   readonly #common: BrowserCommonOptions;
+  readonly #debugTraceDir: string | undefined;
   readonly #slots: Semaphore;
+  readonly #startupSlots: Semaphore;
   readonly #startupStats: Mutable<ChromiumTabStartupStats>;
   readonly #renderControllers = new Set<AbortController>();
+  readonly #provenanceByGeneration = new Map<number, BrowserProvenance>();
   #closed = false;
   #active = 0;
   #highWater = 0;
   #provenance: BrowserProvenance | undefined;
+  #browserGeneration = 1;
+  #browserRecovery: Promise<void> | undefined;
 
-  private constructor(browser: Browser, common: BrowserCommonOptions) {
+  private constructor(browser: Browser, browserOptions: BrowserConnectOptions, common: BrowserCommonOptions, debugTraceDir: string | undefined, provenance: BrowserProvenance) {
     this.#browser = browser;
+    this.#browserOptions = browserOptions;
     this.#common = common;
+    this.#debugTraceDir = debugTraceDir;
     this.#slots = new Semaphore(common.workers);
-    this.#startupStats = zeroStartupStats(common.workers);
+    const startupConcurrency = tabStartupConcurrency(common.workers);
+    this.#startupSlots = new Semaphore(startupConcurrency);
+    this.#startupStats = zeroStartupStats(startupConcurrency);
+    this.#browserGeneration = provenance.generation;
+    this.#provenance = provenance;
+    this.#provenanceByGeneration.set(provenance.generation, provenance);
   }
 
   static async create(options: BrowserOptions): Promise<Pool> {
     const common = new BrowserCommonOptions(options.common);
     if (!Number.isSafeInteger(common.workers) || common.workers < 1) throw new RangeError("workers must be a positive integer");
     const backend = options.backend;
-    if (backend.debug_trace_dir !== undefined) throw new TypeError("debug_trace_dir is not supported by the TypeScript backend");
     if (!Number.isSafeInteger(common.body_concurrency_per_tab) || common.body_concurrency_per_tab < 1) throw new RangeError("body_concurrency_per_tab must be a positive integer");
     validateDuration(common.tab_jitter, "tab_jitter");
     const launchOptions: BrowserConnectOptions = {
@@ -102,6 +158,8 @@ export class Pool {
       locale: common.locale,
       timezone_id: common.timezone_id,
       user_agent: backend.user_agent || DEFAULT_USER_AGENT,
+      load_deferred_before_frames: common.load_deferred_before_frames,
+      collect_assets: common.collect_assets,
     };
     if (backend.binary !== "") launchOptions.binary = backend.binary;
     if (backend.profile_dir !== "") launchOptions.profile_dir = backend.profile_dir;
@@ -109,10 +167,18 @@ export class Pool {
     if (backend.startup_environment !== undefined) launchOptions.startup_environment = backend.startup_environment;
     launchOptions.extensions = backend.extensions;
     launchOptions.fresh_browser = backend.fresh_browser;
+    const browserOptions = snapshotBrowserConnectOptions(launchOptions);
     let browser: Browser;
-    try { browser = await Browser.connect(launchOptions); }
+    try { browser = await Browser.connect(browserOptions); }
     catch (error) { throw browserAcquisitionError(error); }
-    return new Pool(browser, common);
+    let provenance: BrowserProvenance;
+    try { provenance = await browser.provenance(); }
+    catch (error) {
+      try { await browser.close(true); }
+      catch (cleanupError) { throw new AggregateError([error, cleanupError], "Pool creation and Chromium cleanup both failed"); }
+      throw browserAcquisitionError(error);
+    }
+    return new Pool(browser, browserOptions, common, backend.debug_trace_dir, provenance);
   }
 
   default_render_policy(): RenderPolicy {
@@ -144,7 +210,6 @@ export class Pool {
 
   async render_with(input: RenderRequest): Promise<RenderResult> {
     const request = new RenderRequest(input.url, snapshotPolicy(input.policy));
-    if (this.#closed) throw new BrowserError("pool_closed", "render pool is closed", request.url);
     validateDuration(request.policy.render_timeout, "render_timeout");
     validateDuration(request.policy.settle, "settle");
     const controller = new AbortController();
@@ -152,8 +217,12 @@ export class Pool {
     const deadline = setTimeout(() => controller.abort(new BrowserError("timeout", `Chromium render timed out after ${request.policy.render_timeout}s`, request.url, undefined, undefined, "chromium")), Math.min(request.policy.render_timeout * 1000, 2_147_483_647));
     let release: (() => void) | undefined;
     let active = false;
+    let browserGeneration = this.#browserGeneration;
     const diagnostics = emptyDiagnostics(request.policy.stable_hash());
+    const trace = this.#debugTraceDir === undefined ? undefined : new RenderTrace();
+    trace?.phase("render_queued");
     try {
+      if (this.#closed) throw new BrowserError("pool_closed", "render pool is closed", request.url);
       if (this.#common.tab_jitter > 0) await delay(Math.random() * this.#common.tab_jitter * 1000, controller.signal);
       release = await this.#slots.acquire(controller.signal);
       controller.signal.throwIfAborted();
@@ -161,41 +230,86 @@ export class Pool {
       this.#active += 1;
       active = true;
       this.#highWater = Math.max(this.#highWater, this.#active);
-      this.#startupStats.started += 1;
-      this.#startupStats.in_flight = this.#active;
-      this.#startupStats.in_flight_high_water = this.#highWater;
-      const result = await run_effect(Effect.acquireUseRelease(
-        try_promise(async () => {
-          const createStartedAt = performance.now();
-          const tab = await this.#browser.new_tab(undefined, undefined, controller.signal);
-          this.#startupStats.target_create_count += 1;
-          this.#startupStats.target_create_ns += elapsedNs(createStartedAt);
-          return tab;
-        }, normalizeError),
-        (tab) => try_promise(async () => {
-          const captured = await this.#capture(tab, request, diagnostics, controller.signal);
-          this.#provenance ??= await this.#browser.provenance(controller.signal);
-          this.#startupStats.completed += 1;
-          return captured;
-        }, normalizeError),
-        (tab) => Effect.promise(() => tab.close().catch(() => undefined)),
-      ));
-      return result;
+      await this.#ensureBrowser(request.url);
+      controller.signal.throwIfAborted();
+      const browser = this.#browser;
+      browserGeneration = this.#browserGeneration;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const result = await run_effect(Effect.acquireUseRelease(
+            try_promise(async () => {
+              trace?.phase("target_creation");
+              const tab = await this.#newTabWithStartupTelemetry(browser, controller.signal);
+              trace?.bindTarget(tab._targetId(), tab._sessionId());
+              return tab;
+            }, normalizeError),
+            (tab) => try_promise(async () => {
+              return await this.#capture(tab, request, diagnostics, controller.signal, trace, browserGeneration);
+            }, normalizeError),
+            (tab) => Effect.promise(() => tab.close().catch(() => undefined)),
+          ));
+          await this.#provenanceForGeneration(browserGeneration, browser, controller.signal);
+          return result;
+        } catch (error) {
+          if (!(error instanceof IncompleteDocumentNavigationError) || attempt >= 2) throw error;
+          trace?.retry(attempt + 1, error.backend ?? "chromium", error.message);
+          await delay(100 * (attempt + 1), controller.signal);
+        }
+      }
     } catch (error) {
-      this.#startupStats.failed += 1;
       const browserError = toBrowserError(error, request.url);
-      if (error instanceof RenderError) throw error;
-      throw new RenderError(browserError, 1, diagnostics);
+      const failure = error instanceof RenderError ? error : new RenderError(browserError, browserGeneration, diagnostics);
+      if (failure.error.kind === "timeout") trace?.timeout();
+      await this.#writeDebugTrace(request.url, failure, trace);
+      throw failure;
     } finally {
       clearTimeout(deadline);
       this.#renderControllers.delete(controller);
       if (active) this.#active -= 1;
-      this.#startupStats.in_flight = this.#active;
       release?.();
     }
   }
 
-  async #capture(tab: Awaited<ReturnType<Browser["new_tab"]>>, request: RenderRequest, diagnostics: RenderDiagnostics, signal: AbortSignal): Promise<RenderResult> {
+  async #newTabWithStartupTelemetry(browser: Browser, signal: AbortSignal): Promise<Awaited<ReturnType<Browser["new_tab"]>>> {
+    const stats = this.#startupStats;
+    stats.started += 1;
+    stats.in_flight += 1;
+    stats.in_flight_high_water = Math.max(stats.in_flight_high_water, stats.in_flight);
+    let release: (() => void) | undefined;
+    try {
+      const queueStartedAt = performance.now();
+      try {
+        release = await this.#startupSlots.acquire(signal);
+      } finally {
+        recordStartupTiming(stats, "queue_wait", elapsedNs(queueStartedAt));
+      }
+      const tab = await browser[BROWSER_NEW_TAB_WITH_STARTUP_TELEMETRY](signal, (stage, durationNs) => {
+        recordStartupTiming(stats, stage, durationNs);
+      });
+      stats.completed += 1;
+      return tab;
+    } catch (error) {
+      stats.failed += 1;
+      throw error;
+    } finally {
+      stats.in_flight -= 1;
+      release?.();
+    }
+  }
+
+  async #writeDebugTrace(url: string, failure: RenderError, trace: RenderTrace | undefined): Promise<void> {
+    if (this.#debugTraceDir === undefined || trace === undefined) return;
+    const data = trace.toJSON(url, failure.message, this.#browser._cdpStats(), failure.diagnostics.render_policy_hash);
+    try {
+      await Deno.mkdir(this.#debugTraceDir, { recursive: true });
+      const path = `${this.#debugTraceDir.replace(/[\\/]$/, "")}/chromium-${Date.now()}-${Deno.pid}-${crypto.randomUUID()}.json`;
+      await Deno.writeTextFile(path, JSON.stringify(data));
+    } catch (error) {
+      console.warn(`failed to write Chromium debug trace: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  async #capture(tab: Awaited<ReturnType<Browser["new_tab"]>>, request: RenderRequest, diagnostics: RenderDiagnostics, signal: AbortSignal, trace?: RenderTrace, browserGeneration = this.#browserGeneration): Promise<RenderResult> {
     const { url, policy } = request;
     const timings: StageTiming[] = [];
     const hookResults: HookResult[] = [];
@@ -205,14 +319,40 @@ export class Pool {
     const collectedResponses: CollectedResponse[] = [];
     const pendingBodyReads: Promise<void>[] = [];
     const bodySlots = new Semaphore(this.#common.body_concurrency_per_tab);
-    const activeRequests = new Map<string, { url: string; type: string; session: string; frame: string }>();
+    const activeRequests = new Map<string, { url: string; type: string; session: string; frame: string; startedAt: number }>();
+    const completedDocumentFrames = new Set<string>();
+    const failedDocumentFrames = new Set<string>();
     let pendingBodies = 0;
     const documentByFrame = new Map<string, ResponseMetadata>();
     let documentMetadata = createMetadata(0, []);
 
+    const targetAttached = trace === undefined ? undefined : tab._connection().subscribe(Target.events.attachedToTarget, (params, parentSessionId) => {
+      if (!tab._ownsSession(parentSessionId)) return;
+      trace.record("Target.attachedToTarget", parentSessionId, {
+        childSessionId: params.sessionId,
+        targetType: params.targetInfo.type,
+        url: params.targetInfo.url,
+      });
+    });
+    const targetDetached = trace === undefined ? undefined : tab._connection().subscribe(Target.events.detachedFromTarget, (params, parentSessionId) => {
+      if (tab._ownsSession(parentSessionId)) trace.record("Target.detachedFromTarget", params.sessionId);
+    });
+    const loadEvent = trace === undefined ? undefined : tab._connection().subscribe(Page.events.loadEventFired, (_params, sessionId) => {
+      if (sessionId !== undefined && tab._ownsSession(sessionId)) trace.loadEvent(sessionId);
+    });
+    const lifecycleEvent = trace === undefined ? undefined : tab._connection().subscribe(Page.events.lifecycleEvent, (params, sessionId) => {
+      if (sessionId !== undefined && tab._ownsSession(sessionId) && params.name === "load") trace.record("Page.lifecycleEvent.load", sessionId, { loaderId: params.loaderId });
+    });
+    const frameNavigation = trace === undefined ? undefined : tab._connection().subscribe(Page.events.frameNavigated, (params, sessionId) => {
+      if (sessionId !== undefined && tab._ownsSession(sessionId)) trace.frameNavigation(sessionId, params.frame.url);
+    });
+
     const requestStarted = tab._connection().subscribe(Network.events.requestWillBeSent, (params, sessionId) => {
       if (!tab._ownsSession(sessionId)) return;
-      activeRequests.set(`${sessionId}:${params.requestId}`, { url: params.request.url, type: params.type ?? "Other", session: sessionId ?? "", frame: params.frameId ?? "" });
+      const resourceType = params.type;
+      trace?.record("Network.requestWillBeSent", sessionId, { requestId: params.requestId, resourceType, url: params.request.url });
+      if (resourceType === "Document") trace?.documentSeen();
+      activeRequests.set(`${sessionId}:${params.requestId}`, { url: params.request.url, type: resourceType ?? "Other", session: sessionId ?? "", frame: params.frameId ?? "", startedAt: performance.now() });
     });
 
     const responseReceived = tab._connection().subscribe(Network.events.responseReceived, (params, sessionId) => {
@@ -224,14 +364,18 @@ export class Pool {
       const urlValue = jsonString(response, "url");
       const contentType = jsonString(response, "mimeType");
       const status = jsonNumber(response, "status");
+      const resourceType = jsonString(params, "type");
+      trace?.record("Network.responseReceived", sessionId, { requestId, resourceType, url: urlValue, mimeType: contentType, status });
+      if (resourceType === "Document") trace?.documentSeen();
       const headers = headersFromJson(response.headers);
       const metadata = createMetadata(status, headers);
       const info: ResponseInfo = {
         sessionId,
         url: urlValue,
+        frame_id: jsonString(params, "frameId"),
         content_type: contentType,
         metadata,
-        resource_type: jsonString(params, "type"),
+        resource_type: resourceType,
         from_cache: response.fromDiskCache === true || response.fromServiceWorker === true,
       };
       if (requestId !== "") responseByRequest.set(`${sessionId}:${requestId}`, info);
@@ -246,10 +390,14 @@ export class Pool {
         body_collected: false,
       };
       observations.push(observation);
-      if (info.resource_type === "Document" && sessionId === tab._sessionId() && params.frameId !== undefined) documentByFrame.set(params.frameId, metadata);
+      if (info.resource_type === "Document" && sessionId === tab._sessionId() && info.frame_id !== "") documentByFrame.set(info.frame_id, metadata);
     });
     const loadingFinished = tab._connection().subscribe(Network.events.loadingFinished, (params, sessionId) => {
       if (!tab._ownsSession(sessionId) || sessionId === undefined) return;
+      trace?.record("Network.loadingFinished", sessionId, { requestId: params.requestId });
+      const responseKey = requestKey(responseByRequest, sessionId, params.requestId);
+      const response = responseKey === undefined ? undefined : responseByRequest.get(responseKey);
+      if (response?.resource_type === "Document" && response.frame_id !== "") completedDocumentFrames.add(response.frame_id);
       const activeKey = requestKey(activeRequests, sessionId, params.requestId);
       if (activeKey !== undefined) activeRequests.delete(activeKey);
       if (!policy.collect_assets || !isRecord(params)) return;
@@ -289,7 +437,11 @@ export class Pool {
     });
     const loadingFailed = tab._connection().subscribe(Network.events.loadingFailed, (params, sessionId) => {
       if (!tab._ownsSession(sessionId)) return;
+      trace?.record("Network.loadingFailed", sessionId, { requestId: params.requestId, resourceType: params.type, errorText: params.errorText });
+      if (params.type === "Document") trace?.documentSeen();
       const activeKey = requestKey(activeRequests, sessionId, params.requestId);
+      const activeRequest = activeKey === undefined ? undefined : activeRequests.get(activeKey);
+      if (params.type === "Document" && activeRequest?.frame !== undefined) failedDocumentFrames.add(activeRequest.frame);
       if (activeKey !== undefined) activeRequests.delete(activeKey);
       if (!isRecord(params)) return;
       const requestId = jsonString(params, "requestId");
@@ -324,6 +476,7 @@ export class Pool {
     };
 
     try {
+      trace?.phase("instrumentation");
       await enableNetworkPolicy(tab._sessionId());
       const docHooks = policy.hooks.filter((hook) => hook.phase === HookPhase.DOCUMENT_START);
       for (const hook of docHooks) {
@@ -348,17 +501,30 @@ export class Pool {
         },
       });
 
+      trace?.phase("navigation");
+      trace?.phase("navigation_started");
       const navStart = performance.now();
       await tab.navigate(url, "none", policy.render_timeout);
       timings.push({ stage: RenderStage.NAVIGATION, elapsed_ms: elapsedMs(navStart) });
+      trace?.phase("load_wait");
       const settleStart = performance.now();
       await tab._documentReady(Math.min(policy.render_timeout, 15));
+      trace?.phase("navigation_loaded");
+      const mainFrame = tab._mainFrame();
+      const mainDocument = documentByFrame.get(mainFrame);
+      if (url !== "about:blank" && !completedDocumentFrames.has(mainFrame) && (mainDocument === undefined || failedDocumentFrames.has(mainFrame))) {
+        throw new IncompleteDocumentNavigationError(url);
+      }
       documentMetadata = documentByFrame.get(tab._mainFrame()) ?? documentMetadata;
       checkDocument(documentMetadata, url);
+      trace?.phase("deferred_hydration");
       const hydrationStart = performance.now();
-      await optionalEvaluate(tab, FORCE_LAZY, signal);
+      await optionalEvaluate(tab, FORCE_LAZY, signal, trace, "force_lazy");
+      trace?.phase("lazy_forced");
       timings.push({ stage: RenderStage.DEFERRED_HYDRATION, elapsed_ms: elapsedMs(hydrationStart) });
+      trace?.phase("initial_settle");
       await settleDom(tab, policy.settle);
+      trace?.phase("initial_settle");
       timings.push({ stage: RenderStage.INITIAL_SETTLE, elapsed_ms: elapsedMs(settleStart) });
 
       for (const hook of policy.hooks.filter((item) => item.phase === HookPhase.AFTER_INITIAL_SETTLE)) {
@@ -368,30 +534,48 @@ export class Pool {
         const scrollStart = performance.now();
         await tab.evaluate(SCROLL);
         await settleDom(tab, policy.settle);
+        trace?.phase("scroll_settled");
         timings.push({ stage: RenderStage.SCROLL, elapsed_ms: elapsedMs(scrollStart) });
       }
       const preloadStart = performance.now();
+      trace?.phase("resource_preload");
       await tab.evaluate(PRELOAD);
+      await waitForNetworkIdle(activeRequests, signal, tab._connection());
+      trace?.phase("preload_complete");
       timings.push({ stage: RenderStage.RESOURCE_PRELOAD, elapsed_ms: elapsedMs(preloadStart) });
       const readinessStart = performance.now();
-      await optionalEvaluate(tab, PRE_CAPTURE, signal);
-      await optionalEvaluate(tab, FINAL_READINESS, signal);
+      trace?.phase("final_readiness");
+      await optionalEvaluate(tab, PRE_CAPTURE, signal, trace, "pre_capture");
+      await optionalEvaluate(tab, FINAL_READINESS, signal, trace, "final_readiness");
+      await waitForNetworkIdle(activeRequests, signal, tab._connection());
+      trace?.phase("finalization_complete");
       timings.push({ stage: RenderStage.FINAL_READINESS, elapsed_ms: elapsedMs(readinessStart) });
       for (const hook of policy.hooks.filter((item) => item.phase === HookPhase.BEFORE_CAPTURE)) {
         await runHook(tab, hook, url, hookResults);
       }
-      const visual = await captureVisual(tab, policy, signal);
+      const visual = await captureVisual(tab, policy, signal, this.#debugTraceDir === undefined ? undefined : async (index, image) => {
+        try {
+          await Deno.mkdir(this.#debugTraceDir!, { recursive: true });
+          await Deno.writeFile(`${this.#debugTraceDir!.replace(/[\\/]$/, "")}/screenshot-${index}.png`, image);
+        } catch (error) {
+          console.warn(`failed to write Chromium debug screenshot: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      });
+      trace?.phase("visual_stability_checked");
       signal.throwIfAborted();
 
+      trace?.phase("serialization");
       const fingerprintStart = performance.now();
       const fingerprint = await parseFingerprint(await tab.evaluate(`(() => {\n${FINGERPRINT}\nreturn __shadowdriverPageFingerprint(262144);\n})()`));
       timings.push({ stage: RenderStage.FINGERPRINT, elapsed_ms: elapsedMs(fingerprintStart) });
       Object.assign(diagnostics, { fingerprint });
       const captureStart = performance.now();
       const captured = parseCapture(await tab.evaluate(SERIALIZE));
+      trace?.phase("html_captured");
       timings.push({ stage: RenderStage.SERIALIZATION, elapsed_ms: elapsedMs(captureStart) });
 
       const bodyDrainStart = performance.now();
+      trace?.phase("network_drain");
       if (policy.collect_assets) {
         let idleSince: number | undefined;
         while (true) {
@@ -401,7 +585,7 @@ export class Pool {
           );
           if (!active && pendingBodies === 0) idleSince ??= performance.now();
           else idleSince = undefined;
-          if (idleSince !== undefined && performance.now() - idleSince >= 200) break;
+          if (idleSince !== undefined && performance.now() - idleSince >= NETWORK_IDLE_MS) break;
           await delay(50, signal);
         }
       }
@@ -432,8 +616,9 @@ export class Pool {
         active_network: [...activeRequests.values()].map((entry) => ({ url: entry.url, resource_type: entry.type, target_type: entry.session === tab._sessionId() ? "page" : "unknown", session_id: entry.session, frame_id: entry.frame })),
       };
       Object.assign(readiness, networkReadiness);
+      trace?.readiness(readiness);
       return {
-        browser_generation: 1,
+        browser_generation: browserGeneration,
         html: captured.html,
         final_url: captured.url,
         title: captured.title,
@@ -456,16 +641,21 @@ export class Pool {
       loadingFinished();
       loadingFailed();
       paused?.();
+      targetAttached?.();
+      targetDetached?.();
+      loadEvent?.();
+      lifecycleEvent?.();
+      frameNavigation?.();
     }
   }
 
   async provenance(): Promise<BrowserProvenance> {
-    this.#provenance ??= await this.#browser.provenance();
-    return this.#provenance;
+    await this.#ensureBrowser();
+    return await this.#provenanceForGeneration(this.#browserGeneration, this.#browser);
   }
 
   provenance_for_generation(generation: number): BrowserProvenance | undefined {
-    return generation === this.#provenance?.generation ? this.#provenance : undefined;
+    return this.#provenanceByGeneration.get(generation);
   }
 
   async set_cookies_file(path: string): Promise<void> {
@@ -485,67 +675,32 @@ export class Pool {
     if (Array.isArray(cookies)) values = cookies;
     else if (isRecord(cookies) && Array.isArray(cookies.cookies)) values = cookies.cookies;
     else throw new TypeError("cookies must be an array or an object containing a cookies array");
+    await this.#ensureBrowser();
     await this.#browser.send(Storage.setCookies({ cookies: values.map(Network.parseCookieParam) }));
   }
 
   async chromium_stats(): Promise<ChromiumStats | undefined> {
-    try {
-      const result = await this.#browser.send(Target.getTargets());
-      const targets = jsonArray(result, "targetInfos").filter(isRecord);
-      const pageTargets = targets.filter((target) => target.type === "page");
-      const processes: ChromiumProcessStats[] = [];
-      try {
-        const processInfo = await this.#browser.send(SystemInfo.getProcessInfo());
-        for (const item of jsonArray(processInfo, "processInfo")) {
-          if (!isRecord(item)) continue;
-          processes.push({
-            process_type: jsonString(item, "type"),
-            pid: jsonNumber(item, "id"),
-            memory_bytes: undefined,
-            cpu_time_seconds: undefined,
-            rss_bytes: undefined,
-          });
-        }
-      } catch {
-        // Older Chromium releases do not expose process telemetry.
-      }
-      return {
-        target_count: targets.length,
-        page_target_count: pageTargets.length,
-        worker_target_count: targets.filter((target) => target.type === "worker" || target.type === "service_worker").length,
-        active_tab_count: this.#active,
-        active_tab_high_water: this.#highWater,
-        tab_startup: { ...this.#startupStats },
-        cdp: zeroCdpStats(),
-        open_fd_count: undefined,
-        processes,
-        tabs: pageTargets.map((target) => ({
-          target_id: jsonString(target, "targetId"),
-          url: jsonString(target, "url"),
-          heap_used_bytes: undefined,
-          heap_total_bytes: undefined,
-          documents: undefined,
-          nodes: undefined,
-          js_event_listeners: undefined,
-        })),
-      };
-    } catch {
-      return undefined;
-    }
+    if (this.#closed) throw new BrowserError("pool_closed", "render pool is closed");
+    await this.#ensureBrowser();
+    const browser = await this.#browser[BROWSER_CHROMIUM_SNAPSHOT]();
+    return {
+      ...browser,
+      active_tab_count: this.#active,
+      active_tab_high_water: this.#highWater,
+      tab_startup: { ...this.#startupStats },
+      cdp: this.#browser._cdpStats(),
+    };
   }
 
   async chromium_live_stats(): Promise<ChromiumLiveStats> {
+    await this.#ensureBrowser();
+    const browser = await this.#browser[BROWSER_LIVE_SNAPSHOT]();
     return {
       active_tab_count: this.#active,
       active_tab_high_water: this.#highWater,
       tab_startup: { ...this.#startupStats },
-      cdp: zeroCdpStats(),
-      browser_pid: undefined,
-      browser_cpu_seconds: undefined,
-      browser_rss_bytes: undefined,
-      browser_process_count: 0,
-      browser_process_cpu_seconds: undefined,
-      browser_process_rss_bytes: undefined,
+      cdp: this.#browser._cdpStats(),
+      ...browser,
     };
   }
 
@@ -553,14 +708,122 @@ export class Pool {
     if (this.#closed) return;
     this.#closed = true;
     for (const controller of this.#renderControllers) controller.abort(new BrowserError("pool_closed", "render pool is closed"));
-    await this.#browser.close(true);
+    try {
+      await this.#browserRecovery;
+    } finally {
+      await this.#browser.close(true);
+    }
   }
 
   force_terminate(): void {
+    this.#closed = true;
     for (const controller of this.#renderControllers) controller.abort(new BrowserError("pool_closed", "render pool is closed"));
     this.#browser.force_terminate();
-    this.#closed = true;
   }
+
+  async #ensureBrowser(url?: string): Promise<void> {
+    if (this.#closed) throw new BrowserError("pool_closed", "render pool is closed", url);
+    const browser = this.#browser;
+    const recovery_state = browser_recovery_state(browser);
+    if (!recovery_state.process_exited && !recovery_state.connection_closed) return;
+    if (this.#browserRecovery !== undefined) {
+      await this.#browserRecovery;
+      return;
+    }
+    const recovery = this.#recoverBrowser(browser, url);
+    this.#browserRecovery = recovery;
+    try {
+      await recovery;
+    } finally {
+      if (this.#browserRecovery === recovery) this.#browserRecovery = undefined;
+    }
+  }
+
+  async #recoverBrowser(previous: Browser, url?: string): Promise<void> {
+    if (this.#closed || this.#browser !== previous) return;
+    const recovery_state = browser_recovery_state(previous);
+    if (recovery_state.owned && recovery_state.process_exited) {
+      await this.#replaceBrowser(previous, true, url);
+      return;
+    }
+    let endpointChanged: boolean;
+    try {
+      endpointChanged = await recovery_state.reconnect();
+    } catch (error) {
+      if (this.#closed) return;
+      await this.#replaceBrowser(previous, false, url, error);
+      return;
+    }
+    if (this.#closed) return;
+    if (endpointChanged) {
+      const generation = this.#browserGeneration + 1;
+      this.#browserGeneration = generation;
+      this.#provenance = undefined;
+      await this.#provenanceForGeneration(generation, previous);
+    }
+  }
+
+  async #replaceBrowser(previous: Browser, forceFresh: boolean, url?: string, reconnectError?: unknown): Promise<void> {
+    if (this.#closed || this.#browser !== previous) return;
+    if (browser_recovery_state(previous).owned) previous.force_terminate();
+    else await previous.close(false);
+
+    let replacement: Browser;
+    const options = { ...this.#browserOptions };
+    if (forceFresh) options.fresh_browser = true;
+    else {
+      delete options.control_url;
+      options.persistent = true;
+      options.fresh_browser = false;
+    }
+    try {
+      replacement = await Browser.connect(options);
+    } catch (error) {
+      const cause = reconnectError === undefined ? error : new AggregateError([reconnectError, error], "CDP reconnect and Chromium replacement failed");
+      throw browserAcquisitionError(cause, url);
+    }
+    if (this.#closed) {
+      replacement.force_terminate();
+      return;
+    }
+    let provenance: BrowserProvenance;
+    try {
+      provenance = await replacement.provenance();
+    } catch (error) {
+      replacement.force_terminate();
+      throw browserAcquisitionError(error, url);
+    }
+    if (this.#closed) {
+      replacement.force_terminate();
+      return;
+    }
+    const generation = this.#browserGeneration + 1;
+    const snapshot = { ...provenance, generation };
+    this.#browser = replacement;
+    this.#browserGeneration = generation;
+    this.#provenance = snapshot;
+    this.#provenanceByGeneration.set(generation, snapshot);
+  }
+
+  async #provenanceForGeneration(generation: number, browser: Browser, signal?: AbortSignal): Promise<BrowserProvenance> {
+    if (generation === this.#browserGeneration && this.#provenance !== undefined) return this.#provenance;
+    const existing = this.#provenanceByGeneration.get(generation);
+    if (existing !== undefined) return existing;
+    const current = await browser.provenance(signal);
+    const snapshot = { ...current, generation };
+    this.#provenanceByGeneration.set(generation, snapshot);
+    if (this.#browserGeneration === generation && this.#browser === browser) this.#provenance = snapshot;
+    return snapshot;
+  }
+}
+
+function snapshotBrowserConnectOptions(options: BrowserConnectOptions): BrowserConnectOptions {
+  const startupEnvironment = options.startup_environment;
+  return {
+    ...options,
+    ...(options.extensions === undefined ? {} : { extensions: [...options.extensions] }),
+    ...(startupEnvironment === undefined ? {} : { startup_environment: new ChromiumStartupEnvironment(startupEnvironment) }),
+  };
 }
 
 function isJSONValue(value: unknown): value is JSONValue {
@@ -593,9 +856,12 @@ function parseNetscapeCookies(content: string): JSONValue[] {
   return cookies;
 }
 
-async function optionalEvaluate(tab: Awaited<ReturnType<Browser["new_tab"]>>, source: string, signal: AbortSignal): Promise<void> {
+async function optionalEvaluate(tab: Awaited<ReturnType<Browser["new_tab"]>>, source: string, signal: AbortSignal, trace?: RenderTrace, phase = ""): Promise<void> {
   try { await tab.evaluate(source); }
-  catch { signal.throwIfAborted(); }
+  catch (error) {
+    trace?.record("Runtime.evaluate.optional_failed", tab._sessionId(), { phase, error: error instanceof Error ? error.message : String(error) });
+    signal.throwIfAborted();
+  }
 }
 
 async function settleDom(tab: Awaited<ReturnType<Browser["new_tab"]>>, seconds: number): Promise<void> {
@@ -685,7 +951,7 @@ function makeReadiness(
     visual_layout_height: 0,
   };
   snapshot.termination = jsonString(payload, "termination", "unknown");
-  snapshot.termination_reason = Object.values(ReadinessReason).find((value) => value === jsonString(payload, "terminationReason")) ?? ReadinessReason.UNKNOWN;
+  snapshot.termination_reason = ReadinessReason.parse(jsonString(payload, "terminationReason"));
   for (const field of readinessNumbers) {
     const browserName = field === "last_mutation_ms" ? "lastMutation" : field.replace(/_([a-z])/g, (_match, letter: string) => letter.toUpperCase());
     snapshot[field] = Math.max(0, jsonNumber(payload, browserName));
@@ -723,7 +989,7 @@ function checkDocument(metadata: ResponseMetadata, url: string): void {
   }
   const contentType = metadata.header("content-type") ?? "";
   if (contentType !== "" && !/text\/html|application\/xhtml\+xml/i.test(contentType)) {
-    throw new BrowserError("not_html", `response is not HTML: ${contentType}`, url, metadata.status, metadata);
+    throw new BrowserError("not_html", contentType, url);
   }
 }
 
@@ -821,25 +1087,67 @@ function elapsedMs(startedAt: number): number {
   return Math.max(0, Math.round(performance.now() - startedAt));
 }
 
+async function waitForNetworkIdle(
+  activeRequests: Map<string, { type: string; startedAt: number }>,
+  signal: AbortSignal,
+  connection: CdpConnection,
+): Promise<void> {
+  const deadline = performance.now() + NETWORK_IDLE_MAX_WAIT_MS;
+  let idleSince: number | undefined;
+  while (true) {
+    signal.throwIfAborted();
+    if (connection.stats().live_connections === 0) return;
+    const now = performance.now();
+    let activeCount = 0;
+    for (const [key, request] of activeRequests) {
+      if (now - request.startedAt > NETWORK_REQUEST_MAX_AGE_MS) {
+        activeRequests.delete(key);
+      } else if (request.type !== "WebSocket" && request.type !== "EventSource") {
+        activeCount++;
+      }
+    }
+    if (activeCount === 0) {
+      idleSince ??= now;
+      if (now - idleSince >= NETWORK_IDLE_MS) break;
+    } else {
+      idleSince = undefined;
+    }
+    if (now >= deadline) break;
+    await delay(NETWORK_IDLE_POLL_MS, signal);
+  }
+}
+
 function elapsedNs(startedAt: number): number {
-  return elapsedMs(startedAt) * 1_000_000;
+  return Math.max(0, Math.round((performance.now() - startedAt) * 1_000_000));
 }
 
 function toBrowserError(error: unknown, url: string): BrowserError {
   return ensureBrowserError(error, url);
 }
 
-function browserAcquisitionError(error: unknown): BrowserError {
+function browserAcquisitionError(error: unknown, url?: string): BrowserError {
   if (error instanceof BackendError || error instanceof BrowserCrashedError || error instanceof BrowserError) {
-    return ensureBrowserError(error);
+    const browserError = ensureBrowserError(error);
+    if (url === undefined || browserError.url !== undefined) return browserError;
+    return new BrowserError(browserError.kind, browserError.message, url, browserError.status, browserError.response, browserError.backend, browserError.code);
   }
-  const failure = new BrowserError("backend", error instanceof Error ? error.message : String(error), undefined, undefined, undefined, "chromium");
+  const failure = new BrowserError("backend", error instanceof Error ? error.message : String(error), url, undefined, undefined, "chromium");
   Object.defineProperty(failure, "cause", { value: error });
   return failure;
 }
 
 function normalizeError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
+}
+
+function tabStartupConcurrency(workers: number): number {
+  const defaultLimit = Math.min(workers, DEFAULT_TAB_STARTUP_CONCURRENCY);
+  const override = Deno.env.get("SHADOWDRIVER_TAB_STARTUP_CONCURRENCY");
+  if (override === undefined || !/^\+?\d+$/.test(override)) return defaultLimit;
+  const parsed = BigInt(override);
+  if (parsed <= 0n || parsed > 18_446_744_073_709_551_615n) return defaultLimit;
+  const workerLimit = BigInt(workers);
+  return Number(parsed < workerLimit ? parsed : workerLimit);
 }
 
 function zeroStartupStats(concurrency_limit: number): ChromiumTabStartupStats {
@@ -865,46 +1173,6 @@ function zeroStartupStats(concurrency_limit: number): ChromiumTabStartupStats {
     target_preparation_ns: 0,
     target_preparation_max_ns: 0,
     target_preparation_count: 0,
-  };
-}
-
-function zeroCdpStats(): CdpStats {
-  return {
-    connections_created: 1,
-    tab_connections_created: 0,
-    live_connections: 1,
-    live_connections_high_water: 1,
-    commands_started: 0,
-    commands_completed: 0,
-    commands_timed_out: 0,
-    response_body_commands_timed_out: 0,
-    other_commands_timed_out: 0,
-    pending_commands: 0,
-    pending_commands_high_water: 0,
-    pending_lock_contentions: 0,
-    pending_lock_wait_ns: 0,
-    pending_lock_max_wait_ns: 0,
-    handler_lock_contentions: 0,
-    handler_lock_wait_ns: 0,
-    handler_lock_max_wait_ns: 0,
-    messages_sent: 0,
-    messages_received: 0,
-    bytes_sent: 0,
-    bytes_received: 0,
-    largest_received_message_bytes: 0,
-    write_queue_depth: 0,
-    write_queue_high_water: 0,
-    response_body_commands: 0,
-    response_body_bytes: 0,
-    response_body_in_flight: 0,
-    response_body_in_flight_high_water: 0,
-    json_parse_ns: 0,
-    json_parse_max_ns: 0,
-    dropped_responses: 0,
-    dropped_events: 0,
-    late_responses: 0,
-    per_tab_body_in_flight_high_water: 0,
-    command_timeouts: [] as CdpCommandTimeout[],
   };
 }
 

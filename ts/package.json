@@ -7,7 +7,7 @@
   "scripts": {
     "check": "pnpm run typecheck && pnpm run lint && pnpm run test",
     "lint": "oxlint --deny-warnings src",
-    "test": "deno test --allow-net --allow-env --allow-read --allow-write --ignore=tests/browser tests",
+    "test": "deno test --allow-net --allow-env --allow-read --allow-write --allow-run=unzip --ignore=tests/browser tests",
     "typecheck": "pnpm run protocol:check && pnpm run scripts:check && deno check mod.ts tests/*_test.ts tests/browser/*_test.ts && deno types > .deno.types.d.ts && tsc --project tsconfig.json",
     "protocol:generate": "deno run --allow-read --allow-write tools/generate_protocol.ts",
     "protocol:check": "deno run --allow-read tools/generate_protocol.ts --check",

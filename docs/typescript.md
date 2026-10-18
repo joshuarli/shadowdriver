@@ -1,8 +1,9 @@
 # TypeScript SDK
 
-The SDK in `ts/` is a direct Deno implementation of the browser, tab, and
-pooled-render APIs. It speaks CDP over Deno WebSockets and does not load the
-Python native extension. Chromium is the only backend.
+The SDK in `ts/` implements browser, tab, and pooled-render APIs directly in
+Deno. It speaks CDP over Deno WebSockets. Chromium is the only backend.
+The `grab/` and `ig/` packages are TypeScript applications checked alongside
+the SDK from the repository root.
 
 ## API and capture
 
@@ -10,14 +11,18 @@ Import the public API from `ts/mod.ts`. Calls that perform I/O return promises;
 Effect 4 scopes browser and tab lifetimes internally. The API shares browser
 capture programs with the Rust implementation, including form values, shadow
 DOM, canvas data, stylesheet reconstruction, and readiness checks.
+`sleep()` and `think()` accept an optional final `AbortSignal` to cancel a
+pending delay.
 
 The implementation supports typed render policies and policy hashes, strict
 screenshot stability, and page/frame/worker network controls. A render
 deadline cancels slot acquisition and outstanding CDP commands, then awaits
-tab cleanup. `body_concurrency_per_tab` bounds response-body reads. The drain
-waits for finite requests and queued reads; open streams and ignored URL
-prefixes do not hold it open. Newly attached targets pause before execution
-when `load_deferred_before_frames` is enabled or network policy needs setup.
+tab cleanup. `ReadinessReason.parse()` maps unrecognized values to
+`ReadinessReason.UNKNOWN`. `body_concurrency_per_tab` bounds response-body
+reads. The drain waits for finite requests and queued reads; open streams and
+ignored URL prefixes do not hold it open. Newly attached targets pause before
+execution when `load_deferred_before_frames` is enabled or network policy needs
+setup.
 
 `Tab.add_handler()` maps `network.responseStarted` and
 `network.responseCompleted` to the same response metadata shape:
@@ -32,14 +37,26 @@ termination. Implicit profiles for nonpersistent sessions are removed after
 exit; explicit profiles are retained. Process cleanup matches the exact
 `--user-data-dir` argument rather than trusting a saved PID.
 
-The SDK does not implement browser recovery or native render retries. Target
-evidence and CDP/process statistics are partial, document-start hook results
-only confirm installation, and debug traces are rejected before launch.
+Pool recovers a dead CDP connection by reconnecting to its control URL. A new
+browser endpoint or replacement owned process advances `browser_generation`.
+Pool uses a browser-control WebSocket for target creation and one dedicated
+WebSocket per tab for attachment and capture. Statistics aggregate CDP
+commands, socket counts, process data, tab state, and startup timing.
+Pool limits simultaneous tab startup to `min(workers, 8)` by default.
+`SHADOWDRIVER_TAB_STARTUP_CONCURRENCY` sets a positive override capped at
+`workers`. `queue_wait_ns`, `queue_wait_max_ns`, and `queue_wait_count` measure
+time spent waiting for startup capacity. `started`, `completed`, `failed`,
+`in_flight`, and `in_flight_high_water` count startup attempts from target
+creation through tab preparation, before page capture.
+Document-start hook results only confirm installation. Set
+`ChromiumBackendOptions.debug_trace_dir` to write a Chromium trace JSON file
+when a render fails. `Tab.response_body(request_id, max_bytes)` reads a CDP
+response body and rejects bodies larger than the supplied byte limit.
+`max_bytes` must be a positive safe integer; invalid values raise `RangeError`.
+Owned Chromium process exits are reported as browser crashes.
 
 DevTools HTTP discovery uses one absolute deadline for both request headers
-and JSON response-body reading. Rust/Python crawler tabs additionally expose
-`response_body(request_id, max_bytes)`; that convenience method is not currently
-part of the Deno SDK.
+and JSON response-body reading.
 
 ## Generated boundaries
 
@@ -53,9 +70,10 @@ embed at `ts/src/browser_scripts.generated.ts` is generated from that output.
 Browser entries remain classic scripts. CDP's `Runtime.evaluate` awaits a
 top-level promise when `awaitPromise` is enabled, so wrapping such an entry
 must not change the expression result to `undefined`. The `dom_settle`, page
-fingerprint, and fetch-bytes programs take parameters through isolated Rust
+fingerprint, and fetch-bytes programs take parameters through isolated
 evaluation wrappers; their narrow Promise-IIFE lint exception exists because
-CDP consumes those promises.
+CDP consumes those promises. Browser provenance hashes the launch policy,
+configured extension trees, and capture scripts with the Rust schema.
 
 After changing browser source, run from the repository root:
 

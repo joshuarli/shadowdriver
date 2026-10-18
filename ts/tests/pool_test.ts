@@ -1,9 +1,82 @@
 import { BackendError, BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, HookFailurePolicy, HookPhase, NetworkAccessPolicy, Pool, RenderError, RenderPolicy, ScriptHook, sha256HexSync } from "../mod.ts";
 import { CdpPeer, assert, equal, rejects } from "./support.ts";
 
+const scratchDir = new URL("../../.work/tmp/", import.meta.url).pathname;
+
 function options(peer: CdpPeer, workers = 1): BrowserOptions {
   return new BrowserOptions(new BrowserCommonOptions({ workers, settle: 0, scroll: false, load_deferred_before_frames: false }), new ChromiumBackendOptions({ control_url: peer.endpoint }));
 }
+
+Deno.test("Pool retries an incomplete document navigation with a fresh target", async () => {
+  let navigations = 0;
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Page.navigate" && ++navigations === 1) {
+      const sessionId = command.sessionId;
+      const url = String(command.params.url);
+      peer.event(socket, "Network.requestWillBeSent", {
+        requestId: "failed-document", loaderId: "failed-loader", documentURL: url, timestamp: 1, wallTime: 1,
+        request: { url, method: "GET", headers: {}, initialPriority: "High", referrerPolicy: "no-referrer" },
+        initiator: { type: "other" }, redirectHasExtraInfo: false, type: "Document", frameId: "main",
+      }, sessionId);
+      peer.event(socket, "Network.loadingFailed", {
+        requestId: "failed-document", timestamp: 2, type: "Document", errorText: "net::ERR_CONNECTION_RESET",
+      }, sessionId);
+      peer.reply(command, socket, { frameId: "main" });
+      return;
+    }
+    peer.respond(command, socket);
+  });
+  const pool = await Pool.create(options(peer));
+  try {
+    await pool.render("https://example.com/");
+    const createdTargets = peer.commands.filter((command) => command.method === "Target.createTarget");
+    const attachedTargets = peer.commands.filter((command) => command.method === "Target.attachToTarget");
+    equal(navigations, 2);
+    equal(createdTargets.length, 2);
+    equal(attachedTargets.length, 2);
+    assert(attachedTargets[0]?.params.targetId !== attachedTargets[1]?.params.targetId);
+  } finally { await pool.terminate(); await peer.close(); }
+});
+
+Deno.test("Pool bounds incomplete document retries and records each retry", async () => {
+  const directory = await Deno.makeTempDir({ prefix: "shadowdriver-ts-navigation-retries-" });
+  let navigations = 0;
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Page.navigate") {
+      const sessionId = command.sessionId;
+      const requestId = `failed-document-${++navigations}`;
+      const url = String(command.params.url);
+      peer.event(socket, "Network.requestWillBeSent", {
+        requestId, loaderId: `failed-loader-${navigations}`, documentURL: url, timestamp: 1, wallTime: 1,
+        request: { url, method: "GET", headers: {}, initialPriority: "High", referrerPolicy: "no-referrer" },
+        initiator: { type: "other" }, redirectHasExtraInfo: false, type: "Document", frameId: "main",
+      }, sessionId);
+      peer.event(socket, "Network.loadingFailed", { requestId, timestamp: 2, type: "Document", errorText: "net::ERR_CONNECTION_RESET" }, sessionId);
+      peer.reply(command, socket, { frameId: "main" });
+      return;
+    }
+    peer.respond(command, socket);
+  });
+  const config = new BrowserOptions(
+    new BrowserCommonOptions({ workers: 1, settle: 0, scroll: false, load_deferred_before_frames: false }),
+    new ChromiumBackendOptions({ control_url: peer.endpoint, debug_trace_dir: directory }),
+  );
+  const pool = await Pool.create(config);
+  try {
+    const failure = await rejects(() => pool.render("https://example.com/"), (error) => error instanceof RenderError);
+    assert(failure instanceof RenderError);
+    equal(failure.message, "chromium connection dead: page did not reach a complete HTTP document after navigation");
+    equal(navigations, 3);
+    equal(peer.commands.filter((command) => command.method === "Target.createTarget").length, 3);
+    const traces = [];
+    for await (const entry of Deno.readDir(directory)) if (entry.name.endsWith(".json")) traces.push(entry.name);
+    equal(traces.length, 1);
+    const trace = JSON.parse(await Deno.readTextFile(`${directory}/${traces[0]}`)) as { events: Array<Record<string, unknown>> };
+    const retries = trace.events.filter((event) => event.method === "transient_document_retry");
+    equal(retries.map((event) => event.attempt), [1, 2]);
+    assert(retries.every((event) => event.error === failure.message));
+  } finally { await pool.terminate(); await peer.close(); await Deno.remove(directory, { recursive: true }); }
+});
 
 Deno.test("Pool retains hook diagnostics on a failed render", async () => {
   const peer = new CdpPeer((command, peer, socket) => {
@@ -21,6 +94,61 @@ Deno.test("Pool retains hook diagnostics on a failed render", async () => {
     equal(error.diagnostics.hook_results[0]?.source_hash, sha256HexSync(hook.source));
     equal(error.diagnostics.hook_results[0]?.outcome, "failed_render");
     assert(error.diagnostics.stage_timings.length > 0);
+  } finally { await pool.terminate(); await peer.close(); }
+});
+
+Deno.test("Pool waits for network idle after preload and final readiness", async () => {
+  let preloadNextAt: number | undefined;
+  let preloadFinishedAt: number | undefined;
+  let finalReadinessFinishedAt: number | undefined;
+  let commandAfterFinalReadinessAt: number | undefined;
+  const finishing: Promise<void>[] = [];
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (finalReadinessFinishedAt !== undefined && commandAfterFinalReadinessAt === undefined) {
+      commandAfterFinalReadinessAt = performance.now();
+    }
+    if (command.method === "Runtime.evaluate") {
+      const expression = String(command.params.expression);
+      if (expression.includes("const FETCH_TIMEOUT = 8000;")) {
+        peer.event(socket, "Network.requestWillBeSent", {
+          requestId: "preload-request", loaderId: "preload-loader", documentURL: "https://example.com/", timestamp: 1, wallTime: 1,
+          request: { url: "https://example.com/preload.png", method: "GET", headers: {}, initialPriority: "High", referrerPolicy: "no-referrer" },
+          initiator: { type: "other" }, redirectHasExtraInfo: false, type: "Image", frameId: "main",
+        }, command.sessionId);
+        peer.respond(command, socket);
+        finishing.push(new Promise<void>((resolve) => setTimeout(() => {
+          preloadFinishedAt = performance.now();
+          peer.event(socket, "Network.loadingFinished", { requestId: "preload-request", timestamp: 2, encodedDataLength: 1 }, command.sessionId);
+          resolve();
+        }, 50)));
+        return;
+      }
+      if (expression.includes("const readPublicationParam")) preloadNextAt = performance.now();
+      if (expression.includes("const ownerHref = (sheet) =>")) {
+        peer.event(socket, "Network.requestWillBeSent", {
+          requestId: "readiness-request", loaderId: "readiness-loader", documentURL: "https://example.com/", timestamp: 3, wallTime: 3,
+          request: { url: "https://example.com/readiness.png", method: "GET", headers: {}, initialPriority: "High", referrerPolicy: "no-referrer" },
+          initiator: { type: "other" }, redirectHasExtraInfo: false, type: "Image", frameId: "main",
+        }, command.sessionId);
+        peer.respond(command, socket);
+        finishing.push(new Promise<void>((resolve) => setTimeout(() => {
+          finalReadinessFinishedAt = performance.now();
+          peer.event(socket, "Network.loadingFinished", { requestId: "readiness-request", timestamp: 4, encodedDataLength: 1 }, command.sessionId);
+          resolve();
+        }, 50)));
+        return;
+      }
+    }
+    peer.respond(command, socket);
+  });
+  const pool = await Pool.create(options(peer));
+  try {
+    await pool.render("https://example.com/", new RenderPolicy({ settle: 0, scroll: false, collect_assets: false }));
+    await Promise.all(finishing);
+    assert(preloadFinishedAt !== undefined && preloadNextAt !== undefined);
+    assert(preloadNextAt - preloadFinishedAt >= 180);
+    assert(finalReadinessFinishedAt !== undefined && commandAfterFinalReadinessAt !== undefined);
+    assert(commandAfterFinalReadinessAt - finalReadinessFinishedAt >= 180);
   } finally { await pool.terminate(); await peer.close(); }
 });
 
@@ -107,6 +235,102 @@ Deno.test("Pool terminate leaves an externally controlled browser running", asyn
   try {
     await pool.terminate();
     assert(!peer.commands.some((command) => command.method === "Browser.close"), "external Chromium was terminated");
+  } finally { await pool.terminate(); await peer.close(); }
+});
+
+Deno.test("Pool installs direct and file cookies before rendering", async () => {
+  await Deno.mkdir(scratchDir, { recursive: true });
+  const root = await Deno.makeTempDir({ dir: scratchDir, prefix: "shadowdriver-ts-cookies-" });
+  const peer = new CdpPeer();
+  const pool = await Pool.create(options(peer));
+  const cookie = { name: "pool-probe", value: "1", url: "https://example.com/", path: "/" };
+  try {
+    await pool.set_cookies([cookie]);
+    const cookieFile = `${root}/cookies.json`;
+    await Deno.writeTextFile(cookieFile, JSON.stringify({ cookies: [cookie] }));
+    await pool.set_cookies_file(cookieFile);
+    await pool.render("https://example.com/");
+
+    const commands = peer.commands;
+    const cookieCommands = commands.filter((command) => command.method === "Storage.setCookies");
+    equal(cookieCommands.length, 2);
+    assert(cookieCommands.every((command) => JSON.stringify(command.params.cookies).includes('"pool-probe"')));
+    const lastCookie = commands.findLastIndex((command) => command.method === "Storage.setCookies");
+    const navigation = commands.findIndex((command) => command.method === "Page.navigate");
+    assert(lastCookie >= 0 && lastCookie < navigation, "cookies were not installed before navigation");
+  } finally { await pool.terminate(); await peer.close(); await Deno.remove(root, { recursive: true }); }
+});
+
+Deno.test("Pool classifies a non-HTML document as non-transient", async () => {
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Page.navigate") {
+      peer.event(socket, "Network.responseReceived", {
+        requestId: "document",
+        type: "Document",
+        frameId: "main",
+        loaderId: "loader",
+        timestamp: 0,
+        hasExtraInfo: false,
+        response: {
+          url: command.params.url ?? "",
+          status: 200,
+          statusText: "OK",
+          mimeType: "application/json",
+          charset: "utf-8",
+          headers: { "content-type": "application/json" },
+          connectionReused: false,
+          connectionId: 0,
+          encodedDataLength: 10,
+          securityState: "secure",
+        },
+      }, command.sessionId);
+      peer.reply(command, socket, { frameId: "main" });
+      return;
+    }
+    peer.respond(command, socket);
+  });
+  const pool = await Pool.create(options(peer));
+  try {
+    const failure = await rejects(() => pool.render("https://example.com/data.json"), (error) => error instanceof RenderError);
+    assert(failure instanceof RenderError);
+    equal(failure.error.kind, "not_html");
+    equal(failure.error.status, undefined);
+    equal(failure.error.response, undefined);
+    equal(failure.error.message, "application/json");
+    equal(failure.message, "non-HTML: https://example.com/data.json (application/json)");
+    assert(!failure.error.is_transient_render_error());
+    assert(!failure.error.is_infrastructure());
+  } finally { await pool.terminate(); await peer.close(); }
+});
+
+Deno.test("Pool force_terminate is synchronous and closes the render pool", async () => {
+  const peer = new CdpPeer();
+  const pool = await Pool.create(options(peer));
+  try {
+    equal(pool.force_terminate(), undefined);
+    const failure = await rejects(() => pool.render("https://example.com/"), (error) => error instanceof RenderError);
+    assert(failure instanceof RenderError);
+    equal(failure.error.kind, "pool_closed");
+    assert(!peer.commands.some((command) => command.method === "Browser.close"));
+  } finally { await pool.terminate(); await peer.close(); }
+});
+
+Deno.test("Pool provenance exposes reference fields and lookup by generation", async () => {
+  const peer = new CdpPeer();
+  const pool = await Pool.create(options(peer));
+  try {
+    const result = await pool.render("https://example.com/");
+    const provenance = await pool.provenance();
+    equal(provenance.generation, result.browser_generation);
+    assert(provenance.product.length > 0);
+    assert(provenance.protocol_version.length > 0);
+    assert(/^[0-9a-f]{64}$/.test(provenance.launch_policy_hash));
+    assert(/^[0-9a-f]{64}$/.test(provenance.capture_build_hash));
+    assert(Array.isArray(provenance.extensions));
+    assert(Array.isArray(provenance.capture_components));
+    assert(!("profile_dir" in provenance));
+    assert(pool.provenance_for_generation(result.browser_generation) === provenance);
+    equal(peer.commands.filter((command) => command.method === "Browser.getVersion").length, 1);
   } finally { await pool.terminate(); await peer.close(); }
 });
 
@@ -255,14 +479,25 @@ Deno.test("Pool maps an empty Chromium target id to the backend render category"
   } finally { await pool.terminate(); await peer.close(); }
 });
 
-Deno.test("Pool rejects unsupported debug traces before opening a browser", async () => {
-  const peer = new CdpPeer();
+Deno.test("Pool writes a Chromium debug trace when a render fails", async () => {
+  const root = await Deno.makeTempDir({ prefix: "shadowdriver-ts-debug-trace-" });
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Page.navigate") socket.send(JSON.stringify({ id: command.id, error: { code: -1, message: "navigation failed" } }));
+    else peer.respond(command, socket);
+  });
   const config = options(peer);
-  config.backend.debug_trace_dir = "/tmp/trace";
+  config.backend.debug_trace_dir = root;
+  const pool = await Pool.create(config);
   try {
-    await rejects(() => Pool.create(config), (error) => error instanceof Error && error.message.includes("debug_trace_dir"));
-    equal(peer.commands.length, 0);
-  } finally { await peer.close(); }
+    await rejects(() => pool.render("https://example.com/"), (error) => error instanceof RenderError);
+    const entries = [];
+    for await (const entry of Deno.readDir(root)) entries.push(entry.name);
+    equal(entries.length, 1);
+    const trace = JSON.parse(await Deno.readTextFile(`${root}/${entries[0]}`));
+    equal(trace.backend, "chromium");
+    equal(trace.url, "https://example.com/");
+    equal(trace.error, "navigation failed");
+  } finally { await pool.terminate(); await peer.close(); await Deno.remove(root, { recursive: true }); }
 });
 
 Deno.test("Pool waits for a trailing active response before returning collected assets", async () => {
@@ -310,7 +545,9 @@ Deno.test("Pool surfaces terminal and transient HTTP statuses before capture hoo
       const policy = new RenderPolicy({ settle: 0, scroll: false, collect_assets: false, hooks: [new ScriptHook("capture", HookPhase.BEFORE_CAPTURE, '"capture-hook"', HookFailurePolicy.CONTINUE)] });
       if (status === 403) equal((await pool.render("https://example.com/", policy)).document_metadata.status, status);
       else {
-        await rejects(() => pool.render("https://example.com/", policy), (error) => error instanceof RenderError && error.error.status === status);
+        const failure = await rejects(() => pool.render("https://example.com/", policy), (error) => error instanceof RenderError && error.error.status === status);
+        assert(failure instanceof RenderError);
+        equal(failure.message, `HTTP ${status}: https://example.com/`);
         assert(!peer.commands.some((command) => command.params.expression === '"capture-hook"'));
       }
     } finally { await pool.terminate(); await peer.close(); }
@@ -357,4 +594,114 @@ Deno.test("Pool statistics preserve an earlier snapshot when later renders finis
     equal(before.tab_startup.completed, 0);
     equal((await pool.chromium_live_stats()).tab_startup.completed, 1);
   } finally { await pool.terminate(); await peer.close(); }
+});
+
+Deno.test("Pool startup telemetry records queue, socket, and target stages", async () => {
+  let releasePreparations!: () => void;
+  let bothPreparationsStarted!: () => void;
+  const preparationGate = new Promise<void>((resolve) => { releasePreparations = resolve; });
+  const preparationsStarted = new Promise<void>((resolve) => { bothPreparationsStarted = resolve; });
+  let preparationCount = 0;
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Page.enable" && preparationCount < 2) {
+      preparationCount += 1;
+      if (preparationCount === 2) bothPreparationsStarted();
+      return preparationGate.then(() => peer.respond(command, socket));
+    }
+    peer.respond(command, socket);
+  });
+  const pool = await Pool.create(options(peer, 2));
+  try {
+    const renders = Promise.all([
+      pool.render("https://example.com/one"),
+      pool.render("https://example.com/two"),
+    ]);
+    await preparationsStarted;
+    releasePreparations();
+    await renders;
+
+    const snapshot = await pool.chromium_live_stats();
+    const stats = snapshot.tab_startup;
+    equal([stats.started, stats.completed, stats.failed], [2, 2, 0]);
+    equal([stats.queue_wait_count, stats.target_create_count, stats.websocket_connect_count, stats.target_attach_count, stats.target_preparation_count], [2, 2, 2, 2, 2]);
+    assert(stats.queue_wait_ns > 0 && stats.queue_wait_max_ns > 0);
+    for (const [total, maximum] of [
+      [stats.target_create_ns, stats.target_create_max_ns],
+      [stats.websocket_connect_ns, stats.websocket_connect_max_ns],
+      [stats.target_attach_ns, stats.target_attach_max_ns],
+      [stats.target_preparation_ns, stats.target_preparation_max_ns],
+    ] as const) assert(total > 0 && maximum > 0 && maximum <= total);
+    equal([snapshot.cdp.connections_created, snapshot.cdp.tab_connections_created, snapshot.cdp.live_connections, snapshot.cdp.live_connections_high_water], [3, 2, 1, 3]);
+  } finally { releasePreparations(); await pool.terminate(); await peer.close(); }
+});
+
+Deno.test("Pool limits tab startup independently and counts only startup attempts", async () => {
+  const startupLimitName = "SHADOWDRIVER_TAB_STARTUP_CONCURRENCY";
+  const previousStartupLimit = Deno.env.get(startupLimitName);
+  Deno.env.delete(startupLimitName);
+  const blocked: Array<{ command: Parameters<CdpPeer["reply"]>[0]; socket: WebSocket }> = [];
+  let releaseEightPreparations!: () => void;
+  const eightPreparationsStarted = new Promise<void>((resolve) => { releaseEightPreparations = resolve; });
+  let holdPreparation = true;
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Page.enable" && holdPreparation) {
+      blocked.push({ command, socket });
+      if (blocked.length === 8) releaseEightPreparations();
+      return;
+    }
+    peer.respond(command, socket);
+  });
+  let pool: Pool | undefined;
+  let renders: Promise<unknown> | undefined;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    pool = await Pool.create(options(peer, 9));
+    renders = Promise.all(Array.from({ length: 9 }, (_, index) => pool!.render(`https://example.com/${index}`)));
+    await Promise.race([
+      eightPreparationsStarted,
+      new Promise<never>((_, reject) => { timeout = setTimeout(() => reject(new Error("eight tab startups did not reach preparation")), 5000); }),
+    ]);
+    if (timeout !== undefined) clearTimeout(timeout);
+    const snapshot = await pool.chromium_live_stats();
+    equal(snapshot.tab_startup.concurrency_limit, 8);
+    equal([snapshot.tab_startup.started, snapshot.tab_startup.completed, snapshot.tab_startup.failed], [9, 0, 0]);
+    equal([snapshot.tab_startup.in_flight, snapshot.tab_startup.in_flight_high_water], [9, 9]);
+    equal(snapshot.tab_startup.target_create_count, 8);
+    equal(peer.commands.filter((command) => command.method === "Target.createTarget").length, 8);
+
+    holdPreparation = false;
+    for (const { command, socket } of blocked) peer.respond(command, socket);
+    await renders;
+    const completed = await pool.chromium_live_stats();
+    equal([completed.tab_startup.started, completed.tab_startup.completed, completed.tab_startup.failed], [9, 9, 0]);
+    equal([completed.tab_startup.in_flight, completed.tab_startup.target_create_count], [0, 9]);
+  } finally {
+    holdPreparation = false;
+    for (const { command, socket } of blocked) peer.respond(command, socket);
+    await renders?.catch(() => undefined);
+    await pool?.terminate();
+    await peer.close();
+    if (previousStartupLimit !== undefined) Deno.env.set(startupLimitName, previousStartupLimit);
+  }
+});
+
+Deno.test("Pool startup concurrency matches Rust override parsing and worker bounds", async () => {
+  const name = "SHADOWDRIVER_TAB_STARTUP_CONCURRENCY";
+  const previous = Deno.env.get(name);
+  const peer = new CdpPeer();
+  try {
+    for (const [override, expected] of [["64", 9], ["0", 8], ["invalid", 8], ["18446744073709551616", 8]] as const) {
+      Deno.env.set(name, override);
+      const pool = await Pool.create(options(peer, 9));
+      try {
+        equal((await pool.chromium_live_stats()).tab_startup.concurrency_limit, expected);
+      } finally {
+        await pool.terminate();
+      }
+    }
+  } finally {
+    await peer.close();
+    if (previous === undefined) Deno.env.delete(name);
+    else Deno.env.set(name, previous);
+  }
 });

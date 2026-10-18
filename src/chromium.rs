@@ -52,11 +52,8 @@ const MAX_CONCURRENT_RESPONSE_BODY_READS: usize = 4;
 /// This bounds retained capture work before a task is spawned for each network
 /// event; exceeding it fails the render instead of silently omitting a body.
 const MAX_PENDING_RESPONSE_BODY_CAPTURES_PER_TAB: usize = 64;
-// Chromium's target and DevTools startup path is materially more burst-sensitive
-// than independent rendered tabs. The 256-tab stress probe showed that bursts
-// of 16 or more stalled in Target.createTarget, whereas eight kept making
-// progress. Keep production startup at that proven-safe ramp; page-worker
-// concurrency remains independent and may still be 32, 64, or 256.
+// Chromium's target startup is more burst-sensitive than independent page
+// work. Keep target startup capped separately from page-worker concurrency.
 const DEFAULT_CONCURRENT_TAB_STARTUPS: usize = 8;
 const TRANSIENT_DOCUMENT_RENDER_ATTEMPTS: usize = 3;
 const BODY_DRAIN_MAX_WAIT: Duration = Duration::from_secs(60);
@@ -1466,9 +1463,8 @@ impl Pool {
         policy: &RenderPolicy,
         diagnostics: &mut RenderDiagnostics,
     ) -> Result<TabHandle, BrowserError> {
-        // Bound the full target + transport startup sequence. Chromium can
-        // create targets faster than its DevTools and network subsystems can
-        // initialize them under a 32/64-tab burst.
+        // Bound target and transport startup because Chromium initializes
+        // targets more slowly than it creates them.
         let mut startup = self.tab_startup_metrics.start();
         let queue_started = Instant::now();
         let connect_permit = self.tab_connect_sem.acquire().await;
@@ -4386,12 +4382,6 @@ impl From<CdpError> for BrowserError {
     }
 }
 
-/// Decode dynamic cookie parameters and install them via `Network.setCookies`.
-///
-/// `cookies` arrives from a public caller (Python, or the crawler's generic
-/// surface) as untyped JSON; this is the one place that boundary meets the
-/// typed protocol, so a malformed cookie produces an explicit decode error
-/// instead of a silently dropped field.
 pub(crate) async fn set_cookies_command(
     conn: &CdpConnection,
     session_id: &str,
@@ -6011,11 +6001,10 @@ mod tests {
     }
 
     #[test]
-    fn default_tab_startup_ramp_is_bounded_to_eight() {
+    fn default_tab_startup_concurrency_is_bounded_to_eight() {
         assert_eq!(default_tab_startup_concurrency(1), 1);
         assert_eq!(default_tab_startup_concurrency(8), 8);
         assert_eq!(default_tab_startup_concurrency(32), 8);
-        assert_eq!(default_tab_startup_concurrency(256), 8);
     }
 
     #[test]

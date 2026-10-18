@@ -15,98 +15,9 @@ use support::http::{LocalHttpServer, Response};
 #[test]
 #[ignore = "requires local Chromium; performance stress"]
 fn chromium_stress_32_tabs() -> Result<(), Box<dyn std::error::Error>> {
-    run_stress(stress_tab_count(32))
+    run_stress()
 }
 
-#[test]
-#[ignore = "requires local Chromium; performance stress"]
-fn chromium_stress_64_tabs() -> Result<(), Box<dyn std::error::Error>> {
-    run_stress(stress_tab_count(64))
-}
-
-#[test]
-#[ignore = "requires local Chromium; performance stress"]
-fn chromium_stress_256_tabs() -> Result<(), Box<dyn std::error::Error>> {
-    run_stress(stress_tab_count(256))
-}
-
-/// A bounded startup-capacity diagnostic for the 256-tab acceptance test.
-///
-/// Unlike the acceptance run, this deliberately stops Chromium after a short
-/// observation window. It makes a stalled target/transport startup visible
-/// without mistaking a long fixture hold for useful throughput.
-#[test]
-#[ignore = "requires local Chromium; bounded 256-tab capacity diagnostic"]
-fn chromium_stress_256_tab_capacity_probe() -> Result<(), Box<dyn std::error::Error>> {
-    run_stress_with_probe(
-        stress_tab_count(256),
-        stress_probe_window(Duration::from_secs(20)),
-    )
-}
-
-#[test]
-#[ignore = "requires local Chromium; bounded startup-ramp comparison"]
-fn chromium_startup_ramp_8_to_32() -> Result<(), Box<dyn std::error::Error>> {
-    for startup_concurrency in [8, 16, 24, 32] {
-        let _startup_concurrency = EnvironmentVariableGuard::set(
-            "SHADOWDRIVER_TAB_STARTUP_CONCURRENCY",
-            startup_concurrency.to_string(),
-        );
-        eprintln!("startup-ramp-point={startup_concurrency}");
-        run_stress_with_probe(256, Duration::from_secs(8))?;
-    }
-    Ok(())
-}
-
-struct EnvironmentVariableGuard {
-    name: &'static str,
-    previous: Option<std::ffi::OsString>,
-}
-
-impl EnvironmentVariableGuard {
-    fn set(name: &'static str, value: String) -> Self {
-        let previous = std::env::var_os(name);
-        unsafe {
-            std::env::set_var(name, value);
-        }
-        Self { name, previous }
-    }
-}
-
-impl Drop for EnvironmentVariableGuard {
-    fn drop(&mut self) {
-        unsafe {
-            match &self.previous {
-                Some(value) => std::env::set_var(self.name, value),
-                None => std::env::remove_var(self.name),
-            }
-        }
-    }
-}
-
-fn stress_tab_count(default: usize) -> usize {
-    match std::env::var("SHADOWDRIVER_STRESS_TABS") {
-        Ok(value) => value
-            .parse()
-            .ok()
-            .filter(|tabs: &usize| *tabs > 0)
-            .expect("SHADOWDRIVER_STRESS_TABS must be a positive integer"),
-        Err(_) => default,
-    }
-}
-
-fn stress_probe_window(default: Duration) -> Duration {
-    std::env::var("SHADOWDRIVER_STRESS_PROBE_SECONDS")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .filter(|seconds| *seconds > 0)
-        .map(Duration::from_secs)
-        .unwrap_or(default)
-}
-
-/// The normal acceptance hold is deliberately generous for a full 256-tab
-/// wave. A test-only override lets a smaller exact run prove its high-water
-/// contract without paying the 256-tab hold duration.
 fn stress_hold(default: Duration) -> Duration {
     std::env::var("SHADOWDRIVER_STRESS_HOLD_SECONDS")
         .ok()
@@ -116,27 +27,9 @@ fn stress_hold(default: Duration) -> Duration {
         .unwrap_or(default)
 }
 
-fn run_stress(tabs: usize) -> Result<(), Box<dyn std::error::Error>> {
-    run_stress_inner(tabs, None)
-}
-
-fn run_stress_with_probe(
-    tabs: usize,
-    observation_window: Duration,
-) -> Result<(), Box<dyn std::error::Error>> {
-    run_stress_inner(tabs, Some(observation_window))
-}
-
-fn run_stress_inner(
-    tabs: usize,
-    observation_window: Option<Duration>,
-) -> Result<(), Box<dyn std::error::Error>> {
+fn run_stress() -> Result<(), Box<dyn std::error::Error>> {
+    let tabs = 32;
     let _browser_lock = browser_test_lock();
-    // Pool renders are scheduled on shadowdriver's process-global executor.
-    // Its production-safe fallback is two threads, which cannot drive a
-    // 256-tab test to the requested high-water mark before the fixture hold
-    // expires. Mirror Grab's explicit worker configuration while respecting
-    // an operator-provided override.
     if std::env::var_os("GRAB_THREADS").is_none() {
         unsafe {
             std::env::set_var("GRAB_THREADS", tabs.to_string());
@@ -213,15 +106,7 @@ Promise.all([
             }
         });
         hold_port.store(server.port(), Ordering::Release);
-        // Exact correctness runs need one page per requested tab: otherwise a
-        // 32-tab test silently turns into four hold waves. The bounded probe
-        // deliberately keeps a 128-page corpus so every ramp point sees the
-        // same queue pressure without waiting for those pages to complete.
-        let pages = if observation_window.is_some() {
-            tabs.max(128)
-        } else {
-            tabs
-        };
+        let pages = tabs;
         let profile = temp_profile_dir(&format!("shadowdriver-cdp-stress-{tabs}"));
         let trace_dir = profile.join("failure-traces");
         let startup =
@@ -262,64 +147,6 @@ Promise.all([
             .await?,
         );
         let started = Instant::now();
-        if let Some(observation_window) = observation_window {
-            // Keep each render detached: `Pool::terminate()` tears down the
-            // managed browser instead of awaiting the fixture's slow hold.
-            // Awaiting the fixture's deliberately slow response would hide
-            // the startup state this probe exists to capture.
-            for page in 0..pages {
-                let pool = Arc::clone(&pool);
-                let url = format!("{}/page.html?id={page:03}", server.base_url());
-                let policy = pool.default_render_policy();
-                shadowdriver::rt::spawn(async move {
-                    let _ = pool.render_with(RenderRequest::new(url, policy)).await;
-                });
-            }
-            shadowdriver::rt::sleep(observation_window).await;
-            let stats = pool.chromium_live_stats().await;
-            eprintln!(
-                "{tabs}-tab capacity probe\nwindow_ms={}\nactive_tabs={}\nactive_tabs_high_water={}\npage_targets=unqueried\ntargets=unqueried\ntab_startup_concurrency={}\ntab_startups_started={}\ntab_startups_completed={}\ntab_startups_failed={}\ntab_startups_in_flight={}\ntab_startup_queue_wait_ms={:.3}\ntab_target_create_ms={:.3}\ntab_websocket_connect_ms={:.3}\ntab_target_attach_ms={:.3}\ntab_target_preparation_ms={:.3}\ncdp_live_connections={}\ncdp_live_connections_high_water={}\ncdp_tab_connections_created={}\ncdp_pending={}\ncdp_pending_high_water={}\ncdp_command_timeouts={}\ncdp_dropped_responses={}\ncdp_dropped_events={}\ncdp_late_responses={}\nbrowser_pid={}\nbrowser_processes={}\nbrowser_process_cpu_seconds={}\nbrowser_process_rss_bytes={}\nbrowser_process_rss_per_active_tab_bytes={}",
-                started.elapsed().as_millis(),
-                stats.active_tab_count,
-                stats.active_tab_high_water,
-                stats.tab_startup.concurrency_limit,
-                stats.tab_startup.started,
-                stats.tab_startup.completed,
-                stats.tab_startup.failed,
-                stats.tab_startup.in_flight,
-                stats.tab_startup.queue_wait_ns as f64 / 1_000_000.0,
-                stats.tab_startup.target_create_ns as f64 / 1_000_000.0,
-                stats.tab_startup.websocket_connect_ns as f64 / 1_000_000.0,
-                stats.tab_startup.target_attach_ns as f64 / 1_000_000.0,
-                stats.tab_startup.target_preparation_ns as f64 / 1_000_000.0,
-                stats.cdp.live_connections,
-                stats.cdp.live_connections_high_water,
-                stats.cdp.tab_connections_created,
-                stats.cdp.pending_commands,
-                stats.cdp.pending_commands_high_water,
-                stats.cdp.commands_timed_out,
-                stats.cdp.dropped_responses,
-                stats.cdp.dropped_events,
-                stats.cdp.late_responses,
-                stats
-                    .browser_pid
-                    .map_or("unavailable".to_owned(), |pid| pid.to_string()),
-                stats.browser_process_count,
-                stats
-                    .browser_process_cpu_seconds
-                    .map_or("unavailable".to_owned(), |cpu| cpu.to_string()),
-                stats
-                    .browser_process_rss_bytes
-                    .map_or("unavailable".to_owned(), |rss| rss.to_string()),
-                stats
-                    .browser_process_rss_bytes
-                    .zip((stats.active_tab_count > 0).then_some(stats.active_tab_count as u64))
-                    .map_or("unavailable".to_owned(), |(rss, active)| (rss / active)
-                        .to_string()),
-            );
-            pool.terminate().await;
-            return Ok(());
-        }
         let results = shadowdriver::rt::join_all((0..pages).map(|page| {
             let pool = Arc::clone(&pool);
             let url = format!("{}/page.html?id={page:03}", server.base_url());

@@ -1,0 +1,21 @@
+{
+  "nodeModulesDir": "manual",
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "verbatimModuleSyntax": true,
+    "lib": [
+      "deno.window",
+      "dom",
+      "dom.iterable",
+      "esnext"
+    ]
+  },
+  "tasks": {
+    "bootstrap": "deno install --global --allow-all npm:pnpm@11.0.2"
+  },
+  "lock": false
+}

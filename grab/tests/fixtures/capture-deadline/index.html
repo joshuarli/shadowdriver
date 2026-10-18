@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>capture deadline fixture</title>
+<main>
+  <h1>Deadline capture</h1>
+  <p id="marker">The page remains visible while an unresolved custom element keeps activity pending.</p>
+  <never-defined-element>never upgraded</never-defined-element>
+  <p>0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789</p>
+  <p>This deterministic deadline fixture is deliberately verbose enough to meet the browser capture threshold while keeping its only unresolved activity a custom element that never upgrades.</p>
+  <p>0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789</p>
+  <p>The visible content must still be written even when readiness reaches its bounded deadline. The manifest is the diagnostic oracle for the pending activity.</p>
+  <p>0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789</p>
+</main>

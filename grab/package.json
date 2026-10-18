@@ -1,0 +1,24 @@
+{
+  "name": "grab-ts",
+  "private": true,
+  "packageManager": "pnpm@11.0.2",
+  "scripts": {
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run test",
+    "lint": "oxlint --deny-warnings src",
+    "start": "deno run --allow-read --allow-write --allow-net --allow-env --allow-run --allow-sys src/main.ts",
+    "test": "deno test --allow-run=deno,make --allow-net --allow-env --allow-read --allow-write --allow-sys --ignore=tests/browser tests",
+    "typecheck": "deno check src/main.ts tests/*_test.ts tests/browser/*_test.ts && deno types > .deno.types.d.ts && tsc --project tsconfig.json",
+    "test:browser": "deno test --allow-net --allow-env --allow-read --allow-write --allow-run --allow-sys tests/browser"
+  },
+  "dependencies": {
+    "effect": "4.0.0",
+    "shadowdriver": "link:../ts",
+    "wasm-vips": "0.0.19"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.2",
+    "oxlint": "1.83.0",
+    "oxlint-tsgolint": "7.0.2002",
+    "typescript": "7.0.2"
+  }
+}

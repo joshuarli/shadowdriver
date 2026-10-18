@@ -46,7 +46,7 @@ export const RenderStage = {
 } as const;
 export type RenderStage = (typeof RenderStage)[keyof typeof RenderStage];
 
-export const ReadinessReason = {
+const READINESS_REASON_VALUES = {
   STABLE: "stable",
   DEADLINE: "deadline",
   NAVIGATION_ERROR: "navigation_error",
@@ -61,7 +61,16 @@ export const ReadinessReason = {
   DOM_MUTATIONS: "dom_mutations",
   UNKNOWN: "unknown",
 } as const;
-export type ReadinessReason = (typeof ReadinessReason)[keyof typeof ReadinessReason];
+export type ReadinessReason = (typeof READINESS_REASON_VALUES)[keyof typeof READINESS_REASON_VALUES];
+
+const READINESS_REASON_SET = new Set<string>(Object.values(READINESS_REASON_VALUES));
+
+export const ReadinessReason = {
+  ...READINESS_REASON_VALUES,
+  parse(value: string): ReadinessReason {
+    return READINESS_REASON_SET.has(value) ? value as ReadinessReason : READINESS_REASON_VALUES.UNKNOWN;
+  },
+};
 
 export class ProtocolError extends Error {}
 export class BrowserInUseError extends Error {}
@@ -126,9 +135,22 @@ export class RenderError extends Error {
     readonly browser_generation: number | undefined,
     readonly diagnostics: RenderDiagnostics,
   ) {
-    super(error.message);
+    super(renderErrorMessage(error));
     this.name = "RenderError";
   }
+}
+
+function renderErrorMessage(error: BrowserError): string {
+  if (error.kind === "http_status" && error.status !== undefined && error.url !== undefined) {
+    return `HTTP ${error.status}: ${error.url}`;
+  }
+  if (error.kind === "not_html" && error.url !== undefined) {
+    return `non-HTML: ${error.url} (${error.message})`;
+  }
+  if (error.kind === "connection_dead") {
+    return `${error.backend ?? "chromium"} connection dead: ${error.message}`;
+  }
+  return error.message;
 }
 
 export interface ExtensionProvenance {
@@ -173,8 +195,8 @@ export class ScriptHook {
 
 export class NetworkAccessPolicy {
   block_unmatched_http: boolean;
-  allowed_http_origins: string[];
-  blocked_http_url_prefixes: string[];
+  #allowedHttpOrigins: string[];
+  #blockedHttpUrlPrefixes: string[];
 
   constructor(
     block_unmatched_http = false,
@@ -182,9 +204,15 @@ export class NetworkAccessPolicy {
     blocked_http_url_prefixes: readonly string[] = [],
   ) {
     this.block_unmatched_http = block_unmatched_http;
-    this.allowed_http_origins = [...allowed_http_origins];
-    this.blocked_http_url_prefixes = [...blocked_http_url_prefixes];
+    this.#allowedHttpOrigins = [...allowed_http_origins];
+    this.#blockedHttpUrlPrefixes = [...blocked_http_url_prefixes];
   }
+
+  get allowed_http_origins(): string[] { return [...this.#allowedHttpOrigins]; }
+  set allowed_http_origins(value: readonly string[]) { this.#allowedHttpOrigins = [...value]; }
+
+  get blocked_http_url_prefixes(): string[] { return [...this.#blockedHttpUrlPrefixes]; }
+  set blocked_http_url_prefixes(value: readonly string[]) { this.#blockedHttpUrlPrefixes = [...value]; }
 }
 
 export class RenderPolicy {
@@ -193,11 +221,11 @@ export class RenderPolicy {
   scroll: boolean;
   load_deferred_before_frames: boolean;
   collect_assets: boolean;
-  ignored_target_url_prefixes: string[];
+  #ignoredTargetUrlPrefixes: string[];
   network_access: NetworkAccessPolicy;
   visual_stability: VisualStabilityMode;
   visual_stability_tolerance_bytes: number;
-  hooks: ScriptHook[];
+  #hooks: ScriptHook[];
 
   constructor(options: Partial<RenderPolicy> = {}) {
     this.settle = options.settle ?? 1.5;
@@ -205,12 +233,18 @@ export class RenderPolicy {
     this.scroll = options.scroll ?? true;
     this.load_deferred_before_frames = options.load_deferred_before_frames ?? true;
     this.collect_assets = options.collect_assets ?? true;
-    this.ignored_target_url_prefixes = [...(options.ignored_target_url_prefixes ?? [])];
+    this.#ignoredTargetUrlPrefixes = [...(options.ignored_target_url_prefixes ?? [])];
     this.network_access = options.network_access ?? new NetworkAccessPolicy();
     this.visual_stability = options.visual_stability ?? VisualStabilityMode.LAYOUT_ONLY;
     this.visual_stability_tolerance_bytes = options.visual_stability_tolerance_bytes ?? 0;
-    this.hooks = [...(options.hooks ?? [])];
+    this.#hooks = [...(options.hooks ?? [])];
   }
+
+  get ignored_target_url_prefixes(): string[] { return [...this.#ignoredTargetUrlPrefixes]; }
+  set ignored_target_url_prefixes(value: readonly string[]) { this.#ignoredTargetUrlPrefixes = [...value]; }
+
+  get hooks(): ScriptHook[] { return [...this.#hooks]; }
+  set hooks(value: readonly ScriptHook[]) { this.#hooks = [...value]; }
 
   stable_hash(): string {
     const visual = {
@@ -243,12 +277,12 @@ export class BrowserCommonOptions {
   locale: string;
   timezone_id: string;
   load_deferred_before_frames: boolean;
-  document_start_hooks: string[];
-  pre_capture_hooks: string[];
+  #documentStartHooks: string[];
+  #preCaptureHooks: string[];
   http_only: boolean;
   collect_assets: boolean;
   body_concurrency_per_tab: number;
-  ignored_target_url_prefixes: string[];
+  #ignoredTargetUrlPrefixes: string[];
   tab_jitter: number;
   visual_stability: VisualStabilityMode;
   visual_stability_tolerance_bytes: number;
@@ -262,16 +296,25 @@ export class BrowserCommonOptions {
     this.locale = options.locale ?? "en-US";
     this.timezone_id = options.timezone_id ?? "America/Los_Angeles";
     this.load_deferred_before_frames = options.load_deferred_before_frames ?? true;
-    this.document_start_hooks = [...(options.document_start_hooks ?? [])];
-    this.pre_capture_hooks = [...(options.pre_capture_hooks ?? [])];
+    this.#documentStartHooks = [...(options.document_start_hooks ?? [])];
+    this.#preCaptureHooks = [...(options.pre_capture_hooks ?? [])];
     this.http_only = options.http_only ?? false;
     this.collect_assets = options.collect_assets ?? true;
     this.body_concurrency_per_tab = options.body_concurrency_per_tab ?? 4;
-    this.ignored_target_url_prefixes = [...(options.ignored_target_url_prefixes ?? [])];
+    this.#ignoredTargetUrlPrefixes = [...(options.ignored_target_url_prefixes ?? [])];
     this.tab_jitter = options.tab_jitter ?? 0;
     this.visual_stability = options.visual_stability ?? VisualStabilityMode.LAYOUT_ONLY;
     this.visual_stability_tolerance_bytes = options.visual_stability_tolerance_bytes ?? 0;
   }
+
+  get document_start_hooks(): string[] { return [...this.#documentStartHooks]; }
+  set document_start_hooks(value: readonly string[]) { this.#documentStartHooks = [...value]; }
+
+  get pre_capture_hooks(): string[] { return [...this.#preCaptureHooks]; }
+  set pre_capture_hooks(value: readonly string[]) { this.#preCaptureHooks = [...value]; }
+
+  get ignored_target_url_prefixes(): string[] { return [...this.#ignoredTargetUrlPrefixes]; }
+  set ignored_target_url_prefixes(value: readonly string[]) { this.#ignoredTargetUrlPrefixes = [...value]; }
 }
 
 export class ChromiumStartupEnvironment {
@@ -280,8 +323,8 @@ export class ChromiumStartupEnvironment {
   port: number;
   headless: boolean;
   http_only: boolean;
-  extensions: string[];
-  args: string[];
+  #extensions: string[];
+  #args: string[];
 
   constructor(options: {
     binary: string;
@@ -297,9 +340,15 @@ export class ChromiumStartupEnvironment {
     this.port = options.port;
     this.headless = options.headless;
     this.http_only = options.http_only;
-    this.extensions = [...(options.extensions ?? [])];
-    this.args = [...(options.args ?? [])];
+    this.#extensions = [...(options.extensions ?? [])];
+    this.#args = [...(options.args ?? [])];
   }
+
+  get extensions(): string[] { return [...this.#extensions]; }
+  set extensions(value: readonly string[]) { this.#extensions = [...value]; }
+
+  get args(): string[] { return [...this.#args]; }
+  set args(value: readonly string[]) { this.#args = [...value]; }
 
   get control_url(): string {
     return `http://127.0.0.1:${this.port}`;
@@ -311,7 +360,7 @@ export class ChromiumBackendOptions {
   profile_dir: string;
   control_url: string | undefined;
   fresh_browser: boolean;
-  extensions: string[];
+  #extensions: string[];
   stealth: boolean;
   debug_trace_dir: string | undefined;
   user_agent: string;
@@ -322,12 +371,15 @@ export class ChromiumBackendOptions {
     this.profile_dir = options.profile_dir ?? "";
     this.control_url = options.control_url;
     this.fresh_browser = options.fresh_browser ?? false;
-    this.extensions = [...(options.extensions ?? [])];
+    this.#extensions = [...(options.extensions ?? [])];
     this.stealth = options.stealth ?? true;
     this.debug_trace_dir = options.debug_trace_dir;
     this.user_agent = options.user_agent ?? "";
     this.startup_environment = options.startup_environment;
   }
+
+  get extensions(): string[] { return [...this.#extensions]; }
+  set extensions(value: readonly string[]) { this.#extensions = [...value]; }
 }
 
 export class BrowserOptions {

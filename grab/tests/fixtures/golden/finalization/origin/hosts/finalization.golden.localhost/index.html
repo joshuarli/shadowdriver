@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Finalization fixture</title>
+    <link rel="stylesheet" href="/style.css">
+    <link rel="icon" href="/logo.png">
+    <style>.inline-background { background-image: url('/photo.jpg'); }</style>
+  </head>
+  <body>
+    <main>
+      <a href="/nested/page.html">nested page</a>
+      <a class="image-link" href="/photo.jpg"><img src="/photo.jpg" alt="photo"></a>
+      <picture>
+        <source src="/photo.jpg" srcset="/photo.jpg 2x">
+        <img src="/photo.jpg" srcset="/photo.jpg 1x" alt="responsive photo">
+      </picture>
+      <img src="/logo.png" alt="alpha logo">
+      <img src="/unconvertible.jpg" alt="original retained">
+      <video poster="/photo.jpg"></video>
+      <div class="inline-background" style="background-image: url('/photo.jpg#inline')">style target</div>
+    </main>
+  </body>
+</html>

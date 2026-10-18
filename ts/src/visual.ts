@@ -7,7 +7,7 @@ import { VisualStabilityMode } from "./types.ts";
 type VisualSnapshot = Pick<ReadinessSnapshot, "visual_capture_count" | "visual_stable" | "visual_width" | "visual_height" | "visual_hashes" | "visual_layout_stable" | "visual_layout_width" | "visual_layout_height">;
 
 /** Compare encoded screenshots and device-pixel layout bounds as independent evidence. */
-export async function captureVisual(tab: Tab, policy: RenderPolicy, signal: AbortSignal): Promise<VisualSnapshot> {
+export async function captureVisual(tab: Tab, policy: RenderPolicy, signal: AbortSignal, onScreenshot?: (index: number, image: Uint8Array) => void | Promise<void>): Promise<VisualSnapshot> {
   const empty: VisualSnapshot = { visual_capture_count: 0, visual_stable: policy.visual_stability === VisualStabilityMode.LAYOUT_ONLY, visual_width: 0, visual_height: 0, visual_hashes: [], visual_layout_stable: false, visual_layout_width: 0, visual_layout_height: 0 };
   if (policy.visual_stability !== VisualStabilityMode.STRICT_SCREENSHOT) return empty;
   const first = await screenshot(tab);
@@ -16,6 +16,7 @@ export async function captureVisual(tab: Tab, policy: RenderPolicy, signal: Abor
   const second = await screenshot(tab);
   const secondLayout = await layout(tab);
   const images = [first, second].filter((image): image is Uint8Array => image !== undefined);
+  for (const [index, image] of images.entries()) await onScreenshot?.(index, image);
   const sizes = images.map(dimensions);
   const width = Math.max(0, ...sizes.map((size) => size[0]));
   const height = Math.max(0, ...sizes.map((size) => size[1]));

@@ -4,8 +4,10 @@
 
 - `cargo test --locked --workspace` runs Rust unit and integration tests for
   every workspace member that do not require a live Chromium instance.
-- `uv --directory py run pytest` runs the Python suite.
-- `make test` runs both suites in that order.
+- `cd ts && pnpm install --frozen-lockfile && pnpm run typecheck && pnpm run test` checks the TypeScript SDK.
+- `cd grab && pnpm install --frozen-lockfile && pnpm run typecheck && pnpm run test` checks grab.
+- `cd ig && pnpm install --frozen-lockfile && pnpm run typecheck && pnpm run test` checks ig.
+- `make test` runs Rust, the TypeScript SDK, Grab, and IG.
 - `cargo test --test <name> -- --ignored --nocapture` runs a selected ignored
   browser or stress test when its prerequisites are available.
 
@@ -35,27 +37,21 @@ transport layers, without a live Chromium instance:
 - `tests/migration_guard.rs`: the reviewed allowlist of production call sites
   that still reach Chromium through `CdpConnection::command`/`send_raw`
   instead of a generated typed command. Fails if a new dynamic call site
-  appears anywhere else in `src/`, `py/src/`, or `src/blocking.rs`.
+  appears anywhere else in `src/` or `src/blocking.rs`.
 
 ## Isolation
 
 Rust browser tests use `tests/support` to direct `SHADOWDRIVER_CACHE_DIR` to a
-disposable directory under the system temporary directory. Python's
-`py/tests/conftest.py` creates its own temporary cache when the variable was
-not supplied by the caller. This keeps normal test runs away from the user's
-`~/.cache/shadowdriver/` state.
-
-If a caller explicitly sets `SHADOWDRIVER_CACHE_DIR`, the Python suite honors
-that path. Do not point it at a valuable or shared profile while testing.
+disposable directory. TypeScript tests use disposable profiles and local HTTP
+servers. These paths keep tests away from the user's browser profiles and cache.
 
 ## Browser cleanup
 
 Managed browsers write `browser-pid` and `devtools-port` markers inside their
 profile directories. Rust cleanup uses those markers and the process tree to
 terminate managed Chromium instances; `tests/zzz_cleanup.rs` exercises the
-repository-wide cleanup entry point. Python session teardown walks its scoped
-cache, terminates tracked process groups, removes profile-referencing
-stragglers, and clears markers only after the tracked PID is no longer alive.
+repository-wide cleanup entry point. TypeScript cleanup follows scoped browser
+lifetimes and the exact profile argument.
 
 When a test is interrupted, run the cleanup test or inspect the disposable
 cache before starting another browser test. Never broaden cleanup to arbitrary
