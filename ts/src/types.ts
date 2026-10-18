@@ -436,6 +436,7 @@ export interface NetworkObservation {
   readonly failure_reason: string;
   readonly from_cache: boolean;
   readonly body_collected: boolean;
+  readonly body_collection_error?: string;
 }
 
 export interface PageFingerprint {

@@ -56,16 +56,17 @@ interface MutableObservation {
   failure_reason: string;
   from_cache: boolean;
   body_collected: boolean;
+  body_collection_error?: string;
 }
 
 interface ResponseInfo {
+  observation: MutableObservation;
   sessionId: string;
   url: string;
   frame_id: string;
   content_type: string;
   metadata: ResponseMetadata;
   resource_type: string;
-  from_cache: boolean;
 }
 
 class IncompleteDocumentNavigationError extends BrowserError {
@@ -370,26 +371,26 @@ export class Pool {
       if (resourceType === "Document") trace?.documentSeen();
       const headers = headersFromJson(response.headers);
       const metadata = createMetadata(status, headers);
+      const observation: MutableObservation = {
+        url: urlValue,
+        resource_type: resourceType,
+        status,
+        failed: false,
+        failure_reason: "",
+        from_cache: response.fromDiskCache === true || response.fromServiceWorker === true,
+        body_collected: false,
+      };
       const info: ResponseInfo = {
+        observation,
         sessionId,
         url: urlValue,
         frame_id: jsonString(params, "frameId"),
         content_type: contentType,
         metadata,
         resource_type: resourceType,
-        from_cache: response.fromDiskCache === true || response.fromServiceWorker === true,
       };
       if (requestId !== "") responseByRequest.set(`${sessionId}:${requestId}`, info);
       responseByUrl.set(urlValue, info);
-      const observation: MutableObservation = {
-        url: urlValue,
-        resource_type: info.resource_type,
-        status,
-        failed: false,
-        failure_reason: "",
-        from_cache: info.from_cache,
-        body_collected: false,
-      };
       observations.push(observation);
       if (info.resource_type === "Document" && sessionId === tab._sessionId() && info.frame_id !== "") documentByFrame.set(info.frame_id, metadata);
     });
@@ -412,10 +413,7 @@ export class Pool {
         try {
           release = await bodySlots.acquire(signal);
           const bodyResult = await tab._sendInSession(info.sessionId, Network.getResponseBody({ requestId }));
-          if (!isRecord(bodyResult)) return;
-          const text = jsonString(bodyResult, "body");
-          const base64Encoded = bodyResult.base64Encoded === true;
-          const body = base64Encoded ? decodeBase64(text) : new TextEncoder().encode(text);
+          const body = bodyResult.base64Encoded ? decodeBase64(bodyResult.body) : new TextEncoder().encode(bodyResult.body);
           const response: CollectedResponse = {
             url: info.url,
             body,
@@ -424,10 +422,10 @@ export class Pool {
             metadata: info.metadata,
           };
           collectedResponses.push(response);
-          const observation = observations.find((item) => item.url === info.url && item.resource_type === info.resource_type);
-          if (observation !== undefined) observation.body_collected = true;
-        } catch {
-          // Chromium may discard a body before the collection command is served.
+          info.observation.body_collected = true;
+        } catch (error) {
+          signal.throwIfAborted();
+          info.observation.body_collection_error = error instanceof Error ? error.message : String(error);
         } finally {
           release?.();
           pendingBodies--;
@@ -588,6 +586,7 @@ export class Pool {
         }
       }
       await Promise.allSettled(pendingBodyReads);
+      signal.throwIfAborted();
       timings.push({ stage: RenderStage.NETWORK_DRAIN, elapsed_ms: elapsedMs(bodyDrainStart) });
       await tab._childrenReady();
       documentMetadata = documentByFrame.get(tab._mainFrame()) ?? responseByUrl.get(captured.url)?.metadata ?? documentMetadata;

@@ -23,7 +23,13 @@ screenshot stability, and page/frame/worker network controls. A render
 deadline cancels slot acquisition and outstanding CDP commands, then awaits
 tab cleanup. `ReadinessReason.parse()` maps unrecognized values to
 `ReadinessReason.UNKNOWN`. `body_concurrency_per_tab` bounds response-body
-reads. The drain waits for finite requests and queued reads; open streams and
+reads. Asset bodies remain best effort: Chromium body eviction, CDP retrieval
+errors, and decoding failures omit the body and set the affected network
+observation's optional `body_collection_error` message. This field describes
+collection failure. `failed` and `failure_reason` still describe network loading.
+Successful or unattempted collection has no `body_collection_error` field.
+Cancellation rejects the render rather than returning partial assets.
+The drain waits for finite requests and queued reads; open streams and
 ignored URL prefixes do not hold it open. Newly attached targets pause before
 execution when `load_deferred_before_frames` is enabled or network policy needs
 setup.

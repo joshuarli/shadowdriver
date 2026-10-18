@@ -387,6 +387,76 @@ Deno.test("Pool bounds response body collection by body_concurrency_per_tab", as
   } finally { await pool.terminate(); await peer.close(); }
 });
 
+for (const scenario of [
+  { name: "CDP retrieval failures", error: "response body retrieval failed" },
+  { name: "Chromium discarded bodies", error: "Request content was evicted from inspector cache" },
+  { name: "malformed body responses", result: { body: 3, base64Encoded: false } },
+  { name: "base64 decoding failures", result: { body: "!invalid!", base64Encoded: true } },
+] as const) {
+  Deno.test(`Pool reports asset body omissions for ${scenario.name}`, async () => {
+    const peer = new CdpPeer((command, peer, socket) => {
+      if (command.method === "Page.navigate") {
+        for (const requestId of ["omitted", "collected"]) {
+          peer.event(socket, "Network.responseReceived", {
+            requestId, type: "Image", loaderId: "loader", timestamp: 0, hasExtraInfo: false,
+            response: { url: "https://example.com/asset.png", status: 200, statusText: "OK", mimeType: "image/png", charset: "", headers: {}, connectionReused: false, connectionId: 0, encodedDataLength: 1, securityState: "secure" },
+          }, command.sessionId);
+          peer.event(socket, "Network.loadingFinished", { requestId, timestamp: 0, encodedDataLength: 1 }, command.sessionId);
+        }
+      }
+      if (command.method === "Network.getResponseBody") {
+        if (command.params.requestId === "collected") peer.reply(command, socket, { body: "YQ==", base64Encoded: true });
+        else if ("error" in scenario) socket.send(JSON.stringify({ id: command.id, error: { code: -32000, message: scenario.error } }));
+        else peer.reply(command, socket, scenario.result);
+        return;
+      }
+      peer.respond(command, socket);
+    });
+    const pool = await Pool.create(options(peer));
+    try {
+      const result = await pool.render("https://example.com/");
+      equal(result.collected_responses.length, 1);
+      const [omitted, collected] = result.diagnostics.network_observations.filter((item) => item.resource_type === "Image");
+      assert(omitted !== undefined && collected !== undefined);
+      equal([omitted.failed, omitted.failure_reason, omitted.body_collected], [false, "", false]);
+      assert("body_collection_error" in omitted);
+      assert(typeof omitted.body_collection_error === "string" && omitted.body_collection_error.length > 0);
+      if ("error" in scenario) equal(omitted.body_collection_error, scenario.error);
+      equal([collected.failed, collected.body_collected], [false, true]);
+      assert(!("body_collection_error" in collected));
+      equal(result.readiness.network_failed_requests, 0);
+    } finally { await pool.terminate(); await peer.close(); }
+  });
+}
+
+Deno.test("Pool cancellation rejects pending and queued asset body reads", async () => {
+  let started!: () => void;
+  const reading = new Promise<void>((resolve) => { started = resolve; });
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Page.navigate") {
+      for (const requestId of ["pending", "queued"]) {
+        peer.event(socket, "Network.responseReceived", {
+          requestId, type: "Image", loaderId: "loader", timestamp: 0, hasExtraInfo: false,
+          response: { url: `https://example.com/${requestId}.png`, status: 200, statusText: "OK", mimeType: "image/png", charset: "", headers: {}, connectionReused: false, connectionId: 0, encodedDataLength: 1, securityState: "secure" },
+        }, command.sessionId);
+        peer.event(socket, "Network.loadingFinished", { requestId, timestamp: 0, encodedDataLength: 1 }, command.sessionId);
+      }
+    }
+    if (command.method === "Network.getResponseBody") { started(); return; }
+    peer.respond(command, socket);
+  });
+  const config = options(peer);
+  config.common.body_concurrency_per_tab = 1;
+  const pool = await Pool.create(config);
+  const rendering = rejects(() => pool.render("https://example.com/"), (error) => error instanceof RenderError && error.error.kind === "pool_closed");
+  try {
+    await reading;
+    await pool.terminate();
+    await rendering;
+    equal(peer.commands.filter((command) => command.method === "Network.getResponseBody").length, 1);
+  } finally { await pool.terminate(); await peer.close(); }
+});
+
 Deno.test("Pool retrieves a cross-session response body from the response's owning session", async () => {
   let childReady!: () => void;
   const ready = new Promise<void>((resolve) => { childReady = resolve; });
