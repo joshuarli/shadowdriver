@@ -1,13 +1,3 @@
-//! Per-connection transport telemetry and its bounded aggregate registry.
-//!
-//! Two audiences exist. [`CdpStats`] (public, surfaced through
-//! `ChromiumLiveStats` and the Python bindings) aggregates counters across
-//! connections so a stress harness can tell "slow" from "stuck". The
-//! per-connection details — lock contention, queue high-water marks, which
-//! commands timed out — belong to the connection that observed them, and are
-//! kept for a bounded window so that a long-lived browser process with
-//! thousands of tabs cannot accumulate diagnostic objects without limit.
-
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;

@@ -1,0 +1,51 @@
+import { BackendError } from "../mod.ts";
+import { captureBuildHash, captureComponent, extensionProvenance, extensionStableHash, extensionTreeHash, launchPolicyHash } from "../src/provenance.ts";
+import { assert, equal, rejects } from "./support.ts";
+
+const scratchDir = new URL("../../.work/tmp/", import.meta.url).pathname;
+
+Deno.test("provenance hashes match the Rust schema", async () => {
+  const policy = {
+    headless: true,
+    http_only: false,
+    stealth: true,
+    user_agent: "test-agent",
+    locale: "en-US",
+    timezone_id: "UTC",
+    load_deferred_before_frames: true,
+    collect_assets: true,
+    viewport_width: 1920,
+    viewport_height: 947,
+  };
+  const policyHash = launchPolicyHash(policy);
+  equal(policyHash, "c77b30ebec600c365c7f1d02aee14b3cd698d5cf36a165f710312d1415e407d9");
+  equal(captureBuildHash("0.1.0", policyHash, [], [captureComponent("one", "1"), captureComponent("two", "2")]), "840493c17de674ba1923d42b56ef6313893fc5e5e04db548275e8fbc1d44678a");
+
+  await Deno.mkdir(scratchDir, { recursive: true });
+  const root = await Deno.makeTempDir({ dir: scratchDir, prefix: "shadowdriver-provenance-" });
+  try {
+    await Deno.mkdir(`${root}/nested`);
+    await Deno.writeTextFile(`${root}/manifest.json`, JSON.stringify({ manifest_version: 3, name: "Example", version: "1.2.3" }));
+    await Deno.writeTextFile(`${root}/a.txt`, "a");
+    await Deno.writeTextFile(`${root}/nested/z.txt`, "z");
+    const extension = await extensionProvenance(root);
+    equal(extension.content_hash, "698495621a02c3fd7a1cc886323e414882e9638252d04336a2e91c71ceac622e");
+    equal(extensionStableHash(extension), "01a607527fc047afaf8d72a7fcbdb9ddc1a899f624eff57f94836595a025c0bd");
+    equal(await extensionTreeHash(root), extension.content_hash);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("provenance rejects malformed configured extensions", async () => {
+  await Deno.mkdir(scratchDir, { recursive: true });
+  const root = await Deno.makeTempDir({ dir: scratchDir, prefix: "shadowdriver-provenance-invalid-" });
+  try {
+    await Deno.writeTextFile(`${root}/manifest.json`, JSON.stringify({ manifest_version: 3, name: "Example" }));
+    const failure = await rejects(() => extensionProvenance(root), (error) => error instanceof BackendError);
+    assert(failure instanceof BackendError);
+    assert(failure.message.includes("version must be a non-empty string"));
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});

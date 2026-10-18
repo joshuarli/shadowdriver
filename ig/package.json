@@ -1,0 +1,21 @@
+{
+  "name": "ig-ts",
+  "private": true,
+  "packageManager": "pnpm@11.0.2",
+  "scripts": {
+    "start": "deno run --allow-read --allow-write --allow-net --allow-env --allow-run --allow-sys src/main.ts",
+    "typecheck": "deno check src/main.ts src/serve.ts && deno types > .deno.types.d.ts && tsc --project tsconfig.json",
+    "lint": "oxlint --deny-warnings src",
+    "serve": "deno run --allow-read --allow-net src/serve.ts",
+    "test": "deno test --allow-net --allow-env --allow-read --allow-write tests"
+  },
+  "dependencies": {
+    "effect": "4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "oxlint": "1.83.0",
+    "oxlint-tsgolint": "7.0.2002",
+    "typescript": "7.0.2"
+  }
+}

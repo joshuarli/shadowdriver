@@ -2,19 +2,15 @@
 
 shadowdriver is a Chromium-only browser automation library. The Rust crate
 owns Chromium launch, CDP transport, page rendering, crawler sessions, and
-process cleanup. The `py` workspace member exposes the public browser and tab
-APIs through PyO3. The workspace has two additional members that produce the
-typed CDP protocol boundary the rest of the crate is built on; see
-[CDP protocol generation](cdp-protocol.md).
+process cleanup. Two workspace members produce the typed CDP protocol
+boundary; see [CDP protocol generation](cdp-protocol.md).
 
-The `ts/` package is a direct Deno implementation of the browser, tab, and
-pooled-render API. It speaks CDP over a Deno WebSocket and starts Chromium
-through Deno's process APIs; it does not call the Rust extension. Its public
-operations return promises, while Effect 4 scopes browser and tab lifetimes
-inside the implementation. The TypeScript version exposes the common browser API names
-and data shapes, with shared browser capture programs and a smaller telemetry implementation than
-the Rust-backed Python package. Its runtime boundary and checks are described
-in `typescript.md`.
+The `ts/` package implements the browser, tab, and pooled-render APIs in Deno.
+It speaks CDP over Deno WebSockets and starts Chromium through Deno's process
+APIs. Its public operations return promises, while Effect 4 scopes browser and
+tab lifetimes inside the implementation. The SDK shares browser capture
+programs with Rust. Its runtime boundary and checks are in
+`typescript.md`.
 
 ## Browser lifecycle
 
@@ -38,8 +34,9 @@ or process enumeration. It captures descendants before stopping the root.
 Rust pools retain the managed-child guard through initialization and browser
 replacement. `Pool::terminate().await` waits for a shared teardown worker; a
 cancelled waiter leaves cleanup running, and dropping the pool detaches the
-worker without blocking. The Python pool bridge also keeps its underlying
-operation running when the Python await is cancelled.
+worker without blocking.
+The TypeScript pool waits for its scoped browser and tab cleanup before a
+cancelled render settles.
 
 If a connection dies, the pool first reconnects to the same browser process.
 Only a real process replacement advances the browser generation and causes the
@@ -89,9 +86,8 @@ and fails if a new one appears anywhere else, so a future change cannot
 quietly reintroduce a stringly-typed call for a command that already has a
 generated equivalent. The allowlist itself documents why each surviving site
 is legitimate — mainly the crawler's own public generic API
-(`CrawlerSession::command`/`CrawlerTab::command`), which by design accepts an
-arbitrary caller-chosen method name, and the equivalent public `command()`
-method on the Python bindings.
+(`CrawlerSession::command`/`CrawlerTab::command`), which accepts an arbitrary
+caller-chosen method name.
 
 ## CDP transport
 
@@ -201,12 +197,12 @@ SHA-256, and caches the unpacked extension under
 | `src/ublock.rs` | Verified uBlock Origin download, unpacking, and versioned cache reuse. |
 | `js/src/` | Canonical browser-side TypeScript sources and ambient browser-type declarations. |
 | `js/generated/` | Compiler-emitted standalone browser programs embedded at compile time; never hand-edit. Includes lifecycle, readiness, preload, capture, stealth, and scroll helpers. |
-| `py/src/lib.rs` | PyO3 wrappers and Python error mapping. Browser-touching methods are async-first. |
 | `ts/` | Direct Deno/TypeScript browser, tab, utility, and pooled-render implementation. |
 | `ts/src/protocol.generated.ts` | Generated CDP commands, events, and Effect Schema decoders from the pinned protocol snapshots. |
 | `ts/src/browser_scripts.generated.ts` | Embedded shared browser programs and their component hashes. |
 | `ts/src/cdp.ts` | Deno WebSocket CDP transport, event routing, and request correlation. |
-| `ts/src/browser.ts` | Chromium launch, browser and tab operations, and Python-compatible utility names. |
+| `ts/src/browser.ts` | Chromium launch, browser and tab operations, and utility entry points. |
 | `ts/src/pool.ts` | Bounded rendering, resource collection, readiness, and TypeScript telemetry. |
+| `grab/` | TypeScript website mirror CLI and crawler application. |
+| `ig/` | TypeScript Instagram archive application. |
 | `tests/` | Rust integration tests, fixtures, stress diagnostics, the migration-guard and no-Tokio audits, and managed-browser cleanup. |
-| `py/tests/` | Python smoke, error-path, extension, and cleanup tests. |

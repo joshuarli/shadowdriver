@@ -1,34 +1,8 @@
 # shadowdriver
 
-Headless Chromium automation for Python and Rust, plus a Deno TypeScript SDK. It drives Chromium directly through CDP; Selenium and a WebDriver server are not required.
+Headless Chromium automation for Rust and Deno TypeScript callers. It drives Chromium directly through CDP; Selenium and a WebDriver server are not required.
 
 Chromium is installed separately. Set `SHADOWDRIVER_CHROMIUM_BINARY` to its executable path when it is not found automatically.
-
-## Python
-
-Install from [PyPI](https://pypi.org/project/shadowdriver/) with Python 3.13 or newer:
-
-```sh
-python -m pip install shadowdriver
-```
-
-The published wheels support GIL-enabled CPython on macOS 11 or newer, for arm64 and x86_64.
-
-```python
-import asyncio
-import shadowdriver
-
-
-async def main():
-    async with shadowdriver.browser_session(headless=True) as (browser, tab):
-        await tab.navigate("https://example.com")
-        print(await tab.evaluate("document.title"))
-
-
-asyncio.run(main())
-```
-
-See the [Python API guide](py/README.md) for sessions, tabs, request events, extensions, and pooled rendering.
 
 ## Rust
 
@@ -68,6 +42,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 Install Deno 2 and pnpm 11.0.2 separately. The TypeScript SDK is source in this repository.
 From a checkout, install its dependencies and import `./mod.ts` from a file in
 `ts/`:
+
+The `grab/` and `ig/` directories contain TypeScript applications that use the
+SDK. See their READMEs for application setup.
 
 ```sh
 cd ts

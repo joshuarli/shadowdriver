@@ -2,7 +2,7 @@
 //!
 //! Everything under [`generated`] is emitted by
 //! `shadowdriver-cdp-codegen` from the pinned protocol snapshot; nothing in
-//! this crate knows about sockets, executors, browsers, or Python. It provides
+//! this crate knows about sockets, executors, or browsers. It provides
 //! only the wire contract:
 //!
 //! - [`Method`] — a command's parameters and its associated response type.

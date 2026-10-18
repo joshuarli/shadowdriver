@@ -1,0 +1,73 @@
+import { init_db, save_profile_shortids } from "../src/db.ts";
+import { info, remove_profile } from "../src/database_commands.ts";
+import { media_path } from "../src/media.ts";
+
+function assert(value: unknown, message = "assertion failed"): asserts value {
+  if (!value) throw new Error(message);
+}
+
+async function capture<A>(operation: () => A): Promise<{ result: A; lines: string[] }> {
+  const lines: string[] = [];
+  const original = console.log;
+  console.log = (...values: unknown[]) => { lines.push(values.join(" ")); };
+  try { return { result: operation(), lines }; }
+  finally { console.log = original; }
+}
+
+Deno.test("info reports rows, media types, following, completion colors, and normal usernames", async () => {
+  const db = init_db(":memory:");
+  const media_dir = await Deno.makeTempDir();
+  try {
+    save_profile_shortids(db, { username: "alice", saved: "profile" }, ["POST1", "POST2"]);
+    db.exec(`UPDATE post SET username='alice',post_type='image',scraped_at=1 WHERE shortid='POST1';
+      INSERT INTO media VALUES('POST1',0,'https://cdn/image.jpg'),('POST2',0,'https://cdn/image2.jpg');
+      UPDATE post SET username='alice',post_type='image',scraped_at=1 WHERE shortid='POST2';
+      INSERT INTO profile_following(username,followee_username,first_seen_at,last_seen_at,seq,current) VALUES('alice','bob',1,1,0,1);`);
+    const path = media_path("POST1", "image", 0, 1, media_dir, "https://cdn/image.jpg", "alice");
+    await Deno.mkdir(`${media_dir}/by-profile/alice`, { recursive: true });
+    await Deno.writeFile(path, new Uint8Array([1]));
+    await Deno.writeFile(media_path("POST2", "image", 0, 1, media_dir, "https://cdn/image2.jpg", "alice"), new Uint8Array([1]));
+    const output = await capture(() => info(db, media_dir, true));
+    assert(output.lines[0]?.startsWith("profile") && output.lines[0]?.includes("posts") && output.lines[0]?.includes("follow"));
+    const completed_row = `\x1b[32m${"@alice".padEnd(24)} ${"2".padStart(6)} ${"2".padStart(6)} ${"1".padStart(7)}  ${"2".padStart(5)} ${"0".padStart(5)} ${"0".padStart(5)}\x1b[0m`;
+    assert(output.lines.includes(completed_row));
+    const usernames = await capture(() => info(db, media_dir, false, true));
+    assert(usernames.lines[0] === "@alice");
+    const usernames_with_images = await capture(() => info(db, media_dir, true, true));
+    assert(JSON.stringify(usernames_with_images.lines) === JSON.stringify(["@alice"]));
+  } finally { db.close(); }
+});
+
+Deno.test("remove preserves metadata shared by another collection and deletes orphaned saved stubs", async () => {
+  const db = init_db(":memory:");
+  const media_dir = await Deno.makeTempDir();
+  try {
+    db.exec(`INSERT INTO post VALUES('POST1','owner','caption','image',1);
+      INSERT INTO profile_post VALUES('alice',0,'POST1',1,0),('bob',0,'POST1',1,0);
+      INSERT INTO media VALUES('POST1',0,'https://cdn/image.jpg');
+      INSERT INTO profile_failure(username,saved,shortid,stage,reason,failed_at) VALUES('alice',0,'POST1','scan_direct','failed',1);`);
+    const alice_path = media_path("POST1", "image", 0, 1, media_dir, "https://cdn/image.jpg", "alice");
+    await Deno.mkdir(`${media_dir}/by-profile/alice`, { recursive: true });
+    await Deno.writeFile(alice_path, new Uint8Array([1]));
+    await remove_profile(db, { username: "alice", saved: "profile" }, media_dir);
+    assert(db.prepare("SELECT 1 FROM post WHERE shortid='POST1'").get() !== undefined);
+    assert(db.prepare("SELECT COUNT(*) AS count FROM media WHERE shortid='POST1'").get()?.count === 1);
+    assert(db.prepare("SELECT 1 FROM profile_failure WHERE username='alice'").get() === undefined);
+    assert(await Deno.stat(alice_path).then(() => false, () => true));
+
+    db.exec("INSERT INTO post(shortid) VALUES('STUB1'); INSERT INTO profile_post VALUES('alice',1,'STUB1',1,0)");
+    await remove_profile(db, { username: "alice", saved: "saved" }, media_dir);
+    assert(db.prepare("SELECT 1 FROM post WHERE shortid='STUB1'").get() === undefined);
+  } finally { db.close(); }
+});
+
+Deno.test("remove dry run leaves membership and media untouched", async () => {
+  const db = init_db(":memory:");
+  const media_dir = await Deno.makeTempDir();
+  try {
+    save_profile_shortids(db, { username: "alice", saved: "profile" }, ["POST1"]);
+    const output = await capture(() => remove_profile(db, { username: "alice", saved: "profile" }, media_dir, true));
+    await output.result;
+    assert(db.prepare("SELECT 1 FROM profile_post WHERE username='alice'").get() !== undefined);
+  } finally { db.close(); }
+});

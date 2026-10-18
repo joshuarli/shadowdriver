@@ -1,5 +1,6 @@
 import { CdpConnection } from "../src/cdp.ts";
 import { ProtocolError } from "../mod.ts";
+import type { JSONValue } from "../src/types.ts";
 import { CdpPeer, equal, rejects } from "./support.ts";
 
 Deno.test("CdpConnection rejects a response without a result or an error", async () => {
@@ -37,4 +38,34 @@ Deno.test("CdpConnection routes replies by id and events by session", async () =
     equal(await Promise.all([connection.command("test.echo", { value: 1 }), connection.command("test.echo", { value: 2 })]), [{ value: 1 }, { value: 2 }]);
     equal(events, [{ requestId: "ours" }]);
   } finally { off(); connection.close(); await peer.close(); }
+});
+
+Deno.test("CdpConnection rejects unsupported, circular, and non-finite params before sending", async () => {
+  const peer = new CdpPeer();
+  const connection = await CdpConnection.connect(peer.endpoint);
+  const circular: Record<string, unknown> = {};
+  circular.self = circular;
+  try {
+    for (const params of [1n, () => undefined, new Date()] as const) {
+      await rejects(
+        () => connection.command("test.invalid", params as unknown as JSONValue),
+        (error) => error instanceof TypeError && error.message.includes("JSON-compatible"),
+      );
+    }
+    for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      await rejects(
+        () => connection.command("test.invalid", { value } as JSONValue),
+        (error) => error instanceof RangeError && error.message.includes("non-finite"),
+      );
+    }
+    await rejects(
+      () => connection.command("test.invalid", circular as JSONValue),
+      (error) => error instanceof TypeError && error.message.includes("circular"),
+    );
+    equal(peer.commands, []);
+    equal(connection.stats().commands_started, 0);
+  } finally {
+    connection.close();
+    await peer.close();
+  }
 });

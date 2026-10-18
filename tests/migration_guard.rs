@@ -45,15 +45,6 @@ const ALLOWANCES: &[Allowance] = &[
               CrawlerTab::command above (command_blocking); not an \
               independent dynamic entry point.",
     },
-    Allowance {
-        path: "py/src/lib.rs",
-        command_sites: 2,
-        send_raw_sites: 0,
-        why: "The public Python `command()` method on the session/tab \
-              bindings: a documented, intentional raw escape hatch for \
-              callers that need a CDP method shadowdriver does not \
-              specifically wrap.",
-    },
 ];
 
 #[test]
@@ -109,9 +100,7 @@ fn production_raw_cdp_call_sites_match_the_reviewed_allowlist() {
 /// `Sender` boundary, and test peers deliberately exercise raw transport.
 fn production_rust_sources(root: &Path) -> Vec<PathBuf> {
     let mut sources = Vec::new();
-    for source_root in [root.join("src"), root.join("py/src")] {
-        collect_rust_sources(&source_root, &mut sources);
-    }
+    collect_rust_sources(&root.join("src"), &mut sources);
     sources.sort();
     sources
 }

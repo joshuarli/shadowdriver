@@ -7,10 +7,13 @@ import {
   ProtocolError,
   UblockError,
 } from "./types.ts";
-import type { BrowserProvenance, ExtensionProvenance, JSONValue } from "./types.ts";
-import { sha256Hex } from "./hash.ts";
+import type { BrowserProvenance, ChromiumProcessStats, ChromiumTabStats, JSONValue } from "./types.ts";
+import { defaultUblockDownloadOptions, ensureUblockOrigin } from "./ublock.ts";
+import { captureBuildHash, captureComponent, compareUtf8, extensionProvenance, launchPolicyHash } from "./provenance.ts";
+import { SHADOWDRIVER_VERSION } from "./version.ts";
 import {
   CdpConnection,
+  CdpConnectionRegistry,
   asError,
   delay,
   isRecord,
@@ -19,21 +22,148 @@ import {
   validateDuration,
 } from "./cdp.ts";
 import type { LaunchOptions } from "./cdp.ts";
-import { Browser as BrowserProtocol, Emulation, Input, Network, Page, Runtime, Target } from "./protocol.generated.ts";
+import { Browser as BrowserProtocol, Emulation, Input, Memory, Network, Page, Runtime, SystemInfo, Target } from "./protocol.generated.ts";
 import type { CdpCommand } from "./protocol.ts";
-import { CAPTURE_BUILD_HASH, CAPTURE_COMPONENTS, DOCUMENT_START, FETCH_BYTES, STEALTH, TAB_READINESS } from "./browser_scripts.generated.ts";
+import { DOCUMENT_START, FETCH_BYTES, FINAL_READINESS, FORCE_LAZY, POOL_STEALTH, PRE_CAPTURE, PRELOAD, SCROLL, TAB_READINESS } from "./browser_scripts.generated.ts";
 
 export const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36";
 
 const PROFILE_RECORD = ".shadowdriver-session.json";
-const UBLOCK_SHA256 = "c2900bbe9a783e645389cdeb19be632a033ad11d8bee7a94b0d0c316a20a2b05";
-const UBLOCK_URL =
-  "https://github.com/gorhill/uBlock/releases/download/1.72.0/uBlock0_1.72.0.chromium.zip";
+const EXTENSION_TARGET_TIMEOUT_MS = 5_000;
+const EXTENSION_TARGET_POLL_INTERVAL_MS = 100;
 
 interface ProfileRecord {
   pid: number;
   port: number;
+}
+
+export const BROWSER_CHROMIUM_SNAPSHOT = Symbol("browser chromium snapshot");
+export const BROWSER_LIVE_SNAPSHOT = Symbol("browser live snapshot");
+export const BROWSER_NEW_TAB_WITH_STARTUP_TELEMETRY = Symbol("browser new tab startup telemetry");
+const TAB_STATS = Symbol("tab chromium stats");
+
+interface BrowserRecoveryState {
+  readonly owned: boolean;
+  readonly process_exited: boolean;
+  readonly connection_closed: boolean;
+  readonly reconnect: () => Promise<boolean>;
+}
+
+const browser_recovery_states = new WeakMap<Browser, BrowserRecoveryState>();
+
+export function browser_recovery_state(browser: Browser): BrowserRecoveryState {
+  const state = browser_recovery_states.get(browser);
+  if (state === undefined) throw new Error("browser recovery state is unavailable");
+  return state;
+}
+
+type TabStartupStage = "target_create" | "websocket_connect" | "target_attach" | "target_preparation";
+type TabStartupTelemetry = (stage: TabStartupStage, elapsedNs: number) => void;
+
+export interface BrowserChromiumSnapshot {
+  readonly target_count: number;
+  readonly page_target_count: number;
+  readonly worker_target_count: number;
+  readonly open_fd_count: number | undefined;
+  readonly processes: readonly ChromiumProcessStats[];
+  readonly tabs: readonly ChromiumTabStats[];
+}
+
+export interface BrowserLiveSnapshot {
+  readonly browser_pid: number | undefined;
+  readonly browser_cpu_seconds: number | undefined;
+  readonly browser_rss_bytes: number | undefined;
+  readonly browser_process_count: number;
+  readonly browser_process_cpu_seconds: number | undefined;
+  readonly browser_process_rss_bytes: number | undefined;
+}
+
+interface ProcessSnapshot {
+  readonly parent_pid: number;
+  readonly cpu_seconds: number | undefined;
+  readonly rss_bytes: number | undefined;
+}
+
+function whole_u64(value: number): number | undefined {
+  return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function parse_process_time(value: string): number | undefined {
+  const [duration, fractional = "0"] = value.split(".");
+  if (duration === undefined) return undefined;
+  const daySplit = duration.split("-");
+  const days = daySplit.length === 2 ? Number(daySplit[0]) : 0;
+  const clock = daySplit.at(-1)?.split(":").map(Number);
+  if (clock === undefined || clock.some((part) => !Number.isFinite(part)) || !Number.isFinite(days)) return undefined;
+  const seconds = clock.at(-1) ?? 0;
+  const minutes = clock.length > 1 ? clock.at(-2)! : 0;
+  const hours = clock.length > 2 ? clock.at(-3)! : 0;
+  const subsecond = Number(`0.${fractional}`);
+  const result = days * 86_400 + hours * 3600 + minutes * 60 + seconds + subsecond;
+  return Number.isFinite(result) ? result : undefined;
+}
+
+async function process_snapshot(): Promise<Map<number, ProcessSnapshot> | undefined> {
+  if (Deno.build.os === "windows") return undefined;
+  let output: Deno.CommandOutput;
+  try {
+    output = await new Deno.Command("ps", {
+      args: ["ax", "-o", "pid=,ppid=,time=,rss="],
+      stdout: "piped",
+      stderr: "null",
+    }).output();
+  } catch (error) {
+    if (error instanceof Deno.errors.NotCapable || error instanceof Deno.errors.NotFound || error instanceof Deno.errors.PermissionDenied) return undefined;
+    throw error;
+  }
+  if (!output.success) return undefined;
+  return parse_process_table(new TextDecoder().decode(output.stdout));
+}
+
+export function parse_process_table(content: string): Map<number, ProcessSnapshot> {
+  const result = new Map<number, ProcessSnapshot>();
+  for (const line of content.split("\n")) {
+    const fields = line.trim().split(/\s+/);
+    if (fields.length !== 4) continue;
+    const [rawPid, rawParent, rawCpu, rawRss] = fields;
+    const pid = Number(rawPid);
+    const parent = Number(rawParent);
+    const rss = Number(rawRss);
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isSafeInteger(parent) || parent < 0) continue;
+    result.set(pid, {
+      parent_pid: parent,
+      cpu_seconds: parse_process_time(rawCpu ?? ""),
+      rss_bytes: Number.isSafeInteger(rss) && rss >= 0 ? rss * 1024 : undefined,
+    });
+  }
+  return result;
+}
+
+export function process_tree(rootPid: number, processes: ReadonlyMap<number, ProcessSnapshot>): Map<number, ProcessSnapshot> {
+  const tree = new Map<number, ProcessSnapshot>();
+  const pending = [rootPid];
+  while (pending.length > 0) {
+    const parent = pending.shift();
+    if (parent === undefined || tree.has(parent)) continue;
+    const process = processes.get(parent);
+    if (process === undefined) continue;
+    tree.set(parent, process);
+    for (const [pid, candidate] of processes) if (candidate.parent_pid === parent && !tree.has(pid)) pending.push(pid);
+  }
+  return tree;
+}
+
+async function open_fd_count(): Promise<number | undefined> {
+  if (Deno.build.os === "windows") return undefined;
+  let count = 0;
+  try {
+    for await (const _entry of Deno.readDir("/dev/fd")) count += 1;
+  } catch (error) {
+    if (error instanceof Deno.errors.NotCapable || error instanceof Deno.errors.NotFound || error instanceof Deno.errors.PermissionDenied) return undefined;
+    throw error;
+  }
+  return count;
 }
 
 export interface BrowserConnectOptions extends LaunchOptions {
@@ -44,6 +174,8 @@ export interface BrowserConnectOptions extends LaunchOptions {
   user_agent?: string;
   locale?: string;
   timezone_id?: string;
+  load_deferred_before_frames?: boolean;
+  collect_assets?: boolean;
   fresh_browser?: boolean;
 }
 
@@ -158,7 +290,12 @@ function chromium_args(
     args.push("--start-maximized");
   }
   const features = "Translate,DialMediaRouteProvider,MediaRouter,OptimizationHints,GlobalMediaControls,PaintHolding,AvoidUnnecessaryBeforeUnloadCheckSync";
-  const disabledFeatures = `${features}${httpOnly ? ",HttpsUpgrades" : ""}${keepBrowserExtensions ? "" : ",ExtensionManifestV2Disabled"}`;
+  const extensionDisabledFeatures = keepBrowserExtensions
+    ? ""
+    : extensions.length === 0
+    ? ",ExtensionManifestV2Disabled"
+    : ",ExtensionManifestV2Disabled,ExtensionDisableUnsupportedDeveloper";
+  const disabledFeatures = `${features}${httpOnly ? ",HttpsUpgrades" : ""}${extensionDisabledFeatures}`;
   args.push(
     `--remote-debugging-port=${port}`,
     "--remote-debugging-address=127.0.0.1",
@@ -235,82 +372,147 @@ export async function ensure_ublock_origin(): Promise<string> {
   const root = Deno.env.get("SHADOWDRIVER_CACHE_DIR") ??
     (Deno.env.get("HOME") === undefined ? undefined : `${Deno.env.get("HOME")}/.cache/shadowdriver`);
   if (root === undefined) throw new UblockError("HOME is not set; cannot locate shadowdriver cache directory");
-  const extensionDir = `${root}/extensions/ublock-origin/1.72.0/chromium`;
-  if (await isFile(`${extensionDir}/manifest.json`)) return extensionDir;
+  return await ensureUblockOrigin(defaultUblockDownloadOptions(root));
+}
 
-  const parent = `${root}/extensions/ublock-origin/1.72.0`;
-  const tempDir = `${parent}/.chromium.tmp-${Deno.pid}-${crypto.randomUUID()}`;
-  await Deno.mkdir(parent, { recursive: true });
-  await Deno.remove(extensionDir, { recursive: true }).catch(() => undefined);
-  await Deno.mkdir(tempDir, { recursive: true });
+async function connectToBrowser(controlUrl: string, metrics: CdpConnectionRegistry): Promise<CdpConnection> {
+  const endpoint = await resolveEndpointWithRetry(controlUrl, 15_000);
+  return await CdpConnection.connect(endpoint, 15_000, metrics);
+}
+
+async function extension_has_background_target(extensionPath: string): Promise<boolean> {
+  const manifestPath = `${extensionPath}/manifest.json`;
+  let manifestText: string;
   try {
-    const response = await fetch(UBLOCK_URL);
-    if (!response.ok) throw new UblockError(`uBlock Origin download returned HTTP ${response.status}`);
-    const archive = new Uint8Array(await response.arrayBuffer());
-    const digest = await sha256Hex(archive);
-    if (digest !== UBLOCK_SHA256) {
-      throw new UblockError(`uBlock Origin checksum mismatch: expected ${UBLOCK_SHA256}, got ${digest}`);
+    manifestText = await Deno.readTextFile(manifestPath);
+  } catch (error) {
+    throw new BackendError(`read extension manifest ${manifestPath}: ${String(error)}`);
+  }
+  let manifest: JSONValue;
+  try {
+    manifest = JSON.parse(manifestText);
+  } catch (error) {
+    throw new BackendError(`parse extension manifest ${manifestPath}: ${String(error)}`);
+  }
+  const background = isRecord(manifest) && manifest.background !== undefined && isRecord(manifest.background)
+    ? manifest.background
+    : undefined;
+  return background !== undefined && (
+    typeof background.page === "string" && background.page.length > 0 ||
+    typeof background.service_worker === "string" && background.service_worker.length > 0 ||
+    Array.isArray(background.scripts) && background.scripts.length > 0
+  );
+}
+
+async function require_extension_target(
+  connection: CdpConnection,
+  profileDir: string,
+  extensions: readonly string[],
+): Promise<void> {
+  let hasBackgroundTarget = false;
+  for (const extensionPath of extensions) {
+    if (await extension_has_background_target(extensionPath)) hasBackgroundTarget = true;
+  }
+  if (!hasBackgroundTarget) return;
+
+  const deadline = performance.now() + EXTENSION_TARGET_TIMEOUT_MS;
+  let lastError: unknown;
+  while (true) {
+    try {
+      const remaining = Math.max(1, deadline - performance.now());
+      const { targetInfos } = await connection.send(Target.getTargets(), undefined, remaining);
+      if (targetInfos.some((target) => target.url.startsWith("chrome-extension://"))) return;
+    } catch (error) {
+      lastError = error;
     }
-    const zipPath = `${tempDir}/ublock-origin.zip`;
-    await Deno.writeFile(zipPath, archive);
-    const unzip = await new Deno.Command("unzip", {
-      args: ["-q", zipPath, "-d", tempDir],
-      stdout: "null",
-      stderr: "piped",
-    }).output();
-    if (!unzip.success) throw new UblockError(`unzip failed: ${new TextDecoder().decode(unzip.stderr).trim()}`);
-    let manifestDir: string | undefined;
-    for await (const entry of Deno.readDir(tempDir)) {
-      const child = `${tempDir}/${entry.name}`;
-      if (entry.isFile && entry.name === "manifest.json") manifestDir = tempDir;
-      if (entry.isDirectory && await isFile(`${child}/manifest.json`)) manifestDir = child;
-    }
-    if (manifestDir === undefined) throw new UblockError("uBlock Origin archive did not contain manifest.json");
-    await Deno.remove(extensionDir, { recursive: true }).catch(() => undefined);
-    await Deno.rename(manifestDir, extensionDir);
-    return extensionDir;
-  } finally {
-    await Deno.remove(tempDir, { recursive: true }).catch(() => undefined);
+    if (performance.now() >= deadline) break;
+    await delay(EXTENSION_TARGET_POLL_INTERVAL_MS);
+  }
+  const detail = lastError === undefined ? "" : ` (${String(lastError)})`;
+  throw new BackendError(
+    `Chromium started with extensions, but no active chrome-extension target appeared for profile ${profileDir}${detail}`,
+  );
+}
+
+async function connectToBrowserWithExtensions(
+  controlUrl: string,
+  profileDir: string,
+  extensions: readonly string[],
+  metrics: CdpConnectionRegistry,
+): Promise<CdpConnection> {
+  const connection = await connectToBrowser(controlUrl, metrics);
+  try {
+    await require_extension_target(connection, profileDir, extensions);
+    return connection;
+  } catch (error) {
+    connection.close();
+    throw error;
   }
 }
 
-async function connectToBrowser(controlUrl: string): Promise<CdpConnection> {
-  const endpoint = await resolveEndpointWithRetry(controlUrl, 15_000);
-  return await CdpConnection.connect(endpoint);
+async function record_tab_startup_stage<Result>(telemetry: TabStartupTelemetry | undefined, stage: TabStartupStage, operation: () => Promise<Result>): Promise<Result> {
+  const startedAt = performance.now();
+  try {
+    return await operation();
+  } finally {
+    if (telemetry !== undefined) telemetry(stage, Math.max(0, Math.round((performance.now() - startedAt) * 1_000_000)));
+  }
 }
-
 
 export class Browser {
   readonly profile_dir: string;
-  readonly #connection: CdpConnection;
+  #connection: CdpConnection;
+  readonly #cdpMetrics: CdpConnectionRegistry;
+  readonly #connections = new Set<CdpConnection>();
+  readonly #controlUrl: string;
   readonly #child: Deno.ChildProcess | undefined;
   readonly #profile_record: ProfileRecord | undefined;
   readonly #temporaryProfile: boolean;
   readonly #tabs = new Set<Tab>();
   readonly #options: BrowserConnectOptions;
+  #childExited = false;
   #closed = false;
 
   private constructor(
     connection: CdpConnection,
+    cdpMetrics: CdpConnectionRegistry,
     profileDir: string,
     options: BrowserConnectOptions,
+    controlUrl: string,
     child?: Deno.ChildProcess,
     record?: ProfileRecord,
     temporaryProfile = false,
   ) {
     this.#connection = connection;
+    this.#cdpMetrics = cdpMetrics;
+    this.#connections.add(connection);
+    this.#controlUrl = controlUrl;
     this.profile_dir = profileDir;
     this.#options = {
       ...options,
-      ...(options.startup_environment === undefined ? {} : { headless: options.startup_environment.headless }),
+      ...(options.startup_environment === undefined ? {} : {
+        headless: options.startup_environment.headless,
+        http_only: options.startup_environment.http_only,
+      }),
       extensions: [...(options.startup_environment?.extensions ?? options.extensions ?? [])],
     };
     this.#child = child;
     this.#profile_record = record;
     this.#temporaryProfile = temporaryProfile;
+    if (child !== undefined) {
+      void child.status.then(() => { this.#childExited = true; }, () => { this.#childExited = true; });
+    }
+    const browser = this;
+    browser_recovery_states.set(this, {
+      get owned() { return browser.#child !== undefined; },
+      get process_exited() { return browser.#child !== undefined && browser.#childExited; },
+      get connection_closed() { return browser.#connection.closed; },
+      reconnect: () => browser.#reconnect(),
+    });
   }
 
   static async connect(options: BrowserConnectOptions = {}): Promise<Browser> {
+    const cdpMetrics = new CdpConnectionRegistry();
     let binary = options.binary ?? await default_chromium_binary();
     let profileDir = expandHome(options.profile_dir ?? await default_profile_dir());
     let child: Deno.ChildProcess | undefined;
@@ -324,12 +526,10 @@ export class Browser {
         binary = environment.binary;
         profileDir = environment.profile_dir;
         await Deno.mkdir(profileDir, { recursive: true });
-        child = new Deno.Command(binary, {
-          args: environment.args,
-          stdin: "null",
-          stdout: "null",
-          stderr: "null",
-        }).spawn();
+        if (environment.args.some((argument) => argument.startsWith("--load-extension="))) {
+          await enable_extension_developer_mode(profileDir);
+        }
+        child = spawnChromium(binary, [...environment.args]);
         record = { pid: child.pid, port: environment.port };
         controlUrl = environment.control_url;
       } else if (controlUrl === undefined) {
@@ -341,31 +541,40 @@ export class Browser {
         await Deno.mkdir(profileDir, { recursive: true });
         const saved = persistent && !options.fresh_browser ? await readProfileRecord(profileDir) : undefined;
         if (saved !== undefined) {
+          const savedControlUrl = `http://127.0.0.1:${saved.port}`;
+          let connection: CdpConnection | undefined;
           try {
-            const connection = await connectToBrowser(`http://127.0.0.1:${saved.port}`);
-            return new Browser(connection, profileDir, options, undefined, saved);
+              connection = await connectToBrowser(savedControlUrl, cdpMetrics);
           } catch {
             await Deno.remove(profileRecordPath(profileDir)).catch(() => undefined);
+          }
+          if (connection !== undefined) {
+            try {
+              await require_extension_target(connection, profileDir, options.extensions ?? []);
+            } catch (error) {
+              connection.close();
+              throw error;
+            }
+            return new Browser(connection, cdpMetrics, profileDir, options, savedControlUrl, undefined, saved);
           }
         }
 
         const port = await allocatePort();
         const extensions = [...(options.extensions ?? [])];
         const args = chromium_args(profileDir, port, options.headless ?? true, options.http_only ?? false, extensions);
-        child = new Deno.Command(binary, {
-          args,
-          stdin: "null",
-          stdout: "null",
-          stderr: "null",
-        }).spawn();
+        if (args.some((argument) => argument.startsWith("--load-extension="))) {
+          await enable_extension_developer_mode(profileDir);
+        }
+        child = spawnChromium(binary, args);
         record = { pid: child.pid, port };
         controlUrl = `http://127.0.0.1:${port}`;
         if (persistent) await saveProfileRecord(profileDir, record);
       }
 
       if (controlUrl === undefined) throw new BackendError("a Chromium control URL could not be resolved");
-      const connection = await connectToBrowser(controlUrl);
-      return new Browser(connection, profileDir, options, child, record, temporaryProfile);
+      const extensions = options.startup_environment?.extensions ?? options.extensions ?? [];
+      const connection = await connectToBrowserWithExtensions(controlUrl, profileDir, extensions, cdpMetrics);
+      return new Browser(connection, cdpMetrics, profileDir, options, controlUrl, child, record, temporaryProfile);
     } catch (error) {
       if (child !== undefined) await stopChild(child);
       if (temporaryProfile) await Deno.remove(profileDir, { recursive: true }).catch(() => undefined);
@@ -375,90 +584,192 @@ export class Browser {
   }
 
   async provenance(signal?: AbortSignal): Promise<BrowserProvenance> {
-    const version = await this.#connection.send(BrowserProtocol.getVersion(), undefined, 30_000, signal);
-    const extensions: ExtensionProvenance[] = [];
-    for (const extensionPath of this.#options.extensions ?? []) {
+    const [version, targetResult] = await Promise.all([
+      this.#connection.send(BrowserProtocol.getVersion(), undefined, 30_000, signal),
+      this.#connection.send(Target.getTargets(), undefined, 30_000, signal),
+    ]);
+    const observedExtensionIds = new Set<string>();
+    for (const target of targetResult.targetInfos) {
       try {
-        const manifest = JSON.parse(await Deno.readTextFile(`${extensionPath}/manifest.json`)) as Record<string, unknown>;
-        const contentHash = await hashDirectory(extensionPath);
-        extensions.push({
-          manifest_version: typeof manifest.manifest_version === "number" ? manifest.manifest_version : 0,
-          name: typeof manifest.name === "string" ? manifest.name : "",
-          version: typeof manifest.version === "string" ? manifest.version : "",
-          content_hash: contentHash,
-        });
+        const url = new URL(target.url);
+        if (url.protocol === "chrome-extension:" && url.hostname !== "") observedExtensionIds.add(url.hostname);
       } catch {
-        // Missing optional extension provenance does not prevent browser use.
+        continue;
       }
     }
+    const extensions = await Promise.all((this.#options.extensions ?? []).map(extensionProvenance));
+    extensions.sort((left, right) => compareUtf8(left.name, right.name) || compareUtf8(left.version, right.version) || compareUtf8(left.content_hash, right.content_hash));
+    const headless = this.#options.headless ?? true;
+    const policy = {
+      headless,
+      http_only: this.#options.http_only ?? false,
+      stealth: this.#options.stealth ?? true,
+      user_agent: this.#options.user_agent ?? "",
+      locale: this.#options.locale ?? "",
+      timezone_id: this.#options.timezone_id ?? "",
+      load_deferred_before_frames: this.#options.load_deferred_before_frames ?? true,
+      collect_assets: this.#options.collect_assets ?? true,
+      viewport_width: 1920,
+      viewport_height: headless ? 947 : 1080,
+    };
+    const policyHash = launchPolicyHash(policy);
+    const captureComponents = [
+      captureComponent("auto-scroll", SCROLL),
+      captureComponent("document-start", DOCUMENT_START),
+      captureComponent("final-readiness", FINAL_READINESS),
+      captureComponent("force-lazy-load", FORCE_LAZY),
+      captureComponent("pre-capture-fixups", PRE_CAPTURE),
+      captureComponent("preload-assets", PRELOAD),
+      ...(policy.stealth ? [captureComponent("chromium-stealth", POOL_STEALTH)] : []),
+    ].sort((left, right) => compareUtf8(left.name, right.name));
     return {
       generation: 1,
-      product: jsonString(version, "product"),
-      revision: jsonString(version, "revision"),
-      protocol_version: jsonString(version, "protocolVersion"),
-      user_agent: this.#options.user_agent ?? jsonString(version, "userAgent"),
-      js_version: jsonString(version, "jsVersion"),
-      headless: this.#options.headless ?? true,
+      product: requiredVersionField(version, "product"),
+      revision: requiredVersionField(version, "revision"),
+      protocol_version: requiredVersionField(version, "protocolVersion"),
+      user_agent: requiredVersionField(version, "userAgent"),
+      js_version: requiredVersionField(version, "jsVersion"),
+      headless,
       viewport_width: 1920,
-      viewport_height: (this.#options.headless ?? true) ? 947 : 1080,
-      locale: this.#options.locale,
-      timezone: this.#options.timezone_id,
-      launch_policy_hash: await sha256Hex(JSON.stringify({
-        headless: this.#options.headless ?? true,
-        stealth: this.#options.stealth ?? true,
-        locale: this.#options.locale ?? "en-US",
-        timezone_id: this.#options.timezone_id ?? "America/Los_Angeles",
-        user_agent: this.#options.user_agent ?? "",
-      })),
-      capture_build_hash: CAPTURE_BUILD_HASH,
-      observed_extension_ids: [],
+      viewport_height: headless ? 947 : 1080,
+      locale: policy.locale === "" ? undefined : policy.locale,
+      timezone: policy.timezone_id === "" ? undefined : policy.timezone_id,
+      launch_policy_hash: policyHash,
+      capture_build_hash: captureBuildHash(SHADOWDRIVER_VERSION, policyHash, extensions, captureComponents),
+      observed_extension_ids: [...observedExtensionIds].sort(),
       extensions,
-      capture_components: CAPTURE_COMPONENTS,
+      capture_components: captureComponents,
+    };
+  }
+
+  async [BROWSER_CHROMIUM_SNAPSHOT](): Promise<BrowserChromiumSnapshot> {
+    const [targetResult, processResult] = await Promise.all([
+      this.#connection.send(Target.getTargets()),
+      this.#connection.send(SystemInfo.getProcessInfo()),
+    ]);
+    const targets = targetResult.targetInfos;
+    const processesByPid = await process_snapshot();
+    const targetById = new Map(targets.map((target) => [target.targetId, target]));
+    const targetUrls = new Map(targets.map((target) => [target.targetId, target.url]));
+    const tabs = await Promise.all([...this.#tabs].map((tab) => tab[TAB_STATS](targetUrls)));
+    const processes = processResult.processInfo.map((process): ChromiumProcessStats => {
+      const operatingSystem = processesByPid?.get(process.id);
+      return {
+        process_type: process.type,
+        pid: process.id,
+        memory_bytes: undefined,
+        cpu_time_seconds: operatingSystem?.cpu_seconds ?? process.cpuTime,
+        rss_bytes: operatingSystem?.rss_bytes,
+      };
+    });
+    return {
+      target_count: targets.length,
+      page_target_count: targets.filter((target) => target.type === "page").length,
+      worker_target_count: targets.filter((target) => ["worker", "service_worker", "shared_worker"].includes(target.type)).length,
+      open_fd_count: await open_fd_count(),
+      processes,
+      tabs,
+    };
+  }
+
+  async [BROWSER_LIVE_SNAPSHOT](): Promise<BrowserLiveSnapshot> {
+    const browserPid = this.#child?.pid;
+    if (browserPid === undefined) {
+      return {
+        browser_pid: undefined,
+        browser_cpu_seconds: undefined,
+        browser_rss_bytes: undefined,
+        browser_process_count: 0,
+        browser_process_cpu_seconds: undefined,
+        browser_process_rss_bytes: undefined,
+      };
+    }
+    const processes = await process_snapshot();
+    const tree = processes === undefined
+      ? new Map<number, ProcessSnapshot>([[browserPid, { parent_pid: 0, cpu_seconds: undefined, rss_bytes: undefined }]])
+      : process_tree(browserPid, processes);
+    const root = tree.get(browserPid);
+    const cpuValues = [...tree.values()].flatMap((process) => process.cpu_seconds === undefined ? [] : [process.cpu_seconds]);
+    const rssValues = [...tree.values()].flatMap((process) => process.rss_bytes === undefined ? [] : [process.rss_bytes]);
+    return {
+      browser_pid: browserPid,
+      browser_cpu_seconds: root?.cpu_seconds,
+      browser_rss_bytes: root?.rss_bytes,
+      browser_process_count: tree.size,
+      browser_process_cpu_seconds: cpuValues.length === 0 ? undefined : cpuValues.reduce((sum, value) => sum + value, 0),
+      browser_process_rss_bytes: rssValues.length === 0 ? undefined : rssValues.reduce((sum, value) => sum + value, 0),
     };
   }
 
   async new_tab(preload_script?: string, apply_stealth?: boolean, signal?: AbortSignal): Promise<Tab> {
+    return await this.#new_tab(preload_script, apply_stealth, signal);
+  }
+
+  async [BROWSER_NEW_TAB_WITH_STARTUP_TELEMETRY](signal: AbortSignal, telemetry: TabStartupTelemetry): Promise<Tab> {
+    return await this.#new_tab(undefined, undefined, signal, telemetry);
+  }
+
+  async #new_tab(preload_script?: string, apply_stealth?: boolean, signal?: AbortSignal, telemetry?: TabStartupTelemetry): Promise<Tab> {
     if (this.#closed) throw new BrowserInUseError("browser session is closed");
-    const target = await this.#connection.send(Target.createTarget({ url: "about:blank" }), undefined, 30_000, signal, (result) => {
-      if (result.targetId !== "") void this.#connection.send(Target.closeTarget({ targetId: result.targetId }), undefined, 3000).catch(() => undefined);
-    });
+    const target = await record_tab_startup_stage(telemetry, "target_create", () =>
+      this.#connection.send(Target.createTarget({ url: "about:blank" }), undefined, 30_000, signal, (result) => {
+        if (result.targetId !== "") void this.#connection.send(Target.closeTarget({ targetId: result.targetId }), undefined, 3000).catch(() => undefined);
+      })
+    );
     const targetId = jsonString(target, "targetId");
     if (targetId === "") throw new BackendError("Chromium did not return a page target id");
-    let sessionId: string;
+    let tabConnection: CdpConnection;
     try {
-      const attached = await this.#connection.send(Target.attachToTarget({ targetId, flatten: true }), undefined, 30_000, signal);
-      sessionId = jsonString(attached, "sessionId");
-      if (sessionId === "") throw new BackendError("Chromium did not return a target session id");
+      tabConnection = await record_tab_startup_stage(telemetry, "websocket_connect", () =>
+        CdpConnection.connect(this.#connection.endpoint, 15_000, this.#cdpMetrics, "tab")
+      );
     } catch (error) {
       await this.#connection.send(Target.closeTarget({ targetId }), undefined, 3000).catch(() => undefined);
       throw error;
     }
-    const tab = new Tab(this, this.#connection, targetId, sessionId, signal);
+    this.#connections.add(tabConnection);
+    let sessionId: string;
+    try {
+      const attached = await record_tab_startup_stage(telemetry, "target_attach", () =>
+        tabConnection.send(Target.attachToTarget({ targetId, flatten: true }), undefined, 30_000, signal)
+      );
+      sessionId = jsonString(attached, "sessionId");
+      if (sessionId === "") throw new BackendError("Chromium did not return a target session id");
+    } catch (error) {
+      await this.#connection.send(Target.closeTarget({ targetId }), undefined, 3000).catch(() => undefined);
+      tabConnection.close();
+      this.#connections.delete(tabConnection);
+      throw error;
+    }
+    const tab = new Tab(this, tabConnection, targetId, sessionId, signal);
+    tabConnection.record_tab_session_opened(sessionId);
     this.#tabs.add(tab);
     try {
-      await tab.send(Page.enable());
-      await tab.send(Runtime.enable());
-      await tab.send(Network.enable({ maxTotalBufferSize: 64 * 1024 * 1024, maxResourceBufferSize: 16 * 1024 * 1024 }));
-      await tab.send(Page.setLifecycleEventsEnabled({ enabled: true }));
-      await tab.send(Emulation.setDeviceMetricsOverride({
-        width: 1920,
-        height: (this.#options.headless ?? true) ? 947 : 1080,
-        deviceScaleFactor: 1,
-        mobile: false,
-      }));
-      await tab.send(Emulation.setLocaleOverride({ locale: this.#options.locale ?? "en-US" }));
-      await tab.send(Emulation.setTimezoneOverride({ timezoneId: this.#options.timezone_id ?? "America/Los_Angeles" }));
-      const userAgent = this.#options.user_agent;
-      if (userAgent !== undefined && userAgent !== "") {
-        await tab.send(Network.setUserAgentOverride({ userAgent }));
-      }
-      if (apply_stealth ?? this.#options.stealth ?? true) {
-        await tab.send(Page.addScriptToEvaluateOnNewDocument({ source: STEALTH }));
-      }
-      await tab.send(Page.addScriptToEvaluateOnNewDocument({ source: DOCUMENT_START }));
-      if (preload_script !== undefined) {
-        await tab.send(Page.addScriptToEvaluateOnNewDocument({ source: preload_script }));
-      }
+      await record_tab_startup_stage(telemetry, "target_preparation", async () => {
+        await tab.send(Page.enable());
+        await tab.send(Runtime.enable());
+        await tab.send(Network.enable({ maxTotalBufferSize: 64 * 1024 * 1024, maxResourceBufferSize: 16 * 1024 * 1024 }));
+        await tab.send(Page.setLifecycleEventsEnabled({ enabled: true }));
+        await tab.send(Emulation.setDeviceMetricsOverride({
+          width: 1920,
+          height: (this.#options.headless ?? true) ? 947 : 1080,
+          deviceScaleFactor: 1,
+          mobile: false,
+        }));
+        await tab.send(Emulation.setLocaleOverride({ locale: this.#options.locale ?? "en-US" }));
+        await tab.send(Emulation.setTimezoneOverride({ timezoneId: this.#options.timezone_id ?? "America/Los_Angeles" }));
+        const userAgent = this.#options.user_agent;
+        if (userAgent !== undefined && userAgent !== "") {
+          await tab.send(Network.setUserAgentOverride({ userAgent }));
+        }
+        if (apply_stealth ?? this.#options.stealth ?? true) {
+          await tab.send(Page.addScriptToEvaluateOnNewDocument({ source: POOL_STEALTH }));
+        }
+        await tab.send(Page.addScriptToEvaluateOnNewDocument({ source: DOCUMENT_START }));
+        if (preload_script !== undefined) {
+          await tab.send(Page.addScriptToEvaluateOnNewDocument({ source: preload_script }));
+        }
+      });
       return tab;
     } catch (error) {
       await tab.close().catch(() => undefined);
@@ -479,7 +790,7 @@ export class Browser {
     for (const tab of [...this.#tabs]) await tab.close().catch(() => undefined);
     this.#closed = true;
     if (terminate) await this.terminate();
-    this.#connection.close();
+    this.#closeConnections();
   }
 
   force_terminate(): void {
@@ -493,7 +804,7 @@ export class Browser {
       // A saved PID can be reused; the connected browser is the verified process identity.
       void this.#connection.send(BrowserProtocol.close(), undefined, 1000).catch(() => undefined);
     }
-    this.#connection.close();
+    this.#closeConnections();
     if (this.#temporaryProfile && this.#child !== undefined) {
       void this.#child.status.then(() => Deno.remove(this.profile_dir, { recursive: true })).catch(() => undefined);
     }
@@ -501,7 +812,7 @@ export class Browser {
 
   async terminate(): Promise<void> {
     if (this.#child === undefined && this.#profile_record === undefined) {
-      this.#connection.close();
+      this.#closeConnections();
       return;
     }
     try {
@@ -515,30 +826,57 @@ export class Browser {
     if (this.#profile_record !== undefined) {
       await Deno.remove(profileRecordPath(this.profile_dir)).catch(() => undefined);
     }
-    this.#connection.close();
+    this.#closeConnections();
     if (this.#temporaryProfile) await Deno.remove(this.profile_dir, { recursive: true }).catch(() => undefined);
+  }
+
+  #closeConnections(): void {
+    for (const connection of this.#connections) connection.close();
+    this.#connections.clear();
   }
 
   _connection(): CdpConnection {
     return this.#connection;
   }
 
-  async _prepareChild(sessionId: string, type: string, signal: AbortSignal): Promise<void> {
-    const send = <Result>(command: CdpCommand<Result>): Promise<Result> => this.#connection.send(command, sessionId, 30_000, signal);
-    await send(Runtime.enable());
-    await send(Network.enable({ maxTotalBufferSize: 64 * 1024 * 1024, maxResourceBufferSize: 16 * 1024 * 1024 }));
-    if (this.#options.user_agent) await send(Network.setUserAgentOverride({ userAgent: this.#options.user_agent, acceptLanguage: this.#options.locale ?? "en-US" }));
+  _cdpStats(): ReturnType<CdpConnection["stats"]> {
+    return this.#cdpMetrics.snapshot();
+  }
+
+  async _closeTarget(targetId: string): Promise<void> {
+    await this.#connection.send(Target.closeTarget({ targetId }), undefined, 3000).catch(() => undefined);
+  }
+
+  async #reconnect(): Promise<boolean> {
+    if (this.#closed) throw new BrowserInUseError("browser session is closed");
+    const previous = this.#connection;
+    if (!previous.closed) return false;
+    const endpoint = await resolveEndpointWithRetry(this.#controlUrl, 5000);
+    const connection = await CdpConnection.connect(endpoint, 5000, this.#cdpMetrics);
+    this.#connection = connection;
+    this.#connections.delete(previous);
+    this.#connections.add(connection);
+    previous.close();
+    return previous.endpoint !== connection.endpoint;
+  }
+
+  async _prepareChild(connection: CdpConnection, sessionId: string, type: string, signal: AbortSignal): Promise<void> {
+    const send = <Result>(command: CdpCommand<Result>): Promise<Result> => connection.send(command, sessionId, 30_000, signal);
+    await send(Runtime.enable()).catch(() => undefined);
+    await send(Network.enable({ maxTotalBufferSize: 64 * 1024 * 1024, maxResourceBufferSize: 16 * 1024 * 1024 })).catch(() => undefined);
+    if (this.#options.user_agent) await send(Network.setUserAgentOverride({ userAgent: this.#options.user_agent, acceptLanguage: this.#options.locale ?? "en-US" })).catch(() => undefined);
     if (type === "iframe" || type === "page") {
-      await send(Page.enable());
-      await send(Emulation.setLocaleOverride({ locale: this.#options.locale ?? "en-US" }));
-      await send(Emulation.setTimezoneOverride({ timezoneId: this.#options.timezone_id ?? "America/Los_Angeles" }));
-      if (this.#options.stealth ?? true) await send(Page.addScriptToEvaluateOnNewDocument({ source: STEALTH }));
-      await send(Page.addScriptToEvaluateOnNewDocument({ source: DOCUMENT_START }));
+      await send(Page.enable()).catch(() => undefined);
+      await send(Emulation.setLocaleOverride({ locale: this.#options.locale ?? "en-US" })).catch(() => undefined);
+      await send(Emulation.setTimezoneOverride({ timezoneId: this.#options.timezone_id ?? "America/Los_Angeles" })).catch(() => undefined);
+      if (this.#options.stealth ?? true) await send(Page.addScriptToEvaluateOnNewDocument({ source: POOL_STEALTH })).catch(() => undefined);
+      await send(Page.addScriptToEvaluateOnNewDocument({ source: DOCUMENT_START })).catch(() => undefined);
     }
   }
 
-  _forgetTab(tab: Tab): void {
+  _forgetTab(tab: Tab, connection: CdpConnection): void {
     this.#tabs.delete(tab);
+    this.#connections.delete(connection);
   }
 }
 
@@ -657,9 +995,12 @@ export class Tab {
     this.#closed = true;
     this.#lifetime.abort(new BrowserInUseError("tab is closed"));
     this.clear_handlers();
-    await this.#connection.send(Target.closeTarget({ targetId: this.#targetId }), undefined, 3000).catch(() => undefined);
-    this.#browser._forgetTab(this);
+    await this.#browser._closeTarget(this.#targetId);
+    this.#browser._forgetTab(this, this.#connection);
+    for (const sessionId of this.#sessions) this.#connection.record_tab_session_closed(sessionId);
+    this.#sessions.clear();
     await Promise.allSettled(this.#childStarts);
+    this.#connection.close();
   }
 
   async fetch_bytes(url: string): Promise<Uint8Array> {
@@ -673,9 +1014,61 @@ export class Tab {
     return body;
   }
 
+  async response_body(request_id: string, max_bytes: number): Promise<Uint8Array> {
+    if (!Number.isSafeInteger(max_bytes) || max_bytes < 1) throw new RangeError("max_bytes must be positive");
+    const response = await this.command("Network.getResponseBody", { requestId: request_id });
+    if (!isRecord(response) || typeof response.body !== "string" || typeof response.base64Encoded !== "boolean") {
+      throw new ProtocolError("decode Network.getResponseBody result: missing body fields");
+    }
+    if (!response.base64Encoded) {
+      const body = new TextEncoder().encode(response.body);
+      if (body.length > max_bytes) throw new ProtocolError(`response body exceeds the ${max_bytes}-byte limit`);
+      return body;
+    }
+    const encoded = response.body;
+    if (encoded.length % 4 !== 0 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
+      throw new ProtocolError("decode Network.getResponseBody result: invalid base64 length or data");
+    }
+    const padding = encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0;
+    const decodedLength = encoded.length / 4 * 3 - padding;
+    if (decodedLength > max_bytes) throw new ProtocolError(`response body exceeds the ${max_bytes}-byte limit`);
+    const binary = atob(encoded);
+    if (btoa(binary) !== encoded) throw new ProtocolError("decode Network.getResponseBody result: invalid base64 data");
+    const body = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++) body[index] = binary.charCodeAt(index);
+    return body;
+  }
+
   async get_cookies(): Promise<JSONValue[]> {
     const result = await this.send(Network.getAllCookies());
     return jsonArray(result, "cookies");
+  }
+
+  async [TAB_STATS](targetUrls: ReadonlyMap<string, string>): Promise<ChromiumTabStats> {
+    const url = targetUrls.get(this.#targetId) ?? "";
+    const empty = (): ChromiumTabStats => ({
+      target_id: this.#targetId,
+      url,
+      heap_used_bytes: undefined,
+      heap_total_bytes: undefined,
+      documents: undefined,
+      nodes: undefined,
+      js_event_listeners: undefined,
+    });
+    try {
+      const [heap, dom] = await Promise.all([this.send(Runtime.getHeapUsage()), this.send(Memory.getDOMCounters())]);
+      return {
+        target_id: this.#targetId,
+        url,
+        heap_used_bytes: whole_u64(heap.usedSize),
+        heap_total_bytes: whole_u64(heap.totalSize),
+        documents: whole_u64(dom.documents),
+        nodes: whole_u64(dom.nodes),
+        js_event_listeners: whole_u64(dom.jsEventListeners),
+      };
+    } catch {
+      return empty();
+    }
   }
 
   add_handler(method: string, callback: (params: JSONValue) => unknown): void {
@@ -704,13 +1097,25 @@ export class Tab {
   }
 
   async block_requests(patterns: readonly { protocol: string; hostname: string; pathname: string }[]): Promise<void> {
-    const blockedURLs = patterns.map((pattern) => {
-      if (pattern.protocol === "" || pattern.hostname === "") {
+    if (!Array.isArray(patterns)) throw new TypeError("request block patterns must be an array");
+    const blockedURLs = patterns.map((value: unknown) => {
+      if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        throw new TypeError("request block pattern must be an object");
+      }
+      const pattern = value as Record<string, unknown>;
+      for (const field of ["protocol", "hostname", "pathname"] as const) {
+        if (!Object.hasOwn(pattern, field)) throw new TypeError(`request block pattern missing ${field}`);
+        if (typeof pattern[field] !== "string") throw new TypeError(`request block pattern ${field} must be a string`);
+      }
+      const protocol = pattern.protocol as string;
+      const hostname = pattern.hostname as string;
+      const pathname = pattern.pathname as string;
+      if (protocol === "" || hostname === "") {
         throw new TypeError("request block patterns require protocol and hostname");
       }
-      const protocol = pattern.protocol.replace(/:$/, "");
-      const path = pattern.pathname === "" ? "/*" : `${pattern.pathname.replace(/^\//, "/")}*`;
-      return `${protocol}://${pattern.hostname}${path}`;
+      const scheme = protocol.replace(/:$/, "");
+      const path = pathname === "" ? "/*" : `${pathname.replace(/^\//, "/")}*`;
+      return `${scheme}://${hostname}${path}`;
     });
     await this.send(Network.setBlockedURLs({ urls: blockedURLs }));
   }
@@ -746,6 +1151,10 @@ export class Tab {
     return this.#sessionId;
   }
 
+  _targetId(): string {
+    return this.#targetId;
+  }
+
   _mainFrame(): string { return this.#mainFrameId; }
   _ownsSession(sessionId: string | undefined): boolean { return sessionId !== undefined && this.#sessions.has(sessionId); }
 
@@ -762,9 +1171,10 @@ export class Tab {
       if (!this._ownsSession(parent)) return;
       const session = params.sessionId;
       this.#sessions.add(session);
+      this.#connection.record_child_tab_session_opened(session, this.#sessionId);
       const task = (async () => {
         try {
-          await this.#browser._prepareChild(session, params.targetInfo.type, this.#signal);
+          await this.#browser._prepareChild(this.#connection, session, params.targetInfo.type, this.#signal);
           await options.configure(session, params.targetInfo.type);
           await this._sendInSession(session, Target.setAutoAttach({ autoAttach: true, waitForDebuggerOnStart: options.pauseOnStart, flatten: true }));
           if (options.pauseOnStart) await this._sendInSession(session, Runtime.runIfWaitingForDebugger());
@@ -777,7 +1187,10 @@ export class Tab {
       void task.finally(() => this.#childStarts.delete(task));
     }));
     this.#subscriptions.push(this.#connection.subscribe(Target.events.detachedFromTarget, (params, parent) => {
-      if (this._ownsSession(parent)) this.#sessions.delete(params.sessionId);
+      if (this._ownsSession(parent)) {
+        this.#sessions.delete(params.sessionId);
+        this.#connection.record_tab_session_closed(params.sessionId);
+      }
     }));
     await this.send(Target.setAutoAttach({ autoAttach: true, waitForDebuggerOnStart: options.pauseOnStart, flatten: true }));
   }
@@ -831,16 +1244,59 @@ function resourceDestination(type: string): string {
   }
 }
 
+function spawnChromium(binary: string, args: string[]): Deno.ChildProcess {
+  try {
+    return new Deno.Command(binary, {
+      args,
+      stdin: "null",
+      stdout: "null",
+      stderr: "null",
+    }).spawn();
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound || error instanceof Deno.errors.PermissionDenied || error instanceof Deno.errors.NotCapable) {
+      throw new BackendError(`could not start Chromium binary ${binary}: ${error.message}`, { cause: error });
+    }
+    throw error;
+  }
+}
+
+async function enable_extension_developer_mode(profileDir: string): Promise<void> {
+  const preferencesPath = `${profileDir}/Default/Preferences`;
+  await Deno.mkdir(`${profileDir}/Default`, { recursive: true });
+  let preferences: Record<string, JSONValue> = {};
+  try {
+    const parsed = JSON.parse(await Deno.readTextFile(preferencesPath)) as JSONValue;
+    if (isRecord(parsed)) preferences = parsed;
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound || error instanceof SyntaxError)) throw error;
+  }
+  const currentExtensions = preferences.extensions;
+  const extensionPreferences = currentExtensions !== undefined && isRecord(currentExtensions) ? currentExtensions : {};
+  const currentUi = extensionPreferences.ui;
+  const uiPreferences = currentUi !== undefined && isRecord(currentUi) ? currentUi : {};
+  uiPreferences.developer_mode = true;
+  extensionPreferences.ui = uiPreferences;
+  preferences.extensions = extensionPreferences;
+  await Deno.writeTextFile(preferencesPath, JSON.stringify(preferences));
+}
+
 function eventMapping(name: string): EventMapping {
   switch (name) {
     case "network.beforeRequestSent":
       return {
         cdpName: "Network.requestWillBeSent",
-        convert: (params) => ({
-          request: isRecord(params) ? params.request ?? {} : {},
-          initiator: isRecord(params) ? params.initiator ?? {} : {},
-          timestamp: isRecord(params) ? params.timestamp ?? 0 : 0,
-        }),
+        convert: (params, sessionId) => {
+          const event = isRecord(params) ? params : {};
+          const request = event.request !== undefined && isRecord(event.request) ? event.request : {};
+          return {
+            context: sessionId ?? "",
+            request: {
+              request: typeof event.requestId === "string" ? event.requestId : "",
+              url: typeof request.url === "string" ? request.url : "",
+              destination: resourceDestination(typeof event.type === "string" ? event.type : ""),
+            },
+          };
+        },
       };
     case "network.responseStarted":
     case "network.responseCompleted":
@@ -851,10 +1307,13 @@ function eventMapping(name: string): EventMapping {
     case "network.fetchError":
       return {
         cdpName: "Network.loadingFailed",
-        convert: (params) => ({
-          request: isRecord(params) ? { requestId: params.requestId ?? "" } : {},
-          error: isRecord(params) ? params.errorText ?? "" : "",
-          canceled: isRecord(params) ? params.canceled ?? false : false,
+        convert: (params, sessionId) => ({
+          context: sessionId ?? "",
+          request: {
+            request: isRecord(params) && typeof params.requestId === "string" ? params.requestId : "",
+            url: "",
+          },
+          errorText: isRecord(params) && typeof params.errorText === "string" ? params.errorText : "",
         }),
       };
     default:
@@ -925,61 +1384,232 @@ export async function human_scroll(tab: Tab, target_y: number): Promise<void> {
   await tab.human_scroll(target_y);
 }
 
-export async function think(min_s = 1.5, max_s = 5): Promise<void> {
+export async function think(min_s = 1.5, max_s = 5, signal?: AbortSignal): Promise<void> {
   validateDuration(min_s, "min_s");
   validateDuration(max_s, "max_s");
   const upper = Math.max(min_s, max_s);
-  await delay((min_s + Math.random() * (upper - min_s)) * 1000);
+  await delay((min_s + Math.random() * (upper - min_s)) * 1000, signal);
 }
 
-export async function sleep(ms: number): Promise<void> {
+export async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   validateDuration(ms, "ms");
-  await delay(ms);
+  await delay(ms, signal);
 }
 
 export async function profile_process_commands(profileDir?: string): Promise<string[]> {
   const profile = expandHome(profileDir ?? await default_profile_dir());
-  if (Deno.build.os === "windows") return [];
-  const result = await new Deno.Command("ps", { args: ["ax", "-o", "pid=,command="], stdout: "piped", stderr: "null" }).output();
-  if (!result.success) return [];
-  const text = new TextDecoder().decode(result.stdout);
-  const escapedProfile = profile.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const argument = new RegExp(`\\s--user-data-dir(?:=|\\s+)(?:${escapedProfile}|"${escapedProfile}"|'${escapedProfile}')(?=$|\\s+--)`);
-  return text.split("\n").filter((line) => {
-    const command = line.trim().replace(/^\d+\s+/, "");
-    const binary = command.split(/\s+--/, 1)[0] ?? "";
-    return /(?:^|\/)(?:google chrome|chrome|chromium)(?: helper(?: \([^)]*\))?)?"?$/i.test(binary) && argument.test(command);
-  });
+  const rows = await process_command_rows();
+  if (rows === undefined) return [];
+  return rows.filter((row) => is_profile_browser_root(row.command, profile)).map((row) => `${row.pid} ${row.command}`);
 }
 
 export async function browser_log_tail(lines = 40, profileDir?: string): Promise<string> {
   if (!Number.isSafeInteger(lines) || lines < 0) throw new RangeError("lines must be a nonnegative integer");
   const profile = expandHome(profileDir ?? await default_profile_dir());
-  for (const name of ["chromium.log", "chrome_debug.log", "chrome.log"]) {
-    const path = `${profile}/${name}`;
-    try {
-      const content = await Deno.readTextFile(path);
-      return content.split("\n").slice(-lines).join("\n");
-    } catch {
-      // Try the next known Chromium log name.
-    }
+  const path = `${profile}/chromium.log`;
+  let content: string;
+  try {
+    content = await Deno.readTextFile(path);
+  } catch (error) {
+    return `Browser log unavailable at ${path}: ${error instanceof Error ? error.message : String(error)}`;
   }
-  return "";
+  const recent = (lines === 0 ? [] : rust_lines(content).slice(-lines)).map(clip_log_line);
+  const body = recent.join("\n") || "(empty log)";
+  return `Browser log tail (${path}):\n${body}`;
 }
 
 export async function kill(profileDir?: string): Promise<void> {
   const profile = expandHome(profileDir ?? await default_profile_dir());
-  for (const line of await profile_process_commands(profile)) {
-    const pid = Number(line.trim().split(/\s+/, 1)[0]);
-    if (Number.isSafeInteger(pid) && pid > 0 && pid !== Deno.pid) {
-      try {
-        Deno.kill(pid, "SIGTERM");
-      } catch {
-        // The process may exit between the process listing and signal.
+  if (Deno.build.os !== "windows") {
+    const rows = await process_command_rows();
+    if (rows === undefined) throw new Error("enumerate Chromium processes failed");
+    const roots = rows.filter((row) => is_profile_browser_root(row.command, profile));
+    const candidates = new Map<number, ProcessCommandRow>();
+    const rootIds = new Set(roots.map((root) => root.pid));
+    for (const root of roots) {
+      const current = await process_command_rows();
+      if (current === undefined) throw new Error("enumerate Chromium processes failed before termination");
+      const currentByPid = new Map(current.map((row) => [row.pid, row]));
+      const liveRoot = currentByPid.get(root.pid);
+      if (liveRoot === undefined || liveRoot.command !== root.command || !is_profile_browser_root(liveRoot.command, profile)) continue;
+      const tree = profile_process_tree([liveRoot], current);
+      for (const process of tree.values()) {
+        const liveProcess = currentByPid.get(process.pid);
+        if (liveProcess === undefined || liveProcess.command !== process.command) continue;
+        candidates.set(process.pid, process);
+        if (process.pid !== root.pid) signal_process(process.pid, "SIGTERM");
       }
+      signal_process(root.pid, "SIGTERM");
+    }
+    const deadline = performance.now() + 2_000;
+    let alive = [...candidates.values()];
+    while (alive.length > 0 && performance.now() < deadline) {
+      const current = await process_command_rows();
+      if (current === undefined) throw new Error("enumerate Chromium processes failed while waiting for termination");
+      const currentByPid = new Map(current.map((row) => [row.pid, row]));
+      alive = alive.filter((process) => currentByPid.get(process.pid)?.command === process.command);
+      if (alive.length > 0) await delay(Math.min(100, Math.max(0, deadline - performance.now())));
+    }
+    if (alive.length > 0) {
+      const current = await process_command_rows();
+      if (current === undefined) throw new Error("enumerate Chromium processes failed after forced termination");
+      const currentByPid = new Map(current.map((row) => [row.pid, row]));
+      for (const process of alive) {
+        const liveProcess = currentByPid.get(process.pid);
+        if (liveProcess?.command !== process.command) continue;
+        if (rootIds.has(process.pid) && !is_profile_browser_root(liveProcess.command, profile)) continue;
+        signal_process(process.pid, "SIGKILL");
+      }
+      const afterKill = await process_command_rows();
+      if (afterKill === undefined) throw new Error("enumerate Chromium processes failed after forced termination");
+      const afterKillByPid = new Map(afterKill.map((row) => [row.pid, row]));
+      if (roots.some((root) => {
+        const process = afterKillByPid.get(root.pid);
+        return process !== undefined && process.command === root.command && is_profile_browser_root(process.command, profile);
+      })) return;
     }
   }
-  await Deno.remove(profileRecordPath(profile)).catch(() => undefined);
+  try {
+    await Deno.remove(profileRecordPath(profile));
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
+  }
+}
+
+interface ProcessCommandRow {
+  readonly pid: number;
+  readonly parent_pid: number;
+  readonly command: string;
+}
+
+const profile_browser_names = new Set([
+  "Chromium", "Google Chrome", "Google Chrome for Testing", "Google Chrome Canary", "Microsoft Edge", "Helium",
+  "chrome", "chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "microsoft-edge", "helium",
+]);
+
+async function process_command_rows(): Promise<ProcessCommandRow[] | undefined> {
+  if (Deno.build.os === "windows") return [];
+  const result = await new Deno.Command("ps", {
+    args: ["ax", "-o", "pid=,ppid=,command="],
+    stdout: "piped",
+    stderr: "null",
+  }).output();
+  if (!result.success) return undefined;
+  const rows: ProcessCommandRow[] = [];
+  for (const line of new TextDecoder().decode(result.stdout).split("\n")) {
+    const match = line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/);
+    if (match === null) continue;
+    const pid = Number(match[1]);
+    const parent_pid = Number(match[2]);
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isSafeInteger(parent_pid) || parent_pid < 0) continue;
+    rows.push({ pid, parent_pid, command: match[3]! });
+  }
+  return rows;
+}
+
+function is_profile_browser_root(command: string, profile: string): boolean {
+  const binary = command.split(/\s+--/, 1)[0]?.replace(/^['"]|['"]$/g, "") ?? "";
+  const name = binary.split(/[\\/]/).at(-1) ?? "";
+  if (!profile_browser_names.has(name) || /(?:^|\s)--type(?:=|\s)/.test(command)) return false;
+  const escapedProfile = profile.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const argument = new RegExp(`\\s--user-data-dir(?:=|\\s+)(?:${escapedProfile}|"${escapedProfile}"|'${escapedProfile}')(?=$|\\s+--)`);
+  return argument.test(command);
+}
+
+function profile_process_tree(roots: readonly ProcessCommandRow[], rows: readonly ProcessCommandRow[]): Map<number, ProcessCommandRow> {
+  const children = new Map<number, ProcessCommandRow[]>();
+  const processes = new Map(rows.map((row) => [row.pid, row]));
+  for (const row of rows) {
+    const parent = children.get(row.parent_pid) ?? [];
+    parent.push(row);
+    children.set(row.parent_pid, parent);
+  }
+  const tree = new Map<number, ProcessCommandRow>();
+  const pending = roots.map((root) => root.pid);
+  for (let cursor = 0; cursor < pending.length; cursor += 1) {
+    const pid = pending[cursor];
+    if (pid === undefined || tree.has(pid)) continue;
+    const process = processes.get(pid);
+    if (process === undefined) continue;
+    tree.set(pid, process);
+    pending.push(...(children.get(pid) ?? []).map((child) => child.pid));
+  }
+  return tree;
+}
+
+function signal_process(pid: number, signal: Deno.Signal): void {
+  if (pid === Deno.pid) return;
+  try {
+    Deno.kill(pid, signal);
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
+  }
+}
+
+function rust_lines(content: string): string[] {
+  const lines = content.split(/\r?\n/);
+  if (content.endsWith("\n")) lines.pop();
+  return lines;
+}
+
+function clip_log_line(line: string): string {
+  const encoded = new TextEncoder().encode(line);
+  if (encoded.length <= 1000) return line;
+  let head = 700;
+  while (head > 0 && (encoded[head]! & 0xc0) === 0x80) head -= 1;
+  let tail = encoded.length - 250;
+  while (tail < encoded.length && (encoded[tail]! & 0xc0) === 0x80) tail += 1;
+  return `${new TextDecoder().decode(encoded.slice(0, head))} ... ${new TextDecoder().decode(encoded.slice(tail))}`;
+}
+
+interface InteractiveLaunchPlan {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly launch_services: boolean;
+}
+
+function interactive_launch_plan(
+  platform: string,
+  profile: string,
+  executable: string,
+  url: string,
+  extraArgs: readonly string[],
+): InteractiveLaunchPlan {
+  const browserArgs = [
+    `--user-data-dir=${profile}`,
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--use-mock-keychain",
+    "--disable-hang-monitor",
+    "--disable-prompt-on-repost",
+    ...extraArgs,
+    url,
+  ];
+  const app = interactive_app_bundle_path(executable);
+  if (platform === "darwin" && app !== undefined) {
+    return { command: "open", args: ["-a", app, "--args", ...browserArgs], launch_services: true };
+  }
+  return { command: executable, args: browserArgs, launch_services: false };
+}
+
+function interactive_app_bundle_path(executable: string): string | undefined {
+  const parts = executable.split("/");
+  const appIndex = parts.findIndex((part, index) => part.endsWith(".app") && parts[index + 1] === "Contents" && parts[index + 2] === "MacOS");
+  if (appIndex < 0) return undefined;
+  return parts.slice(0, appIndex + 1).join("/") || "/";
+}
+
+async function pipe_to_log(stream: ReadableStream<Uint8Array>, log: Deno.FsFile): Promise<void> {
+  const reader = stream.getReader();
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) return;
+      await log.write(chunk.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 export async function launch_browser_window(
@@ -991,19 +1621,52 @@ export async function launch_browser_window(
 ): Promise<void> {
   const profile = expandHome(profileDir ?? await default_profile_dir());
   const executable = binary ?? await default_chromium_binary();
+  await kill(profile);
   await Deno.mkdir(profile, { recursive: true });
-  const args = [
-    `--user-data-dir=${profile}`,
-    "--no-first-run",
-    "--no-default-browser-check",
-    ...extraArgs,
-    url,
-  ];
-  new Deno.Command(executable, { args, stdin: "null", stdout: "null", stderr: "null" }).spawn();
-  await Deno.writeTextFile(`${profile}/browser-launched`, `${Date.now()}\n`);
-  if (activate && Deno.build.os === "darwin") {
-    await new Deno.Command("open", { args: ["-a", executable], stdout: "null", stderr: "null" }).output();
+  if (extraArgs.some((argument) => argument === "--load-extension" || argument.startsWith("--load-extension="))) {
+    await enable_extension_developer_mode(profile);
   }
+  let platform = "";
+  const app = activate && Deno.build.os === "darwin" ? interactive_app_bundle_path(executable) : undefined;
+  if (app !== undefined) {
+    try {
+      if ((await Deno.stat(app)).isDirectory) platform = "darwin";
+    } catch (error) {
+      if (!(error instanceof Deno.errors.NotFound)) throw error;
+    }
+  }
+  const plan = interactive_launch_plan(platform, profile, executable, url, extraArgs);
+  if (plan.launch_services) {
+    const result = await new Deno.Command(plan.command, {
+      args: [...plan.args],
+      stdin: "null",
+      stdout: "inherit",
+      stderr: "inherit",
+    }).output();
+    if (!result.success) throw new Error(`launch ${plan.args[1]} via LaunchServices failed: ${result.code}`);
+  } else {
+    const log = await Deno.open(`${profile}/chromium.log`, { create: true, append: true, write: true });
+    try {
+      const child = new Deno.Command(plan.command, {
+        args: [...plan.args],
+        stdin: "null",
+        stdout: "piped",
+        stderr: "piped",
+      }).spawn();
+      child.unref();
+      void Promise.all([pipe_to_log(child.stdout, log), pipe_to_log(child.stderr, log)]).then(
+        () => log.close(),
+        (error) => {
+          log.close();
+          console.error(error);
+        },
+      );
+    } catch (error) {
+      log.close();
+      throw error;
+    }
+  }
+  await Deno.writeTextFile(`${profile}/browser-launched`, `${Math.floor(Date.now() / 1000)}\n`);
 }
 
 export async function wait_browser_window_exit(
@@ -1014,47 +1677,82 @@ export async function wait_browser_window_exit(
   validateDuration(poll_interval, "poll_interval");
   validateDuration(startup_timeout, "startup_timeout");
   const profile = expandHome(profileDir ?? await default_profile_dir());
-  const launchedAt = await Deno.stat(`${profile}/browser-launched`).then((info) => info.mtime?.getTime() ?? Date.now()).catch(() => undefined);
-  const started = Date.now();
+  await wait_browser_window_exit_with_processes(profile, poll_interval, startup_timeout, profile_process_commands);
+}
+
+export async function wait_browser_window_exit_with_processes(
+  profile: string,
+  poll_interval: number,
+  startup_timeout: number,
+  listProcesses: (profileDir: string) => Promise<readonly string[]>,
+): Promise<void> {
+  validateDuration(poll_interval, "poll_interval");
+  validateDuration(startup_timeout, "startup_timeout");
+  const marker = `${profile}/browser-launched`;
+  const launchedAt = await Deno.readTextFile(marker).then((content) => {
+    const seconds = Number(content.trim());
+    return Number.isSafeInteger(seconds) && seconds >= 0 ? seconds * 1000 : undefined;
+  }).catch(() => undefined);
+  const started = performance.now();
   let observed = false;
   while (true) {
-    const processes = await profile_process_commands(profile);
-    observed ||= processes.length > 0;
-    if (observed && processes.length === 0) return;
-    if (!observed && Date.now() - started > startup_timeout * 1000) {
-      throw new BrowserCrashedError("browser window did not start before the startup timeout");
+    const processes = await listProcesses(profile);
+    if (processes.length > 0) {
+      observed = true;
+      await delay(Math.max(50, poll_interval * 1000));
+      continue;
     }
-    if (launchedAt !== undefined && !observed && Date.now() - launchedAt > startup_timeout * 1000) {
-      throw new BrowserCrashedError("browser window exited before it could be observed");
+    const artifacts = await singleton_artifacts(profile);
+    if (artifacts.length > 0) {
+      await Deno.remove(marker).catch(() => undefined);
+      const tail = await browser_log_tail(40, profile);
+      throw new BrowserCrashedError([
+        "Chromium exited unexpectedly; this looks like a crash rather than a manual window close.",
+        `Profile: ${profile}`,
+        "Evidence:",
+        `- leftover singleton lock files: ${artifacts.join(", ")}`,
+        tail,
+      ].filter(Boolean).join("\n"));
     }
-    await delay(Math.max(10, poll_interval * 1000));
+    if (observed) {
+      await Deno.remove(marker).catch(() => undefined);
+      return;
+    }
+    const markerFresh = launchedAt !== undefined && (Date.now() - launchedAt) / 1000 < startup_timeout;
+    if (!markerFresh || performance.now() - started >= startup_timeout * 1000) {
+      await Deno.remove(marker).catch(() => undefined);
+      if (markerFresh) {
+        const tail = await browser_log_tail(40, profile);
+        throw new BrowserCrashedError([
+          `Chromium never came up after launch (waited ${startup_timeout.toFixed(0)}s).`,
+          `Profile: ${profile}`,
+          "The binary may be missing, the profile may be corrupted, or the app failed to activate.",
+          tail,
+        ].filter(Boolean).join("\n"));
+      }
+      return;
+    }
+    await delay(Math.max(50, poll_interval * 1000));
   }
 }
 
-async function hashDirectory(root: string): Promise<string> {
-  const entries: Array<{ path: string; bytes: Uint8Array }> = [];
-  async function walk(dir: string): Promise<void> {
-    for await (const entry of Deno.readDir(dir)) {
-      const path = `${dir}/${entry.name}`;
-      if (entry.isDirectory) await walk(path);
-      else if (entry.isFile) entries.push({ path: path.slice(root.length + 1), bytes: await Deno.readFile(path) });
+async function singleton_artifacts(profile: string): Promise<string[]> {
+  const present: string[] = [];
+  for (const name of ["SingletonLock", "SingletonSocket", "SingletonCookie"]) {
+    try {
+      await Deno.lstat(`${profile}/${name}`);
+      present.push(name);
+    } catch (error) {
+      if (!(error instanceof Deno.errors.NotFound)) throw error;
     }
   }
-  await walk(root);
-  entries.sort((left, right) => left.path.localeCompare(right.path));
-  const encoder = new TextEncoder();
-  const parts: Uint8Array[] = [];
-  for (const entry of entries) {
-    parts.push(encoder.encode(`${entry.path}\0`), entry.bytes, new Uint8Array([0]));
-  }
-  const length = parts.reduce((total, part) => total + part.length, 0);
-  const joined = new Uint8Array(length);
-  let offset = 0;
-  for (const part of parts) {
-    joined.set(part, offset);
-    offset += part.length;
-  }
-  return await sha256Hex(joined);
+  return present;
+}
+
+function requiredVersionField(version: JSONValue, field: string): string {
+  const value = jsonString(version, field);
+  if (value === "") throw new BackendError(`Browser.getVersion missing non-empty ${field}`);
+  return value;
 }
 
 export function isBrowserError(error: unknown): error is BrowserInUseError | BrowserCrashedError {

@@ -1,5 +1,17 @@
-import { Browser, ProtocolError, browser_session } from "../mod.ts";
+import { BackendError, Browser, BrowserCrashedError, ChromiumStartupEnvironment, ProtocolError, browser_session, chromium_startup_environment, ensure_browser } from "../mod.ts";
+import { wait_browser_window_exit_with_processes } from "../src/browser.ts";
+import { browser_recovery_state } from "../src/browser.ts";
 import { CdpPeer, assert, equal, rejects } from "./support.ts";
+import * as publicApi from "../mod.ts";
+
+const scratchDir = new URL("../../.work/tmp/", import.meta.url).pathname;
+
+async function writeExtensionManifest(root: string, name: string, manifest: unknown): Promise<string> {
+  const extensionPath = `${root}/${name}`;
+  await Deno.mkdir(extensionPath, { recursive: true });
+  await Deno.writeTextFile(`${extensionPath}/manifest.json`, JSON.stringify(manifest));
+  return extensionPath;
+}
 
 Deno.test("Browser new_tab closes a target when attachment fails", async () => {
   const peer = new CdpPeer((command, peer, socket) => {
@@ -10,6 +22,61 @@ Deno.test("Browser new_tab closes a target when attachment fails", async () => {
   try {
     await rejects(() => browser.new_tab(), (error) => error instanceof ProtocolError);
     assert(peer.commands.some((command) => command.method === "Target.closeTarget"), "unattached page target leaked");
+  } finally { await browser.close(); await peer.close(); }
+});
+
+Deno.test("Tab validates command timeouts and all block pattern fields before sending", async () => {
+  const peer = new CdpPeer();
+  const browser = await Browser.connect({ control_url: peer.endpoint });
+  const tab = await browser.new_tab();
+  try {
+    for (const timeout of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await rejects(() => tab.command("Page.getFrameTree", {}, timeout), (error) => error instanceof RangeError && error.message.includes("timeout"));
+    }
+    await rejects(
+      () => tab.block_requests([{ hostname: "x", pathname: "/" } as unknown as { protocol: string; hostname: string; pathname: string }]),
+      (error) => error instanceof TypeError && error.message.includes("protocol"),
+    );
+    await rejects(
+      () => tab.block_requests(["not-an-object"] as unknown as readonly { protocol: string; hostname: string; pathname: string }[]),
+      (error) => error instanceof TypeError,
+    );
+    equal(peer.commands.filter((command) => command.method === "Page.getFrameTree" || command.method === "Network.setBlockedURLs"), []);
+  } finally { await tab.close(); await browser.close(); await peer.close(); }
+});
+
+Deno.test("a throwing tab event handler does not break protocol routing", async () => {
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Test.emitEvent") peer.event(socket, "Network.loadingFinished", { requestId: "request" }, command.sessionId);
+    peer.respond(command, socket);
+  });
+  const browser = await Browser.connect({ control_url: peer.endpoint });
+  const tab = await browser.new_tab();
+  try {
+    let asyncHandlerCalled = false;
+    tab.add_handler("Network.loadingFinished", () => { throw new Error("handler failed"); });
+    tab.add_handler("Network.loadingFinished", async () => {
+      asyncHandlerCalled = true;
+      throw new Error("async handler failed");
+    });
+    await tab.command("Test.emitEvent");
+    await tab.command("Page.getFrameTree");
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    assert(asyncHandlerCalled);
+    equal(peer.commands.filter((command) => command.method === "Page.getFrameTree").length, 1);
+  } finally { await tab.close(); await browser.close(); await peer.close(); }
+});
+
+Deno.test("cancelling an independent sleep leaves the browser session usable", async () => {
+  const peer = new CdpPeer();
+  const browser = await Browser.connect({ control_url: peer.endpoint });
+  const controller = new AbortController();
+  const sleeping = publicApi.sleep(60_000, controller.signal);
+  controller.abort();
+  try {
+    await rejects(() => sleeping, (error) => error instanceof Error && error.name === "AbortError");
+    const provenance = await browser.provenance();
+    assert(provenance.generation >= 1);
   } finally { await browser.close(); await peer.close(); }
 });
 
@@ -62,6 +129,365 @@ Deno.test("Browser network response aliases share metadata and remain scoped to 
   } finally { await tab.close(); await browser.close(); await peer.close(); }
 });
 
+Deno.test("Browser request and fetch-error aliases match the generic network payload shape", async () => {
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Test.emitNetworkEvents") {
+      const request = {
+        requestId: "req-1",
+        type: "Image",
+        request: { url: "https://example.com/a.jpg", method: "GET", headers: {} },
+      };
+      const failure = { requestId: "req-3", errorText: "net::ERR_ABORTED", canceled: true };
+      peer.event(socket, "Network.requestWillBeSent", request, command.sessionId);
+      peer.event(socket, "Network.requestWillBeSent", request, "other-session");
+      peer.event(socket, "Network.loadingFailed", failure, command.sessionId);
+      peer.event(socket, "Network.loadingFailed", failure, "other-session");
+      peer.reply(command, socket);
+      return;
+    }
+    peer.respond(command, socket);
+  });
+  const browser = await Browser.connect({ control_url: peer.endpoint });
+  const tab = await browser.new_tab();
+  const requests: unknown[] = [];
+  const failures: unknown[] = [];
+  try {
+    tab.add_handler("network.beforeRequestSent", (params) => requests.push(params));
+    tab.add_handler("network.fetchError", (params) => failures.push(params));
+    await tab.command("Test.emitNetworkEvents");
+
+    equal(requests, [{
+      context: tab.context,
+      request: { request: "req-1", url: "https://example.com/a.jpg", destination: "image" },
+    }]);
+    equal(failures, [{
+      context: tab.context,
+      request: { request: "req-3", url: "" },
+      errorText: "net::ERR_ABORTED",
+    }]);
+  } finally { await tab.close(); await browser.close(); await peer.close(); }
+});
+
+Deno.test("Browser startup maps a missing executable to BackendError for direct sessions", async () => {
+  await Deno.mkdir(scratchDir, { recursive: true });
+  const root = await Deno.makeTempDir({ dir: scratchDir, prefix: "shadowdriver-ts-startup-error-" });
+  const binary = `${root}/missing-chromium`;
+  try {
+    const direct = await rejects(
+      () => ensure_browser({ binary, profile_dir: `${root}/direct`, persistent: false }),
+      (error) => error instanceof BackendError,
+    );
+    assert(direct instanceof BackendError);
+    assert(direct.cause instanceof Deno.errors.NotFound || direct.cause instanceof Deno.errors.NotCapable);
+
+    const session = browser_session({ binary, profile_dir: `${root}/session`, persistent: false });
+    const sessionError = await rejects(() => session.enter(), (error) => error instanceof BackendError);
+    assert(sessionError instanceof BackendError);
+    assert(sessionError.cause instanceof Deno.errors.NotFound || sessionError.cause instanceof Deno.errors.NotCapable);
+  } finally { await Deno.remove(root, { recursive: true }); }
+});
+
+Deno.test("managed extension launches enable developer mode and preserve profile preferences", async () => {
+  await Deno.mkdir(scratchDir, { recursive: true });
+  const root = await Deno.makeTempDir({ dir: scratchDir, prefix: "shadowdriver-ts-extension-preferences-" });
+  const binary = `${root}/missing-chromium`;
+  const extension = `${root}/extension`;
+  const directProfile = `${root}/direct`;
+  const directPreferences = `${directProfile}/Default/Preferences`;
+  try {
+    const generatedEnvironment = await chromium_startup_environment({
+      binary,
+      profile_root: `${root}/environment-builder`,
+      ublock: false,
+      extensions: [extension],
+    });
+    const features = generatedEnvironment.args.find((argument) => argument.startsWith("--disable-features=")) ?? "";
+    assert(features.includes("ExtensionManifestV2Disabled,ExtensionDisableUnsupportedDeveloper"), features);
+
+    await Deno.mkdir(`${directProfile}/Default`, { recursive: true });
+    await Deno.writeTextFile(directPreferences, JSON.stringify({
+      browser: { checked: true },
+      extensions: { settings: { fixture: { state: 1 } }, ui: { color: "blue", developer_mode: false } },
+    }));
+    await rejects(
+      () => Browser.connect({ binary, profile_dir: directProfile, persistent: false, extensions: [extension] }),
+      (error) => error instanceof BackendError,
+    );
+    const direct = JSON.parse(await Deno.readTextFile(directPreferences)) as {
+      browser: { checked: boolean };
+      extensions: { settings: { fixture: { state: number } }; ui: { color: string; developer_mode: boolean } };
+    };
+    equal(direct, {
+      browser: { checked: true },
+      extensions: { settings: { fixture: { state: 1 } }, ui: { color: "blue", developer_mode: true } },
+    });
+
+    const startupProfile = `${root}/startup`;
+    const environment = new ChromiumStartupEnvironment({
+      binary,
+      profile_dir: startupProfile,
+      port: 9222,
+      headless: true,
+      http_only: false,
+      extensions: [extension],
+      args: [`--user-data-dir=${startupProfile}`, `--load-extension=${extension}`],
+    });
+    await rejects(() => Browser.connect({ startup_environment: environment }), (error) => error instanceof BackendError);
+    const startup = JSON.parse(await Deno.readTextFile(`${startupProfile}/Default/Preferences`)) as {
+      extensions: { ui: { developer_mode: boolean } };
+    };
+    equal(startup, { extensions: { ui: { developer_mode: true } } });
+  } finally { await Deno.remove(root, { recursive: true }); }
+});
+
+Deno.test("Browser.connect waits for a declared extension background target", async () => {
+  await Deno.mkdir(scratchDir, { recursive: true });
+  const root = await Deno.makeTempDir({ dir: scratchDir, prefix: "shadowdriver-ts-extension-target-" });
+  const extension = await writeExtensionManifest(root, "background-extension", {
+    manifest_version: 3,
+    name: "background extension",
+    version: "1.0",
+    background: { service_worker: "background.js" },
+  });
+  let observations = 0;
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Target.getTargets") {
+      observations += 1;
+      peer.reply(command, socket, {
+        targetInfos: observations === 1 ? [] : [{
+          targetId: "extension-worker",
+          type: "service_worker",
+          title: "background",
+          url: "chrome-extension://extension-id/background.js",
+          attached: false,
+          canAccessOpener: false,
+        }],
+      });
+    } else peer.respond(command, socket);
+  });
+  try {
+    const browser = await Browser.connect({
+      control_url: peer.endpoint,
+      profile_dir: `${root}/profile`,
+      extensions: [extension],
+    });
+    try {
+      equal(observations, 2);
+    } finally { await browser.close(); }
+  } finally {
+    await peer.close();
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("Browser.connect does not wait for a content-script-only extension", async () => {
+  await Deno.mkdir(scratchDir, { recursive: true });
+  const root = await Deno.makeTempDir({ dir: scratchDir, prefix: "shadowdriver-ts-content-extension-" });
+  const extension = await writeExtensionManifest(root, "content-extension", {
+    manifest_version: 3,
+    name: "content extension",
+    version: "1.0",
+    content_scripts: [{ matches: ["https://example.com/*"], js: ["content.js"] }],
+  });
+  const peer = new CdpPeer();
+  try {
+    const browser = await Browser.connect({
+      control_url: peer.endpoint,
+      profile_dir: `${root}/profile`,
+      extensions: [extension],
+    });
+    try {
+      assert(!peer.commands.some((command) => command.method === "Target.getTargets"));
+    } finally { await browser.close(); }
+  } finally {
+    await peer.close();
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("Browser.connect times out when a background extension is disabled", async () => {
+  await Deno.mkdir(scratchDir, { recursive: true });
+  const root = await Deno.makeTempDir({ dir: scratchDir, prefix: "shadowdriver-ts-disabled-extension-" });
+  const profile = `${root}/profile`;
+  const extension = await writeExtensionManifest(root, "disabled-extension", {
+    manifest_version: 3,
+    name: "disabled extension",
+    version: "1.0",
+    background: { service_worker: "background.js" },
+  });
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Target.getTargets") peer.reply(command, socket, { targetInfos: [] });
+    else peer.respond(command, socket);
+  });
+  const started = performance.now();
+  try {
+    const error = await rejects(
+      () => Browser.connect({ control_url: peer.endpoint, profile_dir: profile, extensions: [extension] }),
+      (value) => value instanceof BackendError,
+    );
+    assert(error instanceof BackendError);
+    assert(error.message.includes("no active chrome-extension target appeared"), error.message);
+    assert(error.message.includes(profile), error.message);
+    assert(performance.now() - started >= 4_900, "extension readiness did not wait for the startup deadline");
+    assert(peer.commands.filter((command) => command.method === "Target.getTargets").length >= 40);
+  } finally {
+    await peer.close();
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("Browser provenance exposes non-secret startup and capture fields", async () => {
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Browser.getVersion") {
+      peer.reply(command, socket, {
+        product: "Chromium/test",
+        revision: "revision-test",
+        protocolVersion: "1.3",
+        userAgent: "test-agent",
+        jsVersion: "test-js",
+      });
+    } else if (command.method === "Target.getTargets") {
+      peer.reply(command, socket, {
+        targetInfos: [
+          { targetId: "extension-a", type: "background_page", title: "a", url: "chrome-extension://extension-a/background.html", attached: false, canAccessOpener: false },
+          { targetId: "extension-b", type: "service_worker", title: "b", url: "chrome-extension://extension-b/background.js", attached: false, canAccessOpener: false },
+          { targetId: "page", type: "page", title: "page", url: "https://example.com/", attached: true, canAccessOpener: false },
+        ],
+      });
+    } else peer.respond(command, socket);
+  });
+  const browser = await Browser.connect({ control_url: peer.endpoint });
+  try {
+    const provenance = await browser.provenance();
+    equal(provenance.generation, 1);
+    equal(provenance.product, "Chromium/test");
+    equal(provenance.revision, "revision-test");
+    equal(provenance.protocol_version, "1.3");
+    equal(provenance.user_agent, "test-agent");
+    equal(provenance.js_version, "test-js");
+    equal(provenance.headless, true);
+    equal([provenance.viewport_width, provenance.viewport_height], [1920, 947]);
+    assert(/^[0-9a-f]{64}$/.test(provenance.launch_policy_hash));
+    assert(/^[0-9a-f]{64}$/.test(provenance.capture_build_hash));
+    assert(Array.isArray(provenance.extensions));
+    assert(Array.isArray(provenance.capture_components));
+    equal(provenance.observed_extension_ids, ["extension-a", "extension-b"]);
+    assert(!("profile_dir" in provenance));
+  } finally { await browser.close(); await peer.close(); }
+});
+
+Deno.test("Tab response_body validates limits and decodes bounded response bytes", async () => {
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method !== "Network.getResponseBody") {
+      peer.respond(command, socket);
+      return;
+    }
+    const requestId = command.params.requestId;
+    if (requestId === "binary") peer.reply(command, socket, { body: "AP8B", base64Encoded: true });
+    else if (requestId === "unicode") peer.reply(command, socket, { body: "hé", base64Encoded: false });
+    else if (requestId === "large") peer.reply(command, socket, { body: "four", base64Encoded: false });
+    else if (requestId === "malformed") peer.reply(command, socket, { body: "AA=A", base64Encoded: true });
+    else socket.send(JSON.stringify({ id: command.id, error: { code: -1, message: "body unavailable" } }));
+  });
+  const browser = await Browser.connect({ control_url: peer.endpoint });
+  const tab = await browser.new_tab();
+  try {
+    for (const maxBytes of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await rejects(() => tab.response_body("binary", maxBytes), (error) => error instanceof RangeError && error.message === "max_bytes must be positive");
+    }
+    equal(peer.commands.filter((command) => command.method === "Network.getResponseBody").length, 0);
+    equal([...await tab.response_body("binary", 3)], [0, 255, 1]);
+    equal([...await tab.response_body("unicode", 3)], [104, 195, 169]);
+    await rejects(() => tab.response_body("large", 3), (error) => error instanceof ProtocolError && error.message.includes("exceeds the 3-byte limit"));
+    await rejects(() => tab.response_body("malformed", 3), (error) => error instanceof ProtocolError && error.message.includes("invalid base64"));
+    await rejects(() => tab.response_body("failed", 3), (error) => error instanceof ProtocolError && error.message === "body unavailable");
+  } finally { await tab.close(); await browser.close(); await peer.close(); }
+});
+
+Deno.test("child locale override failures do not fail the attached browser session", async () => {
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Target.setAutoAttach" && command.sessionId === "session-target-1") {
+      peer.event(socket, "Target.attachedToTarget", {
+        sessionId: "child-session",
+        targetInfo: { targetId: "child-target", type: "iframe", title: "", url: "https://example.com/", attached: true, canAccessOpener: false },
+        waitingForDebugger: false,
+      }, command.sessionId);
+      peer.respond(command, socket);
+    } else if (command.method === "Emulation.setLocaleOverride" && command.sessionId === "child-session") {
+      socket.send(JSON.stringify({ id: command.id, error: { code: -1, message: "Another locale override is already in effect" } }));
+    } else peer.respond(command, socket);
+  });
+  const browser = await Browser.connect({ control_url: peer.endpoint });
+  const tab = await browser.new_tab();
+  try {
+    await tab._trackChildren({ pauseOnStart: false, configure: async () => {} });
+    await tab._childrenReady();
+    assert(peer.commands.some((command) => command.method === "Target.setAutoAttach" && command.sessionId === "child-session"));
+    assert(!peer.commands.some((command) => command.method === "Target.closeTarget" && command.params.targetId === "child-target"));
+  } finally { await tab.close(); await browser.close(); await peer.close(); }
+});
+
+Deno.test("window wait returns for a stale clean launch and reports singleton crash artifacts", async () => {
+  const clean = await Deno.makeTempDir({ prefix: "shadowdriver-ts-window-clean-" });
+  const crashed = await Deno.makeTempDir({ prefix: "shadowdriver-ts-window-crash-" });
+  try {
+    await Deno.writeTextFile(`${clean}/browser-launched`, "1\n");
+    await wait_browser_window_exit_with_processes(clean, 0.05, 0.1, async () => []);
+    await rejects(
+      () => Deno.stat(`${clean}/browser-launched`),
+      (error) => error instanceof Deno.errors.NotFound,
+    );
+
+    await Deno.writeTextFile(`${crashed}/browser-launched`, "1\n");
+    await Deno.writeTextFile(`${crashed}/SingletonLock`, "owned");
+    const error = await rejects(() => wait_browser_window_exit_with_processes(crashed, 0.05, 0.1, async () => []), (error) => error instanceof BrowserCrashedError);
+    assert(error instanceof BrowserCrashedError);
+    assert(error.message.toLowerCase().includes("singleton lock"));
+    await rejects(
+      () => Deno.stat(`${crashed}/browser-launched`),
+      (error) => error instanceof Deno.errors.NotFound,
+    );
+  } finally {
+    await Deno.remove(clean, { recursive: true });
+    await Deno.remove(crashed, { recursive: true });
+  }
+});
+
+Deno.test("window wait treats an observed process that exits cleanly as a normal close", async () => {
+  const profile = await Deno.makeTempDir({ prefix: "shadowdriver-ts-window-observed-clean-" });
+  let polls = 0;
+  try {
+    await Deno.writeTextFile(`${profile}/browser-launched`, `${Math.floor(Date.now() / 1000)}\n`);
+    await wait_browser_window_exit_with_processes(profile, 0.01, 2, async () => {
+      polls += 1;
+      return polls === 1 ? ["fixture process with the exact profile"] : [];
+    });
+    assert(polls >= 2);
+    await rejects(
+      () => Deno.stat(`${profile}/browser-launched`),
+      (error) => error instanceof Deno.errors.NotFound,
+    );
+  } finally { await Deno.remove(profile, { recursive: true }); }
+});
+
+Deno.test("window wait reports a fresh launch marker with no process as a crash", async () => {
+  await Deno.mkdir(scratchDir, { recursive: true });
+  const profile = await Deno.makeTempDir({ dir: scratchDir, prefix: "shadowdriver-ts-window-never-started-" });
+  try {
+    await Deno.writeTextFile(`${profile}/browser-launched`, `${Math.ceil(Date.now() / 1000)}\n`);
+    const error = await rejects(
+      () => wait_browser_window_exit_with_processes(profile, 0.01, 0.05, async () => []),
+      (error) => error instanceof BrowserCrashedError,
+    );
+    assert(error instanceof BrowserCrashedError);
+    assert(error.message.includes(profile));
+    await rejects(
+      () => Deno.stat(`${profile}/browser-launched`),
+      (error) => error instanceof Deno.errors.NotFound,
+    );
+  } finally { await Deno.remove(profile, { recursive: true }); }
+});
+
 Deno.test("BrowserSessionContext shares one acquisition across concurrent enter calls", async () => {
   const peer = new CdpPeer();
   const context = browser_session({ control_url: peer.endpoint });
@@ -98,6 +524,8 @@ Deno.test("Browser force_terminate disconnects an external browser and forbids f
   const peer = new CdpPeer();
   const browser = await Browser.connect({ control_url: peer.endpoint });
   try {
+    assert(!browser_recovery_state(browser).owned);
+    assert(!browser_recovery_state(browser).process_exited);
     browser.force_terminate();
     await rejects(() => browser.new_tab(), (error) => error instanceof Error);
     assert(!peer.commands.some((command) => command.method === "Browser.close"));

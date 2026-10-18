@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Golden sitemap fixture</title>
+    <link rel="stylesheet" href="/style.css">
+  </head>
+  <body>
+    <header><strong>Golden Library</strong></header>
+    <main>
+      <h1>Sitemap fixture</h1>
+      <p>This root page is the crawl seed.</p>
+      <p><a href="linked-only/">A page discovered only from an HTML link</a></p>
+      <p><a href="{{ORIGIN}}/nested/article/?b=2&amp;a=1">An absolute same-origin article URL</a></p>
+      <img src="/images/normal.jpg" width="80" height="48" alt="normal placeholder">
+      <img src="/images/lazy.jpg" loading="lazy" width="80" height="48" alt="lazy placeholder">
+      <img src="/images/responsive-fallback.jpg" srcset="/images/responsive-320.jpg 320w, /images/responsive-640.jpg 640w" sizes="80px" width="80" height="48" alt="responsive placeholder">
+    </main>
+    <script src="/fixture.js"></script>
+  </body>
+</html>

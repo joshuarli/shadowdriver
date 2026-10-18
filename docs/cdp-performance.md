@@ -38,7 +38,7 @@ than relying on wall-clock time alone.
 ## Required next measurement
 
 After the 32-tab acceptance test is clean, run alternating release samples
-against the baseline commit and the optimized tree at 1, 8, 32, and 64 tabs.
+against the baseline commit and the optimized tree at 1, 8, and 32 tabs.
 At 32 tabs also sweep per-tab body limits 1, 2, 4, and 8. Record median
 elapsed time, pages/second, CDP lock wait, queue high-water, body high-water,
 JSON parse cost, peak RSS, and zero timeout/drop/late-response counts.
