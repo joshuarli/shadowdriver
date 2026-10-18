@@ -471,6 +471,11 @@ impl CrawlerSession {
         ))
     }
 
+    /// Returns a tab only after all required initialization succeeds.
+    ///
+    /// If initialization fails, attempts to close the target before returning
+    /// the initialization error. If target cleanup fails, the target remains
+    /// tracked for later session cleanup.
     pub async fn new_tab(&self, opts: TabOptions) -> Result<CrawlerTab, CrawlerError> {
         self.new_chromium_tab(opts).await
     }
@@ -867,7 +872,7 @@ fn connect_chromium(
 impl CrawlerSession {
     async fn new_chromium_tab(&self, opts: TabOptions) -> Result<CrawlerTab, CrawlerError> {
         let inner = &self.inner;
-        let context = {
+        let (target_id, context) = {
             let mut creation = inner.tab_creation.lock().await;
             let startup_target = if !creation.startup_target_claimed {
                 creation.startup_target_claimed = true;
@@ -894,30 +899,43 @@ impl CrawlerSession {
                 .targets
                 .lock()
                 .unwrap()
-                .insert(context.clone(), target_id);
-            context
+                .insert(context.clone(), target_id.clone());
+            (target_id, context)
         };
 
-        let session = inner.conn.session(&context);
-        let _ = page::methods::Enable::default().send(&session).await;
-        let _ = runtime::methods::Enable::default().send(&session).await;
-        let _ = network::methods::Enable::default().send(&session).await;
         let tab = CrawlerTab {
             session: self.clone(),
             context,
         };
-        tab.add_preload_source(crate::document_start_js())
-            .await
-            .ok();
-        if opts.apply_stealth {
-            tab.add_preload_source(default_stealth_js()).await.ok();
+        let initialization: Result<(), CrawlerError> = async {
+            let session = inner.conn.session(&tab.context);
+            page::methods::Enable::default()
+                .send(&session).await.map_err(CrawlerError::from)?;
+            runtime::methods::Enable::default()
+                .send(&session).await.map_err(CrawlerError::from)?;
+            network::methods::Enable::default()
+                .send(&session).await.map_err(CrawlerError::from)?;
+            tab.add_preload_source(crate::document_start_js()).await?;
+            if opts.apply_stealth {
+                tab.add_preload_source(default_stealth_js()).await?;
+            }
+            if let Some(script) = opts.preload_script {
+                tab.add_preload_script(&script).await?;
+            }
+            tab.set_viewport(opts.viewport_width, opts.viewport_height).await?;
+            Ok(())
+        }.await;
+        if let Err(error) = initialization {
+            match crate::chromium::close_target(&inner.conn, &target_id).await {
+                Ok(()) => {
+                    inner.targets.lock().unwrap().remove(&tab.context);
+                }
+                Err(cleanup_error) => {
+                    tracing::error!(%cleanup_error, %target_id, "close target after tab initialization failed");
+                }
+            }
+            return Err(error);
         }
-        if let Some(script) = opts.preload_script {
-            tab.add_preload_script(&script).await.ok();
-        }
-        tab.set_viewport(opts.viewport_width, opts.viewport_height)
-            .await
-            .ok();
         Ok(tab)
     }
 }
@@ -1373,6 +1391,126 @@ mod tests {
             .get("id")
             .and_then(serde_json::Value::as_u64)
             .expect("command id")
+    }
+
+    #[test]
+    fn tab_initialization_propagates_each_failure_and_closes_the_target() {
+        for failure_index in 0..7 {
+            for reuse_startup in [false, true] {
+                assert_tab_initialization_failure(failure_index, reuse_startup, false);
+            }
+        }
+    }
+
+    #[test]
+    fn tab_initialization_preserves_the_primary_error_when_close_fails() {
+        assert_tab_initialization_failure(0, false, true);
+    }
+
+    fn assert_tab_initialization_failure(
+        failure_index: usize,
+        reuse_startup: bool,
+        close_fails: bool,
+    ) {
+        let peer = FakePeer::start(Handshake::Valid);
+        let tab = test_tab(connected_fake_peer(&peer), "unused");
+        let session = tab.session.clone();
+        let operation = crate::rt::spawn(async move {
+            session.new_tab(TabOptions {
+                preload_script: Some("() => { window.callerPreload = true; }".into()),
+                ..TabOptions::default()
+            }).await
+        });
+
+        async_io::block_on(async {
+            let request = peer.read_text().await;
+            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            assert_eq!(command["method"], "Target.getTargets");
+            let targets = if reuse_startup {
+                json!([{
+                    "targetId": "target-a",
+                    "type": "page",
+                    "title": "",
+                    "url": "about:blank",
+                    "attached": false,
+                    "canAccessOpener": false
+                }])
+            } else {
+                json!([])
+            };
+            peer.reply(request_id(&request), json!({"targetInfos": targets})).await;
+            if !reuse_startup {
+                let request = peer.read_text().await;
+                let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+                assert_eq!(command["method"], "Target.createTarget");
+                peer.reply(request_id(&request), json!({"targetId": "target-a"})).await;
+            }
+            let request = peer.read_text().await;
+            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            assert_eq!(command["method"], "Target.attachToTarget");
+            assert_eq!(command["params"]["targetId"], "target-a");
+            peer.reply(request_id(&request), json!({"sessionId": "session-a"})).await;
+
+            for (index, method) in [
+                "Page.enable",
+                "Runtime.enable",
+                "Network.enable",
+                "Page.addScriptToEvaluateOnNewDocument",
+                "Page.addScriptToEvaluateOnNewDocument",
+                "Page.addScriptToEvaluateOnNewDocument",
+                "Emulation.setDeviceMetricsOverride",
+            ].into_iter().enumerate().take(failure_index + 1) {
+                let request = peer.read_text().await;
+                let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+                assert_eq!(command["method"], method);
+                assert_eq!(command["sessionId"], "session-a");
+                if index == failure_index {
+                    peer.reply_error(request_id(&request), -32001, "initialization rejected").await;
+                } else {
+                    let result = if index >= 3 {
+                        json!({"identifier": "script-a"})
+                    } else {
+                        json!({})
+                    };
+                    peer.reply(request_id(&request), result).await;
+                }
+            }
+            let request = peer.read_text().await;
+            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            assert_eq!(command["method"], "Target.closeTarget", "failed step {failure_index}");
+            assert_eq!(command["params"]["targetId"], "target-a");
+            assert!(command.get("sessionId").is_none());
+            if close_fails {
+                peer.reply_error(request_id(&request), -32002, "cleanup rejected").await;
+            } else {
+                peer.reply(request_id(&request), json!({"success": true})).await;
+            }
+        });
+
+        let result = async_io::block_on(operation).expect("tab creation task");
+        let Err(CrawlerError::Protocol(error)) = result else {
+            panic!("tab initialization must return its protocol error");
+        };
+        assert_eq!(error.kind, ProtocolErrorKind::Protocol);
+        assert_eq!(error.code, Some(-32001));
+        if close_fails {
+            assert_eq!(
+                tab.session.inner.targets.lock().unwrap().get("session-a").map(String::as_str),
+                Some("target-a")
+            );
+            let session = tab.session.clone();
+            let cleanup = crate::rt::spawn(async move { session.close(false).await });
+            async_io::block_on(async {
+                let request = peer.read_text().await;
+                let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+                assert_eq!(command["method"], "Target.closeTarget");
+                assert_eq!(command["params"]["targetId"], "target-a");
+                peer.reply(request_id(&request), json!({"success": true})).await;
+                cleanup.await.expect("session cleanup task");
+            });
+        }
+        assert!(tab.session.inner.targets.lock().unwrap().is_empty());
+        close_test_connection(tab);
     }
 
     #[test]
