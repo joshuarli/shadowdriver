@@ -335,15 +335,15 @@ export class Seen {
     const stateFound = exists(path);
     ensureParent(path);
     if (!stateFound) {
-      remove(`${path}-wal`);
-      remove(`${path}-shm`);
+      removeIfPresent(`${path}-wal`);
+      removeIfPresent(`${path}-shm`);
     }
     let db = new DatabaseSync(path);
     if (stateFound && userVersion(db) !== SCHEMA_VERSION) {
       db.close();
-      remove(path);
-      remove(`${path}-wal`);
-      remove(`${path}-shm`);
+      Deno.removeSync(path);
+      removeIfPresent(`${path}-wal`);
+      removeIfPresent(`${path}-shm`);
       db = new DatabaseSync(path);
     }
     try {
@@ -953,4 +953,7 @@ function ensureParent(path: string): void {
   const parent = path.replace(/[\\/][^\\/]*$/, "") || ".";
   Deno.mkdirSync(parent, { recursive: true });
 }
-function remove(path: string): void { try { Deno.removeSync(path); } catch { /* a missing sidecar is expected */ } }
+function removeIfPresent(path: string): void {
+  try { Deno.removeSync(path); }
+  catch (error) { if (!(error instanceof Deno.errors.NotFound)) throw error; }
+}

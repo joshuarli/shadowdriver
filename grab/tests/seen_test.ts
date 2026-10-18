@@ -203,6 +203,66 @@ Deno.test("Seen opens audit state without deleting an incompatible schema", asyn
   } finally { await Deno.remove(root, { recursive: true }); }
 });
 
+Deno.test("Seen rejects incompatible state when main database removal fails", async () => {
+  const root = await make_root("grab-ts-state-removal");
+  const path = `${root}/state.db`;
+  const state = new Seen(0);
+  const removeSync = Deno.removeSync;
+  const removalFailure = new Deno.errors.PermissionDenied("main database removal denied");
+  try {
+    const database = new DatabaseSync(path);
+    database.exec("PRAGMA user_version=99; CREATE TABLE sentinel(value TEXT); INSERT INTO sentinel VALUES('keep');");
+    database.close();
+    Deno.removeSync = (target, options) => {
+      if (target === path) throw removalFailure;
+      return removeSync(target, options);
+    };
+    let failure: unknown;
+    try { state.open(path); } catch (error) { failure = error; }
+    finally { Deno.removeSync = removeSync; state.close(); }
+    const check = new DatabaseSync(path, { readOnly: true });
+    try {
+      const version = check.prepare("PRAGMA user_version").get();
+      const sentinel = check.prepare("SELECT value FROM sentinel").get();
+      assert(failure === removalFailure,
+        `open must propagate failed removal; failure=${String(failure)}, version=${JSON.stringify(version)}, sentinel=${JSON.stringify(sentinel)}`);
+      equal(version, { user_version: 99 });
+      equal(sentinel, { value: "keep" });
+    } finally { check.close(); }
+  } finally {
+    Deno.removeSync = removeSync;
+    state.close();
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+for (const suffix of ["wal", "shm"]) {
+  Deno.test(`Seen rejects state creation when stale ${suffix} removal fails`, async () => {
+    const root = await make_root("grab-ts-sidecar-removal");
+    const path = `${root}/state.db`;
+    const sidecar = `${path}-${suffix}`;
+    const state = new Seen(0);
+    const removeSync = Deno.removeSync;
+    const removalFailure = new Deno.errors.PermissionDenied(`stale ${suffix} removal denied`);
+    try {
+      await Deno.writeTextFile(sidecar, "stale");
+      Deno.removeSync = (target, options) => {
+        if (target === sidecar) throw removalFailure;
+        return removeSync(target, options);
+      };
+      let failure: unknown;
+      try { state.open(path); } catch (error) { failure = error; }
+      finally { Deno.removeSync = removeSync; }
+      assert(failure === removalFailure);
+      equal(await Deno.readTextFile(sidecar), "stale");
+    } finally {
+      Deno.removeSync = removeSync;
+      state.close();
+      await Deno.remove(root, { recursive: true });
+    }
+  });
+}
+
 Deno.test("Seen stores platform evidence against its crawl run", async () => {
   const root = await Deno.makeTempDir({ prefix: "grab-ts-platform-" });
   const path = `${root}/state.db`;
