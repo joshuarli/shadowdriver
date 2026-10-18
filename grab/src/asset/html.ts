@@ -354,6 +354,7 @@ export function rewrite_html(html: string, baseUrl: string, sink: RefSink, optio
     if (tag === "link" && selectorIncludes(namespace, "rel", attr("rel"), "stylesheet") && (!attr("href") || attr("href") === "")) { rep.empty_stylesheet_links_removed++; remove(el); }
     if ((tag === "style" || (tag === "link" && selectorIncludes(namespace, "rel", attr("rel"), "stylesheet"))) && attr("media") && nonScreen(attr("media")!)) { rep.alt_media_removed++; remove(el); }
     if (tag === "script") { rep.scripts_removed++; remove(el); }
+    if (tag === "iframe") removeAttr(el, "srcdoc");
     if (tag === "noscript") {
       if (opts.keep_noscript) { el.removed = true; el.keepContent = true; rep.noscript_unwrapped++; }
       else { remove(el); rep.noscript_removed++; }

@@ -101,6 +101,24 @@ Deno.test("HTML sanitization removes HTML and SVG event handlers", () => {
   equal(report.handlers_removed, 2);
 });
 
+Deno.test("HTML removes iframe srcdoc documents while preserving other attributes and rewriting src", () => {
+  for (const attributes of [
+    `srcdoc='<script>alert(1)</script><img src=x onerror=alert(2)>'`,
+    'SRCDOC="&lt;script&gt;alert(1)&lt;/script&gt;&lt;img src=x onerror=alert(2)&gt;"',
+    `srcdoc="" srcdoc='<iframe srcdoc=&quot;&lt;script&gt;alert(1)&lt;/script&gt;&quot;></iframe>'`,
+    "srcdoc=malicious",
+  ]) {
+    const references: Array<[string, string]> = [];
+    const [html] = rewrite_html(
+      `<iframe title="Embedded page" ${attributes} src="/embedded" sandbox="allow-scripts" width="640"></iframe>`,
+      "https://example.com/",
+      (url, kind) => { references.push([url, kind]); return "embedded/index.html"; },
+    );
+    equal(html, '<iframe title="Embedded page" src="embedded/index.html" sandbox="allow-scripts" width="640"></iframe>');
+    equal(references, [["https://example.com/embedded", "page"]]);
+  }
+});
+
 Deno.test("HTML removes scripts, hidden inputs, inert templates, and javascript URLs", () => {
   const [html, report] = rewrite_html(
     '<script>alert(1)</script><form><input type="hidden"><input type="text"></form><template><p>inert</p></template><a href="javascript:void(0)">link</a>',
