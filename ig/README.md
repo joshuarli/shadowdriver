@@ -32,14 +32,8 @@ their tabs and terminate their managed
 Chromium process when the command finishes. Ctrl-C cancels browser work,
 downloads, and owned media subprocesses before cleanup.
 
-Deno installs the pinned pnpm CLI into its global bin directory. pnpm owns
-dependency resolution, scripts, and `pnpm-lock.yaml`. Its content-addressable
-store shares package files across projects with hard links, while the local
-`node_modules` directory remains a link tree. The pins match `grab-ts`: Effect
-4, TypeScript 7, Oxlint, and its type-aware backend. Deno remains the runtime
-and permission boundary. Effect owns browser resource lifetime and the
-fallible HTTP boundary. SQLite and path/process helpers use Deno's built-in
-Node compatibility APIs.
+Deno supplies the runtime and permission boundary. pnpm installs the locked
+dependencies.
 
 ## Commands
 
@@ -61,7 +55,7 @@ pnpm start get-following --dump @alice
 pnpm start follow @alice @bob
 pnpm start info -i
 pnpm start info --usernames
-pnpm start import-db ../../ig/instagram.db
+pnpm start import-db /path/to/previous/instagram.db
 pnpm start remove --dry-run alice
 pnpm start remove --saved alice
 pnpm start build --media-dir /path/to/images
@@ -103,27 +97,18 @@ accounts automatically.
 
 ## Storage and downloads
 
-`instagram.db` uses the established SQLite schema with WAL mode. Collections
-are keyed by `(username, saved, shortid)`; the scraped owner is stored separately in
-`post.username`. Post and media metadata is shared by shortid. Existing
-schemas without saved scope are migrated, and unresolved failure duplicates
-are consolidated before enforcing one open failure per collection/post/stage.
+Collections separate normal and saved posts. Post and media metadata is shared
+by shortcode. Existing databases migrate to the saved collection schema.
 
-Normal profiles prefer authenticated web v1 username-feed metadata. They do
-not resolve a numeric profile ID first. When the timeline is unavailable for
-a non-rate-limit reason, scanning falls back to the profile grid. Saved scans
-use the grid. Stored post metadata is the preferred download input; missing,
-unusable, or expired metadata falls back to a fresh direct post tab.
+Normal profile scans use authenticated timeline data and fall back to the
+profile grid unless rate limited. Saved scans use the grid. Downloads prefer
+stored post metadata and open a direct post tab when metadata is missing,
+unusable, or expired.
 
-Authenticated timeline, following, and HQ requests use browser `sessionid`
-and `csrftoken` cookies and the current web v1 endpoint shapes from the source
-scraper. They refuse HTTP redirects. Legacy GraphQL queries are not used.
-Images prefer a browser-context fetch and fall back to direct CDN requests.
-Low quality Instagram image URLs fail before metadata is written. Videos
-must resolve to exactly one final selected URL. HQ video/audio tracks are
-muxed first; standard saves use complete captured segments, separate CDN
-tracks when available, and finally the selected MP4 fallback. A 429 never
-selects a lower quality fallback.
+Images try a browser-context fetch before direct CDN requests. HQ video/audio
+tracks are muxed first. Standard downloads prefer complete captured segments,
+then separate CDN tracks, then the selected MP4. A 429 never selects a lower
+quality fallback.
 
 Files live under `site/images/by-profile/<collection>/`. Single images use
 `<shortid>.jpg`, carousel items use `<shortid>_1.jpg`, and videos use
@@ -144,8 +129,8 @@ retryable. Progress lines carry the post prefix.
 `import-db` opens the source read-only, checks integrity and collection
 conflicts, and imports all rows in one target transaction. It preserves
 existing non-null post metadata for shared shortids. It imports database
-state only; media is not copied. `build --media-dir ../../ig/site/images` can
-materialize referenced legacy media into the new archive. `remove` deletes
+state only; media is not copied. `build --media-dir /path/to/previous/site/images`
+can materialize referenced legacy media into the new archive. `remove` deletes
 one collection's membership and files, preserves metadata shared with other
 collections, and removes orphaned metadata for the removed collection.
 
@@ -172,52 +157,10 @@ media source is missing.
 HTML and video byte ranges. Open the HTTP URL so profile JSON can be fetched;
 opening profile pages as `file:` URLs does not provide that behavior.
 
-## Source ownership
+## Limits
 
-| Domain | Source |
-| --- | --- |
-| CLI and orchestration | `src/cli.ts`, `src/main.ts` |
-| Browser policy, isolation, diagnostics | `src/browser.ts`, `src/diagnostics.ts` |
-| SQLite schema, completion, collections | `src/db.ts`, `src/database_commands.ts`, `src/import_db.ts` |
-| Authenticated API and retry policy | `src/web_api.ts`, `src/http_retry.ts`, `src/errors.ts` |
-| Timeline, scans, queue, following | `src/profile_timeline.ts`, `src/profile_scan.ts`, `src/following.ts` |
-| Direct post scraping and media selection | `src/scraper.ts`, `src/post.ts`, `src/media_selection.ts` |
-| Media files, staged saves, video | `src/media.ts`, `src/save_post.ts`, `src/hq_video.ts`, `src/segment_capture.ts`, `src/video_save.ts` |
-| Archive generation and local server | `src/site_builder.ts`, `src/serve.ts` |
-
-`src/browser_scripts/*.js` and `web/assets/*` retain the original browser
-and archive assets from `ig`. Browser snippets run as classic scripts whose
-completion values are consumed by `Tab.evaluate`; they are not TypeScript
-modules. Generic browser capture, lifecycle, protocol types, and input remain
-owned by `shadowdriver`. Known CDP commands and events use its generated
-protocol definitions through the `shadowdriver/protocol` import mapping.
-
-## Validation and practical limits
-
-```sh
-pnpm typecheck
-pnpm test
-```
-
-This runs Deno's checker and TypeScript 7 with strict null checks, unchecked
-index protection, and exact optional properties. `node-compat.d.ts` describes
-only the built-in Node compatibility functions used by this application; it
-does not add a runtime dependency. Oxlint is configured as `pnpm lint`
-for an explicitly requested lint pass.
-
-Tests cover CLI argument validation, storage migrations and import, API and
-timeline pagination, following replacement, browser rate-limit detection,
-pending scan selection, staged media saving, media selection and captured
-segments, modal single-image and carousel extraction, modal click fallback,
-rate-limit cancellation, video mux fallback, archive rendering and cleanup,
-byte-range serving, and path confinement. Scan tests use mocked tabs, so they
-do not exercise real browser grid rendering. The suite does not authenticate
-to Instagram or verify fingerprints against a live browser or real codec
-output.
-Endpoint availability, selectors, cookie access, CDN expiry and CORS, and media
-codec support still need runtime evidence. Fingerprint output is diagnostic;
-native hardware and worker surfaces can differ from the browser compatibility
-preload.
-
+Instagram can change endpoint shapes, selectors, cookies, and CDN URLs.
+Fingerprint output is diagnostic; native hardware and worker surfaces can
+differ from Chromium.
 The Chromium profile remains isolated at `~/.cache/ig-ts/chromium/profile` so
 commands cannot stop or reuse a personal browser profile.

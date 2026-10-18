@@ -1,3 +1,3 @@
-# Review: grab-ts
+# Grab findings
 
-No open findings.
+Open findings are tracked in [TODO.md](../TODO.md).
