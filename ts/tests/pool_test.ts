@@ -184,7 +184,7 @@ Deno.test("Pool enforces allowed HTTP origins and blocked path prefixes before n
   });
   const pool = await Pool.create(options(peer));
   const policy = new RenderPolicy({ settle: 0, scroll: false, load_deferred_before_frames: false,
-    network_access: new NetworkAccessPolicy(true, ["https://example.com"], ["/private"]),
+    network_access: new NetworkAccessPolicy(true, ["HTTPS://EXAMPLE.COM:443/"], ["/private"]),
   });
   try {
     const result = await pool.render("https://example.com/", policy);

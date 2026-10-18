@@ -56,6 +56,30 @@ Deno.test("ReadinessReason.parse returns known reasons and falls back to unknown
   equal(ReadinessReason.parse("not-a-reason"), ReadinessReason.UNKNOWN);
 });
 
+Deno.test("NetworkAccessPolicy rejects URLs that are not HTTP origins", async () => {
+  for (const origin of [
+    "https://example.com/private", "https://example.com/private/..", "https://example.com//",
+    "https://example.com?key=value", "https://example.com?", "https://example.com/#fragment", "https://example.com#",
+    "https://user@example.com", "https://user:password@example.com", "https://@example.com",
+    "ftp://example.com", "file:///example.com", "data:text/plain,example", "example.com", "https://", "",
+    "https://example.com:invalid", "https://[invalid]",
+    "https:example.com", "https://example.com\\private", " https://example.com", "https://exam\tple.com",
+  ]) {
+    await rejects(async () => new NetworkAccessPolicy(true, [origin]), (error) => error instanceof TypeError);
+    const policy = new NetworkAccessPolicy(true, ["https://allowed.example"]);
+    await rejects(async () => { policy.allowed_http_origins = ["https://replacement.example", origin]; }, (error) => error instanceof TypeError);
+    equal(policy.allowed_http_origins, ["https://allowed.example"]);
+  }
+});
+
+Deno.test("NetworkAccessPolicy accepts HTTP origins with ports and an optional root slash", () => {
+  const origins = ["https://example.com", "http://localhost:8080/", "HTTPS://EXAMPLE.COM:443", "http://[::1]:8080"];
+  const policy = new NetworkAccessPolicy(true, origins);
+  equal(policy.allowed_http_origins, origins);
+  policy.allowed_http_origins = ["https://replacement.example/"];
+  equal(policy.allowed_http_origins, ["https://replacement.example/"]);
+});
+
 Deno.test("option list reads are defensive copies and assignments replace values", () => {
   const hook = new ScriptHook("hook", HookPhase.BEFORE_CAPTURE, "", HookFailurePolicy.CONTINUE);
   const access = new NetworkAccessPolicy(false, ["https://allowed.example"], ["/blocked"]);
