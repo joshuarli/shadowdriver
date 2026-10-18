@@ -1,6 +1,7 @@
 import { init_db, save_profile_shortids } from "../src/db.ts";
 import { info, remove_profile } from "../src/database_commands.ts";
 import { media_path } from "../src/media.ts";
+import { dirname, join } from "node:path";
 
 function assert(value: unknown, message = "assertion failed"): asserts value {
   if (!value) throw new Error(message);
@@ -47,13 +48,17 @@ Deno.test("remove preserves metadata shared by another collection and deletes or
       INSERT INTO media VALUES('POST1',0,'https://cdn/image.jpg');
       INSERT INTO profile_failure(username,saved,shortid,stage,reason,failed_at) VALUES('alice',0,'POST1','scan_direct','failed',1);`);
     const alice_path = media_path("POST1", "image", 0, 1, media_dir, "https://cdn/image.jpg", "alice");
+    const legacy_path = media_path("POST1", "image", 0, 1, media_dir, "https://cdn/image.jpg");
     await Deno.mkdir(`${media_dir}/by-profile/alice`, { recursive: true });
     await Deno.writeFile(alice_path, new Uint8Array([1]));
+    await Deno.mkdir(dirname(legacy_path), { recursive: true });
+    await Deno.writeFile(legacy_path, new Uint8Array([1]));
     await remove_profile(db, { username: "alice", saved: "profile" }, media_dir);
     assert(db.prepare("SELECT 1 FROM post WHERE shortid='POST1'").get() !== undefined);
     assert(db.prepare("SELECT COUNT(*) AS count FROM media WHERE shortid='POST1'").get()?.count === 1);
     assert(db.prepare("SELECT 1 FROM profile_failure WHERE username='alice'").get() === undefined);
     assert(await Deno.stat(alice_path).then(() => false, () => true));
+    assert((await Deno.stat(legacy_path)).isFile, "shared legacy media must survive removal");
 
     db.exec("INSERT INTO post(shortid) VALUES('STUB1'); INSERT INTO profile_post VALUES('alice',1,'STUB1',1,0)");
     await remove_profile(db, { username: "alice", saved: "saved" }, media_dir);
@@ -70,4 +75,41 @@ Deno.test("remove dry run leaves membership and media untouched", async () => {
     await output.result;
     assert(db.prepare("SELECT 1 FROM profile_post WHERE username='alice'").get() !== undefined);
   } finally { db.close(); }
+});
+
+Deno.test("remove retries failed media cleanup after reopening the database", async () => {
+  const directory = await Deno.makeTempDir();
+  const database_path = join(directory, "instagram.db");
+  const media_dir = join(directory, "media");
+  const scope = { username: "alice", saved: "profile" } as const;
+  let db = init_db(database_path);
+  try {
+    save_profile_shortids(db, scope, ["POST1"]);
+    db.exec(`UPDATE post SET post_type='image' WHERE shortid='POST1';
+      INSERT INTO media VALUES('POST1',0,'https://cdn/image.jpg');`);
+    const profile_path = media_path("POST1", "image", 0, 1, media_dir, "https://cdn/image.jpg", "alice");
+    const legacy_path = media_path("POST1", "image", 0, 1, media_dir, "https://cdn/image.jpg");
+    await Deno.mkdir(join(media_dir, "by-profile", "alice"), { recursive: true });
+    await Deno.writeFile(profile_path, new Uint8Array([1]));
+    await Deno.mkdir(legacy_path, { recursive: true });
+    await Deno.writeFile(join(legacy_path, "blocked"), new Uint8Array([1]));
+    let failure: unknown;
+    try { await remove_profile(db, scope, media_dir); }
+    catch (error) { failure = error; }
+    assert(failure instanceof Error, "nonempty media directory must fail removal");
+    assert(await Deno.stat(profile_path).then(() => false, () => true), "cleanup must have partially completed");
+    db.close();
+    db = init_db(database_path);
+    assert(db.prepare("SELECT 1 FROM profile_post WHERE username='alice'").get() !== undefined, "failed cleanup must retain durable membership");
+    assert(db.prepare("SELECT 1 FROM media WHERE shortid='POST1'").get() !== undefined, "failed cleanup must retain media paths");
+    await Deno.remove(join(legacy_path, "blocked"));
+    await remove_profile(db, scope, media_dir);
+    assert(await Deno.stat(legacy_path).then(() => false, () => true), "retry must clean the remaining media path");
+    assert(db.prepare("SELECT 1 FROM profile_post WHERE username='alice'").get() === undefined);
+    assert(db.prepare("SELECT 1 FROM post WHERE shortid='POST1'").get() === undefined);
+    assert(db.prepare("SELECT 1 FROM media WHERE shortid='POST1'").get() === undefined);
+  } finally {
+    db.close();
+    await Deno.remove(directory, { recursive: true });
+  }
 });
