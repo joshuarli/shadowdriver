@@ -85,20 +85,3 @@ pnpm run scripts:generate
 
 After changing a pinned protocol snapshot, run `pnpm run protocol:generate`
 from `ts/`. Do not edit generated TypeScript files by hand.
-
-## Checks
-
-From `ts/`, install dependencies and run the local checks:
-
-```sh
-pnpm install --frozen-lockfile
-pnpm run typecheck
-pnpm run test
-```
-
-`typecheck` checks generated protocol and browser-program freshness, Deno
-imports, and TypeScript sources. `test` exercises local WebSocket peers without
-Chromium. `pnpm run test:browser` runs the browser tests and requires local
-Chromium; set `SHADOWDRIVER_CHROMIUM_BINARY` when it is outside discovery
-paths. Browser tests use disposable profiles and local HTTP servers. uBlock
-setup requires outbound network access.

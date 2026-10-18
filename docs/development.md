@@ -10,10 +10,6 @@ Run commands from the repository root unless noted otherwise.
 | Optimized Rust build | `cargo build --profile dist` |
 | Build browser scripts | `npm --prefix js run build` |
 | Check browser scripts | `npm --prefix js ci && npm --prefix js run check` |
-| Check the Deno SDK | `cd ts && pnpm install --frozen-lockfile && pnpm run typecheck && pnpm run test` |
-| Check grab | `cd grab && pnpm install --frozen-lockfile && pnpm run typecheck && pnpm run test` |
-| Check ig | `cd ig && pnpm install --frozen-lockfile && pnpm run typecheck && pnpm run test` |
-| Check the full workspace | `make test` |
 | Regenerate CDP bindings offline | `cargo run -p shadowdriver-cdp-codegen -- generate` |
 | Check generated CDP bindings | `cargo run -p shadowdriver-cdp-codegen -- check` |
 | Refresh the pinned CDP snapshot | `cargo run -p shadowdriver-cdp-codegen -- update <immutable-commit>` |

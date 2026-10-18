@@ -32,12 +32,9 @@ The default output parent is `$GRAB_HOME/.grab`, or `$HOME/.grab` when
 `GRAB_HOME` is unset. `--out DIR` selects another parent. Each seed is written
 under a subdirectory named for its host, such as `$HOME/.grab/example.com`.
 
-Each site directory contains the mirrored files and `_grab/state.db`, which
-stores crawl state and the capture manifest. Opening state returns pending
-`seen` rows once and removes them from the database; `Cloner` requeues them in
-memory. Failed rows retain their retry evidence. Reopening repairs missing
-manifest rows for completed captures. A schema version change replaces the
-database. The final integrity report is written to
+Each site directory contains mirrored files and `_grab/state.db` for crawl
+state. `--update`, `--full-update`, and `--retry-failed` require persistent
+state. The final integrity report is written to
 `_grab/diagnostics/integrity.json`.
 
 Use `--update` to re-render captured pages, `--full-update` with `--update` to
@@ -70,7 +67,6 @@ With `--robots`, disallowed pages and directly scheduled linked assets are
 excluded from crawler requests; page scripts and browser preloads may still
 request disallowed URLs. Robots and sitemap response bodies have byte limits.
 Saved HTML removes scripts and event-handler attributes and neutralizes unsafe
-JavaScript URLs. Publication uses root-confined paths and staged replacement
-for pages, assets, and reports.
+JavaScript URLs.
 
 **License:** MIT. See [../LICENSE](../LICENSE).

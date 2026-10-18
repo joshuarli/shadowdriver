@@ -57,13 +57,8 @@ When a test is interrupted, run the cleanup test or inspect the disposable
 cache before starting another browser test. Never broaden cleanup to arbitrary
 Chromium processes.
 
-## TypeScript SDK checks
+## Browser tests
 
-From `ts/`, run `pnpm install --frozen-lockfile` before `pnpm run typecheck` and `pnpm run test`.
-`pnpm run test:browser` runs the browser suite for capture, readiness, network
-policy, and profile cleanup. Browser fixtures use disposable profiles and
-local HTTP servers; they contain no stress gates or public-site crawls.
-
-Set `SHADOWDRIVER_CHROMIUM_BINARY` when Chromium is outside the SDK's discovery
-paths. The test tasks grant their required Deno permissions explicitly and do
-not run formatters or linters.
+From `ts/` or `grab/`, run `pnpm run test:browser`. Both suites require
+local Chromium, disposable profiles, and local HTTP servers. Set
+`SHADOWDRIVER_CHROMIUM_BINARY` when Chromium is outside discovery paths.
