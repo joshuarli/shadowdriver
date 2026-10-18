@@ -53,17 +53,9 @@ export async function remove_profile(db: DatabaseSync, scope: ProfileScope, medi
   console.log(`@${scope.username}${scope.saved === "saved" ? " saved" : ""}: ${ids.length} posts, ${paths.length} media files`);
   paths.forEach((path) => console.log(`  ${path.profile}`));
   if (dry_run) return;
-  const orphaned = new Set<string>();
-  transaction(db, () => {
-    db.prepare("DELETE FROM profile_post WHERE username=? AND saved=?").run(scope.username, saved_int(scope));
-    db.prepare("DELETE FROM profile_failure WHERE username=? AND saved=?").run(scope.username, saved_int(scope));
-    if (scope.saved === "profile") db.prepare("DELETE FROM profile_scrape WHERE username=?").run(scope.username);
-    for (const id of ids) if (!db.prepare("SELECT 1 FROM profile_post WHERE shortid=?").get(id)) {
-      orphaned.add(id);
-      db.prepare("DELETE FROM media WHERE shortid=?").run(id);
-      db.prepare("DELETE FROM post WHERE shortid=?").run(id);
-    }
-  });
+  const orphaned = new Set(ids.filter((id) => !db.prepare(
+    "SELECT 1 FROM profile_post WHERE shortid=? AND NOT (username=? AND saved=?)",
+  ).get(id, scope.username, saved_int(scope))));
   let deleted = 0;
   for (const path of paths) {
     for (const candidate of orphaned.has(path.shortid) ? [path.profile, path.legacy] : [path.profile]) {
@@ -76,6 +68,15 @@ export async function remove_profile(db: DatabaseSync, scope: ProfileScope, medi
     const entries = Array.from(Deno.readDirSync(directory));
     if (entries.length === 0) await Deno.remove(directory);
   } catch (error) { if (!(error instanceof Deno.errors.NotFound)) throw error; }
+  transaction(db, () => {
+    db.prepare("DELETE FROM profile_post WHERE username=? AND saved=?").run(scope.username, saved_int(scope));
+    db.prepare("DELETE FROM profile_failure WHERE username=? AND saved=?").run(scope.username, saved_int(scope));
+    if (scope.saved === "profile") db.prepare("DELETE FROM profile_scrape WHERE username=?").run(scope.username);
+    for (const id of ids) if (!db.prepare("SELECT 1 FROM profile_post WHERE shortid=?").get(id)) {
+      db.prepare("DELETE FROM media WHERE shortid=?").run(id);
+      db.prepare("DELETE FROM post WHERE shortid=?").run(id);
+    }
+  });
   db.exec("PRAGMA wal_checkpoint(PASSIVE)");
   console.log(`removed: ${ids.length} posts, ${deleted} files deleted`);
 }

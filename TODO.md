@@ -1,12 +1,6 @@
 Prefix: SHD
 Next: 12
 
-### SHD-4 · P2 · Profile removal loses its retry record before file cleanup
-- **Area:** Data; **Where:** `ig/src/database_commands.ts:57-72`
-- **Problem:** A real repro forced media removal to fail after collection and orphan metadata were committed as deleted. A second removal found no posts and could not retry cleanup.
-- **Recommendation:** Keep a durable removal record until every media path is cleaned, so failures leave retryable work.
-- **Fix with:** `durable-state`, `lifecycle-concurrency`; **Effort:** M
-
 ### SHD-5 · P2 · Path-bearing allowed origins widen network access
 - **Area:** Security; **Where:** `ts/src/types.ts:203-207`, `ts/src/pool.ts:457-467`
 - **Problem:** The parser stores only `new URL(raw).origin`; `https://example.com/private` therefore allows every path on that origin when unmatched HTTP is blocked.
