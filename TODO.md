@@ -1,12 +1,6 @@
 Prefix: SHD
 Next: 12
 
-### SHD-2 · P2 · Owned semaphore acquisition releases capacity immediately
-- **Area:** Concurrency; **Where:** `src/rt.rs:189-190,206-208,234-249`; callers: `src/chromium.rs:2064,3021-3025`
-- **Problem:** A real API repro held the first permit from a one-permit semaphore and still acquired a second. The borrowed reservation is dropped before the owned permit, so body reads can exceed their configured limit and capacity can grow as permits drop.
-- **Recommendation:** Transfer one reservation to each owned permit and release it once; cover acquisition, saturation, and release.
-- **Fix with:** `lifecycle-concurrency`; **Effort:** S
-
 ### SHD-3 · P2 · Persistent profile cleanup erases its live-owner check
 - **Area:** Concurrency; **Where:** `src/crawler.rs:399-401`, `src/process.rs:284-288,694-705`
 - **Problem:** If an existing persistent browser has no usable DevTools endpoint, cleanup deletes `browser-pid` and Chromium singleton markers before checking ownership. A new browser can then start with the same profile; concurrent profile corruption is unproven.
