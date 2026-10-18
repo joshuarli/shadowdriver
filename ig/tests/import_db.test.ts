@@ -15,7 +15,7 @@ Deno.test("database import copies memberships, media, failures, following, and s
     INSERT INTO profile_post VALUES('alice',0,'POST1',1,0);
     INSERT INTO media VALUES('POST1',0,'https://cdn/image.jpg');
     INSERT INTO profile_following VALUES('alice','bob','1','Bob',0,'',1,2,0,1);
-    INSERT INTO profile_scrape VALUES('alice','POST1',1,NULL,NULL);
+    INSERT INTO profile_scrape VALUES('alice','POST1',11,'POST2',22);
     INSERT INTO profile_failure(username,saved,shortid,stage,reason,failed_at) VALUES('alice',0,'POST1','scan_direct','failed',1);`);
   source.close();
   const counts = import_db(source_path, target_path);
@@ -26,6 +26,7 @@ Deno.test("database import copies memberships, media, failures, following, and s
     assert(target.prepare("SELECT caption FROM post WHERE shortid='POST1'").get()?.caption === "caption");
     assert(target.prepare("SELECT username,saved FROM profile_post").get()?.saved === 0);
     assert(target.prepare("SELECT followee_username FROM profile_following").get()?.followee_username === "bob");
+    assert(JSON.stringify(target.prepare("SELECT username,last_shortid,updated_at,current_shortid,current_updated_at FROM profile_scrape").get()) === JSON.stringify({ username: "alice", last_shortid: "POST1", updated_at: 11, current_shortid: "POST2", current_updated_at: 22 }));
     assert(target.prepare("SELECT stage FROM profile_failure").get()?.stage === "scan_direct");
   } finally { target.close(); }
 });
