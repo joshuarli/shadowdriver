@@ -397,7 +397,6 @@ impl CrawlerSession {
         }
 
         if opts.persistent {
-            process::cleanup_chromium_profile(&opts.profile_dir);
             if process::browser_pid_alive(&opts.profile_dir) {
                 return Err(CrawlerError::backend(
                     BackendErrorKind::Process,
@@ -407,6 +406,7 @@ impl CrawlerSession {
                     ),
                 ));
             }
+            process::cleanup_chromium_profile(&opts.profile_dir);
         } else {
             let profile = opts.profile_dir.clone();
             let _ = rt::spawn_blocking(move || process::terminate_profile_processes(&profile)).await;
@@ -1373,6 +1373,68 @@ mod tests {
             .get("id")
             .and_then(serde_json::Value::as_u64)
             .expect("command id")
+    }
+
+    #[test]
+    #[ignore = "requires local Chromium"]
+    fn persistent_profile_without_devtools_preserves_live_owner() {
+        assert_persistent_profile_preserves_live_owner(false);
+    }
+
+    #[test]
+    #[ignore = "requires local Chromium"]
+    fn persistent_profile_with_unreachable_devtools_preserves_live_owner() {
+        assert_persistent_profile_preserves_live_owner(true);
+    }
+
+    fn assert_persistent_profile_preserves_live_owner(unreachable_port: bool) {
+        use std::os::unix::process::CommandExt;
+        let root = std::env::temp_dir().join(format!("crawler-occupied-{}-{unreachable_port}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let profile = root.canonicalize().unwrap().join("profile");
+        std::fs::create_dir_all(&profile).unwrap();
+        let binary = PathBuf::from(crate::DEFAULT_CHROMIUM_BINARY);
+        let child = std::process::Command::new(&binary)
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .args(["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "about:blank"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .process_group(0)
+            .spawn().unwrap();
+        let pid = child.id();
+        let child = process::BrowserChild::new(child, profile.clone());
+        process::save_browser_pid(&profile, pid);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !process::browser_pid_alive(&profile)
+            || std::fs::symlink_metadata(profile.join("SingletonLock")).is_err()
+        {
+            assert!(std::time::Instant::now() < deadline, "first browser did not acquire profile");
+            std::thread::yield_now();
+        }
+        assert!(crate::chromium::read_devtools_port(&profile).is_none());
+        let singleton = std::fs::read_link(profile.join("SingletonLock")).unwrap();
+        if unreachable_port {
+            crate::chromium::save_devtools_port(&profile, process::free_port().unwrap());
+        }
+        let result = async_io::block_on(CrawlerSession::ensure_chromium(
+            ChromiumSessionOptions::new(binary, profile.clone()),
+        ));
+        let owners = process::profile_process_commands(&profile);
+        let marker = std::fs::read_to_string(profile.join("browser-pid")).ok();
+        let remaining_singleton = std::fs::read_link(profile.join("SingletonLock")).ok();
+        let rejected = matches!(&result, Err(CrawlerError::Backend(error))
+            if error.kind == BackendErrorKind::Process
+                && error.message.contains("already open without a usable DevTools port"));
+        eprintln!("original PID: {pid}; owners after ensure: {owners:?}; PID marker: {marker:?}; result: {:?}", result.as_ref().err());
+        if let Ok(session) = result {
+            async_io::block_on(session.close(true));
+        }
+        async_io::block_on(child.terminate());
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(rejected, "occupied persistent profile must be rejected before launching a second browser");
+        assert_eq!(marker.as_deref(), Some(pid.to_string().as_str()));
+        assert_eq!(remaining_singleton, Some(singleton));
+        assert_eq!(owners.len(), 1, "one browser root must own the profile");
     }
 
     #[test]

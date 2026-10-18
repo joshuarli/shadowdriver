@@ -1,12 +1,6 @@
 Prefix: SHD
 Next: 12
 
-### SHD-3 · P2 · Persistent profile cleanup erases its live-owner check
-- **Area:** Concurrency; **Where:** `src/crawler.rs:399-401`, `src/process.rs:284-288,694-705`
-- **Problem:** If an existing persistent browser has no usable DevTools endpoint, cleanup deletes `browser-pid` and Chromium singleton markers before checking ownership. A new browser can then start with the same profile; concurrent profile corruption is unproven.
-- **Recommendation:** Check process ownership before deleting markers and reject occupied profiles with unavailable endpoints.
-- **Fix with:** `lifecycle-concurrency`, `os-boundaries`; **Effort:** M
-
 ### SHD-4 · P2 · Profile removal loses its retry record before file cleanup
 - **Area:** Data; **Where:** `ig/src/database_commands.ts:57-72`
 - **Problem:** A real repro forced media removal to fail after collection and orphan metadata were committed as deleted. A second removal found no posts and could not retry cleanup.
