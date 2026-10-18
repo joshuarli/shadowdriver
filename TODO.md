@@ -1,12 +1,6 @@
 Prefix: SHD
 Next: 12
 
-### SHD-8 · P2 · Error kind depends on words in the message
-- **Area:** Errors; **Where:** `ts/src/cdp.ts:603-614`, `ts/src/pool.ts:1125-1130`, `grab/src/cloner.ts:649`
-- **Problem:** `ensureBrowserError` classifies any message containing “closed”, “websocket”, or “connection” as `connection_dead`. A real helper repro misclassified a page `ProtocolError` containing “connection”; Grab treats that kind as infrastructure failure and may trigger browser recovery.
-- **Recommendation:** Create connection-dead errors at the WebSocket transport boundary and preserve protocol or page errors and their causes.
-- **Fix with:** `error-model`; **Effort:** M
-
 ### SHD-9 · P3 · Import tests do not assert profile scan state
 - **Area:** Tests; **Where:** `ig/tests/import_db.test.ts:18-29`, `ig/src/import_db.ts:124-125`
 - **Problem:** The import test checks only that one `profile_scrape` row exists; changed cursor or timestamp values would pass although import copies those fields.

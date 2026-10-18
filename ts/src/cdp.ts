@@ -29,6 +29,13 @@ export type CdpConnectionRole = "browser_control" | "tab";
 const retainedClosedConnections = 256;
 const recordedCommandTimeouts = 128;
 
+class CdpTransportError extends ProtocolError {
+  constructor(message: string, cause?: unknown) {
+    super(message);
+    if (cause !== undefined) Object.defineProperty(this, "cause", { value: cause });
+  }
+}
+
 export class CdpConnectionRegistry {
   readonly #connections: MutableCdpStats[] = [];
   readonly #retired = empty_cdp_stats();
@@ -204,8 +211,8 @@ export class CdpConnection {
     this.#registry = registry;
     this.#metrics = registry.createConnection(role);
     socket.addEventListener("message", (event) => this.#onMessage(event.data));
-    socket.addEventListener("error", () => this.#failAll(new ProtocolError("CDP WebSocket failed")));
-    socket.addEventListener("close", () => this.#failAll(new ProtocolError("CDP WebSocket closed")));
+    socket.addEventListener("error", (event) => this.#failAll(new CdpTransportError("CDP WebSocket failed", event)));
+    socket.addEventListener("close", (event) => this.#failAll(new CdpTransportError("CDP WebSocket closed", event)));
   }
 
   get closed(): boolean {
@@ -215,14 +222,14 @@ export class CdpConnection {
   static async connect(endpoint: string, timeout = 15_000, registry = new CdpConnectionRegistry(), role: CdpConnectionRole = "browser_control"): Promise<CdpConnection> {
     const socket = new WebSocket(endpoint);
     const connected = new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new ProtocolError(`CDP WebSocket did not open: ${endpoint}`)), timeout);
+      const timer = setTimeout(() => reject(new CdpTransportError(`CDP WebSocket did not open: ${endpoint}`)), timeout);
       socket.addEventListener("open", () => {
         clearTimeout(timer);
         resolve();
       }, { once: true });
-      socket.addEventListener("error", () => {
+      socket.addEventListener("error", (event) => {
         clearTimeout(timer);
-        reject(new ProtocolError(`could not connect to CDP endpoint: ${endpoint}`));
+        reject(new CdpTransportError(`could not connect to CDP endpoint: ${endpoint}`, event));
       }, { once: true });
     });
     try {
@@ -236,7 +243,7 @@ export class CdpConnection {
 
   command(method: string, params: JSONValue = {}, sessionId?: string, timeout = 30_000, signal?: AbortSignal, lateResult?: (value: JSONValue) => void): Promise<JSONValue> {
     if (this.#closed || this.#socket.readyState !== WebSocket.OPEN) {
-      return Promise.reject(new ProtocolError("CDP connection is closed"));
+      return Promise.reject(new CdpTransportError("CDP connection is closed"));
     }
     if (!Number.isFinite(timeout) || timeout < 0) {
       return Promise.reject(new RangeError("timeout must be a finite duration >= 0"));
@@ -271,6 +278,16 @@ export class CdpConnection {
         if (lateResult !== undefined) this.#lateResults.set(id, lateResult);
         reject(error);
       };
+      const rejectBeforeSend = (error: Error): void => {
+        cleanup();
+        const pending = this.#pending.get(id);
+        if (pending !== undefined) {
+          this.#pending.delete(id);
+          this.#metrics.pending_commands -= 1;
+          if (method === "Network.getResponseBody") this.#finishResponseBody(pending);
+        }
+        reject(error);
+      };
       const abort = (): void => fail(asError(signal?.reason, "CDP command aborted"));
       const timer = setTimeout(() => fail(new BrowserError("timeout", `CDP command timed out: ${method}`, undefined, undefined, undefined, "chromium")), Math.min(timeout, 2_147_483_647));
       const tabSessionForResponseBody = method === "Network.getResponseBody" && sessionId !== undefined
@@ -302,22 +319,22 @@ export class CdpConnection {
       const message = sessionId === undefined
         ? { id, method, params }
         : { id, method, params, sessionId };
+      let encoded: string;
       try {
-        const encoded = JSON.stringify(message);
-        this.#socket.send(encoded);
-        const sentBytes = new TextEncoder().encode(encoded).length;
-        this.#metrics.messages_sent += 1;
-        this.#metrics.bytes_sent += sentBytes;
+        encoded = JSON.stringify(message);
       } catch (error) {
-        cleanup();
-        const pending = this.#pending.get(id);
-        if (pending !== undefined) {
-          this.#pending.delete(id);
-          this.#metrics.pending_commands -= 1;
-          if (method === "Network.getResponseBody") this.#finishResponseBody(pending);
-        }
-        reject(asError(error, `could not send CDP command ${method}`));
+        rejectBeforeSend(asError(error, `could not encode CDP command ${method}`));
+        return;
       }
+      try {
+        this.#socket.send(encoded);
+      } catch (error) {
+        rejectBeforeSend(new CdpTransportError(`could not send CDP command ${method}`, error));
+        return;
+      }
+      const sentBytes = new TextEncoder().encode(encoded).length;
+      this.#metrics.messages_sent += 1;
+      this.#metrics.bytes_sent += sentBytes;
     });
   }
 
@@ -350,7 +367,7 @@ export class CdpConnection {
     if (this.#closed) return;
     this.#closed = true;
     this.#socket.close();
-    this.#failAll(new ProtocolError("CDP connection closed"));
+    this.#failAll(new CdpTransportError("CDP connection closed"));
   }
 
   stats(): CdpStats {
@@ -602,22 +619,20 @@ export async function resolveControlEndpoint(controlUrl: string): Promise<string
 
 export function ensureBrowserError(error: unknown, url?: string): BrowserError {
   if (error instanceof BrowserError) return error;
-  const message = error instanceof Error ? error.message : String(error);
+  if (error instanceof CdpTransportError) return browserErrorWithCause("connection_dead", error, url);
   if (error instanceof BackendError) return browserErrorWithCause("backend", error, url);
   if (error instanceof BrowserCrashedError) return browserErrorWithCause("browser_crashed", error, url);
-  if (/closed|websocket|connection/i.test(message)) {
-    return new BrowserError("connection_dead", message, url, undefined, undefined, "chromium");
-  }
   if (error instanceof TypeError && /fetch/i.test(error.message)) {
-    return new BrowserError("backend", message, url, undefined, undefined, "chromium");
+    return browserErrorWithCause("backend", error, url);
   }
-  return new BrowserError("protocol", message, url, undefined, undefined, "chromium");
+  return browserErrorWithCause("protocol", error, url);
 }
 
-function browserErrorWithCause(kind: BrowserErrorKind, cause: Error, url?: string): BrowserError {
-  const error = new BrowserError(kind, cause.message, url, undefined, undefined, "chromium");
-  Object.defineProperty(error, "cause", { value: cause });
-  return error;
+function browserErrorWithCause(kind: BrowserErrorKind, cause: unknown, url?: string): BrowserError {
+  const message = cause instanceof Error ? cause.message : String(cause);
+  const browserError = new BrowserError(kind, message, url, undefined, undefined, "chromium");
+  if (cause !== undefined) Object.defineProperty(browserError, "cause", { value: cause });
+  return browserError;
 }
 
 export function browserFailure(error: unknown): Error {
