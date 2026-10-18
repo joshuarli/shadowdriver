@@ -172,8 +172,8 @@ pub mod sync {
                     return Err(AcquireError::closed());
                 }
                 let listener = self.inner.available.listen();
-                if let Some(permit) = self.try_take() {
-                    return Ok(permit);
+                if self.try_reserve() {
+                    return Ok(SemaphorePermit { inner: &self.inner });
                 }
                 listener.await;
             }
@@ -186,7 +186,7 @@ pub mod sync {
                     return Err(AcquireError::closed());
                 }
                 let listener = self.inner.available.listen();
-                if self.try_take().is_some() {
+                if self.try_reserve() {
                     return Ok(OwnedSemaphorePermit { sem: self });
                 }
                 listener.await;
@@ -203,18 +203,18 @@ pub mod sync {
             if self.closed.load(std::sync::atomic::Ordering::Acquire) {
                 return Err(AcquireError::closed());
             }
-            Ok(self.try_take().map(|_| OwnedSemaphorePermit {
+            Ok(self.try_reserve().then(|| OwnedSemaphorePermit {
                 sem: Arc::clone(self),
             }))
         }
 
-        fn try_take(&self) -> Option<SemaphorePermit<'_>> {
+        fn try_reserve(&self) -> bool {
             let mut permits = self.inner.permits.lock().unwrap();
             if *permits == 0 {
-                return None;
+                return false;
             }
             *permits -= 1;
-            Some(SemaphorePermit { inner: &self.inner })
+            true
         }
     }
 
@@ -486,6 +486,74 @@ pub async fn try_join4<T1, T2, T3, T4, E>(
     )
     .await;
     Ok((r1?, r2?, r3?, r4?))
+}
+
+#[cfg(test)]
+mod semaphore_tests {
+    use super::sync::Semaphore;
+    use futures_lite::future::{block_on, poll_once};
+    use std::pin::pin;
+    use std::sync::Arc;
+
+    #[test]
+    fn owned_acquisition_holds_capacity_until_drop() {
+        block_on(async {
+            let semaphore = Arc::new(Semaphore::new(1));
+            let permit = semaphore.clone().acquire_owned().await.unwrap();
+            let mut waiting = pin!(semaphore.acquire());
+            assert!(poll_once(&mut waiting).await.is_none());
+            assert!(semaphore.try_acquire_owned().unwrap().is_none());
+
+            drop(permit);
+            let borrowed = poll_once(&mut waiting).await.unwrap().unwrap();
+            assert!(semaphore.try_acquire_owned().unwrap().is_none());
+            drop(borrowed);
+
+            let permit = semaphore.try_acquire_owned().unwrap().unwrap();
+            assert!(semaphore.try_acquire_owned().unwrap().is_none());
+            drop(permit);
+        });
+    }
+
+    #[test]
+    fn nonblocking_owned_acquisition_releases_exactly_one_permit() {
+        let semaphore = Arc::new(Semaphore::new(2));
+        for _ in 0..3 {
+            let first = semaphore.try_acquire_owned().unwrap().unwrap();
+            let second = semaphore.try_acquire_owned().unwrap().unwrap();
+            assert!(semaphore.try_acquire_owned().unwrap().is_none());
+
+            drop(first);
+            let replacement = semaphore.try_acquire_owned().unwrap().unwrap();
+            assert!(semaphore.try_acquire_owned().unwrap().is_none());
+
+            drop(second);
+            drop(replacement);
+        }
+    }
+
+    #[test]
+    fn cancelling_owned_waiter_preserves_capacity() {
+        block_on(async {
+            let semaphore = Arc::new(Semaphore::new(1));
+            let borrowed = semaphore.acquire().await.unwrap();
+            {
+                let mut waiting = pin!(semaphore.clone().acquire_owned());
+                assert!(poll_once(&mut waiting).await.is_none());
+            }
+            assert!(semaphore.try_acquire_owned().unwrap().is_none());
+            let mut waiting = pin!(semaphore.clone().acquire_owned());
+            assert!(poll_once(&mut waiting).await.is_none());
+            drop(borrowed);
+
+            let permit = poll_once(&mut waiting).await.unwrap().unwrap();
+            assert!(semaphore.try_acquire_owned().unwrap().is_none());
+            drop(permit);
+            let replacement = semaphore.try_acquire_owned().unwrap().unwrap();
+            assert!(semaphore.try_acquire_owned().unwrap().is_none());
+            drop(replacement);
+        });
+    }
 }
 
 #[cfg(test)]
