@@ -1,12 +1,6 @@
 Prefix: SHD
 Next: 12
 
-### SHD-1 · P1 · Saved HTML leaves executable markup in iframe srcdoc
-- **Area:** Security; **Where:** `grab/src/asset/html.ts:369-375`
-- **Problem:** A real rewriter repro preserved nested `<script>` and `onerror` markup in `iframe[srcdoc]` while reporting zero removals. Opening the mirror may execute captured code; local browser execution was not verified because headless Chromium failed under the macOS sandbox.
-- **Recommendation:** Remove `srcdoc` or sanitize its embedded document; cover nested scripts and handlers.
-- **Fix with:** none; **Effort:** S
-
 ### SHD-2 · P2 · Owned semaphore acquisition releases capacity immediately
 - **Area:** Concurrency; **Where:** `src/rt.rs:189-190,206-208,234-249`; callers: `src/chromium.rs:2064,3021-3025`
 - **Problem:** A real API repro held the first permit from a one-permit semaphore and still acquired a second. The borrowed reservation is dropped before the owned permit, so body reads can exceed their configured limit and capacity can grow as permits drop.
