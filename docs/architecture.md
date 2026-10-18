@@ -155,6 +155,9 @@ CrawlerError
 
 `ProtocolErrorKind` and `BackendErrorKind` identify connection, timeout,
 decode, startup, process, and filesystem failures.
+`CrawlerTab::ready()` and `CrawlerTab::navigate(..., "complete", ...)` return
+`ProtocolErrorKind::CommandTimeout` when readiness is not reached by the
+requested deadline.
 
 The render API uses `BrowserError` for page and infrastructure failures,
 including HTTP status, timeout, connection, protocol, crash, and backend

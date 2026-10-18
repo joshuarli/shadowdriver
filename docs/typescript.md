@@ -13,6 +13,10 @@ capture programs with the Rust implementation, including form values, shadow
 DOM, canvas data, stylesheet reconstruction, and readiness checks.
 `sleep()` and `think()` accept an optional final `AbortSignal` to cancel a
 pending delay.
+`Tab.ready()` rejects with `BrowserError` kind `timeout` when readiness misses
+its deadline. `Tab.navigate()` does the same when its requested load or
+readiness condition misses the timeout; `wait: "complete"` uses one deadline
+for both the load event and readiness checks.
 
 The implementation supports typed render policies and policy hashes, strict
 screenshot stability, and page/frame/worker network controls. A render

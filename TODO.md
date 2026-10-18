@@ -1,12 +1,6 @@
 Prefix: SHD
 Next: 12
 
-### SHD-7 · P2 · Navigation reports success when its wait condition times out
-- **Area:** Errors; **Where:** `src/crawler.rs:575-583`, `ts/src/browser.ts:920-939,953-964`
-- **Problem:** Rust `ready` returns `Ok(())` after its deadline. TypeScript load and readiness deadlines also expire without rejection, so `wait: "complete"` can resolve early and may spend the full timeout in both phases.
-- **Recommendation:** Use one absolute deadline for the requested condition and return a typed timeout when it is not reached.
-- **Fix with:** `error-model`, `api-surface-and-module-boundaries`; **Effort:** M
-
 ### SHD-8 · P2 · Error kind depends on words in the message
 - **Area:** Errors; **Where:** `ts/src/cdp.ts:603-614`, `ts/src/pool.ts:1125-1130`, `grab/src/cloner.ts:649`
 - **Problem:** `ensureBrowserError` classifies any message containing “closed”, “websocket”, or “connection” as `connection_dead`. A real helper repro misclassified a page `ProtocolError` containing “connection”; Grab treats that kind as infrastructure failure and may trigger browser recovery.

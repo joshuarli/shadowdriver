@@ -2,6 +2,7 @@ import { resolveEndpointWithRetry } from "./browser_discovery.ts";
 import {
   BackendError,
   BrowserCrashedError,
+  BrowserError,
   BrowserInUseError,
   ChromiumStartupEnvironment,
   ProtocolError,
@@ -32,6 +33,10 @@ export const DEFAULT_USER_AGENT =
 const PROFILE_RECORD = ".shadowdriver-session.json";
 const EXTENSION_TARGET_TIMEOUT_MS = 5_000;
 const EXTENSION_TARGET_POLL_INTERVAL_MS = 100;
+
+function waitTimeoutError(condition: string, timeout: number): BrowserError {
+  return new BrowserError("timeout", `${condition} timed out after ${timeout}s`, undefined, undefined, undefined, "chromium");
+}
 
 interface ProfileRecord {
   pid: number;
@@ -919,13 +924,15 @@ export class Tab {
 
   async navigate(url: string, wait: "none" | "interactive" | "complete" = "none", timeout = 15): Promise<void> {
     validateDuration(timeout, "timeout");
+    const deadline = wait === "none" ? undefined : performance.now() + timeout * 1000;
     const eventName = wait === "interactive" ? Page.events.domContentEventFired : Page.events.loadEventFired;
     let unsubscribe: (() => void) | undefined;
-    const event = wait === "none" ? undefined : new Promise<void>((resolve) => {
-      unsubscribe = this.#connection.subscribe(eventName, () => resolve(), this.#sessionId);
+    const event = wait === "none" ? undefined : new Promise<number>((resolve) => {
+      unsubscribe = this.#connection.subscribe(eventName, () => resolve(performance.now()), this.#sessionId);
     });
     try {
-      const result = await this.send(Page.navigate({ url }), timeout);
+      const navigationTimeout = deadline === undefined ? timeout : Math.max(0, (deadline - performance.now()) / 1000);
+      const result = await this.send(Page.navigate({ url }), navigationTimeout);
       this.#mainFrameId = result.frameId;
       const errorText = jsonString(result, "errorText");
       if (errorText !== "") throw new ProtocolError(`navigation failed for ${url}: ${errorText}`);
@@ -933,10 +940,17 @@ export class Tab {
         const controller = new AbortController();
         const abort = (): void => controller.abort(this.#signal?.reason);
         this.#signal?.addEventListener("abort", abort, { once: true });
-        try { await Promise.race([event, delay(timeout * 1000, controller.signal)]); }
+        const remaining = Math.max(0, deadline! - performance.now());
+        try {
+          const eventTime = await Promise.race([
+            event,
+            delay(remaining, controller.signal).then(() => { throw waitTimeoutError("navigation wait", timeout); }),
+          ]);
+          if (eventTime > deadline!) throw waitTimeoutError("navigation wait", timeout);
+        }
         finally { controller.abort(); this.#signal?.removeEventListener("abort", abort); }
       }
-      if (wait === "complete") await this.ready(timeout);
+      if (wait === "complete") await this.#waitReady(timeout, false, deadline);
     } finally {
       unsubscribe?.();
     }
@@ -950,21 +964,25 @@ export class Tab {
     await this.#waitReady(timeout, true);
   }
 
-  async #waitReady(timeout: number, documentOnly: boolean): Promise<void> {
+  async #waitReady(timeout: number, documentOnly: boolean, requestedDeadline?: number): Promise<void> {
     validateDuration(timeout, "timeout");
-    const deadline = performance.now() + timeout * 1000;
+    const deadline = requestedDeadline ?? performance.now() + timeout * 1000;
     while (performance.now() < deadline) {
       try {
         const state = await this.evaluate(documentOnly ? "document.readyState" : TAB_READINESS, Math.max(0, (deadline - performance.now()) / 1000));
+        if (performance.now() > deadline) throw waitTimeoutError(documentOnly ? "document readiness" : "tab readiness", timeout);
         if (documentOnly ? state === "complete" : isRecord(state) && state.documentReady === true && ["pendingTimers", "pendingAnimationFrames", "pendingNetwork", "pendingXhr"].every((field) => state[field] === 0)) return;
       } catch (error) {
         this.#signal.throwIfAborted();
         if (error instanceof Error && /execution context|cannot find context/i.test(error.message)) continue;
-        if (error instanceof Error && /timed out/i.test(error.message)) return;
+        if (error instanceof BrowserError && error.kind === "timeout" && performance.now() >= deadline) {
+          throw waitTimeoutError(documentOnly ? "document readiness" : "tab readiness", timeout);
+        }
         throw error;
       }
       await delay(Math.min(100, Math.max(0, deadline - performance.now())), this.#signal);
     }
+    throw waitTimeoutError(documentOnly ? "document readiness" : "tab readiness", timeout);
   }
 
   async evaluate(js: string, timeout = 30): Promise<JSONValue> {
