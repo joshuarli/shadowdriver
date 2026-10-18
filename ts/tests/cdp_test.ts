@@ -1,7 +1,7 @@
-import { CdpConnection } from "../src/cdp.ts";
+import { CdpConnection, ensureBrowserError } from "../src/cdp.ts";
 import { ProtocolError } from "../mod.ts";
 import type { JSONValue } from "../src/types.ts";
-import { CdpPeer, equal, rejects } from "./support.ts";
+import { CdpPeer, assert, equal, rejects } from "./support.ts";
 
 Deno.test("CdpConnection rejects a response without a result or an error", async () => {
   const peer = new CdpPeer((command, _peer, socket) => socket.send(JSON.stringify({ id: command.id })));
@@ -19,6 +19,26 @@ Deno.test("CdpConnection closes on malformed JSON and rejects subsequent command
     await rejects(() => connection.command("Browser.getVersion", {}, undefined, 50), (error) => error instanceof ProtocolError);
     equal(peer.commands.length, before);
   } finally { connection.close(); await peer.close(); }
+});
+
+Deno.test("CdpConnection marks transport closure as infrastructure and preserves its cause", async () => {
+  const peer = new CdpPeer();
+  const connection = await CdpConnection.connect(peer.endpoint);
+  const pending = connection.command("test.pending");
+  const transportFailure = rejects(() => pending, (error) => error instanceof ProtocolError);
+  try {
+    await peer.disconnect();
+    const transportError = await transportFailure;
+    assert(transportError instanceof ProtocolError);
+    const browserError = ensureBrowserError(transportError, "https://example.com/");
+    equal(browserError.kind, "connection_dead");
+    assert(browserError.is_infrastructure());
+    assert(transportError.cause instanceof Event);
+    assert(browserError.cause === transportError);
+  } finally {
+    connection.close();
+    await peer.close();
+  }
 });
 
 Deno.test("CdpConnection routes replies by id and events by session", async () => {

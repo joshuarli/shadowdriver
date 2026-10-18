@@ -22,6 +22,7 @@ import {
   HookFailurePolicy,
   HookPhase,
   NetworkAccessPolicy,
+  ProtocolError,
   ReadinessReason,
   RenderError,
   RenderPolicy,
@@ -1123,10 +1124,12 @@ function toBrowserError(error: unknown, url: string): BrowserError {
 }
 
 function browserAcquisitionError(error: unknown, url?: string): BrowserError {
-  if (error instanceof BackendError || error instanceof BrowserCrashedError || error instanceof BrowserError) {
+  if (error instanceof BackendError || error instanceof BrowserCrashedError || error instanceof BrowserError || error instanceof ProtocolError) {
     const browserError = ensureBrowserError(error);
     if (url === undefined || browserError.url !== undefined) return browserError;
-    return new BrowserError(browserError.kind, browserError.message, url, browserError.status, browserError.response, browserError.backend, browserError.code);
+    const failure = new BrowserError(browserError.kind, browserError.message, url, browserError.status, browserError.response, browserError.backend, browserError.code);
+    if (browserError.cause !== undefined) Object.defineProperty(failure, "cause", { value: browserError.cause });
+    return failure;
   }
   const failure = new BrowserError("backend", error instanceof Error ? error.message : String(error), url, undefined, undefined, "chromium");
   Object.defineProperty(failure, "cause", { value: error });

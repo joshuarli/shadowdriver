@@ -1,4 +1,4 @@
-import { BackendError, BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, HookFailurePolicy, HookPhase, NetworkAccessPolicy, Pool, RenderError, RenderPolicy, ScriptHook, sha256HexSync } from "../mod.ts";
+import { BackendError, BrowserCommonOptions, BrowserError, BrowserOptions, ChromiumBackendOptions, HookFailurePolicy, HookPhase, NetworkAccessPolicy, Pool, ProtocolError, RenderError, RenderPolicy, ScriptHook, sha256HexSync } from "../mod.ts";
 import { CdpPeer, assert, equal, rejects } from "./support.ts";
 
 const scratchDir = new URL("../../.work/tmp/", import.meta.url).pathname;
@@ -462,6 +462,40 @@ Deno.test("Pool classifies structured backend and browser-crash errors without d
   equal(crashedError.kind, "browser_crashed");
   assert(crashedError.is_infrastructure());
   assert(crashedError.cause === crashed);
+});
+
+Deno.test("Pool keeps page protocol errors that mention connections out of infrastructure failures", async () => {
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Page.enable") {
+      socket.send(JSON.stringify({ id: command.id, error: { code: -1, message: "page connection is unavailable" } }));
+    } else peer.respond(command, socket);
+  });
+  const pool = await Pool.create(options(peer));
+  try {
+    const failure = await rejects(() => pool.render("https://example.com/"), (error) => error instanceof RenderError);
+    assert(failure instanceof RenderError);
+    equal(failure.error.kind, "protocol");
+    assert(!failure.error.is_infrastructure());
+    assert(failure.error.cause instanceof ProtocolError);
+  } finally { await pool.terminate(); await peer.close(); }
+});
+
+Deno.test("Pool classifies a WebSocket close during creation as a dead connection", async () => {
+  let versionRequested = false;
+  const peer = new CdpPeer((command, _peer, socket) => {
+    if (command.method === "Browser.getVersion") {
+      versionRequested = true;
+      socket.close();
+    } else peer.respond(command, socket);
+  });
+  try {
+    const failure = await rejects(() => Pool.create(options(peer)), (error) => error instanceof BrowserError);
+    assert(failure instanceof BrowserError);
+    assert(versionRequested);
+    equal(failure.kind, "connection_dead");
+    assert(failure.cause instanceof ProtocolError);
+    assert(failure.cause.cause instanceof Event);
+  } finally { await peer.close(); }
 });
 
 Deno.test("Pool maps an empty Chromium target id to the backend render category", async () => {
