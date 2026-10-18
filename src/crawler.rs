@@ -579,13 +579,27 @@ impl CrawlerTab {
 
     pub async fn ready(&self, timeout: Duration) -> Result<(), CrawlerError> {
         let deadline = crate::rt::Instant::now() + timeout;
-        while crate::rt::Instant::now() < deadline {
-            if tab_readiness_ready(&self.evaluate(tab_readiness_js()).await?) {
+        loop {
+            let remaining = deadline.saturating_duration_since(crate::rt::Instant::now());
+            if remaining.is_zero() {
+                return Err(tab_readiness_timeout(timeout));
+            }
+            let readiness = match rt::timeout(remaining, self.evaluate(tab_readiness_js())).await {
+                Ok(readiness) => readiness?,
+                Err(_) => return Err(tab_readiness_timeout(timeout)),
+            };
+            if crate::rt::Instant::now() >= deadline {
+                return Err(tab_readiness_timeout(timeout));
+            }
+            if tab_readiness_ready(&readiness) {
                 return Ok(());
             }
-            crate::rt::sleep(Duration::from_millis(100)).await;
+            let remaining = deadline.saturating_duration_since(crate::rt::Instant::now());
+            if remaining.is_zero() {
+                return Err(tab_readiness_timeout(timeout));
+            }
+            crate::rt::sleep(remaining.min(Duration::from_millis(100))).await;
         }
-        Ok(())
     }
 
     pub async fn evaluate(&self, js: &str) -> Result<json::Value, CrawlerError> {
@@ -1023,6 +1037,13 @@ fn tab_readiness_ready(value: &json::Value) -> bool {
     .iter()
     .all(|field| get_field(value, field).as_u64().unwrap_or(0) == 0);
     document_ready && pending
+}
+
+fn tab_readiness_timeout(timeout: Duration) -> CrawlerError {
+    CrawlerError::protocol(
+        ProtocolErrorKind::CommandTimeout,
+        format!("tab readiness timed out after {timeout:?}"),
+    )
 }
 
 fn add_chromium_handler(conn: &CdpConnection, method: &str, handler: EventHandler) -> HandlerGuard {
@@ -1954,6 +1975,66 @@ mod tests {
 
         let loading = obj(&[("documentReady", json::Value::Bool(false))]);
         assert!(!tab_readiness_ready(&loading));
+    }
+
+    #[test]
+    fn ready_reports_a_typed_timeout_when_the_condition_does_not_settle() {
+        let peer = FakePeer::start(Handshake::Valid);
+        let tab = test_tab(connected_fake_peer(&peer), "session-a");
+        let cleanup_tab = tab.clone();
+        let operation = crate::rt::spawn(async move {
+            tab.ready(Duration::from_millis(20)).await
+        });
+
+        async_io::block_on(async {
+            let request = peer.read_text().await;
+            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            assert_eq!(command["method"], "Runtime.evaluate");
+            peer.reply(
+                request_id(&request),
+                json!({"result": {"type": "object", "value": {"documentReady": false}}}),
+            )
+            .await;
+        });
+
+        let error = async_io::block_on(operation)
+            .expect("operation task")
+            .expect_err("an unsatisfied readiness condition must time out");
+        assert!(matches!(error, CrawlerError::Protocol(ProtocolError { kind: ProtocolErrorKind::CommandTimeout, .. })));
+        close_test_connection(cleanup_tab);
+    }
+
+    #[test]
+    fn navigate_complete_reports_readiness_timeout() {
+        let peer = FakePeer::start(Handshake::Valid);
+        let tab = test_tab(connected_fake_peer(&peer), "session-a");
+        let cleanup_tab = tab.clone();
+        let operation = crate::rt::spawn(async move {
+            tab.navigate("https://example.com", "complete", Duration::from_millis(20))
+                .await
+        });
+
+        async_io::block_on(async {
+            let request = peer.read_text().await;
+            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            assert_eq!(command["method"], "Page.navigate");
+            peer.reply(request_id(&request), json!({"frameId": "main"})).await;
+
+            let request = peer.read_text().await;
+            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            assert_eq!(command["method"], "Runtime.evaluate");
+            peer.reply(
+                request_id(&request),
+                json!({"result": {"type": "object", "value": {"documentReady": false}}}),
+            )
+            .await;
+        });
+
+        let error = async_io::block_on(operation)
+            .expect("operation task")
+            .expect_err("navigate complete must report an unsatisfied readiness condition");
+        assert!(matches!(error, CrawlerError::Protocol(ProtocolError { kind: ProtocolErrorKind::CommandTimeout, .. })));
+        close_test_connection(cleanup_tab);
     }
 
     #[test]

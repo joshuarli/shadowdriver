@@ -1,4 +1,4 @@
-import { BackendError, Browser, BrowserCrashedError, ChromiumStartupEnvironment, ProtocolError, browser_session, chromium_startup_environment, ensure_browser } from "../mod.ts";
+import { BackendError, Browser, BrowserCrashedError, BrowserError, ChromiumStartupEnvironment, ProtocolError, browser_session, chromium_startup_environment, ensure_browser } from "../mod.ts";
 import { wait_browser_window_exit_with_processes } from "../src/browser.ts";
 import { browser_recovery_state } from "../src/browser.ts";
 import { CdpPeer, assert, equal, rejects } from "./support.ts";
@@ -42,6 +42,61 @@ Deno.test("Tab validates command timeouts and all block pattern fields before se
       (error) => error instanceof TypeError,
     );
     equal(peer.commands.filter((command) => command.method === "Page.getFrameTree" || command.method === "Network.setBlockedURLs"), []);
+  } finally { await tab.close(); await browser.close(); await peer.close(); }
+});
+
+Deno.test("Tab.ready rejects when readiness is not reached before its deadline", async () => {
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Runtime.evaluate") {
+      peer.reply(command, socket, { result: { type: "object", value: { documentReady: false, pendingTimers: 0, pendingAnimationFrames: 0, pendingNetwork: 0, pendingXhr: 0 } } });
+      return;
+    }
+    peer.respond(command, socket);
+  });
+  const browser = await Browser.connect({ control_url: peer.endpoint });
+  const tab = await browser.new_tab();
+  try {
+    await rejects(() => tab.ready(0.02), (error) => error instanceof BrowserError && error.kind === "timeout");
+    equal(peer.commands.filter((command) => command.method === "Runtime.evaluate").length, 1);
+  } finally { await tab.close(); await browser.close(); await peer.close(); }
+});
+
+Deno.test("Tab.navigate rejects when the requested load event misses its deadline", async () => {
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Page.navigate") {
+      peer.reply(command, socket, { frameId: "main" });
+      return;
+    }
+    peer.respond(command, socket);
+  });
+  const browser = await Browser.connect({ control_url: peer.endpoint });
+  const tab = await browser.new_tab();
+  try {
+    await rejects(() => tab.navigate("https://example.com", "complete", 0.02), (error) => error instanceof BrowserError && error.kind === "timeout");
+    equal(peer.commands.filter((command) => command.method === "Runtime.evaluate").length, 0);
+  } finally { await tab.close(); await browser.close(); await peer.close(); }
+});
+
+Deno.test("Tab.navigate shares one deadline across load and readiness waits", async () => {
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Page.navigate") {
+      setTimeout(() => peer.event(socket, "Page.loadEventFired", { timestamp: 1 }, command.sessionId), 150);
+      peer.reply(command, socket, { frameId: "main" });
+      return;
+    }
+    if (command.method === "Runtime.evaluate") {
+      peer.reply(command, socket, { result: { type: "object", value: { documentReady: false, pendingTimers: 0, pendingAnimationFrames: 0, pendingNetwork: 0, pendingXhr: 0 } } });
+      return;
+    }
+    peer.respond(command, socket);
+  });
+  const browser = await Browser.connect({ control_url: peer.endpoint });
+  const tab = await browser.new_tab();
+  try {
+    const started = performance.now();
+    await rejects(() => tab.navigate("https://example.com", "complete", 0.3), (error) => error instanceof BrowserError && error.kind === "timeout");
+    assert(performance.now() - started < 390, "navigation exceeded its shared load/readiness deadline");
+    assert(peer.commands.some((command) => command.method === "Runtime.evaluate"), "readiness was not checked after the load event");
   } finally { await tab.close(); await browser.close(); await peer.close(); }
 });
 
