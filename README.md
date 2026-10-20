@@ -39,18 +39,20 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 ## Deno TypeScript
 
-Install Deno 2. Make bootstraps the pinned pnpm 11.0.2 under `.work/` when it
-checks the TypeScript packages. The SDK is source in this repository. To
-install its dependencies and import `./mod.ts` from a file in `ts/`:
-
-The `grab/` and `ig/` directories contain TypeScript applications that use the
-SDK. See their READMEs for application setup.
+Install Deno 2 and run `make install` to install the package dependencies and
+the `ig` and `grab` commands under `~/.local/bin`. Set `PREFIX` to change the
+install prefix, or `BIN_DIR` to choose another command directory. Add that
+directory to `PATH` if needed. The SDK is source in this repository. Import
+`./mod.ts` from a file in `ts/`:
 
 ```sh
-make pnpm-bootstrap
-cd ts
-../.work/pnpm/bin/pnpm install --frozen-lockfile
+make install
+grab https://example.com
+ig login
 ```
+
+To install only the TypeScript SDK dependencies for development, run
+`make ts-deps`.
 
 ```ts
 import { browser_session } from "./mod.ts";
