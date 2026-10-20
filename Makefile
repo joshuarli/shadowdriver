@@ -35,9 +35,9 @@ install-deps: pnpm-bootstrap
 
 install-shims:
 	mkdir -p "$(BIN_DIR)"
-	printf '%s\n' '#!/bin/sh' 'case "$$1" in' '  serve) shift; exec "$(CURDIR)/.work/pnpm/bin/pnpm" --dir "$(CURDIR)/ig" run serve -- "$$@" ;;' '  *) exec "$(CURDIR)/.work/pnpm/bin/pnpm" --dir "$(CURDIR)/ig" run start -- "$$@" ;;' 'esac' > "$(BIN_DIR)/ig"
+	printf '%s\n' '#!/bin/sh' 'case "$$1" in' '  serve) shift; exec "$(CURDIR)/.work/pnpm/bin/pnpm" --dir "$(CURDIR)/ig" run serve "$$@" ;;' '  *) exec "$(CURDIR)/.work/pnpm/bin/pnpm" --dir "$(CURDIR)/ig" run start "$$@" ;;' 'esac' > "$(BIN_DIR)/ig"
 	chmod +x "$(BIN_DIR)/ig"
-	printf '%s\n' '#!/bin/sh' 'exec "$(CURDIR)/.work/pnpm/bin/pnpm" --dir "$(CURDIR)/grab" run start -- "$$@"' > "$(BIN_DIR)/grab"
+	printf '%s\n' '#!/bin/sh' 'exec "$(CURDIR)/.work/pnpm/bin/pnpm" --dir "$(CURDIR)/grab" run start "$$@"' > "$(BIN_DIR)/grab"
 	chmod +x "$(BIN_DIR)/grab"
 	@printf 'Installed ig and grab in %s\n' "$(BIN_DIR)"
 
