@@ -26,7 +26,6 @@
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
 
 use rustc_hash::FxHashMap;
 use shadowdriver_cdp_protocol::{CdpError, CdpErrorKind};
@@ -41,7 +40,6 @@ pub(crate) struct PendingEntry {
     pub(crate) class: CommandClass,
     pub(crate) method: Arc<str>,
     pub(crate) session_id: Option<Arc<str>>,
-    pub(crate) started: Instant,
 }
 
 impl PendingEntry {
@@ -79,6 +77,7 @@ impl PendingRegistry {
     }
 
     /// Number of commands awaiting a response.
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.in_flight.load(Ordering::Acquire) as usize
     }
@@ -89,7 +88,7 @@ impl PendingRegistry {
     /// caller reports a rejection instead of losing the channel.
     pub(crate) fn insert(&self, id: u64, entry: PendingEntry) -> Result<(), InsertError> {
         if self.reserve_slot().is_err() {
-            return Err(InsertError::Full(entry));
+            return Err(InsertError::Full);
         }
         let mut shard = lock_registry(self.shard(id), &self.metrics, Registry::Pending);
         if shard.contains_key(&id) {
@@ -257,50 +256,12 @@ impl PendingRegistry {
         }
     }
 
-    /// Diagnostic view of what is still outstanding, for render traces.
-    pub(crate) fn evidence(&self, limit: usize) -> serde_json::Value {
-        let mut outstanding: Vec<(u64, Arc<str>, Option<Arc<str>>, u64)> = Vec::new();
-        for shard in &self.shards {
-            let shard = lock_registry(shard, &self.metrics, Registry::Pending);
-            for (id, entry) in shard.iter() {
-                if outstanding.len() >= limit {
-                    break;
-                }
-                outstanding.push((
-                    *id,
-                    Arc::clone(&entry.method),
-                    entry.session_id.clone(),
-                    entry
-                        .started
-                        .elapsed()
-                        .as_millis()
-                        .min(u128::from(u64::MAX)) as u64,
-                ));
-            }
-        }
-        outstanding.sort_by_key(|(id, ..)| *id);
-        let commands: Vec<serde_json::Value> = outstanding
-            .iter()
-            .map(|(id, method, session_id, elapsed_ms)| {
-                serde_json::json!({
-                    "id": id,
-                    "method": method.as_ref(),
-                    "sessionId": session_id.as_deref(),
-                    "elapsedMs": elapsed_ms,
-                })
-            })
-            .collect();
-        serde_json::json!({
-            "inFlight": self.len(),
-            "commands": commands,
-        })
-    }
 }
 
 /// Why an entry could not be registered.
 pub(crate) enum InsertError {
     /// The in-flight bound was reached.
-    Full(PendingEntry),
+    Full,
     /// An entry already exists for this id; the id allocator is broken.
     DuplicateId(PendingEntry),
 }
@@ -308,7 +269,7 @@ pub(crate) enum InsertError {
 impl InsertError {
     pub(crate) fn into_error(self) -> CdpError {
         match self {
-            Self::Full(_) => CdpError::overloaded(format!(
+            Self::Full => CdpError::overloaded(format!(
                 "CDP connection already has {} commands in flight",
                 crate::cdp::MAX_IN_FLIGHT_COMMANDS
             )),
@@ -333,7 +294,6 @@ pub(crate) struct PendingGuard {
     registry: Arc<PendingRegistry>,
     id: u64,
     method: Arc<str>,
-    class: CommandClass,
     settled: bool,
 }
 
@@ -352,7 +312,6 @@ impl PendingGuard {
             class,
             method: Arc::clone(&method),
             session_id,
-            started: Instant::now(),
         };
         registry
             .insert(id, entry)
@@ -362,23 +321,10 @@ impl PendingGuard {
                 registry: Arc::clone(registry),
                 id,
                 method,
-                class,
                 settled: false,
             },
             rx,
         ))
-    }
-
-    pub(crate) fn id(&self) -> u64 {
-        self.id
-    }
-
-    pub(crate) fn method(&self) -> &str {
-        &self.method
-    }
-
-    pub(crate) fn class(&self) -> CommandClass {
-        self.class
     }
 
     /// Complete this command with `outcome`.
@@ -613,23 +559,4 @@ mod tests {
         assert_eq!(registry.len(), 0, "clearing the guards releases the bound");
     }
 
-    #[test]
-    fn evidence_reports_what_is_outstanding_without_holding_the_lock() {
-        let (registry, _metrics) = registry();
-        let (guard, _rx) = PendingGuard::register(
-            &registry,
-            11,
-            Arc::from("Runtime.evaluate"),
-            CommandClass::Other,
-            Some(Arc::from("session-a")),
-        )
-        .expect("registration");
-
-        let evidence = registry.evidence(8);
-        assert_eq!(evidence["inFlight"], 1);
-        assert_eq!(evidence["commands"][0]["id"], 11);
-        assert_eq!(evidence["commands"][0]["method"], "Runtime.evaluate");
-        assert_eq!(evidence["commands"][0]["sessionId"], "session-a");
-        drop(guard);
-    }
 }

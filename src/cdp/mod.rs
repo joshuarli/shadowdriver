@@ -41,9 +41,8 @@
 //! writer tasks hold only weak references. Dropping the last handle therefore
 //! tears the connection down instead of leaking it through a task that owns
 //! itself. [`Connection::close`] initiates teardown synchronously (so cleanup
-//! never depends on the command queue draining), and [`Connection::closed`]
-//! awaits the durable completion of it. The first terminal reason wins: later
-//! observations cannot rewrite why the connection died.
+//! never depends on the command queue draining). The first terminal reason
+//! wins: later observations cannot rewrite why the connection died.
 //!
 //! # Nothing is unbounded
 //!

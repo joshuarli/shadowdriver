@@ -405,9 +405,8 @@ fn clear_browser_pid(profile_dir: &Path) {
 pub fn terminate_profile_processes(profile_dir: &Path) {
     let mut roots: Vec<u32> = profile_process_commands(profile_dir).iter()
         .filter_map(|command| command.split_whitespace().next()?.parse().ok()).collect();
-    if let Some(pid) = read_browser_pid(profile_dir).filter(|pid| profile_pid_owned(*pid, profile_dir)) {
-        if !roots.contains(&pid) { roots.push(pid); }
-    }
+    if let Some(pid) = read_browser_pid(profile_dir).filter(|pid| profile_pid_owned(*pid, profile_dir))
+        && !roots.contains(&pid) { roots.push(pid); }
     for pid in roots.iter().copied() {
         if !profile_pid_owned(pid, profile_dir) { continue; }
         let descendants = descendant_pids(pid);
@@ -494,6 +493,101 @@ fn walk_for_tracking_files(root: &Path, max_depth: usize, out: &mut Vec<PathBuf>
         let path = entry.path();
         if path.is_dir() && !path.file_name().is_some_and(|n| n == "." || n == "..") {
             walk_for_tracking_files(&path, max_depth - 1, out);
+        }
+    }
+}
+
+type CleanupJob = std::sync::Arc<crate::rt::sync::AsyncMutex<Option<std::pin::Pin<Box<crate::rt::BlockingJoinHandle<()>>>>>>;
+static CLEANUP_JOBS: std::sync::Mutex<Vec<(PathBuf, std::sync::Arc<()>, CleanupJob)>> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) async fn wait_for_browser_cleanup(profile: &Path) {
+    let jobs: Vec<_> = CLEANUP_JOBS.lock().unwrap().iter()
+        .filter(|(path, _, _)| path == profile).map(|(_, _, job)| job.clone()).collect();
+    for job in jobs {
+        // Keep the lock through completion: concurrent acquirers of this
+        // profile must all observe the same cleanup before launching again.
+        let mut handle = job.lock().await;
+        if let Some(pending) = handle.as_mut()
+            && let Err(error) = pending.as_mut().await { tracing::error!(%error, "browser cleanup worker failed"); }
+        *handle = None;
+        CLEANUP_JOBS.lock().unwrap().retain(|(_, _, queued)| !std::sync::Arc::ptr_eq(queued, &job));
+    }
+}
+
+pub(crate) struct BrowserChild {
+    child: Option<std::process::Child>,
+    profile: PathBuf,
+}
+
+impl BrowserChild {
+    pub(crate) fn new(child: std::process::Child, profile: PathBuf) -> Self {
+        Self { child: Some(child), profile }
+    }
+    pub(crate) fn id(&self) -> u32 { self.child.as_ref().unwrap().id() }
+    pub(crate) fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.child.as_mut().unwrap().try_wait()
+    }
+    pub(crate) fn into_child(mut self) -> std::process::Child { self.child.take().unwrap() }
+    pub(crate) async fn terminate(self) {
+        let profile = self.profile.clone();
+        drop(self);
+        wait_for_browser_cleanup(&profile).await;
+    }
+}
+
+pub(crate) fn cleanup_chromium_profile(profile_dir: &Path) {
+    for file in &[
+        "SingletonLock",
+        "SingletonSocket",
+        "SingletonCookie",
+        "DevToolsActivePort",
+        "devtools-port",
+        "browser-pid",
+    ] {
+        let path = profile_dir.join(file);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&path);
+    }
+}
+
+fn reap_browser(mut child: std::process::Child, profile: PathBuf) {
+    let pid = child.id();
+    let descendants = descendant_pids(pid);
+    kill_process_group(pid);
+    for descendant in descendants { kill_process(descendant); }
+    if let Err(error) = child.wait() { tracing::error!(%error, "reap Chromium child failed"); return; }
+    if read_browser_pid(&profile) == Some(pid) {
+        // Finish profile cleanup inside the registered reaper so a new
+        // launch cannot race old cleanup after acquiring the same profile.
+        cleanup_chromium_profile(&profile);
+    }
+}
+
+// Completion removes tracking even when a cancelled caller never acquires
+// this profile again. The registry lock covers insertion and thread spawn,
+// so a fast worker cannot finish before its record is present.
+struct CleanupCompletion(std::sync::Arc<()>);
+
+impl Drop for CleanupCompletion {
+    fn drop(&mut self) {
+        CLEANUP_JOBS.lock().unwrap().retain(|(_, token, _)| !std::sync::Arc::ptr_eq(token, &self.0));
+    }
+}
+
+impl Drop for BrowserChild {
+    fn drop(&mut self) {
+        if let Some(child) = self.child.take() {
+            let profile = self.profile.clone();
+            let cleanup_profile = profile.clone();
+            let token = std::sync::Arc::new(());
+            let completion_token = token.clone();
+            let mut jobs = CLEANUP_JOBS.lock().unwrap();
+            let job = crate::rt::spawn_blocking(move || {
+                let _completion = CleanupCompletion(completion_token);
+                reap_browser(child, cleanup_profile);
+            });
+            jobs.push((profile, token, std::sync::Arc::new(
+                crate::rt::sync::AsyncMutex::new(Some(Box::pin(job))))));
         }
     }
 }
@@ -650,100 +744,4 @@ mod ownership_tests {
         std::fs::remove_dir_all(profile).unwrap();
     }
 
-}
-
-type CleanupJob = std::sync::Arc<crate::rt::sync::AsyncMutex<Option<std::pin::Pin<Box<crate::rt::BlockingJoinHandle<()>>>>>>;
-static CLEANUP_JOBS: std::sync::Mutex<Vec<(PathBuf, std::sync::Arc<()>, CleanupJob)>> = std::sync::Mutex::new(Vec::new());
-
-pub(crate) async fn wait_for_browser_cleanup(profile: &Path) {
-    let jobs: Vec<_> = CLEANUP_JOBS.lock().unwrap().iter()
-        .filter(|(path, _, _)| path == profile).map(|(_, _, job)| job.clone()).collect();
-    for job in jobs {
-        // Keep the lock through completion: concurrent acquirers of this
-        // profile must all observe the same cleanup before launching again.
-        let mut handle = job.lock().await;
-        if let Some(pending) = handle.as_mut() {
-            if let Err(error) = pending.as_mut().await { tracing::error!(%error, "browser cleanup worker failed"); }
-        }
-        *handle = None;
-        CLEANUP_JOBS.lock().unwrap().retain(|(_, _, queued)| !std::sync::Arc::ptr_eq(queued, &job));
-    }
-}
-
-pub(crate) struct BrowserChild {
-    child: Option<std::process::Child>,
-    profile: PathBuf,
-}
-
-impl BrowserChild {
-    pub(crate) fn new(child: std::process::Child, profile: PathBuf) -> Self {
-        Self { child: Some(child), profile }
-    }
-    pub(crate) fn id(&self) -> u32 { self.child.as_ref().unwrap().id() }
-    pub(crate) fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
-        self.child.as_mut().unwrap().try_wait()
-    }
-    pub(crate) fn into_child(mut self) -> std::process::Child { self.child.take().unwrap() }
-    pub(crate) async fn terminate(self) {
-        let profile = self.profile.clone();
-        drop(self);
-        wait_for_browser_cleanup(&profile).await;
-    }
-}
-
-pub(crate) fn cleanup_chromium_profile(profile_dir: &Path) {
-    for file in &[
-        "SingletonLock",
-        "SingletonSocket",
-        "SingletonCookie",
-        "DevToolsActivePort",
-        "devtools-port",
-        "browser-pid",
-    ] {
-        let path = profile_dir.join(file);
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_dir_all(&path);
-    }
-}
-
-fn reap_browser(mut child: std::process::Child, profile: PathBuf) {
-    let pid = child.id();
-    let descendants = descendant_pids(pid);
-    kill_process_group(pid);
-    for descendant in descendants { kill_process(descendant); }
-    if let Err(error) = child.wait() { tracing::error!(%error, "reap Chromium child failed"); return; }
-    if read_browser_pid(&profile) == Some(pid) {
-        // Finish profile cleanup inside the registered reaper so a new
-        // launch cannot race old cleanup after acquiring the same profile.
-        cleanup_chromium_profile(&profile);
-    }
-}
-
-// Completion removes tracking even when a cancelled caller never acquires
-// this profile again. The registry lock covers insertion and thread spawn,
-// so a fast worker cannot finish before its record is present.
-struct CleanupCompletion(std::sync::Arc<()>);
-
-impl Drop for CleanupCompletion {
-    fn drop(&mut self) {
-        CLEANUP_JOBS.lock().unwrap().retain(|(_, token, _)| !std::sync::Arc::ptr_eq(token, &self.0));
-    }
-}
-
-impl Drop for BrowserChild {
-    fn drop(&mut self) {
-        if let Some(child) = self.child.take() {
-            let profile = self.profile.clone();
-            let cleanup_profile = profile.clone();
-            let token = std::sync::Arc::new(());
-            let completion_token = token.clone();
-            let mut jobs = CLEANUP_JOBS.lock().unwrap();
-            let job = crate::rt::spawn_blocking(move || {
-                let _completion = CleanupCompletion(completion_token);
-                reap_browser(child, cleanup_profile);
-            });
-            jobs.push((profile, token, std::sync::Arc::new(
-                crate::rt::sync::AsyncMutex::new(Some(Box::pin(job))))));
-        }
-    }
 }

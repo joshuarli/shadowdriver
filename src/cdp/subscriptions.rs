@@ -13,30 +13,6 @@
 //! enable a domain or start a navigation *after* subscribing and be sure the
 //! events it triggers were not missed.
 //!
-//! # Bounded, and explicit about overload
-//!
-//! Every subscription has a count limit and a retained-byte limit, and carries
-//! one of two policies:
-//!
-//! - [`SubscriptionPolicy::Reliable`] (default) — for capture- and
-//!   lifecycle-critical subscriptions. Overflow terminates that subscription
-//!   with a structured error reporting how many events were lost, so an
-//!   incomplete capture is never reported as success. The terminal error lives
-//!   outside the data budget, so it is delivered even when the queue is full.
-//! - [`SubscriptionPolicy::Lossy`] — an explicit opt-in for diagnostics and
-//!   telemetry. The oldest queued events are dropped to make room, and the
-//!   number of dropped events is counted in the connection metrics and logged.
-//!
-//! Neither policy blocks the reader: delivery is a short bounded push under the
-//! subscription's own lock, never under a registry lock and never across an
-//! `await`. The documented tradeoff is that bounded memory cannot guarantee
-//! lossless progress to a consumer that never reads; the choice here is to fail
-//! that subscription loudly (reliable) or to count the gaps (lossy) — never to
-//! grow without limit and never to stall the connection.
-//!
-//! An event larger than the whole byte budget is not buffered under either
-//! policy: buffering it would break the bound it just violated.
-//!
 //! Dropping a stream deregisters it immediately and frees its queue.
 
 use std::collections::VecDeque;
@@ -61,11 +37,6 @@ use crate::cdp::{SUBSCRIPTION_QUEUE_BYTES, SUBSCRIPTION_QUEUE_EVENTS, lock_regis
 pub enum ObserverScope {
     /// Exactly one wire method, for example `Page.loadEventFired`.
     Method(Arc<str>),
-    /// Every method whose wire name starts with this prefix, for example
-    /// `Page.` or `Network.`. The match is a plain prefix test on the wire
-    /// method string, so `Page.frame` matches both `Page.frameNavigated` and
-    /// `Page.frameAttached`.
-    Prefix(Arc<str>),
     /// Every event on the connection.
     All,
 }
@@ -74,34 +45,20 @@ impl ObserverScope {
     fn matches(&self, method: &str) -> bool {
         match self {
             Self::Method(expected) => expected.as_ref() == method,
-            Self::Prefix(prefix) => method.starts_with(prefix.as_ref()),
             Self::All => true,
         }
     }
 
-    /// Exact-method scopes are indexed; patterns are scanned.
     fn key(&self) -> Option<Arc<str>> {
         match self {
             Self::Method(method) => Some(Arc::clone(method)),
-            Self::Prefix(_) | Self::All => None,
+            Self::All => None,
         }
     }
 }
 
-/// What happens when a subscription's queue limit is reached.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SubscriptionPolicy {
-    /// Overflow terminates the subscription with a structured error naming the
-    /// number of events that could not be delivered.
-    Reliable,
-    /// Overflow discards the oldest queued events, counted as gaps.
-    Lossy,
-}
-
-/// Queue limits and overload policy for one subscription.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SubscriptionConfig {
-    pub policy: SubscriptionPolicy,
     /// Maximum queued events.
     pub max_events: usize,
     /// Maximum queued event bytes.
@@ -111,19 +68,8 @@ pub struct SubscriptionConfig {
 impl Default for SubscriptionConfig {
     fn default() -> Self {
         Self {
-            policy: SubscriptionPolicy::Reliable,
             max_events: SUBSCRIPTION_QUEUE_EVENTS,
             max_bytes: SUBSCRIPTION_QUEUE_BYTES,
-        }
-    }
-}
-
-impl SubscriptionConfig {
-    /// A lossy diagnostic subscription with the default limits.
-    pub fn lossy() -> Self {
-        Self {
-            policy: SubscriptionPolicy::Lossy,
-            ..Self::default()
         }
     }
 }
@@ -151,7 +97,6 @@ struct EventQueue {
     wake: Event,
     /// Events discarded without being delivered.
     dropped: AtomicU64,
-    policy: SubscriptionPolicy,
     max_events: usize,
     max_bytes: usize,
     metrics: Arc<CdpTransportMetrics>,
@@ -179,7 +124,6 @@ impl EventQueue {
             }),
             wake: Event::new(),
             dropped: AtomicU64::new(0),
-            policy: config.policy,
             max_events: config.max_events.max(1),
             max_bytes: config.max_bytes.max(1),
             metrics,
@@ -190,11 +134,6 @@ impl EventQueue {
         self.inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    /// Number of events discarded for this subscription.
-    pub(crate) fn dropped(&self) -> u64 {
-        self.dropped.load(Ordering::Acquire)
     }
 
     /// Record `count` undelivered events.
@@ -226,56 +165,20 @@ impl EventQueue {
             || inner.bytes.saturating_add(bytes) > self.max_bytes;
 
         if over_limit {
-            match self.policy {
-                SubscriptionPolicy::Reliable => {
-                    // Once this subscription is known incomplete, stop
-                    // pretending a coherent prefix can still be delivered: clear
-                    // what is buffered, report everything that will not arrive,
-                    // and release the memory now.
-                    let lost = inner.items.len() as u64 + 1;
-                    inner.items.clear();
-                    inner.bytes = 0;
-                    inner.terminal = Some(CdpError::new(
-                        CdpErrorKind::Overloaded,
-                        format!(
-                            "event subscription overflowed after {} events ({} bytes); \
-                             {lost} events were not delivered, so this capture is incomplete",
-                            self.max_events, self.max_bytes,
-                        ),
-                    ));
-                    drop(inner);
-                    self.metrics.subscription_overflowed();
-                    self.record_dropped(lost, "subscription overflow (reliable policy)");
-                }
-                // An event larger than the whole byte budget is not buffered
-                // under either policy: buffering it would break the bound it
-                // just violated.
-                SubscriptionPolicy::Lossy if bytes > self.max_bytes => {
-                    drop(inner);
-                    self.record_dropped(1, "event larger than the subscription byte budget");
-                }
-                SubscriptionPolicy::Lossy => {
-                    // Drop the oldest queued events to make room for the newest,
-                    // so a lagging diagnostic consumer sees recent traffic
-                    // rather than a stale head of the queue.
-                    let mut evicted = 0u64;
-                    while (inner.items.len() >= self.max_events
-                        || inner.bytes.saturating_add(bytes) > self.max_bytes)
-                        && !inner.items.is_empty()
-                    {
-                        if let Some(old) = inner.items.pop_front() {
-                            inner.bytes = inner.bytes.saturating_sub(old.bytes);
-                            evicted += 1;
-                        }
-                    }
-                    inner.items.push_back(QueuedEvent { event, bytes });
-                    inner.bytes += bytes;
-                    drop(inner);
-                    if evicted > 0 {
-                        self.record_dropped(evicted, "subscription overflow (lossy policy)");
-                    }
-                }
-            }
+            let lost = inner.items.len() as u64 + 1;
+            inner.items.clear();
+            inner.bytes = 0;
+            inner.terminal = Some(CdpError::new(
+                CdpErrorKind::Overloaded,
+                format!(
+                    "event subscription overflowed after {} events ({} bytes); \
+                     {lost} events were not delivered, so this capture is incomplete",
+                    self.max_events, self.max_bytes,
+                ),
+            ));
+            drop(inner);
+            self.metrics.subscription_overflowed();
+            self.record_dropped(lost, "subscription overflow (reliable policy)");
             self.wake.notify(1);
             return;
         }
@@ -482,6 +385,7 @@ impl SubscriberRegistry {
     }
 
     /// Number of installed subscriptions.
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         let exact: usize = lock_registry(&self.exact, &self.metrics, Registry::Subscribers)
             .values()
@@ -638,13 +542,6 @@ impl Deregistration {
 pub(crate) struct SubscriptionHandle {
     queue: Arc<EventQueue>,
     deregistration: Deregistration,
-}
-
-impl SubscriptionHandle {
-    /// Number of events discarded before the stream was created.
-    pub(crate) fn dropped(&self) -> u64 {
-        self.queue.dropped()
-    }
 }
 
 /// Decode an event payload into its typed shape.
@@ -862,19 +759,19 @@ mod tests {
     }
 
     #[test]
-    fn exact_and_pattern_scopes_select_the_right_events() {
+    fn exact_and_all_scopes_select_the_right_events() {
         let (registry, _metrics) = registry();
         let mut exact = observe(
             &registry,
             ObserverScope::Method(Arc::from("Page.loadEventFired")),
             None,
-            SubscriptionConfig::lossy(),
+            SubscriptionConfig::default(),
         );
         let mut page = observe(
             &registry,
-            ObserverScope::Prefix(Arc::from("Page.")),
+            ObserverScope::All,
             None,
-            SubscriptionConfig::lossy(),
+            SubscriptionConfig::default(),
         );
 
         registry.route(&event("Page.loadEventFired", None), 16);
@@ -890,10 +787,10 @@ mod tests {
             "the exact scope takes only its own method"
         );
 
-        let mut page_methods = Vec::new();
+        let mut all_methods = Vec::new();
         async_io::block_on(async {
-            for _ in 0..2 {
-                page_methods.push(
+            for _ in 0..3 {
+                all_methods.push(
                     page.next()
                         .await
                         .expect("page event")
@@ -903,7 +800,11 @@ mod tests {
                 );
             }
         });
-        assert_eq!(page_methods, ["Page.loadEventFired", "Page.frameAttached"]);
+        assert_eq!(all_methods, [
+            "Page.loadEventFired",
+            "Network.requestWillBeSent",
+            "Page.frameAttached",
+        ]);
     }
 
     /// Poll a raw stream once without waiting.
@@ -918,9 +819,9 @@ mod tests {
         let (registry, _metrics) = registry();
         let mut scoped = observe(
             &registry,
-            ObserverScope::Prefix(Arc::from("Page.")),
+            ObserverScope::Method(Arc::from("Page.frameAttached")),
             Some(Arc::from("session-a")),
-            SubscriptionConfig::lossy(),
+            SubscriptionConfig::default(),
         );
 
         registry.route(&event("Page.frameAttached", Some("session-b")), 16);
@@ -940,7 +841,6 @@ mod tests {
             &registry,
             None,
             SubscriptionConfig {
-                policy: SubscriptionPolicy::Reliable,
                 max_events: 2,
                 max_bytes: 1024,
             },
@@ -975,7 +875,6 @@ mod tests {
             &registry,
             None,
             SubscriptionConfig {
-                policy: SubscriptionPolicy::Reliable,
                 max_events: 1,
                 max_bytes: 1024,
             },
@@ -1000,7 +899,6 @@ mod tests {
             &registry,
             None,
             SubscriptionConfig {
-                policy: SubscriptionPolicy::Reliable,
                 max_events: 8,
                 max_bytes: 4096,
             },
@@ -1050,57 +948,12 @@ mod tests {
     }
 
     #[test]
-    fn lossy_overflow_counts_gaps_instead_of_terminating() {
-        let (registry, _metrics) = registry();
-        let mut stream = observe(
-            &registry,
-            ObserverScope::Method(Arc::from("Page.loadEventFired")),
-            None,
-            SubscriptionConfig {
-                policy: SubscriptionPolicy::Lossy,
-                max_events: 2,
-                max_bytes: 4096,
-            },
-        );
-        for _ in 0..4 {
-            registry.route(&event("Page.loadEventFired", None), 16);
-        }
-        // The two most recent events survive; the oldest two were dropped.
-        let first = async_io::block_on(stream.next())
-            .expect("event")
-            .expect("raw stream is healthy");
-        assert_eq!(first.method.as_ref(), "Page.loadEventFired");
-        assert!(async_io::block_on(stream.next()).is_some());
-        assert!(
-            poll_once_now_raw(&mut stream).is_none(),
-            "lossy overflow does not terminate the stream"
-        );
-    }
-
-    #[test]
     fn an_event_larger_than_the_byte_budget_is_never_buffered() {
         let (registry, _metrics) = registry();
-        let mut stream = observe(
-            &registry,
-            ObserverScope::Method(Arc::from("Page.loadEventFired")),
-            None,
-            SubscriptionConfig {
-                policy: SubscriptionPolicy::Lossy,
-                max_events: 8,
-                max_bytes: 64,
-            },
-        );
-        registry.route(&event("Page.loadEventFired", None), 4096);
-        assert!(
-            poll_once_now_raw(&mut stream).is_none(),
-            "an oversized event is dropped, not buffered"
-        );
-
         let mut reliable = subscribe_typed::<FrameAttached>(
             &registry,
             None,
             SubscriptionConfig {
-                policy: SubscriptionPolicy::Reliable,
                 max_events: 8,
                 max_bytes: 64,
             },
@@ -1122,7 +975,7 @@ mod tests {
             &registry,
             ObserverScope::All,
             None,
-            SubscriptionConfig::lossy(),
+            SubscriptionConfig::default(),
         );
         let router = {
             let registry = Arc::clone(&registry);

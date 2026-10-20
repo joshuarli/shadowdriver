@@ -1921,7 +1921,6 @@ impl Pool {
                                 resource_type,
                                 started: Instant::now(),
                                 frame_id: event.frame_id.as_ref().map(ToString::to_string),
-                                loader_id: Some(event.loader_id.as_str().to_string()),
                                 document_url: Some(event.document_url.clone()),
                                 initiator: serde_json::to_string(&event.initiator).ok(),
                             },
@@ -2900,11 +2899,10 @@ impl Pool {
     pub async fn terminate(&self) {
         let worker = self.start_termination();
         let mut pending = worker.lock().await;
-        if let Some(task) = pending.as_mut() {
-            if let Err(error) = task.await {
+        if let Some(task) = pending.as_mut()
+            && let Err(error) = task.await {
                 tracing::error!(%error, "browser teardown worker failed");
             }
-        }
         *pending = None;
     }
 }
@@ -3065,7 +3063,6 @@ struct ActiveRequest {
     resource_type: String,
     started: Instant,
     frame_id: Option<String>,
-    loader_id: Option<String>,
     document_url: Option<String>,
     initiator: Option<String>,
 }
@@ -3088,10 +3085,6 @@ struct TargetContext {
 fn tracked_session(sessions: &Mutex<FxHashSet<String>>, session_id: Option<&str>) -> bool {
     session_id
         .is_some_and(|session_id| lock_named(sessions, "render.sessions").contains(session_id))
-}
-
-fn is_root_session(root_session_id: &str, event_session_id: Option<&str>) -> bool {
-    event_session_id == Some(root_session_id)
 }
 
 fn ignored_auxiliary_target(context: &TargetContext, prefixes: &[String]) -> bool {
@@ -5582,9 +5575,6 @@ mod tests {
         assert!(tracked_session(&sessions, Some("render-session")));
         assert!(!tracked_session(&sessions, Some("other-tab-session")));
         assert!(!tracked_session(&sessions, None));
-        assert!(is_root_session("render-session", Some("render-session")));
-        assert!(!is_root_session("render-session", Some("child-session")));
-        assert!(!is_root_session("render-session", None));
     }
 
     #[test]

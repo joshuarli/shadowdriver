@@ -17,6 +17,7 @@
 mod error;
 // The generator owns formatting inside this subtree; its freshness check guards those bytes.
 #[rustfmt::skip]
+#[allow(clippy::wildcard_imports)]
 mod generated;
 
 pub use error::{CdpError, CdpErrorKind};
