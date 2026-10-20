@@ -17,7 +17,7 @@ Deno.test("CLI mirrors a local site with robots, sitemap discovery, CSS dependen
     return new Response("missing", { status: 404 });
   });
   origin = server.origin;
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-browser-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-browser-" });
   try {
     const command = new Deno.Command(Deno.execPath(), {
       cwd: new URL("../../", import.meta.url),

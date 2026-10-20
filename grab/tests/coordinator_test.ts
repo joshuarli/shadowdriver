@@ -4,7 +4,7 @@ import { run } from "../src/coordinator.ts";
 import { assert, equal, rejects } from "./support.ts";
 
 Deno.test("Coordinator joins all site work before releasing the shared pool after a failure", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-coordinator-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-coordinator-" });
   const create = Pool.create;
   const runCloner = Cloner.prototype.run;
   let siteRuns = 0;
@@ -36,7 +36,7 @@ Deno.test("Coordinator joins all site work before releasing the shared pool afte
 });
 
 Deno.test("Coordinator provisions aggregate browser pages without mutating caller options", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-capacity-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-capacity-" });
   const options = new BrowserOptions(new BrowserCommonOptions({ workers: 3 }));
   const create = Pool.create;
   let capacity = 0;

@@ -1,5 +1,5 @@
 {
-  "name": "ig-ts",
+  "name": "ig",
   "private": true,
   "packageManager": "pnpm@11.0.2",
   "scripts": {

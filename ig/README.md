@@ -26,7 +26,7 @@ ig build
 ig serve
 ```
 
-The browser profile is `~/.cache/ig-ts/chromium/profile`. Log in once using
+The browser profile is `~/.cache/ig/chromium/profile`. Log in once using
 `login`. It is separate from Grab and personal browser profiles. `kill` only
 targets Chromium processes using this exact profile. Browser sessions close
 their tabs and terminate their managed
@@ -163,5 +163,5 @@ opening profile pages as `file:` URLs does not provide that behavior.
 Instagram can change endpoint shapes, selectors, cookies, and CDN URLs.
 Fingerprint output is diagnostic; native hardware and worker surfaces can
 differ from Chromium.
-The Chromium profile remains isolated at `~/.cache/ig-ts/chromium/profile` so
+The Chromium profile remains isolated at `~/.cache/ig/chromium/profile` so
 commands cannot stop or reuse a personal browser profile.

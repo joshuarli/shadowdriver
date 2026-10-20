@@ -27,7 +27,7 @@ Deno.test("Cloner downloads and rewrites nested CSS dependencies", async () => {
     if (path === "/styles/nested.css") return new Response(".x{color:red}", { headers: { "content-type": "text/css" } });
     return new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } });
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-css-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-css-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, '<html><head><link rel="stylesheet" href="/styles/main.css"></head><body>page</body></html>')) };
   try {
     const result = await new Cloner(`${server.origin}/`, { out_dir: root, persist: false, follow_sitemap: false }, browser).run();
@@ -43,7 +43,7 @@ Deno.test("Cloner downloads and rewrites nested CSS dependencies", async () => {
 
 Deno.test("Cloner deduplicates repeated page links while workers race", async () => {
   const rendered: string[] = [];
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-page-dedup-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-page-dedup-" });
   const browser: CrawlBrowser = { render: async (url) => {
     rendered.push(new URL(url).pathname);
     const html = new URL(url).pathname === "/"
@@ -71,7 +71,7 @@ Deno.test("Cloner localizes shared asset references after the asset is already q
     requests.push(new URL(request.url).pathname);
     return new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } });
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-shared-asset-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-shared-asset-" });
   const browser: CrawlBrowser = { render: (url) => {
     const html = new URL(url).pathname === "/"
       ? '<html><body><a href="/child">child</a><img src="/shared.svg"></body></html>'
@@ -93,7 +93,7 @@ Deno.test("Cloner localizes shared asset references after the asset is already q
 
 Deno.test("Cloner checks the page limit before offering discovered links", async () => {
   const rendered: string[] = [];
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-page-limit-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-page-limit-" });
   const browser: CrawlBrowser = { render: (url) => {
     const path = new URL(url).pathname;
     rendered.push(path);
@@ -107,7 +107,7 @@ Deno.test("Cloner checks the page limit before offering discovered links", async
 });
 
 Deno.test("Cloner persists queued and out-of-scope HTML discovery decisions for explain", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-discovery-explain-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-discovery-explain-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, new URL(url).pathname === "/"
     ? '<html><body><a href="/allowed/child">allowed</a><a href="/outside">outside</a></body></html>'
     : "<html><body>child</body></html>")) };
@@ -123,7 +123,7 @@ Deno.test("Cloner persists queued and out-of-scope HTML discovery decisions for 
 
 Deno.test("Cloner persists page and asset run-error counters", async () => {
   const server = serve(() => new Response("missing", { status: 404 }));
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-run-counters-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-run-counters-" });
   const browser: CrawlBrowser = { render: (url) => {
     const path = new URL(url).pathname;
     const html = path === "/"
@@ -146,7 +146,7 @@ Deno.test("Cloner persists page and asset run-error counters", async () => {
 });
 
 Deno.test("Cloner records sitemap path-scope rejections and queues in-scope entries", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-sitemap-scope-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-sitemap-scope-" });
   let origin = "";
   const server = serve((request) => {
     const url = new URL(request.url);
@@ -175,7 +175,7 @@ Deno.test("Cloner records sitemap path-scope rejections and queues in-scope entr
 
 Deno.test("Cloner persists successful asset capture evidence and links the manifest", async () => {
   const server = serve(() => new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } }));
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-asset-attempt-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-asset-attempt-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, `<html><body><img src="${server.origin}/asset.svg"></body></html>`)) };
   try {
     await new Cloner(`${server.origin}/`, { out_dir: root, follow_sitemap: false }, browser).run();
@@ -201,7 +201,7 @@ Deno.test("Cloner uses the browser-selected image source when a width variant is
       ? new Response("missing variant", { status: 404 })
       : new Response("source image", { headers: { "content-type": "image/jpeg" } });
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-image-fallback-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-image-fallback-" });
   const sourceUrl = `${server.origin}/image.jpg`;
   const sourceBytes = new TextEncoder().encode("browser source image");
   const browser: CrawlBrowser = { render: (url) => Promise.resolve({
@@ -221,7 +221,7 @@ Deno.test("Cloner uses the browser-selected image source when a width variant is
 Deno.test("Cloner skips oversized browser-collected asset bodies", async () => {
   let networkRequests = 0;
   const server = serve(() => { networkRequests++; return new Response("missing", { status: 404 }); });
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-collected-oversize-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-collected-oversize-" });
   const url = `${server.origin}/image.jpg`;
   const browser: CrawlBrowser = { render: (pageUrl) => Promise.resolve({
     ...capture(pageUrl, '<html><body><img src="/image.jpg"></body></html>'),
@@ -246,7 +246,7 @@ Deno.test("Cloner skips an oversized srcset source fallback", async () => {
       ? new Response("missing variant", { status: 404 })
       : new Response("1234", { headers: { "content-type": "image/jpeg" } });
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-srcset-oversize-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-srcset-oversize-" });
   const sourceUrl = `${server.origin}/image.jpg`;
   const browser: CrawlBrowser = { render: (url) => Promise.resolve({
     ...capture(url, '<html><body><img src="/image.jpg?width=100"></body></html>'),
@@ -264,7 +264,7 @@ Deno.test("Cloner skips an oversized srcset source fallback", async () => {
 });
 
 Deno.test("Cloner persists rendered readiness, diagnostics, and browser generation evidence", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-capture-evidence-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-capture-evidence-" });
   const provenance = {
     generation: 1,
     product: "Chrome/152.0.0.0",
@@ -340,7 +340,7 @@ Deno.test("Cloner persists rendered readiness, diagnostics, and browser generati
 Deno.test("Cloner reuses captured assets through the crawler's query and transport canonicalization", async () => {
   let requests = 0;
   const server = serve(() => { requests++; return new Response("network body"); });
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-response-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-response-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve({
     ...capture(url, '<html><body><img src="/image.svg?z=1&a=2"></body></html>'),
     collected_responses: [{ url: `${server.origin}/image.svg?z=1&a=2`, body: new TextEncoder().encode("<svg/>"), content_type: "image/svg+xml", source: "cdp", metadata: { status: 200, headers: [], header: () => undefined } }],
@@ -387,7 +387,7 @@ Deno.test("Cloner keeps collected responses only when the current page rewrite r
     requests.push(path);
     return new Response("network asset", { headers: { "content-type": "image/svg+xml" } });
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-collected-reference-filter-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-collected-reference-filter-" });
   const laterUrl = `${server.origin}/later.svg`;
   const browser: CrawlBrowser = { render: (url) => {
     const page = new URL(url).pathname;
@@ -410,7 +410,7 @@ Deno.test("Cloner keeps collected responses only when the current page rewrite r
 });
 
 Deno.test("Cloner does not request provenance for a render without a browser generation", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-no-generation-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-no-generation-" });
   let provenanceCalls = 0;
   const browser: CrawlBrowser = {
     render: (url) => Promise.resolve(capture(url, "<html><body>page without generation</body></html>")),
@@ -429,7 +429,7 @@ Deno.test("Cloner does not request provenance for a render without a browser gen
 });
 
 Deno.test("Cloner skips rendering and provenance when the site is already cancelled", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-cancelled-site-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-cancelled-site-" });
   const cancellation = new AbortController();
   cancellation.abort("interrupted");
   let renderCalls = 0;
@@ -453,7 +453,7 @@ Deno.test("Cloner skips rendering and provenance when the site is already cancel
 });
 
 Deno.test("Cloner does not retry a render error after cancellation", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-cancelled-render-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-cancelled-render-" });
   const cancellation = new AbortController();
   let started!: () => void;
   const renderStarted = new Promise<void>((resolve) => { started = resolve; });
@@ -480,7 +480,7 @@ Deno.test("Cloner does not retry a render error after cancellation", async () =>
 });
 
 Deno.test("Cloner preserves hidden states only when offline reveal is disabled and retains browser defaults", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-reveal-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-reveal-" });
   const base = new RenderPolicy({ settle: 0.25, scroll: false });
   try {
     for (const reveal of [true, false]) {
@@ -501,7 +501,7 @@ Deno.test("Cloner preserves hidden states only when offline reveal is disabled a
 });
 
 Deno.test("Cloner recaptures a Shopify seed with the platform request policy", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-shopify-policy-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-shopify-policy-" });
   const policies: RenderPolicy[] = [];
   const browser: CrawlBrowser = {
     render: (url, policy) => {
@@ -528,7 +528,7 @@ Deno.test("Cloner recaptures a Shopify seed with the platform request policy", a
 });
 
 Deno.test("Cloner preserves a resumable partial mirror when its runtime budget expires", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-runtime-budget-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-runtime-budget-" });
   let entered = false;
   const browser: CrawlBrowser = {
     render: async (url) => {
@@ -558,7 +558,7 @@ Deno.test("Cloner preserves a resumable partial mirror when its runtime budget e
 });
 
 Deno.test("Cloner treats a shared runtime-budget signal as a bounded partial run", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-shared-runtime-budget-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-shared-runtime-budget-" });
   const budget = new AbortController();
   const browser: CrawlBrowser = {
     render: async (url) => {
@@ -579,7 +579,7 @@ Deno.test("Cloner treats a shared runtime-budget signal as a bounded partial run
 });
 
 Deno.test("Cloner preserves explicit interruption separately from a runtime deadline", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-shared-interrupt-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-shared-interrupt-" });
   const cancellation = new AbortController();
   const browser: CrawlBrowser = {
     render: async (url) => {
@@ -602,7 +602,7 @@ Deno.test("Cloner preserves explicit interruption separately from a runtime dead
 Deno.test("Cloner keeps the requested page path after a redirect and resolves assets against the final URL", async () => {
   const requests: string[] = [];
   const server = serve((request) => { requests.push(new URL(request.url).pathname); return new Response("<svg/>"); });
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-redirect-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-redirect-" });
   const browser: CrawlBrowser = { render: () => Promise.resolve(capture(`${server.origin}/nested/final`, '<html><head></head><body><img src="asset.svg"></body></html>')) };
   try {
     const result = await new Cloner(`${server.origin}/`, { out_dir: root, persist: false, follow_sitemap: false }, browser).run();
@@ -614,7 +614,7 @@ Deno.test("Cloner keeps the requested page path after a redirect and resolves as
 });
 
 Deno.test("Cloner unwraps RenderError HTTP 404 into terminal not_found state", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-http-error-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-http-error-" });
   const browser: CrawlBrowser = { render: () => Promise.reject(new RenderError(new BrowserError("http_status", "HTTP 404", "https://example.com/", 404), 1, {
     render_policy_hash: "test", stage_timings: [], hook_results: [], network_observations: [], network_observations_truncated: false,
     total_network_observation_count: 0, fingerprint: undefined,
@@ -631,7 +631,7 @@ Deno.test("Cloner unwraps RenderError HTTP 404 into terminal not_found state", a
 Deno.test("Cloner update reuses completed assets while keeping their HTML references local", async () => {
   let requests = 0;
   const server = serve(() => { requests++; return new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } }); });
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-update-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-update-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, '<html><head></head><body><img src="/image.svg"></body></html>')) };
   try {
     await new Cloner(`${server.origin}/`, { out_dir: root, follow_sitemap: false }, browser).run();
@@ -656,7 +656,7 @@ Deno.test("Cloner rejects unsafe reserved namespaces at construction", () => {
 });
 
 Deno.test("Cloner keeps a failed page write retryable after reopening state", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-page-link-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-page-link-" });
   const victim = `${root}-victim`;
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, "<html><body>replacement</body></html>")) };
   try {
@@ -682,7 +682,7 @@ Deno.test("Cloner keeps a failed page write retryable after reopening state", as
 
 Deno.test("Cloner refuses to publish an asset through an existing symlink", async () => {
   const server = serve(() => new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } }));
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-asset-link-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-asset-link-" });
   const victim = `${root}-victim`;
   const assetPath = local_path("127.0.0.1", Url.parse(`${server.origin}/image.svg`), Kind.ASSET, "_grab");
   try {
@@ -705,7 +705,7 @@ Deno.test("Cloner applies robots rules to pages while preserving asset crawling"
     if (path === "/robots.txt") return new Response("User-agent: *\nDisallow: /private/\n");
     return new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } });
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-robots-assets-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-robots-assets-" });
   const rendered: string[] = [];
   const browser: CrawlBrowser = { render: (url) => {
     rendered.push(new URL(url).pathname);
@@ -734,7 +734,7 @@ Deno.test("Cloner does not follow robots redirects", async () => {
     if (path === "/robots-target.txt") return new Response("User-agent: *\nDisallow: /private/\n");
     return new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } });
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-robots-redirect-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-robots-redirect-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, '<html><body><img src="/private/no.svg"></body></html>')) };
   try {
     const result = await new Cloner(`${server.origin}/`, { out_dir: root, persist: false, follow_sitemap: false, respect_robots: true }, browser).run();
@@ -754,7 +754,7 @@ Deno.test("Cloner rejects an oversized robots response instead of allowing crawl
     });
     return new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } });
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-robots-size-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-robots-size-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, '<html><body><img src="/image.svg"></body></html>')) };
   try {
     await rejects(
@@ -768,7 +768,7 @@ Deno.test("Cloner rejects an oversized robots response instead of allowing crawl
 });
 
 Deno.test("Cloner rejects an HTTP 200 CloudFront challenge before publishing a page", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-page-classify-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-page-classify-" });
   let renders = 0;
   const challenge = '<html><body><h1>403 ERROR</h1><p>The request could not be satisfied.</p><p>Request blocked.</p><footer>Generated by CloudFront (CloudFront)</footer></body></html>';
   const browser: CrawlBrowser = { render: (url) => { renders++; return Promise.resolve(capture(url, challenge)); } };
@@ -783,7 +783,7 @@ Deno.test("Cloner rejects an HTTP 200 CloudFront challenge before publishing a p
 });
 
 Deno.test("Cloner retries HTTP 200 rate-limit HTML through the origin backoff path", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-page-throttle-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-page-throttle-" });
   let renders = 0;
   const browser: CrawlBrowser = { render: (url) => {
     renders++;
@@ -805,7 +805,7 @@ Deno.test("Cloner retries HTTP 200 rate-limit HTML through the origin backoff pa
 
 Deno.test("Cloner retries a transient browser render error before failing the page", async () => {
   let calls = 0;
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-render-retry-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-render-retry-" });
   const browser: CrawlBrowser = { render: (url) => {
     calls++;
     return calls === 1 ? Promise.reject(new BrowserError("timeout", "transient timeout")) : Promise.resolve(capture(url, "<html><body>recovered</body></html>"));
@@ -820,7 +820,7 @@ Deno.test("Cloner retries a transient browser render error before failing the pa
 
 Deno.test("Cloner does not retry a permanent browser protocol error", async () => {
   let calls = 0;
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-render-permanent-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-render-permanent-" });
   const browser: CrawlBrowser = { render: () => { calls++; return Promise.reject(new BrowserError("protocol", "bad protocol")); } };
   try {
     const result = await new Cloner("https://example.com/", { out_dir: root, follow_sitemap: false }, browser).run();
@@ -831,7 +831,7 @@ Deno.test("Cloner does not retry a permanent browser protocol error", async () =
 });
 
 Deno.test("Cloner opens the browser circuit after repeated infrastructure RenderErrors", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-render-error-circuit-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-render-error-circuit-" });
   const circuitStates: boolean[] = [];
   const observe = BrowserCircuit.prototype.observe;
   BrowserCircuit.prototype.observe = function (infrastructureFailure, now) {
@@ -860,7 +860,7 @@ Deno.test("Cloner opens the browser circuit after repeated infrastructure Render
 
 Deno.test("Cloner gives browser infrastructure failures their own requeue budget", async () => {
   let calls = 0;
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-browser-infra-requeue-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-browser-infra-requeue-" });
   const browser: CrawlBrowser = { render: (url) => {
     calls++;
     return calls <= 4 ? Promise.reject(new BrowserError("browser_crashed", "browser crashed")) : Promise.resolve(capture(url, "<html><body>recovered</body></html>"));
@@ -874,7 +874,7 @@ Deno.test("Cloner gives browser infrastructure failures their own requeue budget
 });
 
 Deno.test("Cloner publishes the final integrity report atomically", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-integrity-report-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-integrity-report-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, "<html><body>page</body></html>")) };
   try {
     const result = await new Cloner("https://example.com/", { out_dir: root, persist: false, follow_sitemap: false }, browser).run();
@@ -885,8 +885,8 @@ Deno.test("Cloner publishes the final integrity report atomically", async () => 
 });
 
 Deno.test("Cloner refuses a symlinked finalizer directory without touching its target", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-integrity-link-" });
-  const outside = await Deno.makeTempDir({ prefix: "grab-ts-integrity-outside-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-integrity-link-" });
+  const outside = await Deno.makeTempDir({ prefix: "grab-integrity-outside-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, "<html><body>page</body></html>")) };
   try {
     await Deno.writeTextFile(`${outside}/integrity.json`, "preserve this report");
@@ -899,7 +899,7 @@ Deno.test("Cloner refuses a symlinked finalizer directory without touching its t
 });
 
 Deno.test("Cloner keeps scoped update candidates completed until admitted", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-scoped-update-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-scoped-update-" });
   const rendered: string[] = [];
   const browser: CrawlBrowser = { render: (url) => {
     const path = new URL(url).pathname;
@@ -917,7 +917,7 @@ Deno.test("Cloner keeps scoped update candidates completed until admitted", asyn
 Deno.test("Cloner reprocesses full-update assets independently of discovery filters", async () => {
   let requests = 0;
   const server = serve(() => { requests++; return new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } }); });
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-scoped-asset-update-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-scoped-asset-update-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, '<html><body><img src="/image.svg"></body></html>')) };
   try {
     await new Cloner(`${server.origin}/`, { out_dir: root, follow_sitemap: false }, browser).run();
@@ -939,7 +939,7 @@ Deno.test("Cloner releases asset workers and retries transient failures as a hos
       ? new Response("retry", { status: 500 })
       : new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } });
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-asset-retry-batch-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-asset-retry-batch-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, '<html><body><img src="/a.svg"><img src="/b.svg"></body></html>')) };
   try {
     const result = await new Cloner(`${server.origin}/`, { out_dir: root, asset_workers: 1, http_only: true, follow_sitemap: false }, browser).run();
@@ -961,7 +961,7 @@ Deno.test("Cloner releases pending host retry claims when interrupted", async ()
     cancellation.abort("interrupted");
     return new Response("retry", { status: 503 });
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-asset-retry-cancel-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-asset-retry-cancel-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, '<html><body><img src="/a.svg"></body></html>')) };
   try {
     const result = await new Cloner(`${server.origin}/`, { out_dir: root, http_only: true, follow_sitemap: false }, browser, { cancellation: cancellation.signal }).run();
@@ -985,7 +985,7 @@ Deno.test("Cloner requeues exhausted assets only when retry_failed is enabled", 
     }
     return new Response("<html></html>");
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-retry-failed-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-retry-failed-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, '<html><body><img src="/image.svg"></body></html>')) };
   try {
     await new Cloner(`${server.origin}/`, { out_dir: root, follow_sitemap: false, max_attempts: 1 }, browser).run();
@@ -1001,7 +1001,7 @@ Deno.test("Cloner requeues exhausted assets only when retry_failed is enabled", 
 });
 
 Deno.test("Cloner reports malformed durable queue URLs after draining pending rows", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-invalid-queue-url-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-invalid-queue-url-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, "<html><body>seed</body></html>")) };
   try {
     await new Cloner("https://example.com/", { out_dir: root, follow_sitemap: false }, browser).run();
@@ -1036,7 +1036,7 @@ Deno.test("Cloner rejects invalid direct concurrency counts before running the b
 });
 
 Deno.test("Cloner waits for every active worker before closing state after one escapes", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-worker-failure-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-worker-failure-" });
   const statePath = `${root}/_grab/state.db`;
   const initialized = new Cloner("https://example.com/", { out_dir: root, follow_sitemap: false }, { render: (url) => Promise.resolve(capture(url, "<html></html>")) });
   await initialized.run();
@@ -1078,7 +1078,7 @@ Deno.test("Cloner waits for every active worker before closing state after one e
 });
 
 Deno.test("Cloner closes capture attempts and checkpoints an interrupted run after terminal state failure", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-terminal-state-failure-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-terminal-state-failure-" });
   let failChild = false;
   const browser: CrawlBrowser = { render: (url) => {
     if (new URL(url).pathname === "/child" && failChild) return Promise.reject(new BrowserError("protocol", "child failed"));

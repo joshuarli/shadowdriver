@@ -1,4 +1,4 @@
-# grab-ts
+# grab
 
 Deno and TypeScript website mirror CLI; browser capture is provided by the sibling `shadowdriver/ts` SDK.
 

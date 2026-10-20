@@ -59,7 +59,7 @@ export class Downloader {
       timeoutMs: options.timeoutMs ?? 30_000,
       maxPerOrigin,
       banThreshold: options.banThreshold ?? 0,
-      userAgent: options.userAgent ?? "grab-ts",
+      userAgent: options.userAgent ?? "grab",
       httpOnly: options.httpOnly ?? false,
       canonicalize: options.canonicalize ?? cacheKey,
     };

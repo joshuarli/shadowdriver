@@ -505,7 +505,7 @@
   },
   {
     "text": "USER-AGENT: grab\r\nDISALLOW: /x # comment\r\nCRAWL-DELAY: 0.25\r\n",
-    "agent": "grab-ts",
+    "agent": "grab",
     "rules": [
       {
         "pattern": "/x",

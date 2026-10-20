@@ -2,7 +2,7 @@ import { mirrorPath, writeMirrorFile } from "../src/mirror_fs.ts";
 import { assert, equal, rejects } from "./support.ts";
 
 Deno.test("mirror publication atomically replaces a regular file with complete bytes", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-mirror-write-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-mirror-write-" });
   try {
     await Deno.writeTextFile(`${root}/page.html`, "old bytes");
     await writeMirrorFile(root, "page.html", new TextEncoder().encode("complete new bytes"));
@@ -14,7 +14,7 @@ Deno.test("mirror publication atomically replaces a regular file with complete b
 });
 
 Deno.test("mirror publication refuses a destination symlink and preserves its target", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-mirror-symlink-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-mirror-symlink-" });
   const victim = `${root}-victim`;
   try {
     await Deno.writeTextFile(victim, "preserve old bytes");
@@ -26,8 +26,8 @@ Deno.test("mirror publication refuses a destination symlink and preserves its ta
 });
 
 Deno.test("mirror resolution rejects symlinked parent directories", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-mirror-parent-" });
-  const outside = await Deno.makeTempDir({ prefix: "grab-ts-mirror-outside-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-mirror-parent-" });
+  const outside = await Deno.makeTempDir({ prefix: "grab-mirror-outside-" });
   try {
     await Deno.symlink(outside, `${root}/linked`);
     await rejects(() => mirrorPath(root, "linked/page.html"), (error) => String(error).includes("unsafe mirror-local path"));
