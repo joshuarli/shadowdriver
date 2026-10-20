@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { assert, equal } from "./support.ts";
 
 Deno.test("Seen closes abandoned runs before beginning a replacement", async () => {
-  const path = await Deno.makeTempDir({ prefix: "grab-ts-run-" });
+  const path = await Deno.makeTempDir({ prefix: "grab-run-" });
   const state = new Seen(0);
   try {
     state.open(`${path}/state.db`);
@@ -20,7 +20,7 @@ Deno.test("Seen closes abandoned runs before beginning a replacement", async () 
 });
 
 Deno.test("Seen appends capture attempts and points the manifest at the latest", async () => {
-  const path = await Deno.makeTempDir({ prefix: "grab-ts-attempt-" });
+  const path = await Deno.makeTempDir({ prefix: "grab-attempt-" });
   const state = new Seen(0);
   try {
     state.open(`${path}/state.db`);
@@ -71,7 +71,7 @@ Deno.test("Seen requires an active run before creating capture evidence", () => 
 });
 
 Deno.test("Seen stores one browser generation and links it to its capture attempt", async () => {
-  const path = await Deno.makeTempDir({ prefix: "grab-ts-browser-session-" });
+  const path = await Deno.makeTempDir({ prefix: "grab-browser-session-" });
   const state = new Seen(0);
   try {
     state.open(`${path}/state.db`);
@@ -112,7 +112,7 @@ Deno.test("Seen stores one browser generation and links it to its capture attemp
 });
 
 Deno.test("Seen records verification sessions and bounded page evidence without changing capture rows", async () => {
-  const root = await make_root("grab-ts-verification-evidence");
+  const root = await make_root("grab-verification-evidence");
   const path = `${root}/state.db`;
   const capture = new Seen(0);
   try {
@@ -186,7 +186,7 @@ Deno.test("Seen records verification sessions and bounded page evidence without 
 });
 
 Deno.test("Seen opens audit state without deleting an incompatible schema", async () => {
-  const root = await make_root("grab-ts-audit-schema");
+  const root = await make_root("grab-audit-schema");
   const path = `${root}/state.db`;
   try {
     const db = new DatabaseSync(path);
@@ -204,7 +204,7 @@ Deno.test("Seen opens audit state without deleting an incompatible schema", asyn
 });
 
 Deno.test("Seen rejects incompatible state when main database removal fails", async () => {
-  const root = await make_root("grab-ts-state-removal");
+  const root = await make_root("grab-state-removal");
   const path = `${root}/state.db`;
   const state = new Seen(0);
   const removeSync = Deno.removeSync;
@@ -238,7 +238,7 @@ Deno.test("Seen rejects incompatible state when main database removal fails", as
 
 for (const suffix of ["wal", "shm"]) {
   Deno.test(`Seen rejects state creation when stale ${suffix} removal fails`, async () => {
-    const root = await make_root("grab-ts-sidecar-removal");
+    const root = await make_root("grab-sidecar-removal");
     const path = `${root}/state.db`;
     const sidecar = `${path}-${suffix}`;
     const state = new Seen(0);
@@ -264,7 +264,7 @@ for (const suffix of ["wal", "shm"]) {
 }
 
 Deno.test("Seen stores platform evidence against its crawl run", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-platform-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-platform-" });
   const path = `${root}/state.db`;
   try {
     const state = new Seen(0);
@@ -299,7 +299,7 @@ Deno.test("Seen stores platform evidence against its crawl run", async () => {
 });
 
 Deno.test("Seen rolls repeated discovery decisions into one evidence row", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-discovery-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-discovery-" });
   const state = new Seen(0);
   try {
     state.open(`${root}/state.db`);
@@ -325,7 +325,7 @@ Deno.test("Seen rolls repeated discovery decisions into one evidence row", async
 });
 
 Deno.test("Seen interruption records progress and retries open capture attempts", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-interruption-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-interruption-" });
   const state = new Seen(0);
   try {
     state.open(`${root}/state.db`);
@@ -364,7 +364,7 @@ Deno.test("Seen requeues a missing asset and its capture manifest together", () 
 });
 
 Deno.test("Seen drains pending rows exactly once when opening state", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-pending-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-pending-" });
   const path = `${root}/state.db`;
   try {
     const first = new Seen(0);
@@ -393,7 +393,7 @@ Deno.test("Seen drains pending rows exactly once when opening state", async () =
 });
 
 Deno.test("Seen recreates state files without a readable SQLite header", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-corrupt-state-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-corrupt-state-" });
   const path = `${root}/state.db`;
   try {
     await Deno.writeFile(path, new TextEncoder().encode("not a database at all".repeat(40)));
@@ -414,7 +414,7 @@ Deno.test("Seen recreates state files without a readable SQLite header", async (
 });
 
 Deno.test("Seen schema keeps Python-compatible constraints and initializes idempotently", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-schema-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-schema-" });
   const path = `${root}/state.db`;
   try {
     const state = new Seen(0);
@@ -452,7 +452,7 @@ Deno.test("Seen schema keeps Python-compatible constraints and initializes idemp
 });
 
 Deno.test("Seen discards stale WAL sidecars when state is missing", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-stale-wal-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-stale-wal-" });
   const path = `${root}/state.db`;
   const staleSidecar = new Uint8Array(512);
   staleSidecar.fill(7);
@@ -470,7 +470,7 @@ Deno.test("Seen discards stale WAL sidecars when state is missing", async () => 
 });
 
 Deno.test("Seen rolls back scheduler completion when manifest publication fails", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-manifest-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-manifest-" });
   const path = `${root}/state.db`;
   try {
     const state = new Seen(0);
@@ -490,7 +490,7 @@ Deno.test("Seen rolls back scheduler completion when manifest publication fails"
 });
 
 Deno.test("Seen backfills completed scheduler rows whose manifest write was lost", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-manifest-recovery-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-manifest-recovery-" });
   const path = `${root}/state.db`;
   const pageKey = "https://example.com/page";
   const assetKey = "https://example.com/image.svg";

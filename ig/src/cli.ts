@@ -33,7 +33,7 @@ const GLOBAL_FLAGS = new Set(["--extension", "--no-ublock", "--verbose"]);
 const ALIASES: Readonly<Record<string, string>> = { "-j": "--jobs", "-i": "--images", "-v": "--verbose" };
 const VALUE_FLAGS = new Set(["--extension", "--media-dir", "--jobs", "--pace"]);
 
-export const HELP = `ig-ts — Instagram archive tools using shadowdriver
+export const HELP = `ig — Instagram archive tools using shadowdriver
 
 Usage: pnpm start [global options] <command> [options] [targets]
 

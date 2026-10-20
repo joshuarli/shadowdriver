@@ -137,7 +137,7 @@ Deno.test("JPEG EXIF orientation fails closed except for the default orientation
 });
 
 Deno.test("finalization publishes a smaller WebP before moving references and manifest metadata", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-webp-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-webp-" });
   try {
     await Deno.mkdir(`${root}/_grab/cdn.test`, { recursive: true });
     const jpeg = await jpeg_bytes(256, 192);
@@ -178,7 +178,7 @@ Deno.test("finalization publishes a smaller WebP before moving references and ma
 });
 
 Deno.test("finalization keeps the original PNG when lossless WebP is not smaller", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-webp-size-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-webp-size-" });
   try {
     await Deno.mkdir(`${root}/_grab/cdn.test`, { recursive: true });
     const pixels = noise_pixels(16, 16);
@@ -217,7 +217,7 @@ Deno.test("finalization keeps the original PNG when lossless WebP is not smaller
 });
 
 Deno.test("finalization renames mislabeled WebP without re-encoding", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-webp-existing-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-webp-existing-" });
   try {
     await Deno.mkdir(`${root}/_grab/cdn.test`, { recursive: true });
     const original = await encode_webp(2, 1, Uint8Array.of(9, 8, 7, 255, 9, 8, 7, 255), {

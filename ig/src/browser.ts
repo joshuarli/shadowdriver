@@ -19,7 +19,7 @@ export const DEFAULT_BROWSER: BrowserOptions = { live: false, extensions: [], ub
 export function profile_dir(): string {
   const home = Deno.env.get("HOME");
   if (!home) throw new Error("HOME is required to locate the isolated Instagram profile");
-  return join(home, ".cache", "ig-ts", "chromium", "profile");
+  return join(home, ".cache", "ig", "chromium", "profile");
 }
 
 export async function browser_extensions_with(options: BrowserOptions, ensure: typeof ensure_ublock_origin): Promise<string[]> {

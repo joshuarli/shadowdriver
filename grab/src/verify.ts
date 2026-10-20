@@ -20,7 +20,7 @@ import { Seen } from "./seen.ts";
 import { key as url_key, parse_seed, UrlxError } from "./urlx.ts";
 
 export const MAX_ISSUE_SAMPLES = 20;
-export const VERIFIER_VERSION = "grab-ts/0.1.0";
+export const VERIFIER_VERSION = "grab/0.1.0";
 export const NEUTRALIZE_REMOTE_NAVIGATION_HOOK_ID = "verification-neutralize-remote-navigation";
 export const BLOCKED_BY_RENDER_NETWORK_POLICY = "network_access_policy";
 export type { NetworkObservation, PageFingerprint } from "shadowdriver";

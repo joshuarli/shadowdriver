@@ -43,7 +43,7 @@ Deno.test("test_resolver_inverts_grab_relative_path_encoding_once", () => {
 });
 
 Deno.test("test_check_distinguishes_broken_remote_resources_and_remote_navigation", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-check-broken-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-check-broken-" });
   try {
     await Deno.writeTextFile(`${root}/index.html`, '<html><head><link rel="stylesheet" href="/app.css"></head><body><a href="https://outside.test/page">offsite</a><img src="https://cdn.test/image.jpg"><img src="missing.png"><a href="nested/">nested</a></body></html>');
     await Deno.writeTextFile(`${root}/app.css`, ".hero{background:url(../escape.png)}");
@@ -61,7 +61,7 @@ Deno.test("test_check_distinguishes_broken_remote_resources_and_remote_navigatio
 });
 
 Deno.test("test_check_is_visual_only_by_default", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-check-visual-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-check-visual-" });
   try {
     await Deno.writeTextFile(`${root}/index.html`, '<link rel="canonical" href="missing-canonical.html"><link rel="alternate" type="application/atom+xml" href="missing.atom"><link rel="stylesheet" href="missing.css"><a href="missing-page.html">page</a><img src="missing.png">');
     const report = await check(root, auditCodec);
@@ -71,7 +71,7 @@ Deno.test("test_check_is_visual_only_by_default", async () => {
 });
 
 Deno.test("test_check_can_include_non_visual_references", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-check-nonvisual-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-check-nonvisual-" });
   try {
     await Deno.writeTextFile(`${root}/index.html`, '<link rel="canonical" href="missing-canonical.html"><a href="missing-page.html">page</a>');
     const report = await check_with_options(root, auditCodec, false, false);
@@ -81,7 +81,7 @@ Deno.test("test_check_can_include_non_visual_references", async () => {
 });
 
 Deno.test("test_check_excludes_remote_links_by_default", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-check-remotes-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-check-remotes-" });
   try {
     await Deno.writeTextFile(`${root}/index.html`, '<a href="https://outside.test/page">offsite</a><img src="missing.png">');
     const report = await check(root, auditCodec);
@@ -90,7 +90,7 @@ Deno.test("test_check_excludes_remote_links_by_default", async () => {
 });
 
 Deno.test("test_a_reference_holding_a_bare_ampersand_resolves_as_written", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-check-ampersand-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-check-ampersand-" });
   try {
     await Deno.mkdir(`${root}/_grab/cdn.test`, { recursive: true });
     await Deno.writeFile(`${root}/_grab/cdn.test/x&copy.jpg`, new TextEncoder().encode("jpeg"));
@@ -101,7 +101,7 @@ Deno.test("test_a_reference_holding_a_bare_ampersand_resolves_as_written", async
 });
 
 Deno.test("test_inspect_resources_reuses_the_audit_rules_for_manifest_resources", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-check-manifest-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-check-manifest-" });
   try {
     await Deno.mkdir(`${root}/_grab/cdn.test`, { recursive: true });
     await Deno.writeTextFile(`${root}/index.html`, '<a href="https://outside.test/page">offsite</a><img src="https://cdn.test/remote.jpg"><img src="_grab/cdn.test/photo.jpg"><link rel="stylesheet" href="_grab/cdn.test/style.css">');
@@ -122,7 +122,7 @@ Deno.test("test_inspect_resources_reuses_the_audit_rules_for_manifest_resources"
 });
 
 Deno.test("test_manifest_backed_audit_uses_the_manifest_not_the_filesystem", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-check-untracked-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-check-untracked-" });
   try {
     await Deno.writeTextFile(`${root}/index.html`, '<img src="untracked.png">');
     await Deno.writeTextFile(`${root}/untracked.png`, "png");
@@ -132,7 +132,7 @@ Deno.test("test_manifest_backed_audit_uses_the_manifest_not_the_filesystem", asy
 });
 
 Deno.test("test_check_walks_every_saved_file_not_just_the_manifest", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-ts-check-files-" });
+  const root = await Deno.makeTempDir({ prefix: "grab-check-files-" });
   try {
     await Deno.writeTextFile(`${root}/kept.html`, '<a href="also-kept.html">x</a>');
     await Deno.writeTextFile(`${root}/also-kept.html`, "<p>ok</p>");

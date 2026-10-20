@@ -204,7 +204,7 @@ export class Cloner {
       maxAssetBytes: cfg.maxAssetBytes ?? cfg.max_asset_bytes ?? 512 * 1024 * 1024,
       minAssetBytes: cfg.minAssetBytes ?? cfg.min_asset_bytes ?? 0,
       timeoutMs: cfg.timeoutMs ?? cfg.timeout ?? 30_000,
-      userAgent: cfg.userAgent ?? cfg.user_agent ?? "grab-ts",
+      userAgent: cfg.userAgent ?? cfg.user_agent ?? "grab",
       assetSameDomain: cfg.assetSameDomain ?? cfg.asset_same_domain ?? false,
       subdomains: cfg.subdomains ?? new SubdomainsAll(),
       scopePrefix: cfg.scope_prefix ?? "",
