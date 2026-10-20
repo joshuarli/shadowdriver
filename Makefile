@@ -1,5 +1,5 @@
 .PHONY: lint test build install install-deps install-shims pnpm-bootstrap js-check js-build js-deps ts-deps grab-deps ig-deps \
-	js-generated-check rust-check rust-test ci ts-check grab-check ig-check
+	js-generated-check rust-check rust-test ci ts-check grab-check ig-check ig-site
 
 .NOTPARALLEL: ci test
 
@@ -75,6 +75,9 @@ grab-check: grab-deps
 ig-check: ig-deps
 	$(PNPM) --dir ig run typecheck
 	$(PNPM) --dir ig run test
+
+ig-site:
+	$(MAKE) -C ig build-site
 
 ci: js-generated-check rust-check rust-test
 
