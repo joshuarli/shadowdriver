@@ -446,11 +446,8 @@ export class Pool {
       const requestId = jsonString(params, "requestId");
       const info = responseByRequest.get(`${sessionId}:${requestId}`);
       if (info === undefined) return;
-      const observation = observations.find((item) => item.url === info.url && item.resource_type === info.resource_type);
-      if (observation !== undefined) {
-        observation.failed = true;
-        observation.failure_reason = jsonString(params, "errorText");
-      }
+      info.observation.failed = true;
+      info.observation.failure_reason = jsonString(params, "errorText");
     });
 
     const networkPolicy = policy.network_access;

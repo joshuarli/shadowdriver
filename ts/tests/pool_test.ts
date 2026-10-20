@@ -387,6 +387,28 @@ Deno.test("Pool bounds response body collection by body_concurrency_per_tab", as
   } finally { await pool.terminate(); await peer.close(); }
 });
 
+Deno.test("Pool tracks duplicate URL loading outcomes by request", async () => {
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Page.navigate") {
+      for (const requestId of ["completed", "failed"]) {
+        peer.event(socket, "Network.responseReceived", {
+          requestId, type: "Image", loaderId: "loader", timestamp: 0, hasExtraInfo: false,
+          response: { url: "https://example.com/duplicate.png", status: 200, statusText: "OK", mimeType: "image/png", charset: "", headers: {}, connectionReused: false, connectionId: 0, encodedDataLength: 1, securityState: "secure" },
+        }, command.sessionId);
+      }
+      peer.event(socket, "Network.loadingFinished", { requestId: "completed", timestamp: 1, encodedDataLength: 1 }, command.sessionId);
+      peer.event(socket, "Network.loadingFailed", { requestId: "failed", timestamp: 2, type: "Image", errorText: "net::ERR_ABORTED" }, command.sessionId);
+    }
+    peer.respond(command, socket);
+  });
+  const pool = await Pool.create(options(peer));
+  try {
+    const result = await pool.render("https://example.com/");
+    const observations = result.diagnostics.network_observations.filter((item) => item.url === "https://example.com/duplicate.png");
+    equal(observations.map((item) => [item.failed, item.failure_reason]), [[false, ""], [true, "net::ERR_ABORTED"]]);
+  } finally { await pool.terminate(); await peer.close(); }
+});
+
 for (const scenario of [
   { name: "CDP retrieval failures", error: "response body retrieval failed" },
   { name: "Chromium discarded bodies", error: "Request content was evicted from inspector cache" },
