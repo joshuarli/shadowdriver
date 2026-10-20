@@ -158,6 +158,7 @@ export class WorkQueue<T> {
 
 export const INITIAL_PAGE_ORIGIN_CONCURRENCY = 1;
 export const MAX_PAGE_ORIGIN_QUIET_PERIOD = 300;
+const SUCCESSFUL_DOCUMENTS_PER_ORIGIN_SLOT = 4;
 const PAGE_ORIGIN_QUIET_EXPONENT_CAP = 4;
 
 export class PageOriginBackoff {
@@ -204,6 +205,7 @@ export class PageOriginBackoff {
 
   finish(recoveryProbe: boolean, rateLimitDelay: number | null, renderSucceeded: boolean, maximum: number, now = performance.now() / 1000): number | null {
     this.in_flight = Math.max(this.in_flight - 1, 0);
+    const wasRecovering = this.recovering;
     if (rateLimitDelay !== null) {
       this.consecutive_rate_limits += 1;
       this.successful_documents = 0;
@@ -218,10 +220,14 @@ export class PageOriginBackoff {
       this.probe_active = false;
       if (renderSucceeded) this.recovering = false;
     }
-    if (renderSucceeded) {
+    if (renderSucceeded && !wasRecovering) {
       this.consecutive_rate_limits = 0;
       this.successful_documents += 1;
-      if (recoveryProbe || this.successful_documents >= 2) this.concurrency = Math.min(this.concurrency + 1, Math.max(maximum, 1));
+      const successesToGrow = Math.max(this.concurrency * SUCCESSFUL_DOCUMENTS_PER_ORIGIN_SLOT, SUCCESSFUL_DOCUMENTS_PER_ORIGIN_SLOT);
+      if (this.concurrency < maximum && this.successful_documents >= successesToGrow) {
+        this.concurrency += 1;
+        this.successful_documents = 0;
+      }
     }
     return null;
   }

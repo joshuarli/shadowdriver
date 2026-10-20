@@ -541,6 +541,7 @@ export class Cloner {
       if (job === undefined) return;
       try { await this.#render(job); }
       catch (error) {
+        if (this.#cancellation.aborted) return;
         const status = statusFromError(error);
         if (error instanceof PageClassificationError && error.retryable) {
           const rateLimited = error.disposition.type === "retry" && error.disposition.reason === "rate_limited";
@@ -688,6 +689,10 @@ export class Cloner {
       renderedSuccessfully = true;
       this.#browserCircuit.observe(false);
     } catch (error) {
+      if (this.#cancellation.aborted) {
+        this.#state.finishCaptureAttempt(attemptId, "failed", "", null, "", null, "site cancelled");
+        return;
+      }
       this.#browserCircuit.observe(error instanceof BrowserError && error.is_infrastructure());
       this.#state.finishCaptureAttempt(attemptId, "failed", "", statusFromError(error) ?? null, "", null, String(error));
       await this.#writeTrace(job.url.href, null, error);

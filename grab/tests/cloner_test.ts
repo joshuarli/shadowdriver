@@ -451,6 +451,33 @@ Deno.test("Cloner skips rendering and provenance when the site is already cancel
   } finally { await Deno.remove(root, { recursive: true }); }
 });
 
+Deno.test("Cloner does not retry a render error after cancellation", async () => {
+  const root = await Deno.makeTempDir({ prefix: "grab-ts-cancelled-render-" });
+  const cancellation = new AbortController();
+  let started!: () => void;
+  const renderStarted = new Promise<void>((resolve) => { started = resolve; });
+  const browser: CrawlBrowser = {
+    render: () => new Promise((_resolve, reject) => {
+      started();
+      cancellation.signal.addEventListener("abort", () => reject(new Error("render pool is closed")), { once: true });
+    }),
+  };
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.map(String).join(" "));
+  try {
+    const run = new Cloner("https://example.com/", { out_dir: root, follow_sitemap: false }, browser, { cancellation: cancellation.signal }).run();
+    await renderStarted;
+    cancellation.abort("interrupted");
+    const result = await run;
+    equal(result.failures, []);
+    equal(warnings, []);
+  } finally {
+    console.warn = originalWarn;
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
 Deno.test("Cloner preserves hidden states only when offline reveal is disabled and retains browser defaults", async () => {
   const root = await Deno.makeTempDir({ prefix: "grab-ts-reveal-" });
   const base = new RenderPolicy({ settle: 0.25, scroll: false });
