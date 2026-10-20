@@ -269,6 +269,11 @@ export class Cloner {
     try {
       result = await this.#runInner();
       const progress = this.#stats.snapshot();
+      console.info(
+        `Done: ${progress.pages} pages (${progress.page_paths} paths, ${progress.pages_linked} linked), ` +
+          `${progress.assets} assets, ${progress.asset_skipped} skipped, ${progress.page_errors} page errors, ` +
+          `${progress.asset_errors} asset errors`,
+      );
       if (result.termination_reason === null) this.#state.finishRun(progress);
       else this.#state.interruptRun(progress, result.termination_reason);
     } catch (error) {
@@ -302,9 +307,17 @@ export class Cloner {
     await Deno.mkdir(this.#cfg.outDir, { recursive: true });
     if (this.#cfg.respectRobots) await this.#loadRobots();
     if (this.#cfg.persist) {
+      const resumeStarted = performance.now();
       const statePath = await mirrorPath(this.#cfg.outDir, `${this.#cfg.reserved}/state.db`, true);
       const loaded = this.#state.open(statePath);
       this.#state.beginRun(this.#cfg.update ? "update" : "crawl", { seedOrigin: this.#seed.origin });
+      console.info(
+        `resume: loaded state in ${((performance.now() - resumeStarted) / 1000).toFixed(3)}s ` +
+          `(${loaded.visitedCount} visited, ${loaded.unseen.length} pending pages, ${loaded.assetsUnseen.length} pending assets)`,
+      );
+      if (loaded.visitedCount > 0) console.info(`resume: ${loaded.visitedCount} pages already done`);
+      const queuedBeforeRestore = this.#outstanding;
+      let failedAssetCount = 0;
       for (const page of loaded.unseen) {
         const url = this.#parseDurableUrl(page.url, "pending page");
         if (url !== null) this.#enqueuePendingPage(url, page.depth, page.referer);
@@ -320,7 +333,10 @@ export class Cloner {
       for (const asset of this.#state.failedAssetsForRetry(this.#cfg.retryFailed)) {
         const source = this.#cfg.retryFailed ? "retry-failed" : "retry";
         const url = this.#parseDurableUrl(asset.url, "failed asset");
-        if (url !== null) this.#enqueueFailedAsset(url, asset.referer, source);
+        if (url !== null) {
+          this.#enqueueFailedAsset(url, asset.referer, source);
+          failedAssetCount += 1;
+        }
       }
       if (this.#cfg.update) {
         for (const page of this.#state.prepareUpdate()) {
@@ -333,6 +349,15 @@ export class Cloner {
             if (url !== null) this.#enqueueUpdatedAsset(url, asset.referer);
           }
         }
+      }
+      console.info(
+        `resume: restored scheduler work in ${((performance.now() - resumeStarted) / 1000).toFixed(3)}s ` +
+          `(${this.#outstanding - queuedBeforeRestore} pages and assets restored)`,
+      );
+      if (this.#cfg.retryFailed) {
+        console.info(failedAssetCount > 0
+          ? `--retry-failed: ${failedAssetCount} failed assets requeued`
+          : "--retry-failed: no failed assets to retry");
       }
     }
     if (!this.#cfg.persist) this.#state.beginRun(this.#cfg.update ? "update" : "crawl", { seedOrigin: this.#seed.origin });
@@ -429,7 +454,11 @@ export class Cloner {
     });
     if (this.#stopping) { decision(false, "runtime-budget"); return false; }
     if (this.#cfg.maxDepth > 0 && depth > this.#cfg.maxDepth) { decision(false, "max-depth"); return false; }
-    if (disallowed_page(parsed) || substack_archive_page(parsed)) { decision(false, "disallowed"); return false; }
+    if (disallowed_page(parsed) || substack_archive_page(parsed)) {
+      console.info(`  ✗  disallowed: ${canonical.href}`);
+      decision(false, "disallowed");
+      return false;
+    }
     if (!likely_page(parsed)) {
       this.#offerAsset(canonical, referer, discoverySource);
       return false;
@@ -470,7 +499,11 @@ export class Cloner {
     });
     if (this.#stopping) { decision(false, "runtime-budget"); return false; }
     if (url.protocol !== "http:" && url.protocol !== "https:") return false;
-    if (is_tracking_subdomain(parsed.host ?? "")) { decision(false, "tracking-subdomain"); return false; }
+    if (is_tracking_subdomain(parsed.host ?? "")) {
+      console.info(`  ✗  tracking pixel skipped: ${canonical.href}`);
+      decision(false, "tracking-subdomain");
+      return false;
+    }
     if (blacklisted_asset(parsed)) {
       decision(false, is_shopify_checkout_web(parsed) ? "shopify-checkout-web" : "blacklisted");
       return false;
@@ -514,6 +547,7 @@ export class Cloner {
           const used = rateLimited ? job.rateLimitRetries : job.retries;
           const limit = rateLimited ? RATE_LIMIT_REQUEUES : error.maxRetries;
           if (used < limit) {
+            console.warn(`retrying page url=${job.url.href} attempt=${used + 1} reason=${String(error)}`);
             if (!await delayOrAbort(error.retryDelay(used), this.#cancellation)) return;
             this.#pages.push_back({ ...job, retries: rateLimited ? 0 : job.retries + 1, rateLimitRetries: rateLimited ? used + 1 : job.rateLimitRetries });
             this.#outstanding += 1;
@@ -523,8 +557,10 @@ export class Cloner {
             this.#linkLatestCaptureAttempt(pageKey);
             this.#stats.record_page_error();
             this.#failures.push(`page ${job.url.href}: ${String(error)}`);
+            console.warn(`page render failed url=${job.url.href} attempts=${used + 1} reason=${String(error)}`);
           }
         } else if (isTransientRenderFailure(error) && job.retries < PAGE_RENDER_RETRIES) {
+          console.warn(`retrying page url=${job.url.href} attempt=${job.retries + 1} reason=${String(error)}`);
           if (!await delayOrAbort(renderRetryDelay(job.retries + 1), this.#cancellation)) return;
           this.#pages.push_back({ ...job, retries: job.retries + 1 });
           this.#outstanding += 1;
@@ -533,11 +569,14 @@ export class Cloner {
           this.#state.markPageNotFound(pageKey, status);
           this.#linkLatestCaptureAttempt(pageKey);
           this.#stats.record_page_error();
+          console.info(`  -  ${job.url.href}  (HTTP ${status})`);
         } else if (status === 429 && job.rateLimitRetries < RATE_LIMIT_REQUEUES) {
+          console.warn(`rate-limited by server, requeueing url=${job.url.href} rate_limit_retries=${job.rateLimitRetries + 1}`);
           if (!await delayOrAbort(retryAfter(error), this.#cancellation)) return;
           this.#pages.push_back({ ...job, retries: 0, rateLimitRetries: job.rateLimitRetries + 1 });
           this.#outstanding += 1;
         } else if (isInfrastructureRenderFailure(error) && job.browserRetries < BROWSER_INFRA_REQUEUES) {
+          console.warn(`page render disrupted by browser failure url=${job.url.href} attempts=${job.browserRetries + 1} reason=${String(error)}`);
           if (!await delayOrAbort(browserRequeueDelay(job.browserRetries + 1), this.#cancellation)) return;
           this.#pages.push_back({ ...job, retries: 0, browserRetries: job.browserRetries + 1 });
           this.#outstanding += 1;
@@ -547,6 +586,7 @@ export class Cloner {
           this.#linkLatestCaptureAttempt(pageKey);
           this.#stats.record_page_error();
           this.#failures.push(`page ${job.url.href}: ${String(error)}`);
+          console.warn(`page render failed url=${job.url.href} reason=${String(error)}`);
         }
       }
       finally { this.#completeWork(); }
@@ -576,6 +616,8 @@ export class Cloner {
         }, failureKind);
         this.#state.setResourceManifestLatestAttempt("asset", assetKey, assetAttemptId);
         if (!skipped) this.#failures.push(`asset ${job.url.href}: ${String(error)}`);
+        if (skipped) console.warn(`  ${job.url.href} (skipped: ${String(error)})`);
+        else console.warn(`asset error: ${String(error)}\n    ${job.url.href}`);
       }
       finally { this.#completeWork(); }
     }
@@ -660,6 +702,7 @@ export class Cloner {
       this.#state.markPageNotFound(pageKey, 404);
       this.#linkLatestCaptureAttempt(pageKey);
       this.#stats.record_page_error();
+      console.info(`  -  ${job.url.href}  (HTTP 404)`);
       return;
     }
     const disposition = classifyRenderedHtml(result.html, MIN_PAGE_BYTES);
@@ -668,6 +711,7 @@ export class Cloner {
       this.#state.markPageNotFound(pageKey, 404);
       this.#linkLatestCaptureAttempt(pageKey);
       this.#stats.record_page_error();
+      console.info(`  -  ${job.url.href}  (soft 404)`);
       return;
     }
     if (disposition.type === "retry") {
@@ -777,21 +821,27 @@ export class Cloner {
     this.#state.setManifestLatestAttempt(pageKey, latestAttemptId);
     this.#pagesDone += 1;
     this.#stats.record_page(local_path(this.#seed.hostname, normalize_url(null, job.url.href, this.#cfg.sortQuery, this.#cfg.stripWww), Kind.PAGE, this.#cfg.reserved), false);
+    console.info(`  ${relative} (${format_size(new TextEncoder().encode(html).byteLength)})`);
   }
 
   async #download(job: AssetJob, assetAttemptId: number | null): Promise<void> {
     const assetKey = key(normalize_url(null, job.url.href, this.#cfg.sortQuery, this.#cfg.stripWww));
     let result;
+    let fallbackUsed = false;
     try { result = await this.#downloader.get(this.#transportUrl(job.url).href, job.referer, job.retries > 0); }
     catch (error) {
       if (job.fallback !== undefined && error instanceof DownloadError && (!error.retryable || job.retries >= MAX_ASSET_RETRIES)) {
-        try { result = await this.#downloader.get(this.#transportUrl(job.fallback).href, job.referer, job.retries > 0); }
+        try {
+          result = await this.#downloader.get(this.#transportUrl(job.fallback).href, job.referer, job.retries > 0);
+          fallbackUsed = true;
+        }
         catch (fallbackError) {
           if (fallbackError instanceof DownloadError && (fallbackError.kind === "too_large" || fallbackError.kind === "too_small")) throw fallbackError;
           throw error;
         }
       } else {
         if (error instanceof DownloadError && error.retryable && job.retries < MAX_ASSET_RETRIES) {
+          console.warn(`retrying asset url=${job.url.href} attempt=${job.retries + 1} reason=${String(error)}`);
           const failureKind = downloadFailureKind(error);
           this.#state.markAssetFailed(assetKey, job.url.href, job.referer, String(error), failureKind);
           this.#state.finishCaptureAttempt(assetAttemptId, "retry", "", error.status ?? null, "", null, String(error), {
@@ -837,6 +887,8 @@ export class Cloner {
     this.#state.setResourceManifestLatestAttempt("asset", assetKey, assetAttemptId);
     this.#assetsDone += 1;
     this.#stats.record_asset();
+    const logSuffix = fallbackUsed ? " (fallback original)" : "";
+    console.info(`  ${path} (${format_size(bytes.byteLength)})${logSuffix}`);
   }
 
   #queueAssetRetry(job: AssetJob): void {
@@ -1047,6 +1099,8 @@ export class Cloner {
   }
 
   async #seedSitemaps(): Promise<void> {
+    const sitemapStarted = performance.now();
+    console.info("seeding from sitemaps …");
     const policy = {
       canonicalize: (raw: string): string => {
         try { return canonicalize(Url.parse(raw), this.#cfg.sortQuery, this.#cfg.stripWww).toString(); }
@@ -1061,6 +1115,12 @@ export class Cloner {
       },
     };
     const entries = await seedFromSitemaps(nativeSitemapFetcher, this.#transportUrl(this.#seed), this.#robots.sitemaps, this.#cfg.timeoutMs / 1000, policy, this.#cfg.stripWww);
+    console.info(`sitemap: discovery finished in ${((performance.now() - sitemapStarted) / 1000).toFixed(3)}s`);
+    if (entries.length === 0) {
+      console.info("sitemap: 0 URLs collected");
+      console.warn("sitemap discovery returned no crawlable URLs; crawl completion cannot establish sitemap coverage");
+      return;
+    }
     const candidates: URL[] = [];
     for (const entry of entries) {
       const parsed = normalize_url(null, entry.url.href, this.#cfg.sortQuery, this.#cfg.stripWww);
@@ -1074,13 +1134,22 @@ export class Cloner {
       candidates.push(canonical);
     }
     const remaining = this.#cfg.maxPages > 0 ? Math.max(0, this.#cfg.maxPages - this.#seenPages.size) : candidates.length;
+    let enqueued = 0;
     for (const canonical of candidates.slice(0, remaining)) {
       const pageKey = key(Url.parse(canonical.href));
       if (this.#seenPages.has(pageKey) || !this.#state.offerPage(pageKey, canonical.href, 1, "", "sitemap")) continue;
       this.#seenPages.add(pageKey);
       this.#pushPage({ url: canonical, depth: 1, retries: 0, browserRetries: 0, rateLimitRetries: 0 });
       this.#outstanding += 1;
+      enqueued += 1;
     }
+    const skipped = entries.length - enqueued;
+    console.info(skipped > 0
+      ? `sitemap: ${entries.length} URLs collected, ${skipped} already done, ${enqueued} enqueued`
+      : `sitemap: ${entries.length} URLs collected, all enqueued`);
+    const bySitemap = new Map<string, number>();
+    for (const entry of entries) bySitemap.set(entry.sitemap, (bySitemap.get(entry.sitemap) ?? 0) + 1);
+    for (const [sitemap, count] of bySitemap) console.info(`sitemap ${sitemap} collected ${count} URLs`);
   }
 
   #transportUrl(url: URL): URL {
@@ -1233,6 +1302,12 @@ function retryAfter(error: unknown): number {
     if (typeof value === "string") return retryAfterMs(value) ?? 10_000;
   }
   return 10_000;
+}
+
+function format_size(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1_048_576) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1_048_576).toFixed(1)} MB`;
 }
 function isFile(path: string): boolean { try { return Deno.statSync(path).isFile; } catch { return false; } }
 async function writeText(root: string, relative: string, value: string): Promise<void> { await writeBytes(root, relative, new TextEncoder().encode(value)); }

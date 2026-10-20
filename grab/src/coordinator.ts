@@ -9,12 +9,9 @@ import { CHROMIUM_STATS_INTERVAL } from "./config.ts";
 import { BrowserAdmission, RuntimeBudget } from "./admission.ts";
 import { mirrorPath, validateMirrorNamespace } from "./mirror_fs.ts";
 import {
-  DEFAULT_LOG_FILTER,
-  EnvFilter,
   current_site,
   init_process,
   LogMultiplexer,
-  RUST_LOG_ENV,
   site_dispatch,
 } from "./logging.ts";
 
@@ -57,7 +54,7 @@ export class CoordinatorInterruptedError extends Error {
 export async function run(options: CoordinatorOptions): Promise<readonly CrawlResult[]> {
   const logger = init_process(options.logLevel === undefined ? {} : { log_level: options.logLevel }, options.quiet ?? false);
   const multiplexer = new LogMultiplexer();
-  return await with_console_logging(logger, options, () => run_coordinated(options, logger, multiplexer));
+  return await with_console_logging(logger, () => run_coordinated(options, logger, multiplexer));
 }
 
 async function run_coordinated(
@@ -74,10 +71,21 @@ async function run_coordinated(
     "browser_pages",
     options.crawl.browserPages ?? options.crawl.browser_pages ?? baseOptions.common.workers,
   );
-  positiveConcurrencyCount("workers", options.crawl.workers ?? 4);
-  positiveConcurrencyCount("asset_workers", options.crawl.assetWorkers ?? options.crawl.asset_workers ?? 8);
+  const pageWorkers = positiveConcurrencyCount("workers", options.crawl.workers ?? 4);
+  const assetWorkers = positiveConcurrencyCount("asset_workers", options.crawl.assetWorkers ?? options.crawl.asset_workers ?? 8);
   const poolWorkers = pagesPerSite * options.seeds.length;
   if (!Number.isSafeInteger(poolWorkers)) throw new RangeError("shared browser worker count must be a positive safe integer");
+  console.info(
+    `batch crawl concurrency: websites=${options.seeds.length} page_workers_per_website=${pageWorkers} ` +
+      `page_workers_total=${pageWorkers * options.seeds.length} asset_workers_per_website=${assetWorkers} ` +
+      `asset_workers_total=${assetWorkers * options.seeds.length} browser_pages_per_website=${pagesPerSite} ` +
+      `browser_pages_total=${poolWorkers}`,
+  );
+  console.info(
+    `Crawling ${options.seeds.length} website(s): ${pageWorkers} page workers/site ` +
+      `(${pageWorkers * options.seeds.length} total), ${assetWorkers} asset workers/site ` +
+      `(${assetWorkers * options.seeds.length} total), ${pagesPerSite} browser pages/site (${poolWorkers} total)`,
+  );
   const browserAdmission = new BrowserAdmission(poolWorkers);
   const runtimeBudget = new RuntimeBudget();
   const roots = new Set<string>();
@@ -143,15 +151,21 @@ async function run_coordinated(
         multiplexer,
         options.quiet ?? false,
       );
-      return dispatch.run(() => new Cloner(site.seed, config, pool, {
-        browserAdmission,
-        siteIndex: site.index,
-        cancellation: runtimeBudget.signal,
-      }).run()).finally(async () => {
+      return dispatch.run(async () => {
+        console.info(`Starting: ${site.seed}`);
+        console.info(`site crawl started site=${new URL(site.seed).hostname.toLowerCase()}`);
         try {
-          await telemetry?.complete_site(site.index);
+          return await new Cloner(site.seed, config, pool, {
+            browserAdmission,
+            siteIndex: site.index,
+            cancellation: runtimeBudget.signal,
+          }).run();
         } finally {
-          await multiplexer.close_site(siteLogs.get(site.index)!);
+          try {
+            await telemetry?.complete_site(site.index);
+          } finally {
+            await multiplexer.close_site(siteLogs.get(site.index)!);
+          }
         }
       });
     });
@@ -498,11 +512,8 @@ function remaining_runtime(maxRuntime: number, batchStarted: number): number {
 
 async function with_console_logging<T>(
   logger: ReturnType<typeof init_process>,
-  options: CoordinatorOptions,
   run: () => Promise<T>,
 ): Promise<T> {
-  const configuredText = Deno.env.get(RUST_LOG_ENV) ?? (options.logLevel || DEFAULT_LOG_FILTER);
-  const processFilter = EnvFilter.parse_lossy(options.quiet ? "warn" : configuredText);
   const original = {
     log: console.log,
     info: console.info,
@@ -519,8 +530,8 @@ async function with_console_logging<T>(
     const message = messageValues.map((value) => typeof value === "string" ? value : Deno.inspect(value)).join(" ");
     if (current_site() !== null) {
       logger.log(level, "grab.cloner", message, detail);
-    } else if (processFilter.allows(level, "grab.cloner")) {
-      original[method](...values);
+    } else {
+      logger.log(level, "grab.cloner", message, detail);
     }
   };
   const restore = () => {
