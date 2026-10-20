@@ -8,9 +8,9 @@ import { check_abort, delay, RateLimitError } from "./errors.ts";
 import type { Pace, Reporter, ScrapedPost } from "./types.ts";
 import { FAST, number, object, reporter, strings, text } from "./types.ts";
 
-export async function wait_ready(tab: Tab, signal?: AbortSignal): Promise<void> {
+export async function wait_document_ready(tab: Tab, signal?: AbortSignal): Promise<void> {
   check_abort(signal);
-  await tab.ready(20);
+  await tab._documentReady(20);
   check_abort(signal);
   raise_if_login(await tab.evaluate("window.location.href"));
 }
@@ -175,7 +175,7 @@ export async function navigate_post(tab: Tab, shortid: string, tracker: RateLimi
     await delay(100, signal);
   }
   tracker.raise_if_limited(shortid);
-  await wait_ready(tab, signal);
+  await wait_document_ready(tab, signal);
   tracker.raise_if_limited(shortid);
   await raise_if_page_rate_limited(tab, shortid);
 }

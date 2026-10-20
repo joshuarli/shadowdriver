@@ -12,8 +12,10 @@ bootstrap pnpm, install dependencies in all packages, and place the `ig` and
 or `BIN_DIR` to choose another command directory. Add that directory to `PATH`
 if needed. Deno resolves `effect` relative to the importing Shadowdriver files,
 so `ig/` and `ts/` each need their own `node_modules`.
-Video muxing and new archive thumbnails use `ffmpeg`; if it lacks
-`libwebp`, thumbnails also need a writable WebP backend from `sips` or `cwebp`.
+Browser commands check Chromium before starting. Video downloads and archive
+builds also check for FFmpeg 9 or newer; builds verify that it can generate
+WebP thumbnails, using `sips` or `cwebp` when FFmpeg lacks `libwebp`. Run
+`ig preflight` to check all required binaries before a batch run.
 Set `SHADOWDRIVER_CHROMIUM_BINARY` to choose a Chromium executable.
 
 ```sh
@@ -61,6 +63,7 @@ ig remove --dry-run alice
 ig remove --saved alice
 ig build --media-dir /path/to/images
 ig doctor
+ig preflight
 ig fingerprint --live
 ig kill
 ig serve 8080

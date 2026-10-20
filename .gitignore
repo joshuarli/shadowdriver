@@ -1,3 +1,5 @@
+ig/site
+instagram.db*
 /target
 /dist
 js/node_modules/
