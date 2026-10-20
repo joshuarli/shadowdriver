@@ -1583,11 +1583,9 @@ function clip_log_line(line: string): string {
 interface InteractiveLaunchPlan {
   readonly command: string;
   readonly args: readonly string[];
-  readonly launch_services: boolean;
 }
 
 function interactive_launch_plan(
-  platform: string,
   profile: string,
   executable: string,
   url: string,
@@ -1603,18 +1601,7 @@ function interactive_launch_plan(
     ...extraArgs,
     url,
   ];
-  const app = interactive_app_bundle_path(executable);
-  if (platform === "darwin" && app !== undefined) {
-    return { command: "open", args: ["-a", app, "--args", ...browserArgs], launch_services: true };
-  }
-  return { command: executable, args: browserArgs, launch_services: false };
-}
-
-function interactive_app_bundle_path(executable: string): string | undefined {
-  const parts = executable.split("/");
-  const appIndex = parts.findIndex((part, index) => part.endsWith(".app") && parts[index + 1] === "Contents" && parts[index + 2] === "MacOS");
-  if (appIndex < 0) return undefined;
-  return parts.slice(0, appIndex + 1).join("/") || "/";
+  return { command: executable, args: browserArgs };
 }
 
 async function pipe_to_log(stream: ReadableStream<Uint8Array>, log: Deno.FsFile): Promise<void> {
@@ -1635,7 +1622,7 @@ export async function launch_browser_window(
   binary?: string,
   url = "about:blank",
   extraArgs: readonly string[] = [],
-  activate = true,
+  _activate = true,
 ): Promise<void> {
   const profile = expandHome(profileDir ?? await default_profile_dir());
   const executable = binary ?? await default_chromium_binary();
@@ -1644,45 +1631,26 @@ export async function launch_browser_window(
   if (extraArgs.some((argument) => argument === "--load-extension" || argument.startsWith("--load-extension="))) {
     await enable_extension_developer_mode(profile);
   }
-  let platform = "";
-  const app = activate && Deno.build.os === "darwin" ? interactive_app_bundle_path(executable) : undefined;
-  if (app !== undefined) {
-    try {
-      if ((await Deno.stat(app)).isDirectory) platform = "darwin";
-    } catch (error) {
-      if (!(error instanceof Deno.errors.NotFound)) throw error;
-    }
-  }
-  const plan = interactive_launch_plan(platform, profile, executable, url, extraArgs);
-  if (plan.launch_services) {
-    const result = await new Deno.Command(plan.command, {
+  const plan = interactive_launch_plan(profile, executable, url, extraArgs);
+  const log = await Deno.open(`${profile}/chromium.log`, { create: true, append: true, write: true });
+  try {
+    const child = new Deno.Command(plan.command, {
       args: [...plan.args],
       stdin: "null",
-      stdout: "inherit",
-      stderr: "inherit",
-    }).output();
-    if (!result.success) throw new Error(`launch ${plan.args[1]} via LaunchServices failed: ${result.code}`);
-  } else {
-    const log = await Deno.open(`${profile}/chromium.log`, { create: true, append: true, write: true });
-    try {
-      const child = new Deno.Command(plan.command, {
-        args: [...plan.args],
-        stdin: "null",
-        stdout: "piped",
-        stderr: "piped",
-      }).spawn();
-      child.unref();
-      void Promise.all([pipe_to_log(child.stdout, log), pipe_to_log(child.stderr, log)]).then(
-        () => log.close(),
-        (error) => {
-          log.close();
-          console.error(error);
-        },
-      );
-    } catch (error) {
-      log.close();
-      throw error;
-    }
+      stdout: "piped",
+      stderr: "piped",
+    }).spawn();
+    child.unref();
+    void Promise.all([pipe_to_log(child.stdout, log), pipe_to_log(child.stderr, log)]).then(
+      () => log.close(),
+      (error) => {
+        log.close();
+        console.error(error);
+      },
+    );
+  } catch (error) {
+    log.close();
+    throw error;
   }
   await Deno.writeTextFile(`${profile}/browser-launched`, `${Math.floor(Date.now() / 1000)}\n`);
 }
