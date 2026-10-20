@@ -7,7 +7,7 @@ import { collection_scopes, clear_failure, is_done, record_failure, save_profile
 import { check_abort, delay, InstagramHttpError, ProfileTimelineUnavailableError, RateLimitError } from "./errors.ts";
 import { fetch_profile_posts_page } from "./profile_timeline.ts";
 import { instagram_cookie_values, require_session } from "./web_api.ts";
-import { raise_if_page_rate_limited, wait_ready } from "./scraper.ts";
+import { raise_if_page_rate_limited, wait_document_ready } from "./scraper.ts";
 import { save_stored_post, scrape_post_in_tab, inter_post_pause } from "./post.ts";
 import type { Pace, ProfileScope, ScrapedPost } from "./types.ts";
 import { FAST, number, reporter, strings } from "./types.ts";
@@ -57,6 +57,7 @@ async function wait_grid(tab: Tab, signal?: AbortSignal): Promise<void> {
   for (let pass = 0; pass < 2; pass++) {
     for (let attempt = 0; attempt < (pass === 0 ? 20 : 30); attempt++) {
       check_abort(signal);
+      raise_if_login(await tab.evaluate("window.location.href"));
       if (await tab.evaluate(read_script("grid_layout")) || strings(await tab.evaluate(read_script("scan_shortids"))).length > 0) return;
       await delay(500, signal);
     }
@@ -64,7 +65,6 @@ async function wait_grid(tab: Tab, signal?: AbortSignal): Promise<void> {
       console.log("scan: grid did not render; refreshing once");
       await tab.evaluate(read_script("profile_app_refresh")).catch(() => undefined);
       await tab.send(Page.reload({ ignoreCache: true }));
-      await wait_ready(tab, signal);
     }
   }
   const content = String(await tab.evaluate(read_script("page_text")));
@@ -89,7 +89,6 @@ export async function scan_profile_in_tab(tab: Tab, db: DatabaseSync, scope: Pro
   const tracker = new RateLimitTracker();
   tracker.attach(tab, "");
   await tab.navigate(url);
-  await wait_ready(tab, options.signal);
   tracker.raise_if_limited();
   await wait_grid(tab, options.signal);
   const seen = new Set<string>();
@@ -197,7 +196,7 @@ export async function download_scope(browser: Browser, db: DatabaseSync, scope: 
               if (!metadataReady) {
                 output.progress("loading profile metadata page");
                 await metadataTab.navigate(`https://www.instagram.com/${scope.username}/`);
-                await wait_ready(metadataTab, signal);
+                await wait_document_ready(metadataTab, signal);
                 metadataTracker.raise_if_limited(shortid);
                 raise_if_login(await metadataTab.evaluate("location.href"));
                 metadataReady = true;

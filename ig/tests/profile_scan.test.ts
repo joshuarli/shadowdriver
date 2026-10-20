@@ -328,10 +328,11 @@ Deno.test("saved profile scanning uses the saved route and records saved-only me
 Deno.test("normal profile scanning falls back to the grid after a non-rate-limit timeline error", async () => {
   const db = init_db(":memory:");
   const navigations: string[] = [];
+  let readiness_waits = 0;
   let height = 0;
   const tab = {
     activate: async () => undefined,
-    ready: async () => undefined,
+    ready: async () => { readiness_waits++; },
     get_cookies: async () => [
       { domain: ".instagram.com", name: "csrftoken", value: "csrf" },
       { domain: ".instagram.com", name: "sessionid", value: "session" },
@@ -352,6 +353,7 @@ Deno.test("normal profile scanning falls back to the grid after a non-rate-limit
       await scan_profile_in_tab(tab as never, db, { username: "alice", saved: "profile" }, { max_pages: 1 });
     });
     assert(JSON.stringify(navigations) === JSON.stringify(["https://www.instagram.com/alice/"]));
+    assert(readiness_waits === 0, `grid scan waited for global tab readiness ${readiness_waits} times`);
     assert(db.prepare("SELECT 1 FROM profile_post WHERE username='alice' AND saved=0 AND shortid='GRID1'").get() !== undefined);
   } finally { db.close(); }
 });

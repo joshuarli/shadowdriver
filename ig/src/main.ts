@@ -12,6 +12,7 @@ import { import_db } from "./import_db.ts";
 import { scrape_post_in_tab } from "./post.ts";
 import { DEFAULT_SAVED_PROFILE, download_scanned_profiles, incomplete_scopes, scan_profiles } from "./profile_scan.ts";
 import { build } from "./site_builder.ts";
+import { preflight_binaries } from "./preflight.ts";
 import { extract_shortid, profile_arg } from "./types.ts";
 import type { ProfileScope } from "./types.ts";
 import { instagram_cookie_values } from "./web_api.ts";
@@ -123,9 +124,23 @@ export async function main(args: readonly string[] = Deno.args, signal = new Abo
   const config = parse_args(args);
   if (config === null) { console.log(HELP); return; }
   check_abort(signal);
+  const browser_commands = ["login", "fingerprint", "scan", "get", "get-post", "get-following", "follow", "update"];
+  const video_commands = ["get", "get-post", "update"];
+  if (browser_commands.includes(config.command) || video_commands.includes(config.command) || config.command === "build") {
+    await preflight_binaries({
+      browser: browser_commands.includes(config.command),
+      video: video_commands.includes(config.command),
+      thumbnails: config.command === "build",
+    });
+  }
   if (config.command === "login") { await login(config, signal); return; }
   if (config.command === "kill") { await kill(profile_dir()); console.log(`browser stopped (${profile_dir()})`); return; }
   if (config.command === "doctor") { await doctor(); return; }
+  if (config.command === "preflight") {
+    const checked = await preflight_binaries({ browser: true, video: true, thumbnails: true });
+    checked.forEach((binary) => console.log(binary));
+    return;
+  }
   if (config.command === "fingerprint") { await fingerprint(config, signal); return; }
   if (config.command === "follow") { await dispatch_follow_command(config, signal); return; }
   if (config.command === "import-db") { console.log(JSON.stringify(import_db(config.targets[0] ?? ""), null, 2)); return; }
