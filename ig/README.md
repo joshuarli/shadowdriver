@@ -6,23 +6,24 @@ CDP. Rust and a separate Node installation are not needed at runtime.
 
 ## Setup
 
-Install Deno and Chromium. Bootstrap the pinned pnpm CLI with Deno, then install
-dependencies in `ig/` and `ts/`. Deno resolves `effect` relative to the importing
-Shadowdriver files, so both packages need their own `node_modules`.
+Install Deno and Chromium. Run `make install` from the repository root to
+bootstrap pnpm, install dependencies in all packages, and place the `ig` and
+`grab` shims under `~/.local/bin`. Set `PREFIX` to change the install prefix,
+or `BIN_DIR` to choose another command directory. Add that directory to `PATH`
+if needed. Deno resolves `effect` relative to the importing Shadowdriver files,
+so `ig/` and `ts/` each need their own `node_modules`.
 Video muxing and new archive thumbnails use `ffmpeg`; if it lacks
 `libwebp`, thumbnails also need a writable WebP backend from `sips` or `cwebp`.
 Set `SHADOWDRIVER_CHROMIUM_BINARY` to choose a Chromium executable.
 
 ```sh
-cd ~/d/shadowdriver/ig
-make bootstrap
 export PATH="$HOME/.deno/bin:$PATH"
-make sync
-pnpm start login
-pnpm start scan @username
-pnpm start get -j 2 @username
-pnpm start build
-pnpm serve
+make -C ~/d/shadowdriver install
+ig login
+ig scan @username
+ig get -j 2 @username
+ig build
+ig serve
 ```
 
 The browser profile is `~/.cache/ig-ts/chromium/profile`. Log in once using
@@ -38,31 +39,31 @@ dependencies.
 ## Commands
 
 ```sh
-pnpm start --help
-pnpm start scan --full @alice @bob
-pnpm start scan --saved
-pnpm start get @alice
-pnpm start get --saved @alice
-pnpm start get                  # All incomplete known collections
-pnpm start get --saved          # Incomplete saved collections only
-pnpm start get-post SHORTCODE
-pnpm start get-post https://www.instagram.com/reel/SHORTCODE/
-pnpm start update -j 2
-pnpm start get-following @alice
-pnpm start get-following --refresh @alice
-pnpm start get-following --refresh  # All known normal profiles
-pnpm start get-following --dump @alice
-pnpm start follow @alice @bob
-pnpm start info -i
-pnpm start info --usernames
-pnpm start import-db /path/to/previous/instagram.db
-pnpm start remove --dry-run alice
-pnpm start remove --saved alice
-pnpm start build --media-dir /path/to/images
-pnpm start doctor
-pnpm start fingerprint --live
-pnpm start kill
-pnpm serve 8080
+ig --help
+ig scan --full @alice @bob
+ig scan --saved
+ig get @alice
+ig get --saved @alice
+ig get                         # All incomplete known collections
+ig get --saved                 # Incomplete saved collections only
+ig get-post SHORTCODE
+ig get-post https://www.instagram.com/reel/SHORTCODE/
+ig update -j 2
+ig get-following @alice
+ig get-following --refresh @alice
+ig get-following --refresh     # All known normal profiles
+ig get-following --dump @alice
+ig follow @alice @bob
+ig info -i
+ig info --usernames
+ig import-db /path/to/previous/instagram.db
+ig remove --dry-run alice
+ig remove --saved alice
+ig build --media-dir /path/to/images
+ig doctor
+ig fingerprint --live
+ig kill
+ig serve 8080
 ```
 
 `scan`, `get`, `get-following`, and `follow` accept `@username` targets.

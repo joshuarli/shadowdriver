@@ -13,18 +13,19 @@ source checkout, not a published package.
 
 ## Install and run
 
-From this repository root:
+Install Deno 2, then run `make install` from the repository root. The target
+installs package dependencies and places the `grab` shim under `~/.local/bin`.
+Set `PREFIX` to change the install prefix, or `BIN_DIR` to choose another
+command directory. Add that directory to `PATH` if needed.
 
 ```sh
-deno task bootstrap
-pnpm install
-pnpm run start -- https://example.com
+make install
+grab https://example.com
 ```
 
-For CLI help, run `pnpm run start -- --help`; this repository lists no other
-support channel. The runner needs filesystem, network, environment, process,
-and system access. When it starts a managed browser, the first run may
-download uBlock Origin unless `--no-ublock` is set.
+For CLI help, run `grab --help`. The runner needs filesystem, network,
+environment, process, and system access. When it starts a managed browser, the
+first run may download uBlock Origin unless `--no-ublock` is set.
 
 ## Output and state
 
