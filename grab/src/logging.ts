@@ -321,12 +321,14 @@ export class GrabLogger {
   readonly #formatter: GrabFormatter;
   readonly #stderr: (text: string) => void;
   readonly #configuredText: string;
+  readonly #color: boolean;
 
   constructor(filter: EnvFilter, configuredText: string, stderr: (text: string) => void) {
     this.#filter = filter;
     this.#configuredText = configuredText;
     this.#stderr = stderr;
     this.#formatter = new GrabFormatter();
+    this.#color = stderr_supports_color();
   }
 
   log(level: number, target: string, message: string, error?: unknown): void {
@@ -337,11 +339,14 @@ export class GrabLogger {
         site.multiplexer.write({ path: site.path, text: `${site.formatter.format(level, target, message, error)}\n` });
       }
       if (site.stderrFilter.allows(level, target)) {
-        this.#stderr(`[${site.label}] ${site.formatter.format(level, target, message, error)}\n`);
+        const line = `[${site.label}] ${site.formatter.format(level, target, message, error)}`;
+        this.#stderr(`${terminal_color(level, line, this.#color)}\n`);
       }
       return;
     }
-    if (this.#filter.allows(level, target)) this.#stderr(`${this.#formatter.format(level, target, message, error)}\n`);
+    if (this.#filter.allows(level, target)) {
+      this.#stderr(`${terminal_color(level, this.#formatter.format(level, target, message, error), this.#color)}\n`);
+    }
   }
 
   dispatch(label: string, path: string, multiplexer: LogMultiplexer, quiet: boolean): SiteDispatch {
@@ -390,4 +395,16 @@ function write_stderr(text: string): void {
   const bytes = new TextEncoder().encode(text);
   let offset = 0;
   while (offset < bytes.length) offset += Deno.stderr.writeSync(bytes.subarray(offset));
+}
+
+function stderr_supports_color(): boolean {
+  let noColor: string | undefined;
+  try { noColor = Deno.env.get("NO_COLOR"); }
+  catch { return false; }
+  return Deno.stderr.isTerminal() && (noColor === undefined || noColor === "");
+}
+
+function terminal_color(level: number, text: string, enabled: boolean): string {
+  if (!enabled) return text;
+  return `\u001b[${level >= 30 ? "31" : "90"}m${text}\u001b[0m`;
 }
