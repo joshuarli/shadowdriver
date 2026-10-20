@@ -4,9 +4,9 @@ Headless Chromium automation for Rust and Deno TypeScript callers, driven direct
 
 ## Commands
 
-- Build: `cargo build`; browser scripts: `npm --prefix js run build`.
+- Build: `cargo build`; browser scripts: `make js-build`.
 - Test: `make test` runs Rust, the TypeScript SDK, Grab, and IG suites.
-- Check browser scripts: `npm --prefix js ci && npm --prefix js run check`; check Deno packages with `make test`.
+- Check browser scripts: `make js-check`; check Deno packages with `make test`.
 - Check generated CDP bindings: `cargo run -p shadowdriver-cdp-codegen -- check`.
 - Do not run formatters, linters, or pre-commit hooks.
 

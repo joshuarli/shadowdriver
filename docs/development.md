@@ -8,20 +8,20 @@ Run commands from the repository root unless noted otherwise.
 |---|---|
 | Debug Rust build | `cargo build` |
 | Optimized Rust build | `cargo build --profile dist` |
-| Build browser scripts | `npm --prefix js run build` |
-| Check browser scripts | `npm --prefix js ci && npm --prefix js run check` |
+| Bootstrap pnpm | `make pnpm-bootstrap` |
+| Build browser scripts | `make js-build` |
+| Check browser scripts | `make js-check` |
 | Regenerate CDP bindings offline | `cargo run -p shadowdriver-cdp-codegen -- generate` |
 | Check generated CDP bindings | `cargo run -p shadowdriver-cdp-codegen -- check` |
 | Refresh the pinned CDP snapshot | `cargo run -p shadowdriver-cdp-codegen -- update <immutable-commit>` |
-`make lint` runs auto-fixing formatters and linters, so it is not a check-only
-command.
+`make lint` runs strict Clippy and oxlint.
 
-The Deno SDK uses Deno at runtime and pnpm 11.0.2 for dependency installation
-and package scripts. `pnpm install --frozen-lockfile` installs from
-`ts/pnpm-lock.yaml`; Deno lockfile generation is disabled. To refresh its
-embedded browser programs, rebuild `js/generated/` first, then run
-`pnpm run scripts:generate` from `ts/`. Refresh protocol bindings from the
-pinned snapshots with `pnpm run protocol:generate` from `ts/`.
+The Deno SDK uses Deno at runtime and pnpm 11.0.2 for dependencies. Make
+bootstraps pnpm into ignored `.work/` before running package commands. Deno
+lockfile generation is disabled. To refresh embedded browser programs, rebuild
+`js/generated/` first, then run `../.work/pnpm/bin/pnpm run scripts:generate`
+from `ts/`. Refresh protocol bindings from the pinned snapshots with
+`../.work/pnpm/bin/pnpm run protocol:generate` from `ts/`.
 
 ## Boundaries
 

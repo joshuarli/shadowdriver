@@ -1114,7 +1114,7 @@ fn decode_response_body(
 }
 
 fn base64_decoded_len(encoded: &[u8]) -> Option<usize> {
-    if encoded.len() % 4 != 0 {
+    if !encoded.len().is_multiple_of(4) {
         return None;
     }
     let padding = encoded
@@ -1610,12 +1610,11 @@ mod tests {
         let watcher = std::thread::spawn(move || {
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
             loop {
-                if let Ok(text) = std::fs::read_to_string(observed_profile.join("browser-pid")) {
-                    if let Ok(pid) = text.parse::<u32>() {
+                if let Ok(text) = std::fs::read_to_string(observed_profile.join("browser-pid"))
+                    && let Ok(pid) = text.parse::<u32>() {
                         let _ = started_tx.send(pid);
                         return;
                     }
-                }
                 assert!(std::time::Instant::now() < deadline, "browser did not spawn");
                 std::thread::yield_now();
             }

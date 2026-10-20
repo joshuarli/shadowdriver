@@ -567,12 +567,11 @@ pub(crate) fn sha1(input: &[u8]) -> [u8; 20] {
     let bit_length = (input.len() as u64).wrapping_mul(8);
 
     let mut block = [0u8; 64];
-    let mut chunks = input.chunks_exact(64);
-    for chunk in &mut chunks {
+    let (chunks, rest) = input.as_chunks::<64>();
+    for chunk in chunks {
         block.copy_from_slice(chunk);
         compress(&mut state, &block);
     }
-    let rest = chunks.remainder();
     block = [0u8; 64];
     block[..rest.len()].copy_from_slice(rest);
     block[rest.len()] = 0x80;

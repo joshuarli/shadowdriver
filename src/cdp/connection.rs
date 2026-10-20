@@ -157,21 +157,25 @@ impl ConnectionOptions {
         }
     }
 
+    #[cfg(test)]
     pub fn with_command_budget(mut self, budget: Duration) -> Self {
         self.command_budget = budget.max(crate::cdp::MIN_COMMAND_BUDGET);
         self
     }
 
+    #[cfg(test)]
     pub fn with_connect_budget(mut self, budget: Duration) -> Self {
         self.connect_budget = budget.max(crate::cdp::MIN_COMMAND_BUDGET);
         self
     }
 
+    #[cfg(test)]
     pub fn with_upgrade_attempts(mut self, attempts: usize) -> Self {
         self.upgrade_attempts = attempts.max(1);
         self
     }
 
+    #[cfg(test)]
     pub fn with_subscription_config(mut self, config: SubscriptionConfig) -> Self {
         self.subscription = config;
         self
@@ -359,6 +363,7 @@ impl Inner {
     }
 
     /// Wait for the connection to reach its terminal state.
+    #[cfg(test)]
     async fn wait_closed(&self) -> CdpError {
         loop {
             if let Some(reason) = self.terminal_reason()
@@ -1094,6 +1099,7 @@ impl Connection {
     }
 
     /// Install a typed subscription on the connection.
+    #[cfg(test)]
     pub fn subscribe_typed<T: CdpEvent>(&self) -> Result<EventStream<T>, CdpError> {
         self.inner.subscribe_typed::<T>(None)
     }
@@ -1193,13 +1199,7 @@ impl Connection {
         }
     }
 
-    /// Invalidate a detached session's in-flight commands and subscriptions.
-    pub fn detach_session(&self, session_id: &str) {
-        self.inner.detach_session(session_id);
-    }
-
-    /// Begin closing the connection. Returns immediately; await
-    /// [`Connection::closed`] for completion.
+    /// Begin closing the connection.
     pub fn close(&self) {
         self.inner.close();
     }
@@ -1217,6 +1217,7 @@ impl Connection {
     /// Completion means the terminal state is set, pending commands and
     /// subscriptions have been resolved, and the reader and writer tasks have
     /// exited. Concurrent and late waiters observe the same first reason.
+    #[cfg(test)]
     pub async fn closed(&self) -> CdpError {
         self.inner.wait_closed().await
     }
@@ -1225,20 +1226,18 @@ impl Connection {
         self.inner.is_terminated()
     }
 
-    pub fn role(&self) -> ConnectionRole {
-        self.inner.role
-    }
-
     pub fn metrics(&self) -> &Arc<CdpTransportMetrics> {
         &self.inner.metrics
     }
 
     /// Commands admitted but not yet completed.
+    #[cfg(test)]
     pub fn in_flight(&self) -> usize {
         self.inner.pending.len()
     }
 
     /// Installed subscriptions.
+    #[cfg(test)]
     pub fn subscription_count(&self) -> usize {
         self.inner.subscribers.len()
     }
@@ -1350,10 +1349,6 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn session_id(&self) -> &str {
-        &self.session_id
-    }
-
     /// Send a raw command scoped to this session.
     pub async fn send_raw(
         &self,
@@ -1376,38 +1371,16 @@ impl Session {
             .await
     }
 
-    /// Install a typed subscription scoped to this session.
-    pub fn subscribe_typed<T: CdpEvent>(&self) -> Result<EventStream<T>, CdpError> {
-        self.inner
-            .subscribe_typed::<T>(Some(Arc::clone(&self.session_id)))
-    }
-
-    /// Observe raw events scoped to this session.
-    pub fn observe(
-        &self,
-        scope: ObserverScope,
-        config: SubscriptionConfig,
-    ) -> Result<RawEventStream, CdpError> {
-        self.inner
-            .observe(scope, Some(Arc::clone(&self.session_id)), config)
-    }
-
     /// Invalidate this session: in-flight commands fail with `SessionClosed`
     /// and its subscriptions end. Other sessions are untouched.
+    #[cfg(test)]
     pub fn detach(&self) {
         self.inner.detach_session(&self.session_id);
     }
 
+    #[cfg(test)]
     pub async fn closed(&self) -> CdpError {
         self.inner.wait_closed().await
-    }
-
-    pub fn is_closed(&self) -> bool {
-        self.inner.is_terminated()
-    }
-
-    pub fn metrics(&self) -> &Arc<CdpTransportMetrics> {
-        &self.inner.metrics
     }
 }
 
@@ -1740,7 +1713,7 @@ async fn write_control(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cdp::subscriptions::{ObserverScope, SubscriptionConfig, SubscriptionPolicy};
+    use crate::cdp::subscriptions::{ObserverScope, SubscriptionConfig};
     use crate::cdp::testkit::{
         self, CONTINUATION, FakePeer, Handshake, PING, PONG, PeerDirective, PeerReport, TEXT,
     };
@@ -2514,7 +2487,6 @@ mod tests {
         let peer = FakePeer::start(Handshake::Valid);
         // A queue small enough that the flood overflows it deterministically.
         let options = options(&peer).with_subscription_config(SubscriptionConfig {
-            policy: SubscriptionPolicy::Reliable,
             max_events: 2,
             max_bytes: 4096,
         });

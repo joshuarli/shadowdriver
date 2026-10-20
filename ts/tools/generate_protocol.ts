@@ -79,5 +79,5 @@ for (const domain of domains) {
 const generated = output.join("\n") + "\n";
 const target = new URL("src/protocol.generated.ts", root);
 if (Deno.args.includes("--check")) {
-  if (await Deno.readTextFile(target) !== generated) throw new Error("generated CDP contracts are stale; run pnpm run protocol:generate");
+  if (await Deno.readTextFile(target) !== generated) throw new Error("generated CDP contracts are stale; run ../.work/pnpm/bin/pnpm run protocol:generate from ts/");
 } else await Deno.writeTextFile(target, generated);

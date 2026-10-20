@@ -153,19 +153,10 @@ impl CdpTransportMetrics {
         }
     }
 
-    pub(crate) fn role(&self) -> ConnectionRole {
-        self.role
-    }
-
     /// Metrics for a throwaway connection, for tests of transport internals.
     #[cfg(test)]
     pub(crate) fn new_for_tests() -> Self {
         Self::new(ConnectionRole::BrowserControl)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn late_responses(&self) -> u64 {
-        self.late_responses.load(Ordering::Acquire)
     }
 
     /// Whether the connection this metrics object describes is still open.

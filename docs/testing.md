@@ -4,9 +4,9 @@
 
 - `cargo test --locked --workspace` runs Rust unit and integration tests for
   every workspace member that do not require a live Chromium instance.
-- `cd ts && pnpm install --frozen-lockfile && pnpm run typecheck && pnpm run test` checks the TypeScript SDK.
-- `cd grab && pnpm install --frozen-lockfile && pnpm run typecheck && pnpm run test` checks grab.
-- `cd ig && pnpm install --frozen-lockfile && pnpm run typecheck && pnpm run test` checks ig.
+- `make ts-check` checks the TypeScript SDK.
+- `make grab-check` checks grab.
+- `make ig-check` checks ig.
 - `make test` runs Rust, the TypeScript SDK, Grab, and IG.
 - `cargo test --test <name> -- --ignored --nocapture` runs a selected ignored
   browser or stress test when its prerequisites are available.
@@ -59,6 +59,7 @@ Chromium processes.
 
 ## Browser tests
 
-From `ts/` or `grab/`, run `pnpm run test:browser`. Both suites require
-local Chromium, disposable profiles, and local HTTP servers. Set
+Run `make pnpm-bootstrap` from the repository root first. From `ts/` or `grab/`,
+run `../.work/pnpm/bin/pnpm run test:browser`. Both suites require local
+Chromium, disposable profiles, and local HTTP servers. Set
 `SHADOWDRIVER_CHROMIUM_BINARY` when Chromium is outside discovery paths.

@@ -15,7 +15,7 @@
     ]
   },
   "tasks": {
-    "bootstrap": "deno install --global --allow-all npm:pnpm@11.0.2"
+    "bootstrap": "deno install --global --force --allow-all --unsafe-proto --name pnpm npm:pnpm@11.0.2"
   },
   "lock": false
 }

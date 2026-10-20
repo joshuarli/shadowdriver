@@ -95,10 +95,12 @@ configured extension trees, and capture scripts with the Rust schema.
 After changing browser source, run from the repository root:
 
 ```sh
-npm --prefix js run build
+make pnpm-bootstrap
+make js-build
 cd ts
-pnpm run scripts:generate
+../.work/pnpm/bin/pnpm run scripts:generate
 ```
 
-After changing a pinned protocol snapshot, run `pnpm run protocol:generate`
-from `ts/`. Do not edit generated TypeScript files by hand.
+After changing a pinned protocol snapshot, run
+`../.work/pnpm/bin/pnpm run protocol:generate` from `ts/`. Do not edit
+generated TypeScript files by hand.

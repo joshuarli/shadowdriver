@@ -1,7 +1,0 @@
-{
-  "$schema": "./node_modules/oxfmt/configuration_schema.json",
-  "endOfLine": "lf",
-  "ignorePatterns": ["generated/**", "node_modules/**", "package-lock.json"],
-  "printWidth": 100,
-  "semi": true
-}
