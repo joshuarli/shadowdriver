@@ -1,5 +1,6 @@
 import { BrowserError, RenderError, RenderPolicy, RenderStage } from "shadowdriver";
 import { DatabaseSync } from "node:sqlite";
+import { BrowserCircuit } from "../src/admission.ts";
 import { explain, render_explain } from "../src/explain.ts";
 import { Cloner, type CrawlBrowser, type CrawlPageCapture } from "../src/cloner.ts";
 import { Downloader } from "../src/download.ts";
@@ -827,6 +828,34 @@ Deno.test("Cloner does not retry a permanent browser protocol error", async () =
     equal(result.pages, 0);
     equal(result.failures.length, 1);
   } finally { await Deno.remove(root, { recursive: true }); }
+});
+
+Deno.test("Cloner opens the browser circuit after repeated infrastructure RenderErrors", async () => {
+  const root = await Deno.makeTempDir({ prefix: "grab-ts-render-error-circuit-" });
+  const circuitStates: boolean[] = [];
+  const observe = BrowserCircuit.prototype.observe;
+  BrowserCircuit.prototype.observe = function (infrastructureFailure, now) {
+    observe.call(this, infrastructureFailure, now);
+    circuitStates.push(this.is_open);
+  };
+  let calls = 0;
+  const browser: CrawlBrowser = { render: (url) => {
+    calls++;
+    return calls <= 2 ? Promise.reject(new RenderError(new BrowserError("browser_crashed", "browser crashed", url), 1, {
+      render_policy_hash: "test", stage_timings: [], hook_results: [], network_observations: [], network_observations_truncated: false,
+      total_network_observation_count: 0, fingerprint: undefined,
+    })) : Promise.resolve(capture(url, "<html><body>recovered</body></html>"));
+  } };
+  try {
+    const result = await new Cloner("https://example.com/", { out_dir: root, workers: 1, follow_sitemap: false }, browser).run();
+    equal(circuitStates, [false, true, false]);
+    equal(calls, 3);
+    equal(result.pages, 1);
+    equal(result.failures, []);
+  } finally {
+    BrowserCircuit.prototype.observe = observe;
+    await Deno.remove(root, { recursive: true });
+  }
 });
 
 Deno.test("Cloner gives browser infrastructure failures their own requeue budget", async () => {

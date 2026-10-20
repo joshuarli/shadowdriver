@@ -693,7 +693,7 @@ export class Cloner {
         this.#state.finishCaptureAttempt(attemptId, "failed", "", null, "", null, "site cancelled");
         return;
       }
-      this.#browserCircuit.observe(error instanceof BrowserError && error.is_infrastructure());
+      this.#browserCircuit.observe(isInfrastructureRenderFailure(error));
       this.#state.finishCaptureAttempt(attemptId, "failed", "", statusFromError(error) ?? null, "", null, String(error));
       await this.#writeTrace(job.url.href, null, error);
       const status = statusFromError(error);
