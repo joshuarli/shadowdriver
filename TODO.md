@@ -1,15 +1,6 @@
 Prefix: SHD
 Next: 15
 
-### SHD-13 · P2 · Persistent lifecycle test bypasses managed browser ownership
-
-- **Area:** Tests
-- **Where:** `tests/chromium_persistence.rs:21-38`, `src/chromium.rs:993-1008`, `src/crawler.rs:517-528`
-- **Problem:** The persistence test sets `control_url`, selecting the externally owned browser path. Its `close(false)` and `close(true)` assertions do not exercise the session-owned process reuse and termination contract.
-- **Recommendation:** Exercise a managed persistent session without `control_url`; assert the PID survives `close(false)` and reattachment, then exits and clears rendezvous files after `close(true)`.
-- **Fix with:** `test-audit`
-- **Effort:** M
-
 ### SHD-14 · P3 · Loading failures can mark the wrong duplicate URL observation
 
 - **Area:** Errors
