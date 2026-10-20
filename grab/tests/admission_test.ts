@@ -147,11 +147,17 @@ Deno.test("test_adaptive_quiet_period_doubles_then_caps", () => {
   equal(PageOriginBackoff.adaptive_quiet_period(60, 4), MAX_PAGE_ORIGIN_QUIET_PERIOD);
 });
 
-Deno.test("test_origin_starts_at_one_document_and_grows_after_two_successes", () => {
+Deno.test("test_origin_starts_at_one_document_and_grows_after_four_successes", () => {
   const origin = new PageOriginBackoff();
   equal(origin.concurrency, 1);
   equal(origin.wait_until_or_claim_admission(10), null);
   assert(origin.wait_until_or_claim_admission(10) !== null);
+  origin.finish(false, null, true, 8, 10);
+  equal(origin.concurrency, 1);
+  equal(origin.wait_until_or_claim_admission(10), null);
+  origin.finish(false, null, true, 8, 10);
+  equal(origin.concurrency, 1);
+  equal(origin.wait_until_or_claim_admission(10), null);
   origin.finish(false, null, true, 8, 10);
   equal(origin.concurrency, 1);
   equal(origin.wait_until_or_claim_admission(10), null);
@@ -197,14 +203,26 @@ Deno.test("test_recovering_origin_admits_exactly_one_probe_at_a_time", () => {
   assert(origin.wait_until_or_claim_admission(12) !== null);
 });
 
-Deno.test("test_successful_probe_leaves_recovery_and_expands_immediately", () => {
+Deno.test("test_successful_probe_requires_four_stable_successes_to_expand", () => {
   const origin = new PageOriginBackoff();
   origin.wait_until_or_claim_admission(10);
   origin.finish(false, 1, false, 8, 10);
   origin.until = 0;
   origin.wait_until_or_claim_admission(12);
   origin.finish(true, null, true, 8, 12);
-  equal([origin.recovering, origin.concurrency], [false, 2]);
+  equal([origin.recovering, origin.concurrency], [false, 1]);
+  equal(origin.wait_until_or_claim_admission(12), null);
+  origin.finish(false, null, true, 8, 12);
+  equal(origin.concurrency, 1);
+  equal(origin.wait_until_or_claim_admission(12), null);
+  origin.finish(false, null, true, 8, 12);
+  equal(origin.concurrency, 1);
+  equal(origin.wait_until_or_claim_admission(12), null);
+  origin.finish(false, null, true, 8, 12);
+  equal(origin.concurrency, 1);
+  equal(origin.wait_until_or_claim_admission(12), null);
+  origin.finish(false, null, true, 8, 12);
+  equal(origin.concurrency, 2);
 });
 
 Deno.test("test_failed_probe_keeps_the_one_at_a_time_gate", () => {
