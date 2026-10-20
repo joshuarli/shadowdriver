@@ -4,6 +4,8 @@ The SDK in `ts/` implements browser, tab, and pooled-render APIs directly in
 Deno. It speaks CDP over Deno WebSockets. Chromium is the only backend.
 The `grab/` and `ig/` packages are TypeScript applications checked alongside
 the SDK from the repository root.
+The SDK typecheck uses Cloudflare's `tsrs` after Deno checks and generated-file
+validation.
 
 ## API and capture
 

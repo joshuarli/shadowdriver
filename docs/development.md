@@ -23,6 +23,9 @@ lockfile generation is disabled. To refresh embedded browser programs, rebuild
 from `ts/`. Refresh protocol bindings from the pinned snapshots with
 `../.work/pnpm/bin/pnpm run protocol:generate` from `ts/`.
 
+The SDK typecheck uses Cloudflare's `tsrs`. On macOS, use an arm64 machine;
+`tsrs` does not provide an Intel macOS binary.
+
 ## Boundaries
 
 - The runtime crate depends on `shadowdriver-cdp-protocol`, not the
