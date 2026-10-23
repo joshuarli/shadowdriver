@@ -28,6 +28,7 @@ pub struct Response {
     pub delay: Duration,
     pub chunk_delay: Duration,
     pub headers: Vec<(String, String)>,
+    close_connection: bool,
 }
 
 impl Response {
@@ -39,6 +40,7 @@ impl Response {
             delay: Duration::ZERO,
             chunk_delay: Duration::ZERO,
             headers: Vec::new(),
+            close_connection: false,
         }
     }
 
@@ -50,11 +52,13 @@ impl Response {
             delay: Duration::ZERO,
             chunk_delay: Duration::ZERO,
             headers: Vec::new(),
+            close_connection: false,
         }
     }
 
     pub fn with_delay(mut self, delay: Duration) -> Self {
         self.delay = delay;
+        self.close_connection = true;
         self
     }
 
@@ -264,8 +268,8 @@ fn serve_connection(
         let Some(request) = read_request(&mut stream, &mut bytes) else {
             return;
         };
-        let keep_alive = request_keeps_connection_alive(&request);
         let response = handler(&request);
+        let keep_alive = request_keeps_connection_alive(&request) && !response.close_connection;
         let status = response.status;
         if !response.delay.is_zero() {
             // Delayed stress responses should not monopolize an origin worker.
