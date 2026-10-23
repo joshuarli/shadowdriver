@@ -34,7 +34,7 @@ const opaqueResult=new Promise(resolve=>addEventListener("message",e=>{if(e.orig
 const dedicated=new Promise((resolve,reject)=>{const w=new Worker("/dedicated.js");w.onmessage=e=>{w.terminate();resolve(e.data)};w.onerror=reject;w.postMessage(1)});
 const shared=new Promise((resolve,reject)=>{const w=new SharedWorker("/shared.js");w.port.onmessage=e=>{w.port.close();resolve(e.data)};w.onerror=reject;w.port.start();w.port.postMessage(1)});
 const service=(async()=>{const r=await navigator.serviceWorker.register("/service.js");await navigator.serviceWorker.ready;const c=new MessageChannel();const result=new Promise(resolve=>c.port1.onmessage=e=>{c.port1.close();resolve(e.data)});r.active.postMessage(1,[c.port2]);return result})();
-window.fixtureResult=Promise.all([first,frameResult,opaqueResult,dedicated,shared,service]).then(async ([first,frame,opaque,dedicated,shared,service])=>{await fetch("/negotiated");return {first,frame,opaque,dedicated,shared,service,stackReads}});
+window.fixtureProgress={};const observe=(name,promise)=>promise.then(value=>(fixtureProgress[name]="complete",value),error=>(fixtureProgress[name]=String(error),Promise.reject(error)));window.fixtureResult=Promise.all([observe("main",first),observe("frame",frameResult),observe("opaque",opaqueResult),observe("dedicated",dedicated),observe("shared",shared),observe("service",service)]).then(async ([first,frame,opaque,dedicated,shared,service])=>{await fetch("/negotiated");return {first,frame,opaque,dedicated,shared,service,stackReads}});
 </script><style>body{margin:0;background:#123456}#content{width:240px;height:100px;background:#abcdef;color:#123456}</style><div id="content">native fixture content</div><iframe src="${frameUrl}"></iframe><iframe src="data:text/html,${encodeURIComponent('<script>parent.postMessage({kind:"opaque-frame",value:{userAgent:navigator.userAgent,webdriver:navigator.webdriver,uaCH:!!navigator.userAgentData,globals:Object.getOwnPropertyNames(window).filter(k=>/^__(grab|shadowdriver)/.test(k)),attachShadow:String(Element.prototype.attachShadow)}},"*")</script>')}"></iframe>`, {headers});
   });
   const url = `http://127.0.0.1:${(main.addr as Deno.NetAddr).port}/fixture`;
@@ -52,14 +52,16 @@ window.fixtureResult=Promise.all([first,frameResult,opaqueResult,dedicated,share
       for (const generation of mode === "native-passive" ? [0,1] : [0]) {
       requests.length=0;
       const child=new Deno.Command(executable,{args,stdout:"null",stderr:"null"}).spawn();
-      let conn:CdpConnection|undefined;let browser:Browser|undefined;
+      let conn:CdpConnection|undefined;let browser:Browser|undefined;let debugEvaluate:((source:string)=>Promise<JSONValue>)|undefined;
+      const attached:JSONValue[]=[];
+      const childCommands:Array<{method:string;session:string|undefined;state:string}>=[];
       try {
         const deadline=performance.now()+15_000;let endpoint="";
         while(performance.now()<deadline){try{const response=await fetch(`http://127.0.0.1:${port}/json/version`);const data=await response.json();endpoint=data.webSocketDebuggerUrl;break}catch{await delay(100)}}
         if(endpoint==="")throw new Error(`${mode}: DevTools startup timed out`);
         conn=await CdpConnection.connect(endpoint);
         const version=await conn!.send(BrowserProtocol.getVersion());
-        const attached:JSONValue[]=[];conn.on("Target.attachedToTarget",p=>{attached.push(p)});
+        conn.on("Target.attachedToTarget",p=>{attached.push(p)});
         let evaluate!:(source:string)=>Promise<JSONValue>;let navigate!:()=>Promise<void>;let reload!:()=>Promise<void>;let sessionId!:string;
         let capture!:()=>Promise<{data:string}>;
         let subscribeLoad!:(handler:()=>void)=>()=>void;
@@ -67,6 +69,11 @@ window.fixtureResult=Promise.all([first,frameResult,opaqueResult,dedicated,share
         if(mode==="native-passive"||mode==="native-instrumented"){
           browser=await Browser.connect({control_url:endpoint,identity_mode:BrowserIdentityMode.BROWSER_NATIVE,instrumentation:mode==="native-passive"?BrowserInstrumentation.PASSIVE:BrowserInstrumentation.INSTRUMENTED_CAPTURE,native_compatibility:Deno.env.get("NATIVE_STEALTH_EXPECT_COMPATIBILITY")==="0"?NativeCompatibilityMode.DISABLED:NativeCompatibilityMode.ENABLED});
           const tab=await browser.new_tab();sessionId=tab.context;
+          const transport=tab._connection(),command=transport.command.bind(transport);
+          transport.command=(...args:Parameters<CdpConnection["command"]>)=>{
+            const record={method:args[0],session:args[2],state:"pending"};childCommands.push(record);
+            return command(...args).then(value=>(record.state="complete",value),error=>{record.state=String(error);throw error});
+          };
           await tab.send(Emulation.setDeviceMetricsOverride({width:1200,height:667,deviceScaleFactor:1,mobile:false}));
           tab.add_handler("Target.attachedToTarget",p=>{attached.push(p)});
           await tab._trackChildren({pauseOnStart:true,configure:async()=>{}});
@@ -90,6 +97,7 @@ window.fixtureResult=Promise.all([first,frameResult,opaqueResult,dedicated,share
         }
         };
         await openTarget();
+        debugEvaluate=evaluate;
         const waitLoaded=async(operation:()=>Promise<void>)=>{
           let timer:ReturnType<typeof setTimeout>|undefined;
           let completed=false;
@@ -118,7 +126,10 @@ window.fixtureResult=Promise.all([first,frameResult,opaqueResult,dedicated,share
         const oopifTargets=targets.targetInfos.filter(target=>target.type==="iframe"&&target.url===frameUrl);
         if(oopifTargets.length===0)throw new Error(`${mode}: network frame was not observed as an out-of-process target`);
         observations.push({mode:generation===0?mode:`${mode}-restart`,version,args,phases,captures,attached,oopifTargets,requests:[...requests]});requests.length=0;
-      }catch(error){observations.push({mode:generation===0?mode:`${mode}-restart`,error:String(error)});}finally{await browser?.close();conn?.close();try{child.kill("SIGTERM")}catch{}await child.status;}
+      }catch(error){let fixtureState:unknown;
+        try{fixtureState=await debugEvaluate?.("JSON.stringify({progress:window.fixtureProgress,frameCount:frames.length})")}catch(diagnosticError){fixtureState=String(diagnosticError)}
+        observations.push({mode:generation===0?mode:`${mode}-restart`,error:String(error),fixtureState,attached,childCommands,requests:[...requests]});
+      }finally{await browser?.close();conn?.close();try{child.kill("SIGTERM")}catch{}await child.status;}
       }
       await Deno.remove(root,{recursive:true});
     }
