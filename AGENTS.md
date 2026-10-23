@@ -28,3 +28,4 @@ Headless Chromium automation for Rust and Deno TypeScript callers, driven direct
 - Website mirroring: [Grab](grab/README.md).
 - Instagram archiving: [IG](ig/README.md).
 - Historical CDP concurrency investigation: [performance report](docs/cdp-performance.md).
+- Retained parity worktrees: [campaign handoff](docs/backlog-2026-10-18-handoff.md).

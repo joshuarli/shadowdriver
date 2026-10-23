@@ -9,6 +9,7 @@ Run commands from the repository root unless noted otherwise.
 | Debug Rust build | `cargo build` |
 | Optimized Rust build | `cargo build --profile dist` |
 | Bootstrap pnpm | `make pnpm-bootstrap` |
+| Install TypeScript package dependencies | `make ts-deps` |
 | Build browser scripts | `make js-build` |
 | Check browser scripts | `make js-check` |
 | Regenerate CDP bindings offline | `cargo run -p shadowdriver-cdp-codegen -- generate` |
