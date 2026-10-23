@@ -17,11 +17,11 @@ function healthy_fingerprint(): Record<string, unknown> {
   };
 }
 
-Deno.test("fingerprint warnings accept the reference Mac Chrome surface", () => {
+test("fingerprint warnings accept the reference Mac Chrome surface", () => {
   assert(fingerprint_warnings(healthy_fingerprint(), { macosArm: true }).length === 0);
 });
 
-Deno.test("fingerprint warnings report the core automation and headless mismatches", () => {
+test("fingerprint warnings report the core automation and headless mismatches", () => {
   const warnings = fingerprint_warnings({
     ...healthy_fingerprint(), automationGlobals: ["__webdriver_evaluate"], deviceMemory: 2,
     hardwareConcurrency: 1, hidden: true, inner: [800, 600], outer: [0, 0], mimeTypes: [],
@@ -35,7 +35,7 @@ Deno.test("fingerprint warnings report the core automation and headless mismatch
   ]) assert(warnings.includes(expected), `missing warning: ${expected}`);
 });
 
-Deno.test("fingerprint warnings detect cross-context leaks and non-native plugin surfaces", () => {
+test("fingerprint warnings detect cross-context leaks and non-native plugin surfaces", () => {
   const warnings = fingerprint_warnings({
     ...healthy_fingerprint(), automationGlobals: ["__selenium_evaluate"],
     pluginsClass: "[object Object]", pluginsInstance: false, mimeTypesClass: "[object Object]", mimeTypesInstance: false,
@@ -50,7 +50,7 @@ Deno.test("fingerprint warnings detect cross-context leaks and non-native plugin
   ]) assert(warnings.includes(expected), `missing warning: ${expected}`);
 });
 
-Deno.test("fingerprint warnings identify unusual Apple Silicon hardware and graphics", () => {
+test("fingerprint warnings identify unusual Apple Silicon hardware and graphics", () => {
   const warnings = fingerprint_warnings({
     ...healthy_fingerprint(), hardwareConcurrency: 6, mediaDevices: [{ kind: "audioinput" }],
     fonts: { base: { monospace: 100 }, measured: { "-apple-system": 100, "Helvetica Neue": 100 } },
@@ -63,7 +63,7 @@ Deno.test("fingerprint warnings identify unusual Apple Silicon hardware and grap
   ]) assert(warnings.includes(expected), `missing warning: ${expected}`);
 });
 
-Deno.test("live fingerprint mode reaches the browser session as headful configuration", async () => {
+test("live fingerprint mode reaches the browser session as headful configuration", async () => {
   const options: BrowserOptions = { live: true, extensions: [], ublock: false, verbose: false };
   let received_live: boolean | undefined;
   const stop = new Error("captured browser options");

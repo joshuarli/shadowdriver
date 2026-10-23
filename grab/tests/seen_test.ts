@@ -1,9 +1,10 @@
-import { MAX_ATTEMPT_DIAGNOSTIC_BYTES, SCHEMA_VERSION, Seen } from "../src/seen.ts";
+import { node_error, node_is_error, node_make_temp_dir, node_mkdir, node_read_file, node_read_text_file, node_remove, node_write_file, node_write_text_file } from "./support.ts";
+import { MAX_ATTEMPT_DIAGNOSTIC_BYTES, SCHEMA_VERSION, Seen, seen_file_system } from "../src/seen.ts";
 import { DatabaseSync } from "node:sqlite";
 import { assert, equal } from "./support.ts";
 
-Deno.test("Seen closes abandoned runs before beginning a replacement", async () => {
-  const path = await Deno.makeTempDir({ prefix: "grab-run-" });
+test("Seen closes abandoned runs before beginning a replacement", async () => {
+  const path = await node_make_temp_dir({ prefix: "grab-run-" });
   const state = new Seen(0);
   try {
     state.open(`${path}/state.db`);
@@ -16,11 +17,11 @@ Deno.test("Seen closes abandoned runs before beginning a replacement", async () 
         { status: "running", termination_reason: "", mode: "update" },
       ]);
     } finally { check.close(); }
-  } finally { state.close(); await Deno.remove(path, { recursive: true }); }
+  } finally { state.close(); await node_remove(path, { recursive: true }); }
 });
 
-Deno.test("Seen appends capture attempts and points the manifest at the latest", async () => {
-  const path = await Deno.makeTempDir({ prefix: "grab-attempt-" });
+test("Seen appends capture attempts and points the manifest at the latest", async () => {
+  const path = await node_make_temp_dir({ prefix: "grab-attempt-" });
   const state = new Seen(0);
   try {
     state.open(`${path}/state.db`);
@@ -49,10 +50,10 @@ Deno.test("Seen appends capture attempts and points the manifest at the latest",
       ]);
       equal(check.prepare("SELECT latest_attempt_id FROM capture_manifest WHERE kind='page' AND key=?").get(key), { latest_attempt_id: second });
     } finally { check.close(); }
-  } finally { state.close(); await Deno.remove(path, { recursive: true }); }
+  } finally { state.close(); await node_remove(path, { recursive: true }); }
 });
 
-Deno.test("bounded evidence truncates on UTF-8 character boundaries", async () => {
+test("bounded evidence truncates on UTF-8 character boundaries", async () => {
   const { boundedEvidenceText } = await import("../src/seen.ts");
   equal(boundedEvidenceText("short", 32), "short");
   equal(boundedEvidenceText("abcdefghij", 4), "abcd…[truncated]");
@@ -60,7 +61,7 @@ Deno.test("bounded evidence truncates on UTF-8 character boundaries", async () =
   equal(boundedEvidenceText("a✓", 2), "a…[truncated]");
 });
 
-Deno.test("Seen requires an active run before creating capture evidence", () => {
+test("Seen requires an active run before creating capture evidence", () => {
   const state = new Seen(0);
   try {
     let rejected = false;
@@ -70,8 +71,8 @@ Deno.test("Seen requires an active run before creating capture evidence", () => 
   } finally { state.close(); }
 });
 
-Deno.test("Seen stores one browser generation and links it to its capture attempt", async () => {
-  const path = await Deno.makeTempDir({ prefix: "grab-browser-session-" });
+test("Seen stores one browser generation and links it to its capture attempt", async () => {
+  const path = await node_make_temp_dir({ prefix: "grab-browser-session-" });
   const state = new Seen(0);
   try {
     state.open(`${path}/state.db`);
@@ -114,10 +115,10 @@ Deno.test("Seen stores one browser generation and links it to its capture attemp
       equal(db.prepare("SELECT extension_id FROM browser_observed_extension_ids").get(), { extension_id: "abcdef" });
       equal(db.prepare("SELECT component_name,component_hash FROM browser_capture_components").get(), { component_name: "fixture-component", component_hash: "component-content" });
     } finally { db.close(); }
-  } finally { state.close(); await Deno.remove(path, { recursive: true }); }
+  } finally { state.close(); await node_remove(path, { recursive: true }); }
 });
 
-Deno.test("Seen records verification sessions and bounded page evidence without changing capture rows", async () => {
+test("Seen records verification sessions and bounded page evidence without changing capture rows", async () => {
   const root = await make_root("grab-verification-evidence");
   const path = `${root}/state.db`;
   const capture = new Seen(0);
@@ -192,10 +193,10 @@ Deno.test("Seen records verification sessions and bounded page evidence without 
       equal(db.prepare("SELECT component_name FROM browser_capture_components").get(), { component_name: "fixture-component" });
     } finally { db.close(); }
     assert(abandonedId > runId);
-  } finally { capture.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { capture.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Seen opens audit state without deleting an incompatible schema", async () => {
+test("Seen opens audit state without deleting an incompatible schema", async () => {
   const root = await make_root("grab-audit-schema");
   const path = `${root}/state.db`;
   try {
@@ -210,10 +211,10 @@ Deno.test("Seen opens audit state without deleting an incompatible schema", asyn
     const check = new DatabaseSync(path, { readOnly: true });
     try { equal(check.prepare("SELECT value FROM sentinel").get(), { value: "keep" }); }
     finally { check.close(); }
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Seen migrates v1 browser sessions and preserves emulated identity", async () => {
+test("Seen migrates v1 browser sessions and preserves emulated identity", async () => {
   const root = await make_root("grab-v1-browser-session-migration");
   const crawlPath = `${root}/crawl.db`;
   const auditPath = `${root}/audit.db`;
@@ -237,10 +238,10 @@ Deno.test("Seen migrates v1 browser sessions and preserves emulated identity", a
         });
       } finally { check.close(); }
     }
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Seen rolls back a malformed v1 provenance migration", async () => {
+test("Seen rolls back a malformed v1 provenance migration", async () => {
   const root = await make_root("grab-malformed-v1-migration");
   const path = `${root}/state.db`;
   try {
@@ -265,26 +266,26 @@ Deno.test("Seen rolls back a malformed v1 provenance migration", async () => {
       equal(check.prepare("PRAGMA user_version").get(), { user_version: 1 });
       equal(check.prepare("SELECT value FROM sentinel").get(), { value: "keep" });
     } finally { check.close(); }
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Seen rejects incompatible state when main database removal fails", async () => {
+test("Seen rejects incompatible state when main database removal fails", async () => {
   const root = await make_root("grab-state-removal");
   const path = `${root}/state.db`;
   const state = new Seen(0);
-  const removeSync = Deno.removeSync;
-  const removalFailure = new Deno.errors.PermissionDenied("main database removal denied");
+  const removeSync = seen_file_system.removeSync;
+  const removalFailure = node_error("EPERM", "main database removal denied");
   try {
     const database = new DatabaseSync(path);
     database.exec("PRAGMA user_version=99; CREATE TABLE sentinel(value TEXT); INSERT INTO sentinel VALUES('keep');");
     database.close();
-    Deno.removeSync = (target, options) => {
+    seen_file_system.removeSync = (target, options) => {
       if (target === path) throw removalFailure;
       return removeSync(target, options);
     };
     let failure: unknown;
     try { state.open(path); } catch (error) { failure = error; }
-    finally { Deno.removeSync = removeSync; state.close(); }
+    finally { seen_file_system.removeSync = removeSync; state.close(); }
     const check = new DatabaseSync(path, { readOnly: true });
     try {
       const version = check.prepare("PRAGMA user_version").get();
@@ -295,41 +296,41 @@ Deno.test("Seen rejects incompatible state when main database removal fails", as
       equal(sentinel, { value: "keep" });
     } finally { check.close(); }
   } finally {
-    Deno.removeSync = removeSync;
+    seen_file_system.removeSync = removeSync;
     state.close();
-    await Deno.remove(root, { recursive: true });
+    await node_remove(root, { recursive: true });
   }
 });
 
 for (const suffix of ["wal", "shm"]) {
-  Deno.test(`Seen rejects state creation when stale ${suffix} removal fails`, async () => {
+  test(`Seen rejects state creation when stale ${suffix} removal fails`, async () => {
     const root = await make_root("grab-sidecar-removal");
     const path = `${root}/state.db`;
     const sidecar = `${path}-${suffix}`;
     const state = new Seen(0);
-    const removeSync = Deno.removeSync;
-    const removalFailure = new Deno.errors.PermissionDenied(`stale ${suffix} removal denied`);
+    const removeSync = seen_file_system.removeSync;
+    const removalFailure = node_error("EPERM", `stale ${suffix} removal denied`);
     try {
-      await Deno.writeTextFile(sidecar, "stale");
-      Deno.removeSync = (target, options) => {
+      await node_write_text_file(sidecar, "stale");
+      seen_file_system.removeSync = (target, options) => {
         if (target === sidecar) throw removalFailure;
         return removeSync(target, options);
       };
       let failure: unknown;
       try { state.open(path); } catch (error) { failure = error; }
-      finally { Deno.removeSync = removeSync; }
+      finally { seen_file_system.removeSync = removeSync; }
       assert(failure === removalFailure);
-      equal(await Deno.readTextFile(sidecar), "stale");
+      equal(await node_read_text_file(sidecar), "stale");
     } finally {
-      Deno.removeSync = removeSync;
+      seen_file_system.removeSync = removeSync;
       state.close();
-      await Deno.remove(root, { recursive: true });
+      await node_remove(root, { recursive: true });
     }
   });
 }
 
-Deno.test("Seen stores platform evidence against its crawl run", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-platform-" });
+test("Seen stores platform evidence against its crawl run", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-platform-" });
   const path = `${root}/state.db`;
   try {
     const state = new Seen(0);
@@ -360,11 +361,11 @@ Deno.test("Seen stores platform evidence against its crawl run", async () => {
         detector_id: "shopify.rendered-shell-markers",
       });
     } finally { db.close(); }
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Seen rolls repeated discovery decisions into one evidence row", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-discovery-" });
+test("Seen rolls repeated discovery decisions into one evidence row", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-discovery-" });
   const state = new Seen(0);
   try {
     state.open(`${root}/state.db`);
@@ -386,11 +387,11 @@ Deno.test("Seen rolls repeated discovery decisions into one evidence row", async
           discovery_source: decision.source, accepted: 0, reason: "policy", occurrences: 1 },
       ]);
     } finally { db.close(); }
-  } finally { state.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { state.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Seen interruption records progress and retries open capture attempts", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-interruption-" });
+test("Seen interruption records progress and retries open capture attempts", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-interruption-" });
   const state = new Seen(0);
   try {
     state.open(`${root}/state.db`);
@@ -412,10 +413,10 @@ Deno.test("Seen interruption records progress and retries open capture attempts"
       });
       assert(typeof closed?.finished_at === "string" && closed.finished_at.length > 0);
     } finally { db.close(); }
-  } finally { state.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { state.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Seen requeues a missing asset and its capture manifest together", () => {
+test("Seen requeues a missing asset and its capture manifest together", () => {
   const state = new Seen(0);
   const key = "https://example.com/image.svg";
   try {
@@ -428,8 +429,8 @@ Deno.test("Seen requeues a missing asset and its capture manifest together", () 
   } finally { state.close(); }
 });
 
-Deno.test("Seen drains pending rows exactly once when opening state", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-pending-" });
+test("Seen drains pending rows exactly once when opening state", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-pending-" });
   const path = `${root}/state.db`;
   try {
     const first = new Seen(0);
@@ -454,14 +455,14 @@ Deno.test("Seen drains pending rows exactly once when opening state", async () =
     equal(secondLoad.unseen, []);
     equal(secondLoad.assetsUnseen, []);
     secondResume.close();
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Seen recreates state files without a readable SQLite header", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-corrupt-state-" });
+test("Seen recreates state files without a readable SQLite header", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-corrupt-state-" });
   const path = `${root}/state.db`;
   try {
-    await Deno.writeFile(path, new TextEncoder().encode("not a database at all".repeat(40)));
+    await node_write_file(path, new TextEncoder().encode("not a database at all".repeat(40)));
     const state = new Seen(0);
     const loaded = state.open(path);
     equal(loaded.stateFound, true);
@@ -475,11 +476,11 @@ Deno.test("Seen recreates state files without a readable SQLite header", async (
     const secondLoad = resumed.open(path);
     equal(secondLoad.unseen, []);
     resumed.close();
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Seen schema keeps Python-compatible constraints and initializes idempotently", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-schema-" });
+test("Seen schema keeps Python-compatible constraints and initializes idempotently", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-schema-" });
   const path = `${root}/state.db`;
   try {
     const state = new Seen(0);
@@ -523,29 +524,29 @@ Deno.test("Seen schema keeps Python-compatible constraints and initializes idemp
       rejected = true;
     } finally { database.close(); }
     assert(rejected, "browser session identity mode must match the public enum");
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Seen discards stale WAL sidecars when state is missing", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-stale-wal-" });
+test("Seen discards stale WAL sidecars when state is missing", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-stale-wal-" });
   const path = `${root}/state.db`;
   const staleSidecar = new Uint8Array(512);
   staleSidecar.fill(7);
   try {
-    await Deno.writeFile(`${path}-wal`, staleSidecar);
-    await Deno.writeFile(`${path}-shm`, staleSidecar);
+    await node_write_file(`${path}-wal`, staleSidecar);
+    await node_write_file(`${path}-shm`, staleSidecar);
     const state = new Seen(0);
     const loaded = state.open(path);
     equal([loaded.stateFound, loaded.visitedCount], [false, 0]);
     assert(state.offerPage("https://example.com/", "https://example.com/", 0, "", "seed"));
-    const freshWal = await Deno.readFile(`${path}-wal`);
+    const freshWal = await node_read_file(`${path}-wal`);
     equal(freshWal.every((byte) => byte === 7), false);
     state.close();
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Seen rolls back scheduler completion when manifest publication fails", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-manifest-" });
+test("Seen rolls back scheduler completion when manifest publication fails", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-manifest-" });
   const path = `${root}/state.db`;
   try {
     const state = new Seen(0);
@@ -561,11 +562,11 @@ Deno.test("Seen rolls back scheduler completion when manifest publication fails"
     equal(state.completedResources(), []);
     external.close();
     state.close();
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Seen backfills completed scheduler rows whose manifest write was lost", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-manifest-recovery-" });
+test("Seen backfills completed scheduler rows whose manifest write was lost", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-manifest-recovery-" });
   const path = `${root}/state.db`;
   const pageKey = "https://example.com/page";
   const assetKey = "https://example.com/image.svg";
@@ -600,10 +601,10 @@ Deno.test("Seen backfills completed scheduler rows whose manifest write was lost
         url: pageKey, final_url: "https://example.com/final", content_length: 120,
       });
     } finally { check.close(); }
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Seen keeps exhausted asset failures and only requeues them when requested", () => {
+test("Seen keeps exhausted asset failures and only requeues them when requested", () => {
   const state = new Seen(1);
   const key = "https://example.com/a.svg";
   try {
@@ -616,10 +617,10 @@ Deno.test("Seen keeps exhausted asset failures and only requeues them when reque
 });
 
 async function make_root(prefix: string): Promise<string> {
-  const parent = `${Deno.cwd()}/../.work/tmp`;
-  await Deno.mkdir(parent, { recursive: true });
+  const parent = `${process.cwd()}/../.work/tmp`;
+  await node_mkdir(parent, { recursive: true });
   const root = `${parent}/${prefix}-${crypto.randomUUID()}`;
-  await Deno.mkdir(root, { recursive: false });
+  await node_mkdir(root, { recursive: false });
   return root;
 }
 

@@ -1,3 +1,4 @@
+import { node_make_temp_dir, node_mkdir, node_write_file } from "./support.ts";
 import { RateLimitError } from "../src/errors.ts";
 import { init_db, record_failure, save_profile_shortids } from "../src/db.ts";
 import { media_path } from "../src/media.ts";
@@ -17,7 +18,7 @@ function video_url(tag: string): string {
   return `https://cdninstagram.com/video.mp4?efg=${metadata.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "")}`;
 }
 
-Deno.test("direct profile scans continue after an ordinary scope failure", async () => {
+test("direct profile scans continue after an ordinary scope failure", async () => {
   const db = init_db(":memory:");
   const scanned: string[] = [];
   const errors: string[] = [];
@@ -36,16 +37,16 @@ Deno.test("direct profile scans continue after an ordinary scope failure", async
   } finally { console.error = original_error; db.close(); }
 });
 
-Deno.test("saved scan default uses the logged-in collection key", () => {
+test("saved scan default uses the logged-in collection key", () => {
   assert(DEFAULT_SAVED_PROFILE === "________emanon________");
 });
 
-Deno.test("grid selectors collect reel shortcodes", () => {
+test("grid selectors collect reel shortcodes", () => {
   const source = read_script("scan_shortids");
   assert(source.includes('href*="/reel/"') && source.includes("reel"));
 });
 
-Deno.test("grid readiness accepts post links when the layout probe is unavailable", async () => {
+test("grid readiness accepts post links when the layout probe is unavailable", async () => {
   const db = init_db(":memory:");
   const original_timeout = globalThis.setTimeout;
   globalThis.setTimeout = ((callback: TimerHandler, _delay?: number, ...args: unknown[]) => {
@@ -75,7 +76,7 @@ Deno.test("grid readiness accepts post links when the layout probe is unavailabl
   } finally { globalThis.setTimeout = original_timeout; db.close(); }
 });
 
-Deno.test("grid hard refresh reloads after successful or failed app refresh", async () => {
+test("grid hard refresh reloads after successful or failed app refresh", async () => {
   for (const refreshFails of [false, true]) {
     const db = init_db(":memory:");
     const original_timeout = globalThis.setTimeout;
@@ -115,7 +116,7 @@ Deno.test("grid hard refresh reloads after successful or failed app refresh", as
   }
 });
 
-Deno.test("direct profile scans stop on a rate limit", async () => {
+test("direct profile scans stop on a rate limit", async () => {
   const db = init_db(":memory:");
   const scanned: string[] = [];
   try {
@@ -151,9 +152,9 @@ function timeline_tab(navigations: string[]): never {
   } as never;
 }
 
-Deno.test("pending scan work includes missing media and completed low-resolution videos", async () => {
+test("pending scan work includes missing media and completed low-resolution videos", async () => {
   const db = init_db(":memory:");
-  const directory = await Deno.makeTempDir();
+  const directory = await node_make_temp_dir();
   const scope: ProfileScope = { username: "alice", saved: "profile" };
   const saved_scope: ProfileScope = { username: "alice", saved: "saved" };
   try {
@@ -170,8 +171,8 @@ Deno.test("pending scan work includes missing media and completed low-resolution
       INSERT INTO media VALUES('SAVED1',0,'https://cdn/saved.jpg');`);
     for (const [id, type, url] of [["DONE1", "image", "https://cdn/image.jpg"], ["LOWV1", "video", lowVideo]] as const) {
       const path = media_path(id, type, 0, 1, directory, url, "alice");
-      await Deno.mkdir(`${directory}/by-profile/alice`, { recursive: true });
-      await Deno.writeFile(path, new Uint8Array([1]));
+      await node_mkdir(`${directory}/by-profile/alice`, { recursive: true });
+      await node_write_file(path, new Uint8Array([1]));
     }
     record_failure(db, scope, "DONE1", new Error("old failure"));
     assert(JSON.stringify(pending_profile_shortids(db, scope, directory)) === JSON.stringify(["LOWV1", "WAIT1"]));
@@ -181,7 +182,7 @@ Deno.test("pending scan work includes missing media and completed low-resolution
   } finally { db.close(); }
 });
 
-Deno.test("page rate-limit detection distinguishes throttling pages from ordinary errors", async () => {
+test("page rate-limit detection distinguishes throttling pages from ordinary errors", async () => {
   for (const state of [
     { href: "https://www.instagram.com/alice/", text: "Please wait a few minutes", statuses: [200] },
     { href: "https://www.instagram.com/alice/", text: "normal page", statuses: [200, 429] },
@@ -194,7 +195,7 @@ Deno.test("page rate-limit detection distinguishes throttling pages from ordinar
   await raise_if_page_rate_limited({ evaluate: async () => ({ href: "", text: "Something went wrong", statuses: [500] }) } as never, "POST1");
 });
 
-Deno.test("profile scanning observes cancellation before requesting timeline pages", async () => {
+test("profile scanning observes cancellation before requesting timeline pages", async () => {
   const db = init_db(":memory:");
   const controller = new AbortController();
   controller.abort(new Error("cancelled"));
@@ -210,7 +211,7 @@ Deno.test("profile scanning observes cancellation before requesting timeline pag
   } finally { db.close(); }
 });
 
-Deno.test("full timeline scans continue past known complete posts", async () => {
+test("full timeline scans continue past known complete posts", async () => {
   for (const full of [false, true]) {
     const db = init_db(":memory:");
     db.exec(`INSERT INTO post(shortid,username,caption,post_type,scraped_at) VALUES('KNOWN1','alice','known','image',1);
@@ -233,7 +234,7 @@ Deno.test("full timeline scans continue past known complete posts", async () => 
   }
 });
 
-Deno.test("full grid scans continue past known posts", async () => {
+test("full grid scans continue past known posts", async () => {
   const counts: number[] = [];
   for (const full of [false, true]) {
     const db = init_db(":memory:");
@@ -275,7 +276,7 @@ Deno.test("full grid scans continue past known posts", async () => {
   assert(JSON.stringify(counts) === JSON.stringify([2, 6]), `unexpected grid scroll counts: ${JSON.stringify(counts)}`);
 });
 
-Deno.test("normal profile scanning stores timeline metadata and refuses grid fallback on HTTP 429", async () => {
+test("normal profile scanning stores timeline metadata and refuses grid fallback on HTTP 429", async () => {
   const db = init_db(":memory:");
   const navigations: string[] = [];
   const scope: ProfileScope = { username: "alice", saved: "profile" };
@@ -298,7 +299,7 @@ Deno.test("normal profile scanning stores timeline metadata and refuses grid fal
   } finally { db.close(); }
 });
 
-Deno.test("saved profile scanning uses the saved route and records saved-only membership", async () => {
+test("saved profile scanning uses the saved route and records saved-only membership", async () => {
   const db = init_db(":memory:");
   const navigations: string[] = [];
   let height = 0;
@@ -325,7 +326,7 @@ Deno.test("saved profile scanning uses the saved route and records saved-only me
   } finally { db.close(); }
 });
 
-Deno.test("normal profile scanning falls back to the grid after a non-rate-limit timeline error", async () => {
+test("normal profile scanning falls back to the grid after a non-rate-limit timeline error", async () => {
   const db = init_db(":memory:");
   const navigations: string[] = [];
   let readiness_waits = 0;
@@ -358,7 +359,7 @@ Deno.test("normal profile scanning falls back to the grid after a non-rate-limit
   } finally { db.close(); }
 });
 
-Deno.test("default grid scanning continues past a thousand visible posts", async () => {
+test("default grid scanning continues past a thousand visible posts", async () => {
   const db = init_db(":memory:");
   const scope: ProfileScope = { username: "alice", saved: "saved" };
   const ids = Array.from({ length: 1004 }, (_, index) => `P${String(index).padStart(4, "0")}`);
@@ -393,7 +394,7 @@ Deno.test("default grid scanning continues past a thousand visible posts", async
   } finally { db.close(); }
 });
 
-Deno.test("grid scanning continues when new posts appear after a reordered known post", async () => {
+test("grid scanning continues when new posts appear after a reordered known post", async () => {
   const db = init_db(":memory:");
   const scope: ProfileScope = { username: "alice", saved: "saved" };
   save_profile_shortids(db, scope, ["KNOWN1"]);

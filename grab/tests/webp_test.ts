@@ -1,3 +1,4 @@
+import { node_is_error, node_make_temp_dir, node_mkdir, node_read_file, node_read_file_info, node_read_text_file, node_remove, node_write_file, node_write_text_file } from "./support.ts";
 import Vips from "wasm-vips";
 import { assert, equal } from "./support.ts";
 import { run as finalize } from "../src/finalize.ts";
@@ -7,7 +8,7 @@ import type { FinalizationState, ResourceMeta } from "../src/finalize.ts";
 
 const PNG_SIGNATURE = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
 
-Deno.test("PNG RGB and RGBA encode as lossless WebP with dimensions and alpha", async () => {
+test("PNG RGB and RGBA encode as lossless WebP with dimensions and alpha", async () => {
   const rgb = from_base64("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGPgUbLwi6oGAAPyAYrtNuu8AAAAAElFTkSuQmCC");
   const rgba = await png_bytes(2, 1, 4, Uint8Array.of(1, 2, 3, 0, 4, 5, 6, 127));
   const rgbResult = await auditCodec.encode_webp(rgb);
@@ -22,7 +23,7 @@ Deno.test("PNG RGB and RGBA encode as lossless WebP with dimensions and alpha", 
   equal([...decodedRgba.data], [1, 2, 3, 0, 4, 5, 6, 127]);
 });
 
-Deno.test("grayscale PNG and grayscale-alpha PNG expand to RGBA losslessly", async () => {
+test("grayscale PNG and grayscale-alpha PNG expand to RGBA losslessly", async () => {
   const gray = from_base64("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAAAAADRSSBWAAAAC0lEQVR4nGPgOQEAAOMA1b7bBhUAAAAASUVORK5CYII=");
   const grayAlpha = from_base64("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAQAAABeK7cBAAAADUlEQVR4nGPgYT3xCwACzgHUYYKVbgAAAABJRU5ErkJggg==");
   const grayResult = await auditCodec.encode_webp(gray);
@@ -33,7 +34,7 @@ Deno.test("grayscale PNG and grayscale-alpha PNG expand to RGBA losslessly", asy
   equal([...(await decode_rgba(grayAlphaResult.bytes)).data], [12, 12, 12, 5, 200, 200, 200, 250]);
 });
 
-Deno.test("structured alpha PNG becomes a smaller lossless WebP", async () => {
+test("structured alpha PNG becomes a smaller lossless WebP", async () => {
   const width = 128;
   const height = 128;
   const pixels = new Uint8Array(width * height * 4);
@@ -52,7 +53,7 @@ Deno.test("structured alpha PNG becomes a smaller lossless WebP", async () => {
   equal([...decoded.data], [...pixels]);
 });
 
-Deno.test("JPEG encodes as smaller lossy WebP at the reference quality with metadata removed", async () => {
+test("JPEG encodes as smaller lossy WebP at the reference quality with metadata removed", async () => {
   const jpeg = with_exif(await jpeg_bytes(256, 192), exif_orientation(1));
   const result = await auditCodec.encode_webp(jpeg);
   assert(result.kind === "encoded");
@@ -71,7 +72,7 @@ Deno.test("JPEG encodes as smaller lossy WebP at the reference quality with meta
   assert(difference > 0 && difference / sourcePixels.data.length < 30, `JPEG conversion should be lossy at quality 90: ${difference / sourcePixels.data.length}`);
 });
 
-Deno.test("WebP input is left for finalization to rename without re-encoding", async () => {
+test("WebP input is left for finalization to rename without re-encoding", async () => {
   const source = await encode_webp(2, 1, Uint8Array.of(9, 8, 7, 255, 9, 8, 7, 255), {
     quality: 90,
     method: 3,
@@ -79,7 +80,7 @@ Deno.test("WebP input is left for finalization to rename without re-encoding", a
   equal(await auditCodec.encode_webp(source), { kind: "already_webp" });
 });
 
-Deno.test("corrupt, unsupported and truncated inputs are skipped with diagnostics", async () => {
+test("corrupt, unsupported and truncated inputs are skipped with diagnostics", async () => {
   equal(await auditCodec.encode_webp(new TextEncoder().encode("<html>not an image</html>")), {
     kind: "skipped",
     reason: "not a JPEG or PNG",
@@ -93,7 +94,7 @@ Deno.test("corrupt, unsupported and truncated inputs are skipped with diagnostic
   assert(truncatedPng.kind === "skipped" && truncatedPng.reason.startsWith("PNG decode:"));
 });
 
-Deno.test("APNG, 16-bit PNG and oversized PNG are retained before pixel decoding", async () => {
+test("APNG, 16-bit PNG and oversized PNG are retained before pixel decoding", async () => {
   const png = await png_bytes(2, 1, 3, Uint8Array.of(12, 34, 56, 78, 90, 123));
   equal(await auditCodec.encode_webp(with_actl(png)), {
     kind: "skipped",
@@ -116,7 +117,7 @@ Deno.test("APNG, 16-bit PNG and oversized PNG are retained before pixel decoding
   });
 });
 
-Deno.test("JPEG EXIF orientation fails closed except for the default orientation", async () => {
+test("JPEG EXIF orientation fails closed except for the default orientation", async () => {
   const jpeg = await jpeg_bytes(64, 48);
   const oriented = await auditCodec.encode_webp(with_exif(jpeg, exif_orientation(6)));
   equal(oriented, { kind: "skipped", reason: "JPEG EXIF orientation is not safely preservable" });
@@ -136,13 +137,13 @@ Deno.test("JPEG EXIF orientation fails closed except for the default orientation
   assert((await auditCodec.encode_webp(with_exif(jpeg, exif_orientation(1)))).kind === "encoded");
 });
 
-Deno.test("finalization publishes a smaller WebP before moving references and manifest metadata", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-webp-" });
+test("finalization publishes a smaller WebP before moving references and manifest metadata", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-webp-" });
   try {
-    await Deno.mkdir(`${root}/_grab/cdn.test`, { recursive: true });
+    await node_mkdir(`${root}/_grab/cdn.test`, { recursive: true });
     const jpeg = await jpeg_bytes(256, 192);
-    await Deno.writeTextFile(`${root}/index.html`, '<img src="_grab/cdn.test/photo.jpg">');
-    await Deno.writeFile(`${root}/_grab/cdn.test/photo.jpg`, jpeg);
+    await node_write_text_file(`${root}/index.html`, '<img src="_grab/cdn.test/photo.jpg">');
+    await node_write_file(`${root}/_grab/cdn.test/photo.jpg`, jpeg);
     const image: CapturedResource = {
       kind: "asset",
       key: "https://cdn.test/photo.jpg",
@@ -167,26 +168,26 @@ Deno.test("finalization publishes a smaller WebP before moving references and ma
 
     const summary = await finalize(root, state, auditCodec);
     equal([summary.images_converted, summary.images_skipped, summary.integrity_clean], [1, 0, true]);
-    equal(await Deno.readTextFile(`${root}/index.html`), '<img src="_grab/cdn.test/photo.webp">');
+    equal(await node_read_text_file(`${root}/index.html`), '<img src="_grab/cdn.test/photo.webp">');
     assert(!(await path_exists(`${root}/_grab/cdn.test/photo.jpg`)));
     assert(await path_exists(`${root}/_grab/cdn.test/photo.webp`));
     equal(finalized?.content_type, "image/webp");
     equal(finalized?.local_path, "_grab/cdn.test/photo.webp");
   } finally {
-    await Deno.remove(root, { recursive: true });
+    await node_remove(root, { recursive: true });
   }
 });
 
-Deno.test("finalization keeps the original PNG when lossless WebP is not smaller", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-webp-size-" });
+test("finalization keeps the original PNG when lossless WebP is not smaller", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-webp-size-" });
   try {
-    await Deno.mkdir(`${root}/_grab/cdn.test`, { recursive: true });
+    await node_mkdir(`${root}/_grab/cdn.test`, { recursive: true });
     const pixels = noise_pixels(16, 16);
     const png = await rgb_png_bytes(16, 16, pixels);
     const result = await auditCodec.encode_webp(png);
     assert(result.kind === "encoded" && result.bytes.byteLength >= png.byteLength);
-    await Deno.writeTextFile(`${root}/index.html`, '<img src="_grab/cdn.test/noise.png">');
-    await Deno.writeFile(`${root}/_grab/cdn.test/noise.png`, png);
+    await node_write_text_file(`${root}/index.html`, '<img src="_grab/cdn.test/noise.png">');
+    await node_write_file(`${root}/_grab/cdn.test/noise.png`, png);
     const image: CapturedResource = {
       kind: "asset",
       key: "https://cdn.test/noise.png",
@@ -207,25 +208,25 @@ Deno.test("finalization keeps the original PNG when lossless WebP is not smaller
 
     const summary = await finalize(root, state, auditCodec);
     equal([summary.images_converted, summary.images_kept_original, summary.images_skipped], [0, 1, 0]);
-    equal(await Deno.readFile(`${root}/_grab/cdn.test/noise.png`), png);
-    equal(await Deno.readTextFile(`${root}/index.html`), '<img src="_grab/cdn.test/noise.png">');
+    equal(await node_read_file(`${root}/_grab/cdn.test/noise.png`), png);
+    equal(await node_read_text_file(`${root}/index.html`), '<img src="_grab/cdn.test/noise.png">');
     assert(!(await path_exists(`${root}/_grab/cdn.test/noise.webp`)));
     assert(!finalized);
   } finally {
-    await Deno.remove(root, { recursive: true });
+    await node_remove(root, { recursive: true });
   }
 });
 
-Deno.test("finalization renames mislabeled WebP without re-encoding", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-webp-existing-" });
+test("finalization renames mislabeled WebP without re-encoding", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-webp-existing-" });
   try {
-    await Deno.mkdir(`${root}/_grab/cdn.test`, { recursive: true });
+    await node_mkdir(`${root}/_grab/cdn.test`, { recursive: true });
     const original = await encode_webp(2, 1, Uint8Array.of(9, 8, 7, 255, 9, 8, 7, 255), {
       quality: 90,
       method: 3,
     });
-    await Deno.writeTextFile(`${root}/index.html`, '<img src="_grab/cdn.test/photo.jpg">');
-    await Deno.writeFile(`${root}/_grab/cdn.test/photo.jpg`, original);
+    await node_write_text_file(`${root}/index.html`, '<img src="_grab/cdn.test/photo.jpg">');
+    await node_write_file(`${root}/_grab/cdn.test/photo.jpg`, original);
     const image: CapturedResource = {
       kind: "asset",
       key: "https://cdn.test/photo.jpg",
@@ -246,12 +247,12 @@ Deno.test("finalization renames mislabeled WebP without re-encoding", async () =
 
     const summary = await finalize(root, state, auditCodec);
     equal([summary.images_converted, summary.bytes_saved, summary.integrity_clean], [1, 0, true]);
-    equal(await Deno.readFile(`${root}/_grab/cdn.test/photo.webp`), original);
-    equal(await Deno.readTextFile(`${root}/index.html`), '<img src="_grab/cdn.test/photo.webp">');
+    equal(await node_read_file(`${root}/_grab/cdn.test/photo.webp`), original);
+    equal(await node_read_text_file(`${root}/index.html`), '<img src="_grab/cdn.test/photo.webp">');
     assert(!(await path_exists(`${root}/_grab/cdn.test/photo.jpg`)));
     equal([resource.local_path, resource.content_type], ["_grab/cdn.test/photo.webp", "image/webp"]);
   } finally {
-    await Deno.remove(root, { recursive: true });
+    await node_remove(root, { recursive: true });
   }
 });
 
@@ -429,10 +430,10 @@ function write_u32_be(bytes: Uint8Array, offset: number, value: number): void {
 
 async function path_exists(path: string): Promise<boolean> {
   try {
-    await Deno.stat(path);
+    await node_read_file_info(path);
     return true;
   } catch (error) {
-    if (error instanceof Deno.errors.NotFound) return false;
+    if (node_is_error(error, "ENOENT")) return false;
     throw error;
   }
 }

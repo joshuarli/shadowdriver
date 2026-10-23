@@ -1,3 +1,4 @@
+import * as fs from "node:fs/promises";
 import type { DatabaseSync } from "node:sqlite";
 import type { Tab } from "shadowdriver";
 import { dirname, basename, join } from "node:path";
@@ -15,18 +16,18 @@ import { reporter, strings } from "./types.ts";
 
 export async function mux_av(video: Uint8Array, audio: Uint8Array, destination: string, signal?: AbortSignal, execute: typeof run_command = run_command): Promise<void> {
   check_abort(signal);
-  await Deno.mkdir(dirname(destination), { recursive: true });
-  const temporary = await Deno.makeTempDir({ dir: dirname(destination), prefix: `.${basename(destination)}.mux.` });
+  await fs.mkdir(dirname(destination), { recursive: true });
+  const temporary = await fs.mkdtemp(join(dirname(destination), `.${basename(destination)}.mux.`));
   try {
     const videoPath = join(temporary, "video.mp4");
     const audioPath = join(temporary, "audio.mp4");
     const outputPath = join(temporary, "output.mp4");
-    await Promise.all([Deno.writeFile(videoPath, video), Deno.writeFile(audioPath, audio)]);
+    await Promise.all([fs.writeFile(videoPath, video), fs.writeFile(audioPath, audio)]);
     await execute("ffmpeg", ["-y", "-loglevel", "error", "-i", videoPath, "-i", audioPath, "-c", "copy", outputPath], signal);
-    validate_downloaded_bytes(await Deno.readFile(outputPath), destination);
+    validate_downloaded_bytes(await fs.readFile(outputPath), destination);
     check_abort(signal);
-    await Deno.rename(outputPath, destination);
-  } finally { await Deno.remove(temporary, { recursive: true }); }
+    await fs.rename(outputPath, destination);
+  } finally { await fs.rm(temporary, { recursive: true }); }
 }
 
 export interface MuxDownloadOptions {

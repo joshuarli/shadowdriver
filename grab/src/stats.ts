@@ -1,3 +1,5 @@
+import * as fsSync from "node:fs";
+import { is_system_error } from "./system_error.ts";
 import type { ErrorKind } from "./errors.ts";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 
@@ -278,9 +280,9 @@ function read_status_log(path: string): {
     first_asset: null as number | null, last_asset: null as number | null, sitemap: null as number | null,
     protocols: new Map<string, number>() });
   let text: string;
-  try { text = Deno.readTextFileSync(path); }
+  try { text = fsSync.readFileSync(path, "utf8"); }
   catch (error) {
-    if (error instanceof Deno.errors.NotFound) throw new Error(`${path}: failed to read grab.log: ${error.message}`);
+    if (is_system_error(error, "ENOENT")) throw new Error(`${path}: failed to read grab.log: ${error instanceof Error ? error.message : String(error)}`);
     throw new Error(`${path}: failed to read grab.log: ${error instanceof Error ? error.message : String(error)}`);
   }
   const lines = text.split("\n");
@@ -324,9 +326,9 @@ function read_status_log(path: string): {
 
 function parse_chromium_log(path: string): ChromiumSummary | null {
   let text: string;
-  try { text = Deno.readTextFileSync(path); }
+  try { text = fsSync.readFileSync(path, "utf8"); }
   catch (error) {
-    if (error instanceof Deno.errors.NotFound) return null;
+    if (is_system_error(error, "ENOENT")) return null;
     throw new Error(`${path}: failed to read chromium.log: ${error instanceof Error ? error.message : String(error)}`);
   }
   const lines = text.split("\n");
@@ -424,7 +426,7 @@ function summarize_cpu(samples: readonly CpuSample[]): CpuSummary {
 
 function read_telemetry_mode(path: string): string | null {
   try {
-    const text = Deno.readTextFileSync(path);
+    const text = fsSync.readFileSync(path, "utf8");
     for (const line of text.split("\n")) if (line.startsWith("mode=")) {
       const mode = line.slice("mode=".length).replace(/\r$/, "");
       return mode === "single-site-process" || mode === "shared-process" ? mode : null;
@@ -452,7 +454,7 @@ function contributor_ids(value: string): string[] {
 
 function read_status(root: string, cpu: boolean): void {
   const statePath = `${root.replace(/\/$/, "")}/_grab/state.db`;
-  try { if (!Deno.statSync(statePath).isFile) throw new Error(); }
+  try { if (!fsSync.statSync(statePath).isFile()) throw new Error(); }
   catch { throw new Error(`${root}: no state.db found at '${statePath}'`); }
   let database: DatabaseSync;
   try { database = new DatabaseSync(statePath, { readOnly: true }); }
@@ -543,7 +545,7 @@ function read_status(root: string, cpu: boolean): void {
     const log = read_status_log(`${root.replace(/\/$/, "")}/_grab/grab.log`);
     let finalization: Record<string, number | boolean> | null = null;
     try {
-      const integrity = Deno.readTextFileSync(`${root.replace(/\/$/, "")}/_grab/diagnostics/integrity.json`);
+      const integrity = fsSync.readFileSync(`${root.replace(/\/$/, "")}/_grab/diagnostics/integrity.json`, "utf8");
       const fieldNumber = (key: string): number => {
         const found = new RegExp(`"${key}":([0-9]+)`).exec(integrity)?.[1];
         return found === undefined ? 0 : Number(found);
@@ -555,7 +557,7 @@ function read_status(root: string, cpu: boolean): void {
         broken_local_references: fieldNumber("broken_local_references"),
         remote_resource_dependencies: fieldNumber("remote_resource_dependencies"), integrity_clean: clean === "true",
       };
-    } catch (error) { if (!(error instanceof Deno.errors.NotFound)) throw error; }
+    } catch (error) { if (!(is_system_error(error, "ENOENT"))) throw error; }
     const chromium = cpu ? parse_chromium_log(`${root.replace(/\/$/, "")}/_grab/chromium.log`) : null;
     const telemetryMode = cpu ? read_telemetry_mode(`${root.replace(/\/$/, "")}/_grab/chromium-telemetry.meta`) : null;
     console.log(`Crawl status: ${root}`);

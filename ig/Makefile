@@ -1,20 +1,17 @@
 PORT ?= 8080
-PNPM := ../.work/pnpm/bin/pnpm
+PNPM ?= pnpm
 
-.PHONY: bootstrap sync typecheck build-site site
+.PHONY: sync typecheck build-site site
 
-bootstrap:
-	$(MAKE) -C .. pnpm-bootstrap
-
-sync: bootstrap
+sync:
 	$(PNPM) install --frozen-lockfile
 	($(PNPM) --dir ../ts install --frozen-lockfile)
 
 typecheck: sync
-	$(PNPM) typecheck
+	$(PNPM) run typecheck
 
 build-site: sync
-	$(PNPM) start build
+	$(PNPM) run start -- build
 
 site: build-site
-	$(PNPM) serve $(PORT)
+	$(PNPM) run serve -- $(PORT)

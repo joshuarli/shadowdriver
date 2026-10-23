@@ -1,3 +1,6 @@
+import { is_system_error } from "./system_error.ts";
+import * as fsSync from "node:fs";
+import * as fs from "node:fs/promises";
 import type { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { collection_scopes, is_done, saved_int, scanned_shortids, transaction } from "./db.ts";
@@ -59,15 +62,19 @@ export async function remove_profile(db: DatabaseSync, scope: ProfileScope, medi
   let deleted = 0;
   for (const path of paths) {
     for (const candidate of orphaned.has(path.shortid) ? [path.profile, path.legacy] : [path.profile]) {
-      try { await Deno.remove(candidate); deleted++; }
-      catch (error) { if (!(error instanceof Deno.errors.NotFound)) throw error; }
+      try {
+        if ((await fs.lstat(candidate)).isDirectory()) await fs.rmdir(candidate);
+        else await fs.rm(candidate);
+        deleted++;
+      }
+      catch (error) { if (!(is_system_error(error, "ENOENT"))) throw error; }
     }
   }
   try {
     const directory = join(media_dir, "by-profile", key);
-    const entries = Array.from(Deno.readDirSync(directory));
-    if (entries.length === 0) await Deno.remove(directory);
-  } catch (error) { if (!(error instanceof Deno.errors.NotFound)) throw error; }
+    const entries = fsSync.readdirSync(directory);
+    if (entries.length === 0) await fs.rmdir(directory);
+  } catch (error) { if (!(is_system_error(error, "ENOENT"))) throw error; }
   transaction(db, () => {
     db.prepare("DELETE FROM profile_post WHERE username=? AND saved=?").run(scope.username, saved_int(scope));
     db.prepare("DELETE FROM profile_failure WHERE username=? AND saved=?").run(scope.username, saved_int(scope));

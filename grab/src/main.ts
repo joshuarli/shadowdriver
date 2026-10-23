@@ -1,3 +1,6 @@
+import * as fsSync from "node:fs";
+import { is_system_error } from "./system_error.ts";
+import * as fs from "node:fs/promises";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import {
   BrowserCommonOptions,
@@ -59,13 +62,13 @@ async function main(): Promise<void> {
       case "verify":
         const report = await verify(result.root, result.page);
         print_verification(report);
-        if (report.pages_failed > 0) Deno.exitCode = 1;
+        if (report.pages_failed > 0) process.exitCode = 1;
         return;
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(error instanceof UsageError ? `grab: ${message}` : message);
-    Deno.exitCode = error instanceof CoordinatorInterruptedError
+    process.exitCode = error instanceof CoordinatorInterruptedError
       ? error.signal === "SIGTERM" ? 143 : 130
       : 1;
   }
@@ -87,7 +90,7 @@ async function run_command(command: Run): Promise<void> {
     if (cfg.force) throw new Error("--retry-failed cannot be combined with --force");
     for (const root of outputRoots.keys()) {
       const statePath = `${root.replace(/\/$/, "")}/_grab/state.db`;
-      try { if (!Deno.statSync(statePath).isFile) throw new Error(); }
+      try { if (!fsSync.statSync(statePath).isFile()) throw new Error(); }
       catch { throw new Error(`--retry-failed requires an existing state database at ${statePath}`); }
     }
   }
@@ -96,9 +99,9 @@ async function run_command(command: Run): Promise<void> {
     const missing = [...outputRoots].flatMap(([root, seed]) => {
       const statePath = `${root.replace(/\/$/, "")}/_grab/state.db`;
       try {
-        if (Deno.statSync(statePath).isFile) return [];
+        if (fsSync.statSync(statePath).isFile()) return [];
       } catch (error) {
-        if (!(error instanceof Deno.errors.NotFound)) throw error;
+        if (!(is_system_error(error, "ENOENT"))) throw error;
       }
       return [`${seed} (${statePath})`];
     });
@@ -106,10 +109,10 @@ async function run_command(command: Run): Promise<void> {
       throw new Error(`--update requires an existing state database for every website:\n  ${missing.join("\n  ")}`);
     }
   }
-  await Deno.mkdir(cfg.out_dir, { recursive: true });
+  await fs.mkdir(cfg.out_dir, { recursive: true });
   if (cfg.force) {
-    for (const root of outputRoots.keys()) await Deno.remove(root, { recursive: true }).catch((error) => {
-      if (!(error instanceof Deno.errors.NotFound)) throw error;
+    for (const root of outputRoots.keys()) await fs.rm(root, { recursive: true }).catch((error) => {
+      if (!(is_system_error(error, "ENOENT"))) throw error;
     });
   }
 
@@ -229,7 +232,7 @@ async function check_command(root: string, verbose: boolean, includeRemote: bool
     print_violations("Remote resource dependencies", remote_resources);
     print_violations("Remote navigation links", external_navigation);
   }
-  if (broken.length + remote_resources.length + external_navigation.length > 0) Deno.exitCode = 1;
+  if (broken.length + remote_resources.length + external_navigation.length > 0) process.exitCode = 1;
 }
 
 function count_label(count: number, singular: string, plural: string): string {
@@ -370,7 +373,7 @@ async function diff_command(root1: string, root2: string, check: boolean): Promi
   print_diff_keys("New pages", pageChanges.added);
   print_diff_keys("Gone pages", pageChanges.removed);
   if (check && [pageCounts, assetCounts, fileCounts].some(has_differences)) {
-    Deno.exitCode = 1;
+    process.exitCode = 1;
   }
 }
 
@@ -480,14 +483,14 @@ async function collect_visible_files(root: string): Promise<Map<string, FileRow>
     "_grab/diagnostics/integrity.json",
   ]);
   const visit = async (directory: string, prefix: string): Promise<void> => {
-    for await (const entry of Deno.readDir(directory)) {
+    for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
       const relative = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
-      if (entry.isSymlink) continue;
+      if (entry.isSymbolicLink()) continue;
       const path = `${directory}/${entry.name}`;
-      if (entry.isDirectory) await visit(path, relative);
-      else if (entry.isFile) {
+      if (entry.isDirectory()) await visit(path, relative);
+      else if (entry.isFile()) {
         if (internalFiles.has(relative) || relative.startsWith("_grab/logs/")) continue;
-        const bytes = await Deno.readFile(path);
+        const bytes = await fs.readFile(path);
         const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
         files.set(relative, { size: bytes.byteLength, hash: hex(new Uint8Array(digest)) });
       }
@@ -522,9 +525,9 @@ function has_differences(counts: DiffCounts): boolean {
 function open_state(root: string): DatabaseSync {
   const path = `${root.replace(/\/$/, "")}/_grab/state.db`;
   try {
-    if (!Deno.statSync(path).isFile) throw new Error(`${root}: no state.db found at '${path}'`);
+    if (!fsSync.statSync(path).isFile()) throw new Error(`${root}: no state.db found at '${path}'`);
   } catch (error) {
-    if (error instanceof Error && !(error instanceof Deno.errors.NotFound)) throw error;
+    if (error instanceof Error && !(is_system_error(error, "ENOENT"))) throw error;
     throw new Error(`${root}: no state.db found at '${path}'`);
   }
   try {

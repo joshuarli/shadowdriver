@@ -19,7 +19,7 @@ function hookDiagnostics(hookResults: readonly HookResult[]): Pick<RenderDiagnos
   return { hook_results: hookResults };
 }
 
-Deno.test("hook evidence stays bounded and structurally complete", () => {
+test("hook evidence stays bounded and structurally complete", () => {
   const encoded = hookResultsJson(hookDiagnostics(Array.from({ length: 80 }, (_, index) => hook(index, '\\"\n'.repeat(8 * 1024)))));
   const parsed = JSON.parse(encoded) as Array<Record<string, unknown>>;
   assert(new TextEncoder().encode(encoded).length <= MAX_JSON_BYTES);
@@ -32,26 +32,26 @@ Deno.test("hook evidence stays bounded and structurally complete", () => {
   }
 });
 
-Deno.test("hook evidence caps persisted hooks and reports the omitted count", () => {
+test("hook evidence caps persisted hooks and reports the omitted count", () => {
   const hooks = Array.from({ length: MAX_PERSISTED_HOOKS + 16 }, (_, index) => hook(index));
   const parsed = JSON.parse(hookResultsJson(hookDiagnostics(hooks))) as Array<Record<string, unknown>>;
   equal(parsed.length, MAX_PERSISTED_HOOKS + 1);
   equal(parsed.at(-1), { outcome: "truncated", omitted: 16 });
 });
 
-Deno.test("hook evidence omits the sentinel when every hook fits", () => {
+test("hook evidence omits the sentinel when every hook fits", () => {
   const parsed = JSON.parse(hookResultsJson(hookDiagnostics([hook(0), hook(1)]))) as Array<Record<string, unknown>>;
   equal(parsed.map((entry) => entry.id), ["hook-0", "hook-1"]);
 });
 
-Deno.test("hook evidence remains valid within its byte budget for multibyte results", () => {
+test("hook evidence remains valid within its byte budget for multibyte results", () => {
   const hooks = Array.from({ length: 64 }, (_, index) => hook(index, "😀中".repeat(1024)));
   const encoded = hookResultsJson(hookDiagnostics(hooks));
   assert(new TextEncoder().encode(encoded).length <= MAX_JSON_BYTES);
   equal((JSON.parse(encoded) as Array<Record<string, unknown>>).at(-1)?.outcome, "truncated");
 });
 
-Deno.test("UTF-8 truncation stops on a character boundary", () => {
+test("UTF-8 truncation stops on a character boundary", () => {
   const value = "a".repeat(MAX_RESULT_BYTES - 1) + "€" + "b".repeat(8);
   const [truncated, wasTruncated] = truncateUtf8(value, MAX_RESULT_BYTES);
   equal(wasTruncated, true);
@@ -60,11 +60,11 @@ Deno.test("UTF-8 truncation stops on a character boundary", () => {
   equal(new TextDecoder().decode(new TextEncoder().encode(truncated)), truncated);
 });
 
-Deno.test("UTF-8 truncation preserves values that fit", () => {
+test("UTF-8 truncation preserves values that fit", () => {
   equal(truncateUtf8("short", MAX_RESULT_BYTES), ["short", false]);
 });
 
-Deno.test("empty render evidence has the same compact JSON values", () => {
+test("empty render evidence has the same compact JSON values", () => {
   const timings: readonly StageTiming[] = [];
   const diagnostics = { stage_timings: timings } satisfies Pick<RenderDiagnostics, "stage_timings">;
   equal(stageTimingsJson(diagnostics), "[]");
@@ -72,7 +72,7 @@ Deno.test("empty render evidence has the same compact JSON values", () => {
   equal(fingerprintJson(undefined), "null");
 });
 
-Deno.test("hook and fingerprint evidence preserve JSON escaping and typed fields", () => {
+test("hook and fingerprint evidence preserve JSON escaping and typed fields", () => {
   const value = '\\b"c\nd\re\tf';
   const parsed = JSON.parse(hookResultsJson(hookDiagnostics([{ ...hook(0), result: value }]))) as Array<Record<string, unknown>>;
   equal(parsed[0]?.result, value);

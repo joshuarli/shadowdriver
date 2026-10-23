@@ -1,3 +1,4 @@
+import { node_make_temp_dir } from "./support.ts";
 import { init_db } from "../src/db.ts";
 import { scrape_post_in_tab } from "../src/post.ts";
 import { RateLimitTracker } from "../src/browser.ts";
@@ -46,32 +47,32 @@ function reporter_capture(details: string[]): Reporter {
   return { progress: () => undefined, detail: (message) => details.push(message), warning: () => undefined };
 }
 
-Deno.test("post like probability excludes the exact one-in-twenty threshold", async () => {
+test("post like probability excludes the exact one-in-twenty threshold", async () => {
   const original = Math.random;
   Math.random = () => 0.05;
   const db = init_db(":memory:");
   const { tab, expressions } = post_tab();
   try {
-    await scrape_post_in_tab(tab, db, "POST1", { pace, media_dir: await Deno.makeTempDir(), reporter: reporter_capture([]) });
+    await scrape_post_in_tab(tab, db, "POST1", { pace, media_dir: await node_make_temp_dir(), reporter: reporter_capture([]) });
     assert(!expressions.some((expression) => expression.includes('svg[aria-label="Like"]')));
   } finally { Math.random = original; db.close(); }
 });
 
-Deno.test("post like action accepts the visible button or role-button target", async () => {
+test("post like action accepts the visible button or role-button target", async () => {
   const original = Math.random;
   Math.random = () => 0.049;
   const db = init_db(":memory:");
   const { tab, expressions } = post_tab();
   const details: string[] = [];
   try {
-    await scrape_post_in_tab(tab, db, "POST1", { pace, media_dir: await Deno.makeTempDir(), reporter: reporter_capture(details) });
+    await scrape_post_in_tab(tab, db, "POST1", { pace, media_dir: await node_make_temp_dir(), reporter: reporter_capture(details) });
     const like = expressions.find((expression) => expression.includes('svg[aria-label="Like"]')) ?? "";
     assert(like.includes("closest('button,[role=\"button\"]')"));
     assert(details.includes("liked"));
   } finally { Math.random = original; db.close(); }
 });
 
-Deno.test("absent like button does not start the optional interaction pause", async () => {
+test("absent like button does not start the optional interaction pause", async () => {
   const original = Math.random;
   Math.random = () => 0.01;
   const controller = new AbortController();
@@ -81,28 +82,28 @@ Deno.test("absent like button does not start the optional interaction pause", as
     await scrape_post_in_tab(tab, db, "POST1", {
       pace,
       signal: controller.signal,
-      media_dir: await Deno.makeTempDir(),
+      media_dir: await node_make_temp_dir(),
       reporter: reporter_capture([]),
     });
     assert(expressions.some((expression) => expression.includes('svg[aria-label="Like"]')));
   } finally { Math.random = original; db.close(); }
 });
 
-Deno.test("post like failures are reported and do not fail an otherwise successful save", async () => {
+test("post like failures are reported and do not fail an otherwise successful save", async () => {
   const original = Math.random;
   Math.random = () => 0.01;
   const db = init_db(":memory:");
   const { tab, expressions } = post_tab(false, true);
   const details: string[] = [];
   try {
-    await scrape_post_in_tab(tab, db, "POST1", { pace, media_dir: await Deno.makeTempDir(), reporter: reporter_capture(details) });
+    await scrape_post_in_tab(tab, db, "POST1", { pace, media_dir: await node_make_temp_dir(), reporter: reporter_capture(details) });
     assert(expressions.some((expression) => expression.includes('svg[aria-label="Like"]')));
     assert(details.some((message) => message.includes("like skipped") && message.includes("post closed")));
     assert(db.prepare("SELECT 1 FROM post WHERE shortid='POST1'").get() !== undefined);
   } finally { Math.random = original; db.close(); }
 });
 
-Deno.test("post navigation waits through an about:blank document before readiness checks", async () => {
+test("post navigation waits through an about:blank document before readiness checks", async () => {
   const navigations: string[] = [];
   const ready_calls: number[] = [];
   let href_reads = 0;

@@ -341,8 +341,14 @@ export class RawHttpClient {
     const session = entry.session;
     return await new Promise<T>((resolve, reject) => {
       let settled = false;
+      let requestReleased = false;
       let responseStarted = false;
       let stream: ClientHttp2Stream | undefined;
+      const releaseRequest = (): void => {
+        if (requestReleased) return;
+        requestReleased = true;
+        this.#releaseHttp2Request(entry);
+      };
       const finish = (error: unknown, value?: T): void => {
         if (settled) return;
         settled = true;
@@ -368,7 +374,8 @@ export class RawHttpClient {
       }
       entry.activeRequests++;
       this.#markHttp2ConnectionActive(entry);
-      stream.once("close", () => this.#releaseHttp2Request(entry));
+      stream.once("end", releaseRequest);
+      stream.once("close", releaseRequest);
       stream.once("error", (error) => finish(transportError(responseStarted ? "read" : "connect", error)));
       stream.once("response", (fields, _flags, rawHeaders) => {
         responseStarted = true;

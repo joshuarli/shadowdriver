@@ -9,10 +9,10 @@ The `py/` package exposes the Rust session and pool APIs through PyO3. Its
 public package and Python 3.15 setup are described in the
 [Python SDK guide](../py/README.md).
 
-The `ts/` package implements the browser, tab, and pooled-render APIs in Deno.
-It speaks CDP over Deno WebSockets and starts Chromium through Deno's process
-APIs. Its public operations return promises, while Effect 4 scopes browser and
-tab lifetimes inside the implementation. The SDK shares browser capture
+The `ts/` package implements the browser, tab, and pooled-render APIs in
+Node.js. It speaks CDP over WebSockets and starts Chromium through Node's
+process APIs. Its public operations return promises, while Effect 4 scopes
+browser and tab lifetimes inside the implementation. The SDK shares browser capture
 programs with Rust. Its runtime boundary and checks are in
 `typescript.md`.
 
@@ -205,10 +205,10 @@ SHA-256, and caches the unpacked extension under
 | `py/` | PyO3 extension and typed Python package for session and pooled-render callers. |
 | `js/src/` | Canonical browser-side TypeScript sources and ambient browser-type declarations. |
 | `js/generated/` | Compiler-emitted standalone browser programs embedded at compile time; never hand-edit. Includes lifecycle, readiness, preload, capture, stealth, and scroll helpers. |
-| `ts/` | Direct Deno/TypeScript browser, tab, utility, and pooled-render implementation. |
+| `ts/` | Node.js/TypeScript browser, tab, utility, and pooled-render implementation. |
 | `ts/src/protocol.generated.ts` | Generated CDP commands, events, and Effect Schema decoders from the pinned protocol snapshots. |
 | `ts/src/browser_scripts.generated.ts` | Embedded shared browser programs and their component hashes. |
-| `ts/src/cdp.ts` | Deno WebSocket CDP transport, event routing, and request correlation. |
+| `ts/src/cdp.ts` | WebSocket CDP transport, event routing, and request correlation. |
 | `ts/src/browser.ts` | Chromium launch, browser and tab operations, and utility entry points. |
 | `ts/src/pool.ts` | Bounded rendering, resource collection, readiness, and TypeScript telemetry. |
 | `grab/` | TypeScript website mirror CLI and crawler application. |

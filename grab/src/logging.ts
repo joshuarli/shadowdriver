@@ -1,3 +1,5 @@
+import * as fs from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { dirname } from "node:path";
 
@@ -167,7 +169,7 @@ export class SiteDispatch {
 }
 
 export class LogMultiplexer {
-  readonly #writers = new Map<string, Deno.FsFile>();
+  readonly #writers = new Map<string, FileHandle>();
   readonly #active = new Set<string>();
   readonly #lru: string[] = [];
   readonly #failures = new Map<string, string>();
@@ -180,13 +182,13 @@ export class LogMultiplexer {
     await this.#enqueue(async () => {
       const directory = dirname(path);
       try {
-        await Deno.mkdir(directory, { recursive: true });
+        await fs.mkdir(directory, { recursive: true });
       } catch (error) {
         throw new LogMultiplexerError(`could not create site log directory ${directory}: ${error_text(error)}`);
       }
       try {
-        const file = await Deno.open(path, { append: true, create: true, write: true });
-        file.close();
+        const file = await fs.open(path, "a");
+        await file.close();
       } catch (error) {
         throw new LogMultiplexerError(`could not create site log ${path}: ${error_text(error)}`);
       }
@@ -217,7 +219,7 @@ export class LogMultiplexer {
         this.#writers.delete(path);
         this.#remove_lru(path);
         try {
-          writer.close();
+          await writer.close();
         } catch (error) {
           this.#failures.set(path, error_text(error));
         }
@@ -235,7 +237,7 @@ export class LogMultiplexer {
       const errors: string[] = [];
       for (const [path, writer] of this.#writers) {
         try {
-          writer.close();
+          await writer.close();
         } catch (error) {
           errors.push(`${path}: ${error_text(error)}`);
         }
@@ -254,7 +256,7 @@ export class LogMultiplexer {
     return this.#writers.size;
   }
 
-  async #writer_for(path: string): Promise<Deno.FsFile> {
+  async #writer_for(path: string): Promise<FileHandle> {
     let writer = this.#writers.get(path);
     if (writer === undefined) {
       while (this.#writers.size >= MAX_OPEN_SITE_LOG_WRITERS) {
@@ -264,13 +266,13 @@ export class LogMultiplexer {
         if (handle === undefined) continue;
         this.#writers.delete(evicted);
         try {
-          handle.close();
+          await handle.close();
         } catch (error) {
           throw new LogMultiplexerError(`could not close evicted site log ${evicted}: ${error_text(error)}`);
         }
       }
       try {
-        writer = await Deno.open(path, { append: true, create: true, write: true });
+        writer = await fs.open(path, "a");
       } catch (error) {
         throw new LogMultiplexerError(`could not open site log ${path}: ${error_text(error)}`);
       }
@@ -287,7 +289,7 @@ export class LogMultiplexer {
       this.#writers.delete(path);
       this.#remove_lru(path);
       try {
-        writer.close();
+        await writer.close();
       } catch (closeError) {
         message = `${message}; failed to close site log: ${error_text(closeError)}`;
       }
@@ -364,7 +366,7 @@ export class GrabLogger {
 }
 
 export function init_process(cfg: LogLevelSource, quiet: boolean, options: LoggingOptions = {}): GrabLogger {
-  const environment = options.rust_log === undefined ? Deno.env.get(RUST_LOG_ENV) : options.rust_log;
+  const environment = options.rust_log === undefined ? process.env[RUST_LOG_ENV] : options.rust_log;
   const configuredText = environment ?? (cfg.log_level || DEFAULT_LOG_FILTER);
   const processFilter = EnvFilter.parse_lossy(quiet ? "warn" : configuredText);
   return new GrabLogger(processFilter, configuredText, options.stderr ?? write_stderr);
@@ -374,9 +376,9 @@ export function site_dispatch(logger: GrabLogger, label: string, path: string, m
   return logger.dispatch(label, path, multiplexer, quiet);
 }
 
-async function write_all(file: Deno.FsFile, bytes: Uint8Array): Promise<void> {
+async function write_all(file: FileHandle, bytes: Uint8Array): Promise<void> {
   let offset = 0;
-  while (offset < bytes.length) offset += await file.write(bytes.subarray(offset));
+  while (offset < bytes.length) offset += (await file.write(bytes.subarray(offset))).bytesWritten;
 }
 
 function parse_level(text: string): number | undefined {
@@ -392,16 +394,14 @@ function error_text(error: unknown): string {
 }
 
 function write_stderr(text: string): void {
-  const bytes = new TextEncoder().encode(text);
-  let offset = 0;
-  while (offset < bytes.length) offset += Deno.stderr.writeSync(bytes.subarray(offset));
+  process.stderr.write(text);
 }
 
 function stderr_supports_color(): boolean {
   let noColor: string | undefined;
-  try { noColor = Deno.env.get("NO_COLOR"); }
+  try { noColor = process.env.NO_COLOR; }
   catch { return false; }
-  return Deno.stderr.isTerminal() && (noColor === undefined || noColor === "");
+  return Boolean(process.stderr.isTTY) && (noColor === undefined || noColor === "");
 }
 
 function terminal_color(level: number, text: string, enabled: boolean): string {

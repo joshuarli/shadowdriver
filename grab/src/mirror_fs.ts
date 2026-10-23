@@ -1,3 +1,6 @@
+import { is_system_error } from "./system_error.ts";
+import * as fs from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
 /** Filesystem publication for paths owned by one mirror root. */
 export class UnsafeMirrorPathError extends Error {
   override name = "UnsafeMirrorPathError";
@@ -20,37 +23,37 @@ export async function mirrorPath(root: string, local: string, createParents = fa
     throw unsafe(local);
   }
   let rootPath: string;
-  try { rootPath = await Deno.realPath(root); }
+  try { rootPath = await fs.realpath(root); }
   catch (error) { throw new UnsafeMirrorPathError(`inspect mirror root ${root}: ${errorText(error)}`); }
-  if (!(await Deno.stat(rootPath)).isDirectory) throw new UnsafeMirrorPathError(`mirror root is not a directory: ${root}`);
+  if (!(await fs.stat(rootPath)).isDirectory()) throw new UnsafeMirrorPathError(`mirror root is not a directory: ${root}`);
 
   let parent = rootPath;
   for (const segment of parts.slice(0, -1)) {
     parent = `${parent}/${segment}`;
     if (createParents) {
-      try { await Deno.mkdir(parent); }
-      catch (error) { if (!(error instanceof Deno.errors.AlreadyExists)) throw new UnsafeMirrorPathError(`create mirror directory ${parent}: ${errorText(error)}`); }
+      try { await fs.mkdir(parent); }
+      catch (error) { if (!(is_system_error(error, "EEXIST"))) throw new UnsafeMirrorPathError(`create mirror directory ${parent}: ${errorText(error)}`); }
     }
     try {
-      const info = await Deno.lstat(parent);
-      if (info.isSymlink || !info.isDirectory) throw unsafe(local);
-      const actual = await Deno.realPath(parent);
+      const info = await fs.lstat(parent);
+      if (info.isSymbolicLink() || !info.isDirectory()) throw unsafe(local);
+      const actual = await fs.realpath(parent);
       if (!isWithin(rootPath, actual)) throw unsafe(local);
     } catch (error) {
       if (error instanceof UnsafeMirrorPathError) throw error;
-      if (!(error instanceof Deno.errors.NotFound) || createParents) throw new UnsafeMirrorPathError(`inspect mirror directory ${parent}: ${errorText(error)}`);
+      if (!(is_system_error(error, "ENOENT")) || createParents) throw new UnsafeMirrorPathError(`inspect mirror directory ${parent}: ${errorText(error)}`);
     }
   }
 
   const target = `${parent}/${parts.at(-1)!}`;
   try {
-    const info = await Deno.lstat(target);
-    if (info.isSymlink || !info.isFile) throw unsafe(local);
-    const actual = await Deno.realPath(target);
+    const info = await fs.lstat(target);
+    if (info.isSymbolicLink() || !info.isFile()) throw unsafe(local);
+    const actual = await fs.realpath(target);
     if (!isWithin(rootPath, actual)) throw unsafe(local);
   } catch (error) {
     if (error instanceof UnsafeMirrorPathError) throw error;
-    if (!(error instanceof Deno.errors.NotFound)) throw new UnsafeMirrorPathError(`inspect mirror file ${target}: ${errorText(error)}`);
+    if (!(is_system_error(error, "ENOENT"))) throw new UnsafeMirrorPathError(`inspect mirror file ${target}: ${errorText(error)}`);
   }
   return target;
 }
@@ -61,25 +64,25 @@ export async function writeMirrorFile(root: string, local: string, bytes: Uint8A
   const slash = target.lastIndexOf("/");
   const parent = slash < 0 ? "." : target.slice(0, slash);
   const name = target.slice(slash + 1);
-  const temporary = `${parent}/.${name}.grab-${Deno.pid}-${crypto.randomUUID()}.tmp`;
-  let file: Deno.FsFile;
-  try { file = await Deno.open(temporary, { createNew: true, write: true }); }
+  const temporary = `${parent}/.${name}.grab-${process.pid}-${crypto.randomUUID()}.tmp`;
+  let file: FileHandle;
+  try { file = await fs.open(temporary, "wx"); }
   catch (error) { throw new Error(`create mirror staging file ${temporary}: ${errorText(error)}`, { cause: error }); }
   try {
     let written = 0;
-    while (written < bytes.byteLength) written += await file.write(bytes.subarray(written));
+    while (written < bytes.byteLength) written += (await file.write(bytes.subarray(written))).bytesWritten;
     await file.sync();
   } catch (error) {
-    file.close();
-    try { await Deno.remove(temporary); } catch { /* Preserve the write failure. */ }
+    await file.close();
+    try { await fs.rm(temporary); } catch { /* Preserve the write failure. */ }
     throw error;
   }
-  file.close();
+  await file.close();
   try {
     await mirrorPath(root, local);
-    await Deno.rename(temporary, target);
+    await fs.rename(temporary, target);
   } catch (error) {
-    try { await Deno.remove(temporary); } catch { /* Preserve the publication failure. */ }
+    try { await fs.rm(temporary); } catch { /* Preserve the publication failure. */ }
     throw error;
   }
 }

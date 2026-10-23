@@ -1,3 +1,4 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { Effect } from "effect";
 import { BROWSER_CHROMIUM_SNAPSHOT, BROWSER_LIVE_SNAPSHOT, BROWSER_NEW_TAB_WITH_STARTUP_TELEMETRY, Browser, DEFAULT_USER_AGENT, browser_recovery_state } from "./browser.ts";
 import type { BrowserConnectOptions } from "./browser.ts";
@@ -310,9 +311,9 @@ export class Pool {
     if (this.#debugTraceDir === undefined || trace === undefined) return;
     const data = trace.toJSON(url, failure.message, this.#browser._cdpStats(), failure.diagnostics.render_policy_hash);
     try {
-      await Deno.mkdir(this.#debugTraceDir, { recursive: true });
-      const path = `${this.#debugTraceDir.replace(/[\\/]$/, "")}/chromium-${Date.now()}-${Deno.pid}-${crypto.randomUUID()}.json`;
-      await Deno.writeTextFile(path, JSON.stringify(data));
+      await mkdir(this.#debugTraceDir, { recursive: true });
+      const path = `${this.#debugTraceDir.replace(/[\\/]$/, "")}/chromium-${Date.now()}-${process.pid}-${crypto.randomUUID()}.json`;
+      await writeFile(path, JSON.stringify(data));
     } catch (error) {
       console.warn(`failed to write Chromium debug trace: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -555,8 +556,8 @@ export class Pool {
       }
       const visual = await captureVisual(tab, policy, signal, this.#debugTraceDir === undefined ? undefined : async (index, image) => {
         try {
-          await Deno.mkdir(this.#debugTraceDir!, { recursive: true });
-          await Deno.writeFile(`${this.#debugTraceDir!.replace(/[\\/]$/, "")}/screenshot-${index}.png`, image);
+          await mkdir(this.#debugTraceDir!, { recursive: true });
+          await writeFile(`${this.#debugTraceDir!.replace(/[\\/]$/, "")}/screenshot-${index}.png`, image);
         } catch (error) {
           console.warn(`failed to write Chromium debug screenshot: ${error instanceof Error ? error.message : String(error)}`);
         }
@@ -660,7 +661,7 @@ export class Pool {
   }
 
   async set_cookies_file(path: string): Promise<void> {
-    const content = await Deno.readTextFile(path);
+    const content = await readFile(path, "utf8");
     let parsed: unknown;
     try {
       parsed = JSON.parse(content) as unknown;
@@ -1145,7 +1146,7 @@ function normalizeError(error: unknown): Error {
 
 function tabStartupConcurrency(workers: number): number {
   const defaultLimit = Math.min(workers, DEFAULT_TAB_STARTUP_CONCURRENCY);
-  const override = Deno.env.get("SHADOWDRIVER_TAB_STARTUP_CONCURRENCY");
+  const override = process.env.SHADOWDRIVER_TAB_STARTUP_CONCURRENCY;
   if (override === undefined || !/^\+?\d+$/.test(override)) return defaultLimit;
   const parsed = BigInt(override);
   if (parsed <= 0n || parsed > 18_446_744_073_709_551_615n) return defaultLimit;

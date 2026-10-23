@@ -1,9 +1,10 @@
+import { node_listen } from "./support.ts";
 import { nativeSitemapFetcher, probeSitemaps } from "../src/sitemap.ts";
 import { equal, serve } from "./support.ts";
 
-Deno.test("native sitemap fetch preserves status and bounded response bytes", async () => {
+test("native sitemap fetch preserves status and bounded response bytes", async () => {
   let hostHeader: string | null = null;
-  const server = serve((request) => {
+  const server = await serve((request) => {
     hostHeader = request.headers.get("host");
     const path = new URL(request.url).pathname;
     if (path === "/unchanged") return new Response(null, { status: 304 });
@@ -23,9 +24,9 @@ Deno.test("native sitemap fetch preserves status and bounded response bytes", as
   }
 });
 
-Deno.test("native sitemap fetch drives probes with HEAD requests", async () => {
+test("native sitemap fetch drives probes with HEAD requests", async () => {
   const requests: Array<[string, string]> = [];
-  const server = serve((request) => {
+  const server = await serve((request) => {
     const path = new URL(request.url).pathname;
     requests.push([request.method, path]);
     return request.method === "HEAD" && path === "/sitemap.xml"
@@ -43,9 +44,9 @@ Deno.test("native sitemap fetch drives probes with HEAD requests", async () => {
   }
 });
 
-Deno.test("native sitemap fetch does not replay response cookies", async () => {
+test("native sitemap fetch does not replay response cookies", async () => {
   const cookies: Array<string | null> = [];
-  const server = serve((request) => {
+  const server = await serve((request) => {
     cookies.push(request.headers.get("cookie"));
     return new Response("ok", { headers: { "set-cookie": "sid=secret; Path=/" } });
   });
@@ -58,8 +59,8 @@ Deno.test("native sitemap fetch does not replay response cookies", async () => {
   }
 });
 
-Deno.test("sitemap probes ignore failed network requests", async () => {
-  const listener = Deno.listen({ hostname: "127.0.0.1", port: 0 });
+test("sitemap probes ignore failed network requests", async () => {
+  const listener = await node_listen({ hostname: "127.0.0.1", port: 0 });
   const port = listener.addr.port;
   listener.close();
   const found = await probeSitemaps(nativeSitemapFetcher, "http", "127.0.0.1", port, 1, false);

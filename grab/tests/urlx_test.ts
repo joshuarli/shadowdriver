@@ -2,14 +2,14 @@ import { Kind, SubdomainsAll, SubdomainsNone, SubdomainsSome, Url, binary_exts, 
 import { assert, equal } from "./support.ts";
 import cases from "./fixtures/urlx.json" with { type: "json" };
 
-Deno.test("URL canonicalization and mirror paths match the Python oracle", () => {
+test("URL canonicalization and mirror paths match the Python oracle", () => {
   for (const row of cases) {
     const url = normalize(null, row.input, true, true);
     equal({ input: row.input, normalized: url.toString(), key: key(url), page_path: local_path("example.com", url, Kind.PAGE, "_grab"), asset_path: local_path("example.com", url, Kind.ASSET, "_grab") }, row);
   }
 });
 
-Deno.test("seed parsing and scope match the Python host policy cases", () => {
+test("seed parsing and scope match the Python host policy cases", () => {
   equal(parse_seed("example.com", true, true, false).toString(), "https://example.com/");
   equal(parse_seed("www.foo.example.com", true, true, false).host, "www.foo.example.com");
   const seed = parse_seed("https://example.com", true, true, false);
@@ -20,7 +20,7 @@ Deno.test("seed parsing and scope match the Python host policy cases", () => {
   assert(!in_scope(seed, Url.parse("https://example.com/private/item"), { subdomains: new SubdomainsNone(), exclude_paths: ["/private"] }));
 });
 
-Deno.test("page admission helpers match navigation and exclusion rules", () => {
+test("page admission helpers match navigation and exclusion rules", () => {
   assert(disallowed_page(Url.parse("https://shop.example.com/cart")));
   assert(disallowed_page(Url.parse("https://shop.example.com/collections/sort_by-price")));
   assert(!disallowed_page(Url.parse("https://shop.example.com/products/tea")));
@@ -31,7 +31,7 @@ Deno.test("page admission helpers match navigation and exclusion rules", () => {
   equal(traversal_direction(Url.parse("https://example.com/a"), Url.parse("https://example.com/a/")), TraversalDirection.SAME);
 });
 
-Deno.test("asset helpers cover images, blacklists, and content classification", () => {
+test("asset helpers cover images, blacklists, and content classification", () => {
   equal(ext(Url.parse("https://example.com/photo.PDF?q=1")), ".PDF");
   assert(!likely_page(Url.parse("https://example.com/photo.pdf")));
   assert(binary_exts().has(".webp"));
@@ -42,13 +42,13 @@ Deno.test("asset helpers cover images, blacklists, and content classification", 
   assert(blacklisted_asset(Url.parse("https://shop.example/cdn/shopifycloud/checkout-web/assets/app.js")));
 });
 
-Deno.test("resized image query stripping matches the Python URL cases", () => {
+test("resized image query stripping matches the Python URL cases", () => {
   equal(original_image(Url.parse("https://example.com/photo.jpg?v=7&width=2400"))?.toString(), "https://example.com/photo.jpg?v=7");
   equal(original_image(Url.parse("https://example.com/photo.jpg?max_width=2400&width=1200&width=2400"))?.toString(), "https://example.com/photo.jpg?max_width=2400");
   equal(original_image(Url.parse("https://example.com/photo.jpg?width")), null);
 });
 
-Deno.test("mirror paths preserve page and asset namespace contracts", () => {
+test("mirror paths preserve page and asset namespace contracts", () => {
   const page = Url.parse("https://example.com/docs/");
   const asset = Url.parse("https://cdn.example.com/css/site.css");
   equal(local_path("example.com", page, Kind.PAGE, "_grab"), "docs/index.html");

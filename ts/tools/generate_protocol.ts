@@ -1,3 +1,5 @@
+import { readFile, writeFile } from "node:fs/promises";
+
 interface Field extends TypeShape { name: string; optional?: boolean }
 interface TypeShape { type?: string; $ref?: string; enum?: string[]; properties?: Field[]; items?: TypeShape }
 interface TypeDefinition extends TypeShape { id: string }
@@ -9,7 +11,7 @@ interface Protocol { domains: Domain[] }
 const root = new URL("../", import.meta.url);
 const domains: Domain[] = [];
 for (const file of ["browser_protocol.json", "js_protocol.json"]) {
-  const protocol = JSON.parse(await Deno.readTextFile(new URL(`../crates/shadowdriver-cdp-codegen/protocol/${file}`, root))) as Protocol;
+  const protocol = JSON.parse(await readFile(new URL(`../crates/shadowdriver-cdp-codegen/protocol/${file}`, root), "utf8")) as Protocol;
   domains.push(...protocol.domains);
 }
 
@@ -78,6 +80,6 @@ for (const domain of domains) {
 }
 const generated = output.join("\n") + "\n";
 const target = new URL("src/protocol.generated.ts", root);
-if (Deno.args.includes("--check")) {
-  if (await Deno.readTextFile(target) !== generated) throw new Error("generated CDP contracts are stale; run ../.work/pnpm/bin/pnpm run protocol:generate from ts/");
-} else await Deno.writeTextFile(target, generated);
+if (process.argv.includes("--check")) {
+  if (await readFile(target, "utf8") !== generated) throw new Error("generated CDP contracts are stale; run pnpm run protocol:generate from ts/");
+} else await writeFile(target, generated);

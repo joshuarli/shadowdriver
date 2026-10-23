@@ -1,3 +1,7 @@
+import * as fsSync from "node:fs";
+import * as fs from "node:fs/promises";
+import { is_system_error } from "./system_error.ts";
+import type { Dirent } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { collection_scopes, scanned_shortids } from "./db.ts";
@@ -6,7 +10,7 @@ import { is_post_type, text } from "./types.ts";
 import { shortcode_to_media_id } from "./hq_video.ts";
 import { check_abort } from "./errors.ts";
 import { atomic_write } from "./save_post.ts";
-import { run_command } from "./subprocess.ts";
+import { command_output as run_output, run_command } from "./subprocess.ts";
 import { confined_path, confined_target } from "./paths.ts";
 
 export interface Caption {
@@ -131,9 +135,9 @@ export function build_post_page(post: ArchivePost): string {
 async function write_if_changed(path: string, value: string | Uint8Array, signal?: AbortSignal): Promise<boolean> {
   const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
   try {
-    const previous = await Deno.readFile(path);
+    const previous = await fs.readFile(path);
     if (previous.length === bytes.length && previous.every((byte, idx) => byte === bytes[idx])) return false;
-  } catch (error) { if (!(error instanceof Deno.errors.NotFound)) throw error; }
+  } catch (error) { if (!(is_system_error(error, "ENOENT"))) throw error; }
   await atomic_write(path, bytes, signal);
   return true;
 }
@@ -142,31 +146,31 @@ async function materialize(source: string, destination: string, signal?: AbortSi
   check_abort(signal);
   const src = resolve(source); const dst = resolve(destination);
   if (src === dst) {
-    const info = await Deno.lstat(dst);
-    if (!info.isSymlink) return false;
-    source = await Deno.realPath(source);
+    const info = await fs.lstat(dst);
+    if (!info.isSymbolicLink()) return false;
+    source = await fs.realpath(source);
   }
-  const sourceInfo = await Deno.stat(source);
+  const sourceInfo = await fs.stat(source);
   try {
-    const info = await Deno.lstat(destination);
-    if (!info.isSymlink && info.isFile && info.size === sourceInfo.size && info.mtime?.getTime() === sourceInfo.mtime?.getTime()) return false;
-  } catch (error) { if (!(error instanceof Deno.errors.NotFound)) throw error; }
-  await Deno.mkdir(dirname(destination), { recursive: true });
-  const temporary = await Deno.makeTempDir({ dir: dirname(destination), prefix: ".media." });
+    const info = await fs.lstat(destination);
+    if (!info.isSymbolicLink() && info.isFile() && info.size === sourceInfo.size && info.mtime?.getTime() === sourceInfo.mtime?.getTime()) return false;
+  } catch (error) { if (!(is_system_error(error, "ENOENT"))) throw error; }
+  await fs.mkdir(dirname(destination), { recursive: true });
+  const temporary = await fs.mkdtemp(join(dirname(destination), ".media."));
   const pending = join(temporary, basename(destination));
   try {
-    try { await Deno.link(source, pending); }
-    catch { await Deno.copyFile(source, pending); if (sourceInfo.atime && sourceInfo.mtime) await Deno.utime(pending, sourceInfo.atime, sourceInfo.mtime); }
+    try { await fs.link(source, pending); }
+    catch { await fs.copyFile(source, pending); if (sourceInfo.atime && sourceInfo.mtime) await fs.utimes(pending, sourceInfo.atime, sourceInfo.mtime); }
     check_abort(signal);
-    await Deno.rename(pending, destination);
+    await fs.rename(pending, destination);
     return true;
-  } finally { await Deno.remove(temporary, { recursive: true }); }
+  } finally { await fs.rm(temporary, { recursive: true }); }
 }
 
-async function children(root: string, relative_path: string): Promise<Deno.DirEntry[]> {
+async function children(root: string, relative_path: string): Promise<Dirent[]> {
   const path = confined_path(root, relative_path);
-  try { return await Array.fromAsync(Deno.readDir(path)); }
-  catch (error) { if (error instanceof Deno.errors.NotFound) return []; throw error; }
+  try { return await fs.readdir(path, { withFileTypes: true }); }
+  catch (error) { if (is_system_error(error, "ENOENT")) return []; throw error; }
 }
 
 async function files_under(root: string, relative_path: string): Promise<string[]> {
@@ -174,7 +178,7 @@ async function files_under(root: string, relative_path: string): Promise<string[
   for (const entry of await children(root, relative_path)) {
     const child_relative = join(relative_path, entry.name);
     const child = confined_path(root, child_relative);
-    if (entry.isDirectory && !entry.isSymlink) files.push(...await files_under(root, child_relative));
+    if (entry.isDirectory() && !entry.isSymbolicLink()) files.push(...await files_under(root, child_relative));
     else files.push(child);
   }
   return files;
@@ -184,31 +188,31 @@ async function migrate_profile_symlinks(out: string): Promise<number> {
   const base = "images/by-profile";
   let migrated = 0;
   for (const profile of await children(out, base)) {
-    if (!profile.isDirectory || profile.isSymlink) continue;
+    if (!profile.isDirectory() || profile.isSymbolicLink()) continue;
     const directory = join(base, profile.name);
     for (const entry of await children(out, directory)) {
-      if (!entry.isSymlink) continue;
+      if (!entry.isSymbolicLink()) continue;
       const item = confined_path(out, join(directory, entry.name));
-      const target_text = Deno.readLinkSync(item);
+      const target_text = fsSync.readlinkSync(item);
       let target = confined_target(out, resolve(dirname(item), target_text));
-      try { if (!(await Deno.stat(target)).isFile) continue; }
+      try { if (!(await fs.stat(target)).isFile()) continue; }
       catch (error) {
-        if (!(error instanceof Deno.errors.NotFound)) throw error;
+        if (!(is_system_error(error, "ENOENT"))) throw error;
         target = confined_target(out, item);
-        try { if (!(await Deno.stat(target)).isFile) continue; }
-        catch (fallback_error) { if (fallback_error instanceof Deno.errors.NotFound) continue; throw fallback_error; }
+        try { if (!(await fs.stat(target)).isFile()) continue; }
+        catch (fallback_error) { if (is_system_error(fallback_error, "ENOENT")) continue; throw fallback_error; }
       }
       const temporary = confined_path(out, join(directory, `.${entry.name}.migrating`));
       try {
-        await Deno.copyFile(target, temporary);
-        await Deno.remove(item);
-        await Deno.rename(temporary, item);
+        await fs.copyFile(target, temporary);
+        await fs.rm(item);
+        await fs.rename(temporary, item);
         migrated++;
       } catch (error) {
-        await Deno.remove(temporary).catch((cleanup_error) => {
-          if (!(cleanup_error instanceof Deno.errors.NotFound)) throw cleanup_error;
+        await fs.rm(temporary).catch((cleanup_error) => {
+          if (!is_system_error(cleanup_error, "ENOENT")) throw cleanup_error;
         });
-        if (error instanceof Deno.errors.NotFound || error instanceof Deno.errors.PermissionDenied) continue;
+        if (is_system_error(error, "ENOENT") || is_system_error(error, "EPERM")) continue;
         throw error;
       }
     }
@@ -238,18 +242,18 @@ async function sync_media(archive: Archive, out: string, signal?: AbortSignal): 
     for (const entry of await children(out, base)) {
       const directory = confined_path(out, join(base, entry.name));
       check_abort(signal);
-      if (!entry.isDirectory || entry.isSymlink) { await Deno.remove(directory, { recursive: entry.isDirectory }); removed++; continue; }
+      if (!entry.isDirectory() || entry.isSymbolicLink()) { await fs.rm(directory, { recursive: entry.isDirectory() }); removed++; continue; }
       for (const item of await children(out, join(base, entry.name))) {
         check_abort(signal);
         const path = confined_path(out, join(base, entry.name, item.name));
-        if (!expected.has(resolve(path))) { await Deno.remove(path, { recursive: item.isDirectory && !item.isSymlink }); removed++; }
+        if (!expected.has(resolve(path))) { await fs.rm(path, { recursive: item.isDirectory() && !item.isSymbolicLink() }); removed++; }
       }
-      if ((await children(out, join(base, entry.name))).length === 0) await Deno.remove(directory);
+      if ((await children(out, join(base, entry.name))).length === 0) await fs.rmdir(directory);
     }
     for (const entry of await children(out, "images")) {
       check_abort(signal);
       if (/^[A-Za-z0-9_-]{2}$/.test(entry.name)) {
-        await Deno.remove(confined_path(out, join("images", entry.name)), { recursive: entry.isDirectory && !entry.isSymlink }); removed++;
+        await fs.rm(confined_path(out, join("images", entry.name)), { recursive: entry.isDirectory() && !entry.isSymbolicLink() }); removed++;
       }
     }
   }
@@ -269,24 +273,24 @@ export function select_thumbnail_backend(encoders: string | null, sips_formats: 
 
 async function command_output(binary: string, args: string[]): Promise<string | null> {
   try {
-    const result = await new Deno.Command(binary, { args, stdout: "piped", stderr: "null" }).output();
+    const result = await run_output(binary, args);
     return result.success ? new TextDecoder().decode(result.stdout) : null;
-  } catch (error) { if (error instanceof Deno.errors.NotFound) return null; throw error; }
+  } catch (error) { if (is_system_error(error, "ENOENT")) return null; throw error; }
 }
 
 async function thumbnail_backend(): Promise<ThumbnailBackend> {
   const encoders = await command_output("ffmpeg", ["-hide_banner", "-encoders"]);
   if (encoders === null || /\blibwebp\b/.test(encoders) || !/\bmjpeg\b/.test(encoders)) {
-    return select_thumbnail_backend(encoders, null, false, Deno.build.os === "darwin");
+    return select_thumbnail_backend(encoders, null, false, process.platform === "darwin");
   }
-  const formats = Deno.build.os === "darwin" ? await command_output("sips", ["--formats"]) : null;
+  const formats = process.platform === "darwin" ? await command_output("sips", ["--formats"]) : null;
   const has_cwebp = await command_output("cwebp", ["-version"]) !== null;
-  return select_thumbnail_backend(encoders, formats, has_cwebp, Deno.build.os === "darwin");
+  return select_thumbnail_backend(encoders, formats, has_cwebp, process.platform === "darwin");
 }
 
 export async function generate_thumbnail(source: string, destination: string, backend: ThumbnailBackend, signal?: AbortSignal, execute: typeof run_command = run_command): Promise<void> {
-  await Deno.mkdir(dirname(destination), { recursive: true });
-  const temporary = await Deno.makeTempDir({ dir: dirname(destination), prefix: ".thumb." });
+  await fs.mkdir(dirname(destination), { recursive: true });
+  const temporary = await fs.mkdtemp(join(dirname(destination), ".thumb."));
   try {
     const output = join(temporary, "thumbnail.webp");
     const jpg = join(temporary, "thumbnail.jpg");
@@ -304,12 +308,12 @@ export async function generate_thumbnail(source: string, destination: string, ba
         }
         if (!nonempty_file(output)) throw new Error(`thumbnail generation produced no output: ${source}`);
         check_abort(signal);
-        await Deno.rename(output, destination);
+        await fs.rename(output, destination);
         return;
       } catch (error) { check_abort(signal); lastError = error; }
     }
     throw lastError;
-  } finally { await Deno.remove(temporary, { recursive: true }); }
+  } finally { await fs.rm(temporary, { recursive: true }); }
 }
 
 export async function run_thumbnail_workers(tasks: readonly (readonly [string, string])[], backend: ThumbnailBackend, worker_count: number, signal?: AbortSignal, generate: typeof generate_thumbnail = generate_thumbnail): Promise<number> {
@@ -354,7 +358,7 @@ async function sync_thumbnails(archive: Archive, out: string, signal?: AbortSign
   let removed = 0;
   for (const path of await files_under(out, "thumbs")) {
     check_abort(signal);
-    if (!expected.has(resolve(path))) { await Deno.remove(path); removed++; }
+    if (!expected.has(resolve(path))) { await fs.rm(path); removed++; }
   }
   return { generated, removed, missing };
 }
@@ -369,9 +373,9 @@ export async function build(db: DatabaseSync, options: BuildOptions = {}): Promi
   const out = options.out ?? "site";
   const archive = load_posts(db, options.media_dir ?? MEDIA_DIR);
   console.log(`Building ${archive.size} collections from SQLite`);
-  await Deno.mkdir(out, { recursive: true });
+  await fs.mkdir(out, { recursive: true });
   for (const name of ["site.js", "site.css", "carousel.svg", "play.svg"]) {
-    await write_if_changed(confined_path(out, join("assets", name)), await Deno.readFile(new URL(`../web/assets/${name}`, import.meta.url)), options.signal);
+    await write_if_changed(confined_path(out, join("assets", name)), await fs.readFile(new URL(`../web/assets/${name}`, import.meta.url)), options.signal);
   }
   const media = await sync_media(archive, out, options.signal);
   const thumbs = await sync_thumbnails(archive, out, options.signal);
@@ -392,10 +396,10 @@ export async function build(db: DatabaseSync, options: BuildOptions = {}): Promi
   }
   for (const [directory, expected] of [["data", expectedData], ["p", expectedPosts]] as const) {
     for (const path of await files_under(out, directory)) {
-      if ((directory !== "data" || path.endsWith(".json")) && !expected.has(resolve(path))) await Deno.remove(path);
+      if ((directory !== "data" || path.endsWith(".json")) && !expected.has(resolve(path))) await fs.rm(path);
     }
   }
   const index = [...archive].sort(([a], [b]) => a.localeCompare(b)).map(([key, posts]) => `<li><a href="${escape(key)}.html">${escape(posts[0]?.archive_label ?? key)}</a></li>`).join("");
   await write_if_changed(confined_path(out, "index.html"), page("Instagram Archive", `<header class="index-header"><h1>Instagram Archive</h1></header><main class="index-list"><ul>${index}</ul></main>`), options.signal);
-  console.log(`Site written to ${relative(Deno.cwd(), resolve(out)) || "."}/: ${media.copied} media copied, ${media.removed} stale media removed, ${thumbs.generated} thumbnails generated, ${media.missing} media missing`);
+  console.log(`Site written to ${relative(process.cwd(), resolve(out)) || "."}/: ${media.copied} media copied, ${media.removed} stale media removed, ${thumbs.generated} thumbnails generated, ${media.missing} media missing`);
 }

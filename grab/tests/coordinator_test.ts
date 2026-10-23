@@ -1,10 +1,11 @@
+import { node_make_temp_dir, node_remove } from "./support.ts";
 import { BrowserCommonOptions, BrowserOptions, Pool } from "shadowdriver";
 import { Cloner } from "../src/cloner.ts";
 import { run } from "../src/coordinator.ts";
 import { assert, equal, rejects } from "./support.ts";
 
-Deno.test("Coordinator joins all site work before releasing the shared pool after a failure", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-coordinator-" });
+test("Coordinator joins all site work before releasing the shared pool after a failure", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-coordinator-" });
   const create = Pool.create;
   const runCloner = Cloner.prototype.run;
   let siteRuns = 0;
@@ -31,12 +32,12 @@ Deno.test("Coordinator joins all site work before releasing the shared pool afte
   } finally {
     Cloner.prototype.run = runCloner;
     Pool.create = create;
-    await Deno.remove(root, { recursive: true });
+    await node_remove(root, { recursive: true });
   }
 });
 
-Deno.test("Coordinator provisions aggregate browser pages without mutating caller options", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-capacity-" });
+test("Coordinator provisions aggregate browser pages without mutating caller options", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-capacity-" });
   const options = new BrowserOptions(new BrowserCommonOptions({ workers: 3 }));
   const create = Pool.create;
   let capacity = 0;
@@ -48,5 +49,5 @@ Deno.test("Coordinator provisions aggregate browser pages without mutating calle
     await rejects(() => run({ seeds: ["https://one.example/", "https://two.example/"], crawl: { out_dir: root, browser_pages: 3 }, browser: options }), (error) => error instanceof Error);
     equal(capacity, 6);
     equal(options.common.workers, 3);
-  } finally { Pool.create = create; await Deno.remove(root, { recursive: true }); }
+  } finally { Pool.create = create; await node_remove(root, { recursive: true }); }
 });

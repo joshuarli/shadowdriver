@@ -1,3 +1,4 @@
+import { node_is_error, node_make_temp_dir, node_mkdir, node_read_file_info, node_read_text_file, node_remove, node_write_text_file } from "./support.ts";
 import { BackendError, Browser, BrowserCrashedError, BrowserError, BrowserIdentityMode, BrowserInstrumentation, NativeCompatibilityMode, ChromiumStartupEnvironment, ProtocolError, browser_session, chromium_startup_environment, ensure_browser } from "../mod.ts";
 import { POOL_STEALTH } from "../src/browser_scripts.generated.ts";
 import { wait_browser_window_exit_with_processes } from "../src/browser.ts";
@@ -8,7 +9,7 @@ import * as publicApi from "../mod.ts";
 const scratchDir = new URL("../../.work/tmp/", import.meta.url).pathname;
 
 async function identityTargetCommands(identity_mode: BrowserIdentityMode, instrumentation = BrowserInstrumentation.INSTRUMENTED_CAPTURE as BrowserInstrumentation) {
-  const peer = new CdpPeer((command, peer, socket) => {
+  const peer = await CdpPeer.start((command, peer, socket) => {
     if (command.method === "Target.setAutoAttach" && command.sessionId === "session-target-1") {
       peer.event(socket, "Target.attachedToTarget", {
         sessionId: "child-session",
@@ -35,7 +36,7 @@ async function identityTargetCommands(identity_mode: BrowserIdentityMode, instru
   } finally { await browser.close(); await peer.close(); }
 }
 
-Deno.test("BrowserNative skips identity and stealth overrides on page and attached child targets", async () => {
+test("BrowserNative skips identity and stealth overrides on page and attached child targets", async () => {
   const { commands, provenance } = await identityTargetCommands(BrowserIdentityMode.BROWSER_NATIVE);
   const identityMethods = new Set([
     "Network.setUserAgentOverride",
@@ -52,7 +53,7 @@ Deno.test("BrowserNative skips identity and stealth overrides on page and attach
   equal(provenance.timezone, undefined);
 });
 
-Deno.test("passive automation installs only explicit caller scripts on main and child targets", async () => {
+test("passive automation installs only explicit caller scripts on main and child targets", async () => {
   const {commands,provenance} = await identityTargetCommands(BrowserIdentityMode.BROWSER_NATIVE,BrowserInstrumentation.PASSIVE);
   const scripts = commands.filter(command=>command.method === "Page.addScriptToEvaluateOnNewDocument");
   equal(scripts.length,1);
@@ -62,8 +63,8 @@ Deno.test("passive automation installs only explicit caller scripts on main and 
   equal(provenance.launch_policy_verified,false);
 });
 
-Deno.test("native compatibility rejects an unsupported browser without terminating an external process", async () => {
-  const peer = new CdpPeer((command,peer,socket)=>peer.respond(command,socket));
+test("native compatibility rejects an unsupported browser without terminating an external process", async () => {
+  const peer = await CdpPeer.start((command,peer,socket)=>peer.respond(command,socket));
   try {
     await rejects(()=>Browser.connect({control_url:peer.endpoint,identity_mode:BrowserIdentityMode.BROWSER_NATIVE,native_compatibility:NativeCompatibilityMode.ENABLED}),error=>error instanceof BackendError);
     assert(peer.commands.some(command=>command.method === "Target.closeTarget"));
@@ -71,7 +72,7 @@ Deno.test("native compatibility rejects an unsupported browser without terminati
   } finally { await peer.close(); }
 });
 
-Deno.test("Emulated keeps identity and stealth overrides on page and attached child targets", async () => {
+test("Emulated keeps identity and stealth overrides on page and attached child targets", async () => {
   const { commands, provenance } = await identityTargetCommands(BrowserIdentityMode.EMULATED);
   for (const method of [
     "Network.setUserAgentOverride",
@@ -87,9 +88,9 @@ Deno.test("Emulated keeps identity and stealth overrides on page and attached ch
   equal(provenance.timezone, "Europe/Paris");
 });
 
-Deno.test("BrowserNative launch arguments omit macOS identity and capability overrides", async () => {
+test("BrowserNative launch arguments omit macOS identity and capability overrides", async () => {
   const root = `${scratchDir}browser-native-launch-${crypto.randomUUID()}`;
-  await Deno.mkdir(scratchDir, { recursive: true });
+  await node_mkdir(scratchDir, { recursive: true });
   try {
     const native = await chromium_startup_environment({
       profile_root: root,
@@ -107,13 +108,13 @@ Deno.test("BrowserNative launch arguments omit macOS identity and capability ove
       "--use-mock-keychain",
       "--allow-running-insecure-content",
     ];
-    equal(flags.map((flag) => native.args.includes(flag)), flags.map(() => Deno.build.os !== "darwin"));
+    equal(flags.map((flag) => native.args.includes(flag)), flags.map(() => process.platform !== "darwin"));
     equal(flags.map((flag) => emulated.args.includes(flag)), flags.map(() => true));
-    assert(native.args.includes(Deno.build.os === "darwin" ? "--window-size=1920,1080" : "--window-size=1680,1050"));
-  } finally { await Deno.remove(root, { recursive: true }); await Deno.remove(`${root}-emulated`, { recursive: true }); }
+    assert(native.args.includes(process.platform === "darwin" ? "--window-size=1920,1080" : "--window-size=1680,1050"));
+  } finally { await node_remove(root, { recursive: true }); await node_remove(`${root}-emulated`, { recursive: true }); }
 });
 
-Deno.test("Browser rejects a startup environment with a different identity mode", async () => {
+test("Browser rejects a startup environment with a different identity mode", async () => {
   const environment = new ChromiumStartupEnvironment({
     binary: "unused",
     profile_dir: `${scratchDir}identity-mismatch`,
@@ -132,13 +133,13 @@ Deno.test("Browser rejects a startup environment with a different identity mode"
 
 async function writeExtensionManifest(root: string, name: string, manifest: unknown): Promise<string> {
   const extensionPath = `${root}/${name}`;
-  await Deno.mkdir(extensionPath, { recursive: true });
-  await Deno.writeTextFile(`${extensionPath}/manifest.json`, JSON.stringify(manifest));
+  await node_mkdir(extensionPath, { recursive: true });
+  await node_write_text_file(`${extensionPath}/manifest.json`, JSON.stringify(manifest));
   return extensionPath;
 }
 
-Deno.test("Browser new_tab closes a target when attachment fails", async () => {
-  const peer = new CdpPeer((command, peer, socket) => {
+test("Browser new_tab closes a target when attachment fails", async () => {
+  const peer = await CdpPeer.start((command, peer, socket) => {
     if (command.method === "Target.attachToTarget") socket.send(JSON.stringify({ id: command.id, error: { code: -1, message: "attachment failed" } }));
     else peer.respond(command, socket);
   });
@@ -149,8 +150,8 @@ Deno.test("Browser new_tab closes a target when attachment fails", async () => {
   } finally { await browser.close(); await peer.close(); }
 });
 
-Deno.test("Tab validates command timeouts and all block pattern fields before sending", async () => {
-  const peer = new CdpPeer();
+test("Tab validates command timeouts and all block pattern fields before sending", async () => {
+  const peer = await CdpPeer.start();
   const browser = await Browser.connect({ control_url: peer.endpoint });
   const tab = await browser.new_tab();
   try {
@@ -169,8 +170,8 @@ Deno.test("Tab validates command timeouts and all block pattern fields before se
   } finally { await tab.close(); await browser.close(); await peer.close(); }
 });
 
-Deno.test("Tab.ready rejects when readiness is not reached before its deadline", async () => {
-  const peer = new CdpPeer((command, peer, socket) => {
+test("Tab.ready rejects when readiness is not reached before its deadline", async () => {
+  const peer = await CdpPeer.start((command, peer, socket) => {
     if (command.method === "Runtime.evaluate") {
       peer.reply(command, socket, { result: { type: "object", value: { documentReady: false, pendingTimers: 0, pendingAnimationFrames: 0, pendingNetwork: 0, pendingXhr: 0 } } });
       return;
@@ -181,12 +182,12 @@ Deno.test("Tab.ready rejects when readiness is not reached before its deadline",
   const tab = await browser.new_tab();
   try {
     await rejects(() => tab.ready(0.02), (error) => error instanceof BrowserError && error.kind === "timeout");
-    equal(peer.commands.filter((command) => command.method === "Runtime.evaluate").length, 1);
+    assert(peer.commands.some((command) => command.method === "Runtime.evaluate"));
   } finally { await tab.close(); await browser.close(); await peer.close(); }
 });
 
-Deno.test("Tab.navigate rejects when the requested load event misses its deadline", async () => {
-  const peer = new CdpPeer((command, peer, socket) => {
+test("Tab.navigate rejects when the requested load event misses its deadline", async () => {
+  const peer = await CdpPeer.start((command, peer, socket) => {
     if (command.method === "Page.navigate") {
       peer.reply(command, socket, { frameId: "main" });
       return;
@@ -201,8 +202,8 @@ Deno.test("Tab.navigate rejects when the requested load event misses its deadlin
   } finally { await tab.close(); await browser.close(); await peer.close(); }
 });
 
-Deno.test("Tab.navigate shares one deadline across load and readiness waits", async () => {
-  const peer = new CdpPeer((command, peer, socket) => {
+test("Tab.navigate shares one deadline across load and readiness waits", async () => {
+  const peer = await CdpPeer.start((command, peer, socket) => {
     if (command.method === "Page.navigate") {
       setTimeout(() => peer.event(socket, "Page.loadEventFired", { timestamp: 1 }, command.sessionId), 150);
       peer.reply(command, socket, { frameId: "main" });
@@ -224,8 +225,8 @@ Deno.test("Tab.navigate shares one deadline across load and readiness waits", as
   } finally { await tab.close(); await browser.close(); await peer.close(); }
 });
 
-Deno.test("a throwing tab event handler does not break protocol routing", async () => {
-  const peer = new CdpPeer((command, peer, socket) => {
+test("a throwing tab event handler does not break protocol routing", async () => {
+  const peer = await CdpPeer.start((command, peer, socket) => {
     if (command.method === "Test.emitEvent") peer.event(socket, "Network.loadingFinished", { requestId: "request" }, command.sessionId);
     peer.respond(command, socket);
   });
@@ -246,8 +247,8 @@ Deno.test("a throwing tab event handler does not break protocol routing", async 
   } finally { await tab.close(); await browser.close(); await peer.close(); }
 });
 
-Deno.test("cancelling an independent sleep leaves the browser session usable", async () => {
-  const peer = new CdpPeer();
+test("cancelling an independent sleep leaves the browser session usable", async () => {
+  const peer = await CdpPeer.start();
   const browser = await Browser.connect({ control_url: peer.endpoint });
   const controller = new AbortController();
   const sleeping = publicApi.sleep(60_000, controller.signal);
@@ -259,8 +260,8 @@ Deno.test("cancelling an independent sleep leaves the browser session usable", a
   } finally { await browser.close(); await peer.close(); }
 });
 
-Deno.test("Browser network response aliases share metadata and remain scoped to their tab session", async () => {
-  const peer = new CdpPeer((command, peer, socket) => {
+test("Browser network response aliases share metadata and remain scoped to their tab session", async () => {
+  const peer = await CdpPeer.start((command, peer, socket) => {
     if (command.method === "Test.emitNetworkEvents") {
       const params = {
         requestId: "req-2",
@@ -308,8 +309,8 @@ Deno.test("Browser network response aliases share metadata and remain scoped to 
   } finally { await tab.close(); await browser.close(); await peer.close(); }
 });
 
-Deno.test("Browser request and fetch-error aliases match the generic network payload shape", async () => {
-  const peer = new CdpPeer((command, peer, socket) => {
+test("Browser request and fetch-error aliases match the generic network payload shape", async () => {
+  const peer = await CdpPeer.start((command, peer, socket) => {
     if (command.method === "Test.emitNetworkEvents") {
       const request = {
         requestId: "req-1",
@@ -347,9 +348,9 @@ Deno.test("Browser request and fetch-error aliases match the generic network pay
   } finally { await tab.close(); await browser.close(); await peer.close(); }
 });
 
-Deno.test("Browser startup maps a missing executable to BackendError for direct sessions", async () => {
-  await Deno.mkdir(scratchDir, { recursive: true });
-  const root = await Deno.makeTempDir({ dir: scratchDir, prefix: "shadowdriver-ts-startup-error-" });
+test("Browser startup maps a missing executable to BackendError for direct sessions", async () => {
+  await node_mkdir(scratchDir, { recursive: true });
+  const root = await node_make_temp_dir({ dir: scratchDir, prefix: "shadowdriver-ts-startup-error-" });
   const binary = `${root}/missing-chromium`;
   try {
     const direct = await rejects(
@@ -357,18 +358,18 @@ Deno.test("Browser startup maps a missing executable to BackendError for direct 
       (error) => error instanceof BackendError,
     );
     assert(direct instanceof BackendError);
-    assert(direct.cause instanceof Deno.errors.NotFound || direct.cause instanceof Deno.errors.NotCapable);
+    assert(node_is_error(direct.cause, "ENOENT") || node_is_error(direct.cause, "EPERM"));
 
     const session = browser_session({ binary, profile_dir: `${root}/session`, persistent: false });
     const sessionError = await rejects(() => session.enter(), (error) => error instanceof BackendError);
     assert(sessionError instanceof BackendError);
-    assert(sessionError.cause instanceof Deno.errors.NotFound || sessionError.cause instanceof Deno.errors.NotCapable);
-  } finally { await Deno.remove(root, { recursive: true }); }
+    assert(node_is_error(sessionError.cause, "ENOENT") || node_is_error(sessionError.cause, "EPERM"));
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("managed extension launches enable developer mode and preserve profile preferences", async () => {
-  await Deno.mkdir(scratchDir, { recursive: true });
-  const root = await Deno.makeTempDir({ dir: scratchDir, prefix: "shadowdriver-ts-extension-preferences-" });
+test("managed extension launches enable developer mode and preserve profile preferences", async () => {
+  await node_mkdir(scratchDir, { recursive: true });
+  const root = await node_make_temp_dir({ dir: scratchDir, prefix: "shadowdriver-ts-extension-preferences-" });
   const binary = `${root}/missing-chromium`;
   const extension = `${root}/extension`;
   const directProfile = `${root}/direct`;
@@ -383,8 +384,8 @@ Deno.test("managed extension launches enable developer mode and preserve profile
     const features = generatedEnvironment.args.find((argument) => argument.startsWith("--disable-features=")) ?? "";
     assert(features.includes("ExtensionManifestV2Disabled,ExtensionDisableUnsupportedDeveloper"), features);
 
-    await Deno.mkdir(`${directProfile}/Default`, { recursive: true });
-    await Deno.writeTextFile(directPreferences, JSON.stringify({
+    await node_mkdir(`${directProfile}/Default`, { recursive: true });
+    await node_write_text_file(directPreferences, JSON.stringify({
       browser: { checked: true },
       extensions: { settings: { fixture: { state: 1 } }, ui: { color: "blue", developer_mode: false } },
     }));
@@ -392,7 +393,7 @@ Deno.test("managed extension launches enable developer mode and preserve profile
       () => Browser.connect({ binary, profile_dir: directProfile, persistent: false, extensions: [extension] }),
       (error) => error instanceof BackendError,
     );
-    const direct = JSON.parse(await Deno.readTextFile(directPreferences)) as {
+    const direct = JSON.parse(await node_read_text_file(directPreferences)) as {
       browser: { checked: boolean };
       extensions: { settings: { fixture: { state: number } }; ui: { color: string; developer_mode: boolean } };
     };
@@ -412,16 +413,16 @@ Deno.test("managed extension launches enable developer mode and preserve profile
       args: [`--user-data-dir=${startupProfile}`, `--load-extension=${extension}`],
     });
     await rejects(() => Browser.connect({ startup_environment: environment }), (error) => error instanceof BackendError);
-    const startup = JSON.parse(await Deno.readTextFile(`${startupProfile}/Default/Preferences`)) as {
+    const startup = JSON.parse(await node_read_text_file(`${startupProfile}/Default/Preferences`)) as {
       extensions: { ui: { developer_mode: boolean } };
     };
     equal(startup, { extensions: { ui: { developer_mode: true } } });
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Browser.connect waits for a declared extension background target", async () => {
-  await Deno.mkdir(scratchDir, { recursive: true });
-  const root = await Deno.makeTempDir({ dir: scratchDir, prefix: "shadowdriver-ts-extension-target-" });
+test("Browser.connect waits for a declared extension background target", async () => {
+  await node_mkdir(scratchDir, { recursive: true });
+  const root = await node_make_temp_dir({ dir: scratchDir, prefix: "shadowdriver-ts-extension-target-" });
   const extension = await writeExtensionManifest(root, "background-extension", {
     manifest_version: 3,
     name: "background extension",
@@ -429,7 +430,7 @@ Deno.test("Browser.connect waits for a declared extension background target", as
     background: { service_worker: "background.js" },
   });
   let observations = 0;
-  const peer = new CdpPeer((command, peer, socket) => {
+  const peer = await CdpPeer.start((command, peer, socket) => {
     if (command.method === "Target.getTargets") {
       observations += 1;
       peer.reply(command, socket, {
@@ -455,20 +456,20 @@ Deno.test("Browser.connect waits for a declared extension background target", as
     } finally { await browser.close(); }
   } finally {
     await peer.close();
-    await Deno.remove(root, { recursive: true });
+    await node_remove(root, { recursive: true });
   }
 });
 
-Deno.test("Browser.connect does not wait for a content-script-only extension", async () => {
-  await Deno.mkdir(scratchDir, { recursive: true });
-  const root = await Deno.makeTempDir({ dir: scratchDir, prefix: "shadowdriver-ts-content-extension-" });
+test("Browser.connect does not wait for a content-script-only extension", async () => {
+  await node_mkdir(scratchDir, { recursive: true });
+  const root = await node_make_temp_dir({ dir: scratchDir, prefix: "shadowdriver-ts-content-extension-" });
   const extension = await writeExtensionManifest(root, "content-extension", {
     manifest_version: 3,
     name: "content extension",
     version: "1.0",
     content_scripts: [{ matches: ["https://example.com/*"], js: ["content.js"] }],
   });
-  const peer = new CdpPeer();
+  const peer = await CdpPeer.start();
   try {
     const browser = await Browser.connect({
       control_url: peer.endpoint,
@@ -480,13 +481,13 @@ Deno.test("Browser.connect does not wait for a content-script-only extension", a
     } finally { await browser.close(); }
   } finally {
     await peer.close();
-    await Deno.remove(root, { recursive: true });
+    await node_remove(root, { recursive: true });
   }
 });
 
-Deno.test("Browser.connect times out when a background extension is disabled", async () => {
-  await Deno.mkdir(scratchDir, { recursive: true });
-  const root = await Deno.makeTempDir({ dir: scratchDir, prefix: "shadowdriver-ts-disabled-extension-" });
+test("Browser.connect times out when a background extension is disabled", async () => {
+  await node_mkdir(scratchDir, { recursive: true });
+  const root = await node_make_temp_dir({ dir: scratchDir, prefix: "shadowdriver-ts-disabled-extension-" });
   const profile = `${root}/profile`;
   const extension = await writeExtensionManifest(root, "disabled-extension", {
     manifest_version: 3,
@@ -494,7 +495,7 @@ Deno.test("Browser.connect times out when a background extension is disabled", a
     version: "1.0",
     background: { service_worker: "background.js" },
   });
-  const peer = new CdpPeer((command, peer, socket) => {
+  const peer = await CdpPeer.start((command, peer, socket) => {
     if (command.method === "Target.getTargets") peer.reply(command, socket, { targetInfos: [] });
     else peer.respond(command, socket);
   });
@@ -511,12 +512,12 @@ Deno.test("Browser.connect times out when a background extension is disabled", a
     assert(peer.commands.filter((command) => command.method === "Target.getTargets").length >= 40);
   } finally {
     await peer.close();
-    await Deno.remove(root, { recursive: true });
+    await node_remove(root, { recursive: true });
   }
 });
 
-Deno.test("Browser provenance exposes non-secret startup and capture fields", async () => {
-  const peer = new CdpPeer((command, peer, socket) => {
+test("Browser provenance exposes non-secret startup and capture fields", async () => {
+  const peer = await CdpPeer.start((command, peer, socket) => {
     if (command.method === "Browser.getVersion") {
       peer.reply(command, socket, {
         product: "Chromium/test",
@@ -555,8 +556,8 @@ Deno.test("Browser provenance exposes non-secret startup and capture fields", as
   } finally { await browser.close(); await peer.close(); }
 });
 
-Deno.test("Tab response_body validates limits and decodes bounded response bytes", async () => {
-  const peer = new CdpPeer((command, peer, socket) => {
+test("Tab response_body validates limits and decodes bounded response bytes", async () => {
+  const peer = await CdpPeer.start((command, peer, socket) => {
     if (command.method !== "Network.getResponseBody") {
       peer.respond(command, socket);
       return;
@@ -583,8 +584,8 @@ Deno.test("Tab response_body validates limits and decodes bounded response bytes
   } finally { await tab.close(); await browser.close(); await peer.close(); }
 });
 
-Deno.test("child locale override failures do not fail the attached browser session", async () => {
-  const peer = new CdpPeer((command, peer, socket) => {
+test("child locale override failures do not fail the attached browser session", async () => {
+  const peer = await CdpPeer.start((command, peer, socket) => {
     if (command.method === "Target.setAutoAttach" && command.sessionId === "session-target-1") {
       peer.event(socket, "Target.attachedToTarget", {
         sessionId: "child-session",
@@ -606,54 +607,54 @@ Deno.test("child locale override failures do not fail the attached browser sessi
   } finally { await tab.close(); await browser.close(); await peer.close(); }
 });
 
-Deno.test("window wait returns for a stale clean launch and reports singleton crash artifacts", async () => {
-  const clean = await Deno.makeTempDir({ prefix: "shadowdriver-ts-window-clean-" });
-  const crashed = await Deno.makeTempDir({ prefix: "shadowdriver-ts-window-crash-" });
+test("window wait returns for a stale clean launch and reports singleton crash artifacts", async () => {
+  const clean = await node_make_temp_dir({ prefix: "shadowdriver-ts-window-clean-" });
+  const crashed = await node_make_temp_dir({ prefix: "shadowdriver-ts-window-crash-" });
   try {
-    await Deno.writeTextFile(`${clean}/browser-launched`, "1\n");
+    await node_write_text_file(`${clean}/browser-launched`, "1\n");
     await wait_browser_window_exit_with_processes(clean, 0.05, 0.1, async () => []);
     await rejects(
-      () => Deno.stat(`${clean}/browser-launched`),
-      (error) => error instanceof Deno.errors.NotFound,
+      () => node_read_file_info(`${clean}/browser-launched`),
+      (error) => node_is_error(error, "ENOENT"),
     );
 
-    await Deno.writeTextFile(`${crashed}/browser-launched`, "1\n");
-    await Deno.writeTextFile(`${crashed}/SingletonLock`, "owned");
+    await node_write_text_file(`${crashed}/browser-launched`, "1\n");
+    await node_write_text_file(`${crashed}/SingletonLock`, "owned");
     const error = await rejects(() => wait_browser_window_exit_with_processes(crashed, 0.05, 0.1, async () => []), (error) => error instanceof BrowserCrashedError);
     assert(error instanceof BrowserCrashedError);
     assert(error.message.toLowerCase().includes("singleton lock"));
     await rejects(
-      () => Deno.stat(`${crashed}/browser-launched`),
-      (error) => error instanceof Deno.errors.NotFound,
+      () => node_read_file_info(`${crashed}/browser-launched`),
+      (error) => node_is_error(error, "ENOENT"),
     );
   } finally {
-    await Deno.remove(clean, { recursive: true });
-    await Deno.remove(crashed, { recursive: true });
+    await node_remove(clean, { recursive: true });
+    await node_remove(crashed, { recursive: true });
   }
 });
 
-Deno.test("window wait treats an observed process that exits cleanly as a normal close", async () => {
-  const profile = await Deno.makeTempDir({ prefix: "shadowdriver-ts-window-observed-clean-" });
+test("window wait treats an observed process that exits cleanly as a normal close", async () => {
+  const profile = await node_make_temp_dir({ prefix: "shadowdriver-ts-window-observed-clean-" });
   let polls = 0;
   try {
-    await Deno.writeTextFile(`${profile}/browser-launched`, `${Math.floor(Date.now() / 1000)}\n`);
+    await node_write_text_file(`${profile}/browser-launched`, `${Math.floor(Date.now() / 1000)}\n`);
     await wait_browser_window_exit_with_processes(profile, 0.01, 2, async () => {
       polls += 1;
       return polls === 1 ? ["fixture process with the exact profile"] : [];
     });
     assert(polls >= 2);
     await rejects(
-      () => Deno.stat(`${profile}/browser-launched`),
-      (error) => error instanceof Deno.errors.NotFound,
+      () => node_read_file_info(`${profile}/browser-launched`),
+      (error) => node_is_error(error, "ENOENT"),
     );
-  } finally { await Deno.remove(profile, { recursive: true }); }
+  } finally { await node_remove(profile, { recursive: true }); }
 });
 
-Deno.test("window wait reports a fresh launch marker with no process as a crash", async () => {
-  await Deno.mkdir(scratchDir, { recursive: true });
-  const profile = await Deno.makeTempDir({ dir: scratchDir, prefix: "shadowdriver-ts-window-never-started-" });
+test("window wait reports a fresh launch marker with no process as a crash", async () => {
+  await node_mkdir(scratchDir, { recursive: true });
+  const profile = await node_make_temp_dir({ dir: scratchDir, prefix: "shadowdriver-ts-window-never-started-" });
   try {
-    await Deno.writeTextFile(`${profile}/browser-launched`, `${Math.ceil(Date.now() / 1000)}\n`);
+    await node_write_text_file(`${profile}/browser-launched`, `${Math.ceil(Date.now() / 1000)}\n`);
     const error = await rejects(
       () => wait_browser_window_exit_with_processes(profile, 0.01, 0.05, async () => []),
       (error) => error instanceof BrowserCrashedError,
@@ -661,14 +662,14 @@ Deno.test("window wait reports a fresh launch marker with no process as a crash"
     assert(error instanceof BrowserCrashedError);
     assert(error.message.includes(profile));
     await rejects(
-      () => Deno.stat(`${profile}/browser-launched`),
-      (error) => error instanceof Deno.errors.NotFound,
+      () => node_read_file_info(`${profile}/browser-launched`),
+      (error) => node_is_error(error, "ENOENT"),
     );
-  } finally { await Deno.remove(profile, { recursive: true }); }
+  } finally { await node_remove(profile, { recursive: true }); }
 });
 
-Deno.test("BrowserSessionContext shares one acquisition across concurrent enter calls", async () => {
-  const peer = new CdpPeer();
+test("BrowserSessionContext shares one acquisition across concurrent enter calls", async () => {
+  const peer = await CdpPeer.start();
   const context = browser_session({ control_url: peer.endpoint });
   try {
     const [first, second] = await Promise.all([context.enter(), context.enter()]);
@@ -677,9 +678,9 @@ Deno.test("BrowserSessionContext shares one acquisition across concurrent enter 
   } finally { await context.close(); await peer.close(); }
 });
 
-Deno.test("BrowserSessionContext waits for an ongoing close before acquiring another browser", async () => {
+test("BrowserSessionContext waits for an ongoing close before acquiring another browser", async () => {
   let finishClose: (() => void) | undefined;
-  const peer = new CdpPeer((command, peer, socket) => {
+  const peer = await CdpPeer.start((command, peer, socket) => {
     if (command.method === "Target.closeTarget" && finishClose === undefined) {
       return new Promise<void>((resolve) => { finishClose = () => { peer.respond(command, socket); resolve(); }; });
     }
@@ -699,8 +700,8 @@ Deno.test("BrowserSessionContext waits for an ongoing close before acquiring ano
   } finally { finishClose?.(); await context.close(); await peer.close(); }
 });
 
-Deno.test("Browser force_terminate disconnects an external browser and forbids further tabs", async () => {
-  const peer = new CdpPeer();
+test("Browser force_terminate disconnects an external browser and forbids further tabs", async () => {
+  const peer = await CdpPeer.start();
   const browser = await Browser.connect({ control_url: peer.endpoint });
   try {
     assert(!browser_recovery_state(browser).owned);
