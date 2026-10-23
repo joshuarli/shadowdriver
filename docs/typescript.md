@@ -1,16 +1,16 @@
 # TypeScript SDK
 
-The SDK in `ts/` implements browser, tab, and pooled-render APIs directly in
-Deno. It speaks CDP over Deno WebSockets. Chromium is the only backend.
-The `grab/` and `ig/` packages are TypeScript applications checked alongside
-the SDK from the repository root.
-The SDK typecheck uses Cloudflare's `tsrs` after Deno checks and generated-file
-validation.
+The SDK in `ts/` implements browser, tab, and pooled-render APIs in Node.js.
+It speaks CDP over WebSockets. Chromium is the only backend. The `grab/` and
+`ig/` packages are TypeScript applications in the same repository.
+TypeScript 7 checks the SDK and its generated-file validation; Vitest 5 runs
+the Node test suite.
 
 ## API and capture
 
-Import the public API from `ts/mod.ts`. Calls that perform I/O return promises;
-Effect 4 scopes browser and tab lifetimes internally. The API shares browser
+Import browser APIs from `shadowdriver` and generated CDP commands, events,
+types, and schemas from `shadowdriver/protocol`. Calls that perform I/O return
+promises. Effect 4 scopes browser and tab lifetimes internally. The API shares browser
 capture programs with the Rust implementation, including form values, shadow
 DOM, canvas data, stylesheet reconstruction, and readiness checks.
 `sleep()` and `think()` accept an optional final `AbortSignal` to cancel a
@@ -145,12 +145,10 @@ configured extension trees, and capture scripts with the Rust schema.
 After changing browser source, run from the repository root:
 
 ```sh
-make pnpm-bootstrap
 make js-build
-cd ts
-../.work/pnpm/bin/pnpm run scripts:generate
+pnpm --dir ts run scripts:generate
 ```
 
 After changing a pinned protocol snapshot, run
-`../.work/pnpm/bin/pnpm run protocol:generate` from `ts/`. Do not edit
-generated TypeScript files by hand.
+`pnpm --dir ts run protocol:generate`. Do not edit generated TypeScript files
+by hand.

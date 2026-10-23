@@ -2,7 +2,7 @@ import { CrawlError, ErrorKind, kind_from_download_error } from "../src/errors.t
 import { DownloadError } from "../src/download.ts";
 import { equal } from "./support.ts";
 
-Deno.test("error kinds keep their stable persisted spellings", () => {
+test("error kinds keep their stable persisted spellings", () => {
   equal(ErrorKind, {
     ASSET_HTTP: "asset-http",
     ASSET_NETWORK: "asset-network",
@@ -23,7 +23,7 @@ Deno.test("error kinds keep their stable persisted spellings", () => {
   });
 });
 
-Deno.test("crawl errors retain their reason and optional HTTP status", () => {
+test("crawl errors retain their reason and optional HTTP status", () => {
   const plain = CrawlError.new(ErrorKind.PAGE_RENDER, "no body");
   equal([plain.kind, plain.reason, plain.http_status], [ErrorKind.PAGE_RENDER, "no body", null]);
 
@@ -31,7 +31,7 @@ Deno.test("crawl errors retain their reason and optional HTTP status", () => {
   equal(withStatus.http_status, 404);
 });
 
-Deno.test("download transport stages map to the Python asset error taxonomy", () => {
+test("download transport stages map to the Python asset error taxonomy", () => {
   for (const stage of ["connect", "read", "other"] as const) {
     const error = new DownloadError(`network ${stage}: failed`, undefined, undefined, "network", stage);
     equal(error.variant, "network");

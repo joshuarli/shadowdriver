@@ -1,3 +1,4 @@
+import { node_make_temp_dir, node_mkdir, node_read_file_info, node_remove, node_write_text_file } from "./support.ts";
 import { DatabaseSync } from "node:sqlite";
 import { status_command } from "../src/stats.ts";
 import { Seen } from "../src/seen.ts";
@@ -9,11 +10,11 @@ const chromiumHeader = [
   "js_event_listeners", "cpu_time_seconds", "cpu_delta_seconds", "cpu_percent",
 ].join("\t");
 
-Deno.test("status reports manifest queues, run history, logs, and finalization evidence", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-status-parity-" });
+test("status reports manifest queues, run history, logs, and finalization evidence", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-status-parity-" });
   const statePath = `${root}/_grab/state.db`;
   try {
-    await Deno.mkdir(`${root}/_grab`, { recursive: true });
+    await node_mkdir(`${root}/_grab`, { recursive: true });
     const state = new Seen(0);
     state.open(statePath);
     state.beginRun("crawl");
@@ -36,14 +37,14 @@ Deno.test("status reports manifest queues, run history, logs, and finalization e
       database.prepare(`INSERT INTO crawl_runs(status,mode,pages,assets,page_errors,asset_errors,skipped,termination_reason)
         VALUES('interrupted','crawl',1,2,3,4,5,'runtime-budget')`).run();
     } finally { database.close(); }
-    await Deno.writeTextFile(`${root}/_grab/grab.log`, [
+    await node_write_text_file(`${root}/_grab/grab.log`, [
       "+0.0s INFO grab: starting",
       "+2.0s INFO cloner::progress:   index.html",
       "+3.0s INFO cloner::progress:   _grab/image.png (1 KB) (fallback)",
       "+4.0s INFO grab::cloner: sitemap: 12 URLs collected, all enqueued",
     ].join("\n") + "\n");
-    await Deno.mkdir(`${root}/_grab/diagnostics`, { recursive: true });
-    await Deno.writeTextFile(`${root}/_grab/diagnostics/integrity.json`,
+    await node_mkdir(`${root}/_grab/diagnostics`, { recursive: true });
+    await node_write_text_file(`${root}/_grab/diagnostics/integrity.json`,
       '{"images_converted":2,"images_kept_original":1,"images_skipped":1,"bytes_saved":42,"broken_local_references":0,"remote_resource_dependencies":0,"integrity_clean":true}');
 
     const output = capture_status(root, false);
@@ -62,20 +63,20 @@ Deno.test("status reports manifest queues, run history, logs, and finalization e
       "Latest run: 4s",
       "Sitemap URLs collected: 12",
     ]) assert(output.includes(line), `missing status line: ${line}\n${output}`);
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("status CPU reads the frozen header by name and leaves CPU output disabled by default", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-status-cpu-" });
+test("status CPU reads the frozen header by name and leaves CPU output disabled by default", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-status-cpu-" });
   const state = new Seen(0);
   try {
     state.open(`${root}/_grab/state.db`);
     state.close();
-    await Deno.writeTextFile(`${root}/_grab/grab.log`, "");
+    await node_write_text_file(`${root}/_grab/grab.log`, "");
     const first = ["1000", "snapshot", "2", "1", "0", "1", "7", "20", "4096", "2048", "2", "3", "4", "1.5", "0", "10"].join("\t");
     const second = ["31000", "snapshot", "4", "2", "1", "2", "7", "22", "8192", "4096", "5", "6", "7", "7.5", "6", "20"].join("\t");
-    await Deno.writeTextFile(`${root}/_grab/chromium.log`, `${chromiumHeader}\n${first}\n${second}\n`);
-    await Deno.writeTextFile(`${root}/_grab/chromium-telemetry.meta`, "mode=shared-process\n");
+    await node_write_text_file(`${root}/_grab/chromium.log`, `${chromiumHeader}\n${first}\n${second}\n`);
+    await node_write_text_file(`${root}/_grab/chromium-telemetry.meta`, "mode=shared-process\n");
     const withoutCpu = capture_status(root, false);
     assert(!withoutCpu.includes("Chromium"));
     const withCpu = capture_status(root, true);
@@ -92,7 +93,7 @@ Deno.test("status CPU reads the frozen header by name and leaves CPU output disa
       ["11000", "snapshot", "2", "1", "0", "1", "7", "20", "4096", "2048", "2", "3", "4", "1", "1", "10"],
       ["41000", "snapshot", "2", "1", "0", "1", "7", "20", "4096", "2048", "2", "3", "4", "4", "3", "10"],
     ].map((sample) => sample.join("\t"));
-    await Deno.writeTextFile(`${root}/_grab/chromium.log`, `${chromiumHeader}\n${samples.join("\n")}\n`);
+    await node_write_text_file(`${root}/_grab/chromium.log`, `${chromiumHeader}\n${samples.join("\n")}\n`);
     const weighted = capture_status(root, true);
     for (const line of [
       "Chromium CPU distribution: 3 samples, weighted average 10.0%, mean 6.7%, median 10.0%",
@@ -100,52 +101,52 @@ Deno.test("status CPU reads the frozen header by name and leaves CPU output disa
       "Chromium CPU bucket: 0s-30s 10.0%",
       "Chromium CPU bucket: 30s-60s 10.0%",
     ]) assert(weighted.includes(line), `missing weighted CPU line: ${line}\n${weighted}`);
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("status rejects a missing database or log without creating state", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-status-missing-" });
+test("status rejects a missing database or log without creating state", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-status-missing-" });
   try {
-    await Deno.mkdir(`${root}/_grab`);
+    await node_mkdir(`${root}/_grab`);
     let missingDb = "";
     try { status_command(root); } catch (error) { missingDb = String(error); }
     assert(missingDb.includes("no state.db found"));
-    assert(!(await Deno.stat(`${root}/_grab/state.db`).then(() => true).catch(() => false)));
+    assert(!(await node_read_file_info(`${root}/_grab/state.db`).then(() => true).catch(() => false)));
     let missingOutput = "";
     try { status_command(`${root}/absent`); } catch (error) { missingOutput = String(error); }
     assert(missingOutput.includes("no state.db found"));
-    assert(!(await Deno.stat(`${root}/absent`).then(() => true).catch(() => false)));
+    assert(!(await node_read_file_info(`${root}/absent`).then(() => true).catch(() => false)));
     const state = new Seen(0);
     state.open(`${root}/_grab/state.db`);
     state.close();
     let missingLog = "";
     try { status_command(root); } catch (error) { missingLog = String(error); }
     assert(missingLog.includes("failed to read grab.log"));
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("status and CPU parsing preserve URI metacharacters in mirror roots", async () => {
-  const parent = await Deno.makeTempDir({ prefix: "grab-status-uri-" });
+test("status and CPU parsing preserve URI metacharacters in mirror roots", async () => {
+  const parent = await node_make_temp_dir({ prefix: "grab-status-uri-" });
   const root = `${parent}/ex%61mple.test?x`;
   const state = new Seen(0);
   try {
     state.open(`${root}/_grab/state.db`);
     state.close();
-    await Deno.writeTextFile(`${root}/_grab/grab.log`, "");
+    await node_write_text_file(`${root}/_grab/grab.log`, "");
     const output = capture_status(root, false);
     assert(output.includes(`Crawl status: ${root}`));
-    assert(!(await Deno.stat(`${parent}/example.test`).then(() => true).catch(() => false)));
-  } finally { await Deno.remove(parent, { recursive: true }); }
+    assert(!(await node_read_file_info(`${parent}/example.test`).then(() => true).catch(() => false)));
+  } finally { await node_remove(parent, { recursive: true }); }
 });
 
-Deno.test("status parses only the latest log run and labels an empty log", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-status-log-runs-" });
+test("status parses only the latest log run and labels an empty log", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-status-log-runs-" });
   const state = new Seen(0);
   try {
     state.open(`${root}/_grab/state.db`);
     state.close();
     const path = `${root}/_grab/grab.log`;
-    await Deno.writeTextFile(path, [
+    await node_write_text_file(path, [
       "+10.0s INFO cloner::progress:   old.html",
       "+0.0s INFO grab: starting",
       "+1.0s INFO cloner::progress:   index.html",
@@ -164,15 +165,15 @@ Deno.test("status parses only the latest log run and labels an empty log", async
       "Sitemap URLs collected: 12",
     ]) assert(latest.includes(line), `missing latest-log line: ${line}\n${latest}`);
     assert(!latest.includes("old.html"));
-    await Deno.writeTextFile(path, "");
+    await node_write_text_file(path, "");
     const empty = capture_status(root, false);
     assert(empty.includes("Latest run: 0s"));
     assert(!empty.includes("Page completions:"));
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("status reads legacy run schemas and optional older Chromium logs", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-status-legacy-" });
+test("status reads legacy run schemas and optional older Chromium logs", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-status-legacy-" });
   const state = new Seen(0);
   try {
     state.open(`${root}/_grab/state.db`);
@@ -182,13 +183,13 @@ Deno.test("status reads legacy run schemas and optional older Chromium logs", as
     const database = new DatabaseSync(`${root}/_grab/state.db`);
     database.exec("ALTER TABLE crawl_runs DROP COLUMN termination_reason");
     database.close();
-    await Deno.writeTextFile(`${root}/_grab/grab.log`, "");
+    await node_write_text_file(`${root}/_grab/grab.log`, "");
     const log = [
       "timestamp_ms", "kind", "targets", "page_targets", "worker_targets", "active_tabs", "processes", "open_fds",
       "process_rss_bytes", "js_heap_used_bytes", "cpu_percent",
     ].join("\t");
-    await Deno.writeTextFile(`${root}/_grab/chromium.log`, `${log}\n1000\tsnapshot\t2\t1\t0\t1\t3\t20\t1024\t512\t10\n2000\tsnapshot\t4\t2\t1\t0\t4\t24\t2048\t1024\t20\n`);
-    await Deno.writeTextFile(`${root}/_grab/chromium-telemetry.meta`, "mode=single-site-process\n");
+    await node_write_text_file(`${root}/_grab/chromium.log`, `${log}\n1000\tsnapshot\t2\t1\t0\t1\t3\t20\t1024\t512\t10\n2000\tsnapshot\t4\t2\t1\t0\t4\t24\t2048\t1024\t20\n`);
+    await node_write_text_file(`${root}/_grab/chromium-telemetry.meta`, "mode=single-site-process\n");
     const output = capture_status(root, true);
     assert(output.includes("Crawl runs: 1 completed, 0 active, 0 interrupted"));
     assert(!output.includes("Bounded runs:"));
@@ -196,15 +197,15 @@ Deno.test("status reads legacy run schemas and optional older Chromium logs", as
     assert(output.includes("shutdown 4 total"));
     assert(output.includes("Chromium memory: peak 2.0 KiB RSS, 1.0 KiB JS heap"));
 
-    await Deno.remove(`${root}/_grab/chromium.log`);
+    await node_remove(`${root}/_grab/chromium.log`);
     const absent = capture_status(root, true);
     assert(!absent.includes("Chromium log:"));
-    await Deno.writeTextFile(`${root}/_grab/chromium-telemetry.meta`, "mode=unknown\n");
-  } finally { await Deno.remove(root, { recursive: true }); }
+    await node_write_text_file(`${root}/_grab/chromium-telemetry.meta`, "mode=unknown\n");
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("status requires compact integrity counts and keeps queue labels when the manifest is empty", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-status-empty-manifest-" });
+test("status requires compact integrity counts and keeps queue labels when the manifest is empty", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-status-empty-manifest-" });
   const state = new Seen(0);
   try {
     state.open(`${root}/_grab/state.db`);
@@ -213,9 +214,9 @@ Deno.test("status requires compact integrity counts and keeps queue labels when 
     const database = new DatabaseSync(`${root}/_grab/state.db`);
     database.exec("DELETE FROM capture_manifest");
     database.close();
-    await Deno.writeTextFile(`${root}/_grab/grab.log`, "");
-    await Deno.mkdir(`${root}/_grab/diagnostics`, { recursive: true });
-    await Deno.writeTextFile(`${root}/_grab/diagnostics/integrity.json`, '{"images_converted":2,"bytes_saved": 42,"integrity_clean": true}');
+    await node_write_text_file(`${root}/_grab/grab.log`, "");
+    await node_mkdir(`${root}/_grab/diagnostics`, { recursive: true });
+    await node_write_text_file(`${root}/_grab/diagnostics/integrity.json`, '{"images_converted":2,"bytes_saved": 42,"integrity_clean": true}');
     const output = capture_status(root, false);
     assert(output.includes("Pages: none"));
     assert(output.includes("Assets: none"));
@@ -223,23 +224,23 @@ Deno.test("status requires compact integrity counts and keeps queue labels when 
     assert(output.includes("Pending (pages): 1 queued"));
     assert(output.includes("Finalization: 2 converted, 0 kept, 0 skipped, 0 bytes saved"));
     assert(output.includes("Integrity: clean — 0 broken local refs, 0 remote resource dependencies"));
-    await Deno.writeTextFile(`${root}/_grab/diagnostics/integrity.json`,
+    await node_write_text_file(`${root}/_grab/diagnostics/integrity.json`,
       '{"images_converted":2,"broken_local_references":3,"remote_resource_dependencies":1,"integrity_clean":false}');
     const incomplete = capture_status(root, false);
     assert(incomplete.includes("Integrity: incomplete — 3 broken local refs, 1 remote resource dependencies"));
-    await Deno.writeTextFile(`${root}/_grab/diagnostics/integrity.json`, '{"images_converted":1}');
+    await node_write_text_file(`${root}/_grab/diagnostics/integrity.json`, '{"images_converted":1}');
     assert(!capture_status(root, false).includes("Finalization:"));
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("status joins capture policy, platform, verification, and browser evidence", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-status-evidence-" });
+test("status joins capture policy, platform, verification, and browser evidence", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-status-evidence-" });
   const state = new Seen(0);
   try {
     state.open(`${root}/_grab/state.db`);
     state.beginRun("crawl");
     state.close();
-    await Deno.writeTextFile(`${root}/_grab/grab.log`, "");
+    await node_write_text_file(`${root}/_grab/grab.log`, "");
     const database = new DatabaseSync(`${root}/_grab/state.db`);
     try {
       database.prepare("INSERT INTO browser_sessions(run_id,generation,product) VALUES(1,7,'Chrome/140')").run();
@@ -268,7 +269,7 @@ Deno.test("status joins capture policy, platform, verification, and browser evid
       "Latest verification: failed — 3 checked, 2 passed, 1 failed, 1 external dependency failure",
       "Verification browser: generation 7 (Chrome/140)",
     ]) assert(output.includes(line), `missing evidence status line: ${line}\n${output}`);
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
 function capture_status(root: string, cpu: boolean): string {

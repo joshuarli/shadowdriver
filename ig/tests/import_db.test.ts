@@ -1,3 +1,4 @@
+import { node_make_temp_dir, node_read_file_info, node_remove } from "./support.ts";
 import { DatabaseSync } from "node:sqlite";
 import { init_db } from "../src/db.ts";
 import { ImportDbConflictError, ImportDbError, import_db } from "../src/import_db.ts";
@@ -6,8 +7,8 @@ function assert(value: unknown, message = "assertion failed"): asserts value {
   if (!value) throw new Error(message);
 }
 
-Deno.test("database import copies memberships, media, failures, following, and scan state in one transaction", async () => {
-  const directory = await Deno.makeTempDir();
+test("database import copies memberships, media, failures, following, and scan state in one transaction", async () => {
+  const directory = await node_make_temp_dir();
   const source_path = `${directory}/source.db`;
   const target_path = `${directory}/target.db`;
   const source = init_db(source_path);
@@ -31,8 +32,8 @@ Deno.test("database import copies memberships, media, failures, following, and s
   } finally { target.close(); }
 });
 
-Deno.test("database import rejects collection conflicts before copying and preserves target metadata", async () => {
-  const directory = await Deno.makeTempDir();
+test("database import rejects collection conflicts before copying and preserves target metadata", async () => {
+  const directory = await node_make_temp_dir();
   const source_path = `${directory}/source.db`;
   const target_path = `${directory}/target.db`;
   const source = init_db(source_path);
@@ -50,7 +51,7 @@ Deno.test("database import rejects collection conflicts before copying and prese
   finally { check.close(); }
 });
 
-Deno.test("database import validates identifiers and saved values before creating the target", async () => {
+test("database import validates identifiers and saved values before creating the target", async () => {
   for (const setup of [
     `CREATE TABLE post(shortid TEXT PRIMARY KEY,username TEXT,caption TEXT,post_type TEXT,scraped_at INTEGER);
      INSERT INTO post VALUES('../bad','alice',NULL,'image',1);`,
@@ -58,7 +59,7 @@ Deno.test("database import validates identifiers and saved values before creatin
      CREATE TABLE profile_post(username TEXT,saved INTEGER,shortid TEXT,seen_at INTEGER,seq INTEGER);
      INSERT INTO profile_post VALUES('alice',2,'POST1',1,0);`,
   ]) {
-    const directory = await Deno.makeTempDir();
+    const directory = await node_make_temp_dir();
     const source_path = `${directory}/source.db`;
     const target_path = `${directory}/target.db`;
     const source = new DatabaseSync(source_path);
@@ -68,12 +69,12 @@ Deno.test("database import validates identifiers and saved values before creatin
     try { import_db(source_path, target_path); }
     catch (error) { rejected = error instanceof ImportDbError; }
     assert(rejected);
-    assert(await Deno.stat(target_path).then(() => false, () => true), "invalid source created the target database");
+    assert(await node_read_file_info(target_path).then(() => false, () => true), "invalid source created the target database");
   }
 });
 
-Deno.test("database import rejects damaged foreign keys and identical source and target", async () => {
-  const directory = await Deno.makeTempDir();
+test("database import rejects damaged foreign keys and identical source and target", async () => {
+  const directory = await node_make_temp_dir();
   const path = `${directory}/source.db`;
   const source = new DatabaseSync(path);
   source.exec("PRAGMA foreign_keys=OFF; CREATE TABLE post(shortid TEXT PRIMARY KEY); CREATE TABLE media(shortid TEXT REFERENCES post(shortid),idx INTEGER,url TEXT); INSERT INTO media VALUES('MISSING',0,'x');");
@@ -88,8 +89,8 @@ Deno.test("database import rejects damaged foreign keys and identical source and
   assert(same_file_rejected);
 });
 
-Deno.test("database import keeps target state unchanged when saved scope is invalid in its source snapshot", async () => {
-  const directory = await Deno.makeTempDir();
+test("database import keeps target state unchanged when saved scope is invalid in its source snapshot", async () => {
+  const directory = await node_make_temp_dir();
   const source_path = `${directory}/source.db`;
   const target_path = `${directory}/target.db`;
   const source = new DatabaseSync(source_path);
@@ -109,5 +110,5 @@ Deno.test("database import keeps target state unchanged when saved scope is inva
   try {
     assert(JSON.stringify(check.prepare("SELECT shortid,caption FROM post ORDER BY shortid").all()) === JSON.stringify([{ shortid: "KEEP1", caption: "keep" }]));
     assert(check.prepare("SELECT COUNT(*) AS count FROM profile_post").get()?.count === 0);
-  } finally { check.close(); await Deno.remove(directory, { recursive: true }); }
+  } finally { check.close(); await node_remove(directory, { recursive: true }); }
 });

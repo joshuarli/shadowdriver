@@ -1,3 +1,4 @@
+import { NodeChildProcess, NodeCommand, type NodeCommandOutput, node_make_temp_dir, node_read_file_info, node_remove } from "../support.ts";
 import { chromium_startup_environment } from "shadowdriver";
 import { assert, repository_work_dir, serve } from "../support.ts";
 
@@ -5,11 +6,11 @@ const decoder = new TextDecoder();
 const grabRoot = new URL("../../", import.meta.url);
 
 interface ExternalBrowser {
-  readonly child: Deno.ChildProcess;
+  readonly child: NodeChildProcess;
   readonly controlUrl: string;
 }
 
-async function stopBrowser(child: Deno.ChildProcess): Promise<void> {
+async function stopBrowser(child: NodeChildProcess): Promise<void> {
   child.kill("SIGTERM");
   const exited = await Promise.race([
     child.status.then(() => true),
@@ -23,7 +24,7 @@ async function stopBrowser(child: Deno.ChildProcess): Promise<void> {
 
 async function startExternalBrowser(profileRoot: string): Promise<ExternalBrowser> {
   const environment = await chromium_startup_environment({ profile_root: profileRoot, headless: true, ublock: false });
-  const child = new Deno.Command(environment.binary, {
+  const child = new NodeCommand(environment.binary, {
     args: environment.args,
     stdin: "null",
     stdout: "null",
@@ -50,32 +51,28 @@ async function startExternalBrowser(profileRoot: string): Promise<ExternalBrowse
   }
 }
 
-function startGrab(outputRoot: string, controlUrl: string, url: string): Promise<Deno.CommandOutput> {
-  return new Deno.Command(Deno.execPath(), {
+function startGrab(outputRoot: string, controlUrl: string, url: string): Promise<NodeCommandOutput> {
+  return new NodeCommand(process.execPath, {
     cwd: grabRoot,
     args: [
-      "run", "--allow-read", "--allow-write", "--allow-net", "--allow-env", "--allow-run", "--allow-sys",
-      "src/main.ts", "--out", outputRoot, "--single", "--http-only", "--no-sitemap", "--control-url", controlUrl, url,
+      "dist/main.js", "--out", outputRoot, "--single", "--http-only", "--no-sitemap", "--control-url", controlUrl, url,
     ],
     stdout: "piped",
     stderr: "piped",
   }).output();
 }
 
-Deno.test({
-  name: "three grab processes share an external Chromium without shutting it down",
-  timeout: 360_000,
-  fn: async () => {
-    const root = await Deno.makeTempDir({ dir: repository_work_dir(), prefix: "grab-shared-browser-processes-" });
+test("three grab processes share an external Chromium without shutting it down", async () => {
+    const root = await node_make_temp_dir({ dir: repository_work_dir(), prefix: "grab-shared-browser-processes-" });
     const body = `<!doctype html><title>shared browser</title><p>${"0123456789".repeat(60)}</p>`;
-    const server = serve(async (request) => {
+    const server = await serve(async (request) => {
       await new Promise((resolve) => setTimeout(resolve, 500));
       return new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } });
     });
     let browser: ExternalBrowser | undefined;
     try {
       browser = await startExternalBrowser(`${root}/browser-profile`);
-      const grabs: Array<{ readonly path: string; readonly outputRoot: string; readonly result: Promise<Deno.CommandOutput> }> = [];
+      const grabs: Array<{ readonly path: string; readonly outputRoot: string; readonly result: Promise<NodeCommandOutput> }> = [];
       for (const path of ["a", "b", "c"]) {
         if (grabs.length > 0) await new Promise((resolve) => setTimeout(resolve, 1_000));
         const outputRoot = `${root}/output-${path}`;
@@ -86,14 +83,13 @@ Deno.test({
         const output = `${decoder.decode(result.stdout)}\n${decoder.decode(result.stderr)}`;
         assert(result.code === 0, `grab for /${grab.path} failed (${result.code})\n${output}`);
         const page = `${grab.outputRoot}/127.0.0.1/${grab.path}/index.html`;
-        assert(await Deno.stat(page).then((info) => info.isFile).catch(() => false), `missing captured /${grab.path} page\n${output}`);
+        assert(await node_read_file_info(page).then((info) => info.isFile()).catch(() => false), `missing captured /${grab.path} page\n${output}`);
       }
       const response = await fetch(`${browser.controlUrl}/json/version`, { signal: AbortSignal.timeout(2_000) });
       assert(response.ok, "a grab process terminated the externally owned Chromium");
     } finally {
       if (browser !== undefined) await stopBrowser(browser.child);
       await server.close();
-      await Deno.remove(root, { recursive: true });
+      await node_remove(root, { recursive: true });
     }
-  },
-});
+  }, 360_000);

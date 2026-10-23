@@ -1,8 +1,9 @@
+import { NodeCommand, node_make_temp_dir, node_read_text_file, node_remove } from "../support.ts";
 import { DatabaseSync } from "node:sqlite";
 import { default_chromium_binary } from "shadowdriver";
 import { assert, repository_work_dir } from "../support.ts";
 
-const networkEnabled = Deno.env.get("GRAB_RUN_NETWORK_TESTS") === "1";
+const networkEnabled = process.env.GRAB_RUN_NETWORK_TESTS === "1";
 
 interface CaptureEvidence {
   readonly html: string;
@@ -13,11 +14,10 @@ interface CaptureEvidence {
 
 async function capture_adblock_tester(root: string, useUblock: boolean): Promise<CaptureEvidence> {
   const binary = await default_chromium_binary();
-  const output = await new Deno.Command(Deno.execPath(), {
+  const output = await new NodeCommand(process.execPath, {
     cwd: new URL("../../", import.meta.url),
     args: [
-      "run", "--allow-read", "--allow-write", "--allow-net", "--allow-env", "--allow-run", "--allow-sys",
-      "src/main.ts", "--out", `${root}/mirrors`, "--profile-root", `${root}/browser`, "--binary", binary,
+      "dist/main.js", "--out", `${root}/mirrors`, "--profile-root", `${root}/browser`, "--binary", binary,
       ...(useUblock ? [] : ["--no-ublock"]), "--force", "--single", "adblock-tester.com",
     ],
     stdout: "piped",
@@ -26,13 +26,13 @@ async function capture_adblock_tester(root: string, useUblock: boolean): Promise
   const stdout = new TextDecoder().decode(output.stdout);
   const stderr = new TextDecoder().decode(output.stderr);
   assert(output.code === 0, `${stdout}\n${stderr}`);
-  const profile = JSON.parse(await Deno.readTextFile(`${root}/browser/profile/Default/Preferences`)) as {
+  const profile = JSON.parse(await node_read_text_file(`${root}/browser/profile/Default/Preferences`)) as {
     extensions?: { ui?: { developer_mode?: boolean }; settings?: Record<string, { state?: number; disable_reasons?: number; path?: string }> };
   };
   const database = new DatabaseSync(`${root}/mirrors/adblock-tester.com/_grab/state.db`, { readOnly: true });
   try {
     return {
-      html: await Deno.readTextFile(`${root}/mirrors/adblock-tester.com/index.html`),
+      html: await node_read_text_file(`${root}/mirrors/adblock-tester.com/index.html`),
       extensions: database.prepare("SELECT name,version FROM browser_extensions ORDER BY name").all() as { name: string; version: string }[],
       extensionIds: database.prepare("SELECT extension_id FROM browser_observed_extension_ids ORDER BY extension_id").all()
         .map((row) => (row as { extension_id: string }).extension_id),
@@ -44,12 +44,8 @@ async function capture_adblock_tester(root: string, useUblock: boolean): Promise
   } finally { database.close(); }
 }
 
-Deno.test({
-  name: "uBlock capture blocks adblock tester results",
-  ignore: !networkEnabled,
-  timeout: 300_000,
-  fn: async () => {
-    const root = await Deno.makeTempDir({ dir: repository_work_dir(), prefix: "grab-network-ublock-" });
+test.skipIf(!networkEnabled)("uBlock capture blocks adblock tester results", async () => {
+    const root = await node_make_temp_dir({ dir: repository_work_dir(), prefix: "grab-network-ublock-" });
     try {
       const evidence = await capture_adblock_tester(root, true);
       const { html } = evidence;
@@ -61,23 +57,17 @@ Deno.test({
       assert(!statuses.includes("likelyUnblocked"), `captured page contains likely-unblocked results: ${JSON.stringify(statuses)}`);
       assert(statuses.includes("likelyBlocked"), `likely-blocked result is missing: ${JSON.stringify(statuses)}`);
     } finally {
-      await Deno.remove(root, { recursive: true });
+      await node_remove(root, { recursive: true });
     }
-  },
-});
+  }, 300_000);
 
-Deno.test({
-  name: "capture without uBlock leaves adblock tester results unblocked",
-  ignore: !networkEnabled,
-  timeout: 300_000,
-  fn: async () => {
-    const root = await Deno.makeTempDir({ dir: repository_work_dir(), prefix: "grab-network-no-ublock-" });
+test.skipIf(!networkEnabled)("capture without uBlock leaves adblock tester results unblocked", async () => {
+    const root = await node_make_temp_dir({ dir: repository_work_dir(), prefix: "grab-network-no-ublock-" });
     try {
       const { html } = await capture_adblock_tester(root, false);
       assert(
         html.includes('data-status="unblocked"') || html.includes('data-status="likelyUnblocked"'),
         "disabling uBlock did not produce an unblocked result",
       );
-    } finally { await Deno.remove(root, { recursive: true }); }
-  },
-});
+    } finally { await node_remove(root, { recursive: true }); }
+  }, 300_000);

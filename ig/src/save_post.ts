@@ -1,3 +1,6 @@
+import { is_system_error } from "./system_error.ts";
+import * as fs from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { dirname, basename } from "node:path";
 import { add_profile_post, transaction, upsert_post } from "./db.ts";
@@ -8,6 +11,13 @@ import { API_USER_AGENT } from "./web_api.ts";
 import { check_abort, InstagramHttpError, RateLimitError } from "./errors.ts";
 import type { ProfileScope, Reporter, ScrapedPost } from "./types.ts";
 import { reporter } from "./types.ts";
+
+async function make_temp_file(directory: string, prefix: string): Promise<string> {
+  const path = `${directory}/${prefix}${randomUUID()}`;
+  const file = await fs.open(path, "wx");
+  await file.close();
+  return path;
+}
 
 export interface SaveOptions {
   readonly media_dir?: string;
@@ -43,10 +53,10 @@ export function validate_downloaded_bytes(body: Uint8Array, destination: string)
 
 export async function atomic_write(destination: string, body: Uint8Array, signal?: AbortSignal): Promise<void> {
   check_abort(signal);
-  await Deno.mkdir(dirname(destination), { recursive: true });
-  const pending = await Deno.makeTempFile({ dir: dirname(destination), prefix: `.${basename(destination)}.` });
-  try { await Deno.writeFile(pending, body); check_abort(signal); await Deno.rename(pending, destination); }
-  finally { await Deno.remove(pending).catch((error) => { if (!(error instanceof Deno.errors.NotFound)) throw error; }); }
+  await fs.mkdir(dirname(destination), { recursive: true });
+  const pending = await make_temp_file(dirname(destination), `.${basename(destination)}.`);
+  try { await fs.writeFile(pending, body); check_abort(signal); await fs.rename(pending, destination); }
+  finally { await fs.rm(pending).catch((error) => { if (!(is_system_error(error, "ENOENT"))) throw error; }); }
 }
 
 /** Download staging precedes the synchronous database transaction; promotion follows it so interrupted saves remain pending. */
@@ -78,10 +88,10 @@ export async function save_post(db: DatabaseSync, post: ScrapedPost, options: Sa
       body ??= await download_bytes(url, options.signal, options.on_rate_limit);
       check_abort(options.signal);
       validate_downloaded_bytes(body, destination);
-      await Deno.mkdir(dirname(destination), { recursive: true });
-      const pending = await Deno.makeTempFile({ dir: dirname(destination), prefix: `.${basename(destination)}.pending.` });
+      await fs.mkdir(dirname(destination), { recursive: true });
+      const pending = await make_temp_file(dirname(destination), `.${basename(destination)}.pending.`);
       staged.push({ pending, destination });
-      await Deno.writeFile(pending, body);
+      await fs.writeFile(pending, body);
       output.progress(`download finished file ${idx + 1}/${post.media_urls.length}`);
     }));
     const failed = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
@@ -97,9 +107,9 @@ export async function save_post(db: DatabaseSync, post: ScrapedPost, options: Sa
     db.exec("PRAGMA wal_checkpoint(PASSIVE)");
     output.progress("database write finished");
     output.progress("file promotion started");
-    for (const { pending, destination } of staged) { check_abort(options.signal); await Deno.rename(pending, destination); }
+    for (const { pending, destination } of staged) { check_abort(options.signal); await fs.rename(pending, destination); }
     output.progress("file promotion finished");
   } finally {
-    await Promise.all(staged.map(({ pending }) => Deno.remove(pending).catch((error) => { if (!(error instanceof Deno.errors.NotFound)) throw error; })));
+    await Promise.all(staged.map(({ pending }) => fs.rm(pending).catch((error) => { if (!(is_system_error(error, "ENOENT"))) throw error; })));
   }
 }

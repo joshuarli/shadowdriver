@@ -1,3 +1,4 @@
+import { node_make_temp_dir, node_read_directory, node_read_file, node_read_text_file, node_remove } from "./support.ts";
 import { BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, Pool, RenderError, RenderPolicy, VisualStabilityMode } from "../mod.ts";
 import { RenderTrace } from "../src/debug_trace.ts";
 import { CdpPeer, assert, equal, rejects } from "./support.ts";
@@ -11,13 +12,13 @@ function options(peer: CdpPeer, traceDir: string): BrowserOptions {
 
 async function trace_file(directory: string): Promise<{ path: string; trace: Record<string, unknown> }> {
   const entries = [];
-  for await (const entry of Deno.readDir(directory)) if (entry.name.endsWith(".json")) entries.push(entry.name);
+  for await (const entry of node_read_directory(directory)) if (entry.name.endsWith(".json")) entries.push(entry.name);
   assert(entries.length === 1);
   const path = `${directory}/${entries[0]}`;
-  return { path, trace: JSON.parse(await Deno.readTextFile(path)) as Record<string, unknown> };
+  return { path, trace: JSON.parse(await node_read_text_file(path)) as Record<string, unknown> };
 }
 
-Deno.test("RenderTrace bounds events and records elapsed time and phase context", () => {
+test("RenderTrace bounds events and records elapsed time and phase context", () => {
   const trace = new RenderTrace();
   trace.bindTarget("target", "session");
   trace.phase("navigation");
@@ -29,7 +30,7 @@ Deno.test("RenderTrace bounds events and records elapsed time and phase context"
   assert(typeof data.elapsedMs === "number" && data.elapsedMs >= 0);
 });
 
-Deno.test("RenderTrace records transient navigation retry details", () => {
+test("RenderTrace records transient navigation retry details", () => {
   const trace = new RenderTrace();
   trace.retry(1, "chromium", "page did not reach a complete HTTP document after navigation");
   const events = trace.toJSON("https://example.com/", "", {} as never, "policy").events as Array<Record<string, unknown>>;
@@ -41,9 +42,9 @@ Deno.test("RenderTrace records transient navigation retry details", () => {
   }]);
 });
 
-Deno.test("failed render trace preserves CDP event data and browser context", async () => {
-  const directory = await Deno.makeTempDir({ prefix: "shadowdriver-ts-trace-events-" });
-  const peer = new CdpPeer((command, peer, socket) => {
+test("failed render trace preserves CDP event data and browser context", async () => {
+  const directory = await node_make_temp_dir({ prefix: "shadowdriver-ts-trace-events-" });
+  const peer = await CdpPeer.start((command, peer, socket) => {
     if (command.method === "Page.navigate") {
       const session = command.sessionId;
       const url = String(command.params.url);
@@ -93,18 +94,18 @@ Deno.test("failed render trace preserves CDP event data and browser context", as
     equal(frameNavigations.length, 1);
     equal(frameNavigations[0]?.url, "https://example.com/");
     assert(events.every((event) => typeof event.tsMs === "number" && event.tsMs >= 0));
-  } finally { await pool.terminate(); await peer.close(); await Deno.remove(directory, { recursive: true }); }
+  } finally { await pool.terminate(); await peer.close(); await node_remove(directory, { recursive: true }); }
 });
 
-Deno.test("strict visual screenshots are persisted when a later capture step fails", async () => {
-  const directory = await Deno.makeTempDir({ prefix: "shadowdriver-ts-trace-screenshots-" });
+test("strict visual screenshots are persisted when a later capture step fails", async () => {
+  const directory = await node_make_temp_dir({ prefix: "shadowdriver-ts-trace-screenshots-" });
   const screenshot = new Uint8Array(24);
   screenshot.set([137, 80, 78, 71, 13, 10, 26, 10]);
   screenshot.set([73, 72, 68, 82], 12);
   new DataView(screenshot.buffer).setUint32(16, 1);
   new DataView(screenshot.buffer).setUint32(20, 1);
   const encodedScreenshot = btoa(String.fromCharCode(...screenshot));
-  const peer = new CdpPeer((command, peer, socket) => {
+  const peer = await CdpPeer.start((command, peer, socket) => {
     if (command.method === "Page.captureScreenshot") {
       peer.reply(command, socket, { data: encodedScreenshot });
       return;
@@ -119,9 +120,9 @@ Deno.test("strict visual screenshots are persisted when a later capture step fai
   const policy = new RenderPolicy({ settle: 0, scroll: false, visual_stability: VisualStabilityMode.STRICT_SCREENSHOT });
   try {
     await rejects(() => pool.render("https://example.com/", policy), (error) => error instanceof RenderError);
-    assert((await Deno.readFile(`${directory}/screenshot-0.png`)).join(",") === screenshot.join(","));
-    assert((await Deno.readFile(`${directory}/screenshot-1.png`)).join(",") === screenshot.join(","));
+    assert((await node_read_file(`${directory}/screenshot-0.png`)).join(",") === screenshot.join(","));
+    assert((await node_read_file(`${directory}/screenshot-1.png`)).join(",") === screenshot.join(","));
     const { trace } = await trace_file(directory);
     assert((trace.events as Array<Record<string, unknown>>).some((event) => event.method === "visual_stability_checked"));
-  } finally { await pool.terminate(); await peer.close(); await Deno.remove(directory, { recursive: true }); }
+  } finally { await pool.terminate(); await peer.close(); await node_remove(directory, { recursive: true }); }
 });

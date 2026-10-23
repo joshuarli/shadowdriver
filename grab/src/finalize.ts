@@ -1,3 +1,4 @@
+import * as fs from "node:fs/promises";
 /** Narrow, manifest-backed final mirror pass.
  *
  * Image decoding/encoding and HTML/CSS parsing are supplied by the caller.
@@ -116,7 +117,7 @@ async function run_inner(root: string, state: FinalizationState, codec: Finaliza
     const source_path = await mirror_file(root, resource.local_path);
     let source_bytes: Uint8Array;
     try {
-      source_bytes = await Deno.readFile(source_path);
+      source_bytes = await fs.readFile(source_path);
     } catch (error) {
       summary.images_skipped++;
       summary.images_kept_original++;
@@ -168,7 +169,7 @@ async function run_inner(root: string, state: FinalizationState, codec: Finaliza
     if (conversion.was_encoded) {
       summary.bytes_saved += Math.max((await file_size(root, conversion.source)) - size, 0);
     }
-    try { await Deno.remove(await mirror_file(root, conversion.source)); } catch { /* A stale original is harmless. */ }
+    try { await fs.rm(await mirror_file(root, conversion.source)); } catch { /* A stale original is harmless. */ }
   }
 
   const final_resources = state.completed_resources();
@@ -218,7 +219,7 @@ export async function image_candidates(
   for (const resource of resources) {
     if (resource.kind !== "asset" || !referenced.has(resource.local_path) || !nominal_image_resource(resource)) continue;
     try {
-      const data = await Deno.readFile(await mirror_file(root, resource.local_path));
+      const data = await fs.readFile(await mirror_file(root, resource.local_path));
       if (["jpeg", "png", "webp"].includes(codec.sniff_image(data))) candidates.push(resource);
     } catch { /* Missing or unreadable assets stay as captured. */ }
   }
@@ -242,13 +243,13 @@ async function recover_interrupted_conversions(
   for (const resource of resources) {
     if (resource.kind !== "asset" || referenced.has(resource.local_path) || !nominal_image_resource(resource)) continue;
     let source_bytes: Uint8Array;
-    try { source_bytes = await Deno.readFile(await mirror_file(root, resource.local_path)); } catch { continue; }
+    try { source_bytes = await fs.readFile(await mirror_file(root, resource.local_path)); } catch { continue; }
     const source_format = codec.sniff_image(source_bytes);
     if (!["jpeg", "png", "webp"].includes(source_format)) continue;
     for (const destination of await recovery_destinations(resource.local_path, resource.key)) {
       if (!referenced.has(destination)) continue;
       let data: Uint8Array;
-      try { data = await Deno.readFile(await mirror_file(root, destination)); } catch { continue; }
+      try { data = await fs.readFile(await mirror_file(root, destination)); } catch { continue; }
       if (codec.sniff_image(data) !== "webp") continue;
       recovered.push({
         key: resource.key,
@@ -304,7 +305,7 @@ async function rewrite_references(
     if (!is_textual_resource(resource)) continue;
     const path = await mirror_file(root, resource.local_path);
     let input: string;
-    try { input = await Deno.readTextFile(path); } catch (error) {
+    try { input = await fs.readFile(path, "utf8"); } catch (error) {
       throw new FinalizeError(`read finalization reference file ${path}: ${error_message(error)}`);
     }
     const map_reference = (raw: string): string | null => {
@@ -323,7 +324,7 @@ async function rewrite_references(
 }
 
 async function file_size(root: string, local: string): Promise<number> {
-  try { return (await Deno.stat(await mirror_file(root, local))).size; } catch { return 0; }
+  try { return (await fs.stat(await mirror_file(root, local))).size; } catch { return 0; }
 }
 
 function is_smaller(candidate: Uint8Array, original: Uint8Array): boolean {

@@ -1,17 +1,16 @@
 # Instagram archiver for TypeScript
 
-The Deno and TypeScript Instagram archiver lives in this repository's `ig/`
+The TypeScript Instagram archiver lives in this repository's `ig/`
 directory. It uses the sibling `ts/` Shadowdriver SDK to drive Chromium over
-CDP. Rust and a separate Node installation are not needed at runtime.
+CDP. Node.js 26 and Chromium are required at runtime.
 
 ## Setup
 
-Install Deno and Chromium. Run `make install` from the repository root to
-bootstrap pnpm, install dependencies in all packages, and place the `ig` and
-`grab` shims under `~/.local/bin`. Set `PREFIX` to change the install prefix,
-or `BIN_DIR` to choose another command directory. Add that directory to `PATH`
-if needed. Deno resolves `effect` relative to the importing Shadowdriver files,
-so `ig/` and `ts/` each need their own `node_modules`.
+Install pnpm 12.15.0 and Chromium. Run `make install` from the repository root
+to install dependencies in all packages and place the `ig` and `grab` shims
+under `~/.local/bin`. Set `PREFIX` to change the install prefix, or `BIN_DIR`
+to choose another command directory. Add that directory to `PATH` if needed.
+Each TypeScript package has its own manifest and lockfile.
 Browser commands check Chromium before starting. Video downloads and archive
 builds also check for FFmpeg 9 or newer; builds verify that it can generate
 WebP thumbnails, using `sips` or `cwebp` when FFmpeg lacks `libwebp`. Run
@@ -19,7 +18,6 @@ WebP thumbnails, using `sips` or `cwebp` when FFmpeg lacks `libwebp`. Run
 Set `SHADOWDRIVER_CHROMIUM_BINARY` to choose a Chromium executable.
 
 ```sh
-export PATH="$HOME/.deno/bin:$PATH"
 make -C ~/d/shadowdriver install
 ig login
 ig scan @username
@@ -35,8 +33,7 @@ their tabs and terminate their managed
 Chromium process when the command finishes. Ctrl-C cancels browser work,
 downloads, and owned media subprocesses before cleanup.
 
-Deno supplies the runtime and permission boundary. pnpm installs the locked
-dependencies.
+Node.js supplies the runtime. pnpm installs the locked dependencies.
 
 ## Commands
 

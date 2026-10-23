@@ -1,4 +1,6 @@
+import { is_system_error } from "./system_error.ts";
 import { default_chromium_binary } from "shadowdriver";
+import { command_output as run_output } from "./subprocess.ts";
 
 export interface PreflightOptions {
   readonly browser?: boolean;
@@ -7,10 +9,10 @@ export interface PreflightOptions {
 }
 
 async function command_output(binary: string, args: readonly string[]): Promise<string> {
-  let result: Deno.CommandOutput;
-  try { result = await new Deno.Command(binary, { args: [...args], stdout: "piped", stderr: "piped" }).output(); }
+  let result: Awaited<ReturnType<typeof run_output>>;
+  try { result = await run_output(binary, args); }
   catch (error) {
-    if (error instanceof Deno.errors.NotFound) throw new Error(`${binary} is required but was not found`);
+    if (is_system_error(error, "ENOENT")) throw new Error(`${binary} is required but was not found`);
     throw error;
   }
   const output = new TextDecoder().decode(result.stdout).trim();
@@ -39,7 +41,7 @@ async function check_ffmpeg(thumbnails: boolean): Promise<string[]> {
   const encoders = await command_output("ffmpeg", ["-hide_banner", "-encoders"]);
   if (/\blibwebp\b/.test(encoders)) return checked;
   if (!/\bmjpeg\b/.test(encoders)) throw new Error("ffmpeg has neither libwebp nor mjpeg encoders; thumbnails cannot be generated");
-  if (Deno.build.os === "darwin") {
+  if (process.platform === "darwin") {
     try {
       const formats = await command_output("sips", ["--formats"]);
       if (formats.split("\n").some((line) => /webp/i.test(line) && line.includes("Writable"))) {
@@ -47,7 +49,7 @@ async function check_ffmpeg(thumbnails: boolean): Promise<string[]> {
         return checked;
       }
     } catch (error) {
-      if (!(error instanceof Deno.errors.NotFound)) throw error;
+      if (!(is_system_error(error, "ENOENT"))) throw error;
     }
   }
   await command_output("cwebp", ["-version"]);

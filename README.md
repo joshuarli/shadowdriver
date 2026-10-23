@@ -1,6 +1,6 @@
 # shadowdriver
 
-Headless Chromium automation for Rust, Python, and Deno TypeScript callers. It drives Chromium directly through CDP; Selenium and a WebDriver server are not required.
+Headless Chromium automation for Rust, Python, and Node.js TypeScript callers. It drives Chromium directly through CDP; Selenium and a WebDriver server are not required.
 
 Chromium is installed separately. Set `SHADOWDRIVER_CHROMIUM_BINARY` to its executable path when it is not found automatically.
 
@@ -37,13 +37,13 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 ```
 
-## Deno TypeScript
+## Node.js TypeScript
 
-Install Deno 2 and run `make install` to install the package dependencies and
-the `ig` and `grab` commands under `~/.local/bin`. Set `PREFIX` to change the
-install prefix, or `BIN_DIR` to choose another command directory. Add that
-directory to `PATH` if needed. The SDK is source in this repository. Import
-`./mod.ts` from a file in `ts/`:
+Install Node.js 26, pnpm 12.15.0, and Chromium. Run `make install` to install
+the package dependencies and the `ig` and `grab` commands under `~/.local/bin`.
+Set `PREFIX` to change the install prefix, or `BIN_DIR` to choose another
+command directory. Add that directory to `PATH` if needed. The SDK is in the
+`ts/` package:
 
 ```sh
 make install
@@ -52,7 +52,7 @@ ig login
 ```
 
 ```ts
-import { browser_session } from "./mod.ts";
+import { browser_session } from "shadowdriver";
 
 await using session = browser_session({ headless: true });
 const [browser, tab] = await session.enter();
@@ -62,10 +62,11 @@ await tab.close();
 await browser.close();
 ```
 
-Save the example as `example.ts` in `ts/` and run it with:
+Save the example as `example.mjs` in `ts/` and run it with:
 
 ```sh
-deno run --allow-run --allow-env --allow-read --allow-write --allow-net example.ts
+pnpm --dir ts run build
+node ts/example.mjs
 ```
 
 See the [TypeScript user guide](ts/README.md) for SDK details.

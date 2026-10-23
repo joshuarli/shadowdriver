@@ -1,3 +1,4 @@
+import { node_make_temp_dir, node_mkdir, node_remove, node_write_file } from "./support.ts";
 import { DatabaseSync } from "node:sqlite";
 import { clear_failure, init_db, is_done, record_failure, save_profile_shortids, stored_post, upsert_post } from "../src/db.ts";
 import { media_path } from "../src/media.ts";
@@ -12,11 +13,11 @@ function equal<T>(actual: T, expected: T): void {
 }
 
 async function temp_path(): Promise<string> {
-  const directory = await Deno.makeTempDir();
+  const directory = await node_make_temp_dir();
   return `${directory}/instagram.db`;
 }
 
-Deno.test("database schema supports scoped membership and migrations from the legacy schema", async () => {
+test("database schema supports scoped membership and migrations from the legacy schema", async () => {
   const path = await temp_path();
   const old = new DatabaseSync(path);
   old.exec(`CREATE TABLE post(shortid TEXT PRIMARY KEY,username TEXT,caption TEXT,post_type TEXT,scraped_at INTEGER) WITHOUT ROWID;
@@ -36,7 +37,7 @@ Deno.test("database schema supports scoped membership and migrations from the le
   } finally { db.close(); }
 });
 
-Deno.test("database migration recovers memberships from a stranded old table", async () => {
+test("database migration recovers memberships from a stranded old table", async () => {
   const path = await temp_path();
   const old = new DatabaseSync(path);
   old.exec(`CREATE TABLE post(shortid TEXT PRIMARY KEY,username TEXT,caption TEXT,post_type TEXT,scraped_at INTEGER) WITHOUT ROWID;
@@ -55,7 +56,7 @@ Deno.test("database migration recovers memberships from a stranded old table", a
   } finally { db.close(); }
 });
 
-Deno.test("invalid saved scope aborts migration without changing the old table", async () => {
+test("invalid saved scope aborts migration without changing the old table", async () => {
   const path = await temp_path();
   const old = new DatabaseSync(path);
   old.exec(`CREATE TABLE post(shortid TEXT PRIMARY KEY,username TEXT,caption TEXT,post_type TEXT,scraped_at INTEGER) WITHOUT ROWID;
@@ -74,7 +75,7 @@ Deno.test("invalid saved scope aborts migration without changing the old table",
   } finally { check.close(); }
 });
 
-Deno.test("foreign-key copy failure rolls the membership migration back", async () => {
+test("foreign-key copy failure rolls the membership migration back", async () => {
   const path = await temp_path();
   const old = new DatabaseSync(path);
   old.exec(`PRAGMA foreign_keys=OFF;
@@ -92,7 +93,7 @@ Deno.test("foreign-key copy failure rolls the membership migration back", async 
   } finally { check.close(); }
 });
 
-Deno.test("failure migration validates scope and consolidates unresolved duplicates", async () => {
+test("failure migration validates scope and consolidates unresolved duplicates", async () => {
   const path = await temp_path();
   const old = new DatabaseSync(path);
   old.exec(`CREATE TABLE post(shortid TEXT PRIMARY KEY) WITHOUT ROWID;
@@ -110,7 +111,7 @@ Deno.test("failure migration validates scope and consolidates unresolved duplica
   } finally { db.close(); }
 });
 
-Deno.test("invalid failure scope aborts migration without changing the old table", async () => {
+test("invalid failure scope aborts migration without changing the old table", async () => {
   const path = await temp_path();
   const old = new DatabaseSync(path);
   old.exec(`CREATE TABLE post(shortid TEXT PRIMARY KEY) WITHOUT ROWID;
@@ -127,35 +128,35 @@ Deno.test("invalid failure scope aborts migration without changing the old table
   } finally { check.close(); }
 });
 
-Deno.test("completion checks metadata presence and nonempty files while accepting sparse rows and legacy paths", async () => {
+test("completion checks metadata presence and nonempty files while accepting sparse rows and legacy paths", async () => {
   const db = init_db(":memory:");
-  const directory = await Deno.makeTempDir();
+  const directory = await node_make_temp_dir();
   const scope: ProfileScope = { username: "alice", saved: "profile" };
   try {
     db.exec("INSERT INTO post(shortid,username,post_type,scraped_at) VALUES('POST1','alice','carousel',NULL)");
     db.exec("INSERT INTO profile_post(username,saved,shortid,seen_at,seq) VALUES('alice',0,'POST1',1,0)");
     db.prepare("INSERT INTO media(shortid,idx,url) VALUES('POST1',2,'https://cdn/image.jpg')").run();
     const file = media_path("POST1", "carousel", 2, 1, directory, "https://cdn/image.jpg", "alice");
-    await Deno.mkdir(`${directory}/by-profile/alice`, { recursive: true });
-    await Deno.writeFile(file, new Uint8Array([1]));
+    await node_mkdir(`${directory}/by-profile/alice`, { recursive: true });
+    await node_write_file(file, new Uint8Array([1]));
     assert(is_done(db, "POST1", directory, scope));
-    await Deno.remove(file);
+    await node_remove(file);
     const legacy = media_path("POST1", "carousel", 2, 1, directory, "https://cdn/image.jpg");
-    await Deno.mkdir(`${directory}/t1`, { recursive: true });
-    await Deno.writeFile(legacy, new Uint8Array([1]));
+    await node_mkdir(`${directory}/t1`, { recursive: true });
+    await node_write_file(legacy, new Uint8Array([1]));
     assert(is_done(db, "POST1", directory, scope));
-    await Deno.writeFile(legacy, new Uint8Array());
+    await node_write_file(legacy, new Uint8Array());
     assert(!is_done(db, "POST1", directory, scope));
     db.exec(`INSERT INTO post(shortid,username,post_type,scraped_at) VALUES('LEGACY1','alice','legacy',NULL);
       INSERT INTO profile_post(username,saved,shortid,seen_at,seq) VALUES('alice',0,'LEGACY1',1,1);
       INSERT INTO media VALUES('LEGACY1',0,'https://cdn/video.mp4');`);
     const inferred_video = media_path("LEGACY1", null, 0, 1, directory, "https://cdn/video.mp4", "alice");
-    await Deno.writeFile(inferred_video, new Uint8Array([1]));
+    await node_write_file(inferred_video, new Uint8Array([1]));
     assert(is_done(db, "LEGACY1", directory, scope));
   } finally { db.close(); }
 });
 
-Deno.test("profile scopes preserve saved membership and scan order", () => {
+test("profile scopes preserve saved membership and scan order", () => {
   const db = init_db(":memory:");
   try {
     equal(save_profile_shortids(db, { username: "alice", saved: "profile" }, ["POST1", "POST2"]), 2);
@@ -166,7 +167,7 @@ Deno.test("profile scopes preserve saved membership and scan order", () => {
   } finally { db.close(); }
 });
 
-Deno.test("repeated failures update one open record and cleared failures remain historical", () => {
+test("repeated failures update one open record and cleared failures remain historical", () => {
   const db = init_db(":memory:");
   const scope: ProfileScope = { username: "alice", saved: "profile" };
   try {
@@ -182,7 +183,7 @@ Deno.test("repeated failures update one open record and cleared failures remain 
   } finally { db.close(); }
 });
 
-Deno.test("post upsert replaces metadata, removes excess media rows, and rejects placeholders", () => {
+test("post upsert replaces metadata, removes excess media rows, and rejects placeholders", () => {
   const db = init_db(":memory:");
   try {
     upsert_post(db, { shortid: "POST1", username: "alice", caption: "first", post_type: "carousel", media_urls: ["https://cdn/one.jpg", "https://cdn/two.mp4"] });

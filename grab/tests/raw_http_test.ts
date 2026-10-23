@@ -1,12 +1,13 @@
+import { NodeConnection, node_is_error, node_listen, node_read_text_file } from "./support.ts";
 import { createSecureServer } from "node:http2";
 import { createServer as createHttpsServer } from "node:https";
 import { Downloader } from "../src/download.ts";
 import { RawHttpClient, RawHttpError, type RawResponse } from "../src/raw_http.ts";
 import { assert, equal, serve } from "./support.ts";
 
-Deno.test("raw HTTPS transport reuses HTTP/2 sessions and preserves compressed bytes", async () => {
-  const cert = await Deno.readTextFile(new URL("./fixtures/h2-cert.pem", import.meta.url));
-  const key = await Deno.readTextFile(new URL("./fixtures/h2-key.pem", import.meta.url));
+test("raw HTTPS transport reuses HTTP/2 sessions and preserves compressed bytes", async () => {
+  const cert = await node_read_text_file(new URL("./fixtures/h2-cert.pem", import.meta.url));
+  const key = await node_read_text_file(new URL("./fixtures/h2-key.pem", import.meta.url));
   const gzip = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00, 0x86, 0xa6, 0x10, 0x36, 0x05, 0x00, 0x00, 0x00]);
   const server = createSecureServer({ key, cert });
   let sessions = 0;
@@ -45,9 +46,9 @@ Deno.test("raw HTTPS transport reuses HTTP/2 sessions and preserves compressed b
   }
 });
 
-Deno.test("raw HTTPS opens a new HTTP/2 session after GOAWAY", async () => {
-  const cert = await Deno.readTextFile(new URL("./fixtures/h2-cert.pem", import.meta.url));
-  const key = await Deno.readTextFile(new URL("./fixtures/h2-key.pem", import.meta.url));
+test("raw HTTPS opens a new HTTP/2 session after GOAWAY", async () => {
+  const cert = await node_read_text_file(new URL("./fixtures/h2-cert.pem", import.meta.url));
+  const key = await node_read_text_file(new URL("./fixtures/h2-key.pem", import.meta.url));
   const server = createSecureServer({ key, cert });
   let sessions = 0;
   server.on("session", (session) => {
@@ -73,9 +74,9 @@ Deno.test("raw HTTPS opens a new HTTP/2 session after GOAWAY", async () => {
   }
 });
 
-Deno.test("raw HTTP/1 agents share and enforce a 32-socket idle budget", async () => {
-  const cert = await Deno.readTextFile(new URL("./fixtures/h2-cert.pem", import.meta.url));
-  const key = await Deno.readTextFile(new URL("./fixtures/h2-key.pem", import.meta.url));
+test("raw HTTP/1 agents share and enforce a 32-socket idle budget", async () => {
+  const cert = await node_read_text_file(new URL("./fixtures/h2-cert.pem", import.meta.url));
+  const key = await node_read_text_file(new URL("./fixtures/h2-key.pem", import.meta.url));
   const targets: Array<{ origin: string; connections(): number; close(): Promise<void> }> = [];
   const client = new RawHttpClient(cert);
   try {
@@ -111,9 +112,9 @@ Deno.test("raw HTTP/1 agents share and enforce a 32-socket idle budget", async (
   }
 });
 
-Deno.test("raw HTTP/1 and HTTP/2 share a 64-live-connection budget", async () => {
-  const cert = await Deno.readTextFile(new URL("./fixtures/h2-cert.pem", import.meta.url));
-  const key = await Deno.readTextFile(new URL("./fixtures/h2-key.pem", import.meta.url));
+test("raw HTTP/1 and HTTP/2 share a 64-live-connection budget", async () => {
+  const cert = await node_read_text_file(new URL("./fixtures/h2-cert.pem", import.meta.url));
+  const key = await node_read_text_file(new URL("./fixtures/h2-key.pem", import.meta.url));
   const http1 = await heldHttp1Server();
   const extraHttp1 = await rawHttpServer();
   const http2 = createSecureServer({ key, cert });
@@ -168,9 +169,9 @@ Deno.test("raw HTTP/1 and HTTP/2 share a 64-live-connection budget", async () =>
   }
 });
 
-Deno.test("raw HTTP/2 evicts the oldest idle session after the shared 32-session budget", async () => {
-  const cert = await Deno.readTextFile(new URL("./fixtures/h2-cert.pem", import.meta.url));
-  const key = await Deno.readTextFile(new URL("./fixtures/h2-key.pem", import.meta.url));
+test("raw HTTP/2 evicts the oldest idle session after the shared 32-session budget", async () => {
+  const cert = await node_read_text_file(new URL("./fixtures/h2-cert.pem", import.meta.url));
+  const key = await node_read_text_file(new URL("./fixtures/h2-key.pem", import.meta.url));
   const servers: Array<{ server: ReturnType<typeof createSecureServer>; origin: string; sessions: number }> = [];
   const client = new RawHttpClient(cert);
   try {
@@ -199,9 +200,9 @@ Deno.test("raw HTTP/2 evicts the oldest idle session after the shared 32-session
   }
 });
 
-Deno.test("raw HTTPS negotiates TLS 1.2 and TLS 1.3", async () => {
-  const cert = await Deno.readTextFile(new URL("./fixtures/h2-cert.pem", import.meta.url));
-  const key = await Deno.readTextFile(new URL("./fixtures/h2-key.pem", import.meta.url));
+test("raw HTTPS negotiates TLS 1.2 and TLS 1.3", async () => {
+  const cert = await node_read_text_file(new URL("./fixtures/h2-cert.pem", import.meta.url));
+  const key = await node_read_text_file(new URL("./fixtures/h2-key.pem", import.meta.url));
   for (const version of ["TLSv1.2", "TLSv1.3"] as const) {
     const server = createSecureServer({ key, cert, minVersion: version, maxVersion: version });
     server.on("request", (_request, response) => {
@@ -222,7 +223,7 @@ Deno.test("raw HTTPS negotiates TLS 1.2 and TLS 1.3", async () => {
   }
 });
 
-Deno.test("raw HTTP/1 transport pools a socket and preserves visible duplicate headers", async () => {
+test("raw HTTP/1 transport pools a socket and preserves visible duplicate headers", async () => {
   const server = await rawHttpServer();
   const client = new RawHttpClient();
   try {
@@ -248,7 +249,7 @@ Deno.test("raw HTTP/1 transport pools a socket and preserves visible duplicate h
   }
 });
 
-Deno.test("raw transport connects localhost names directly to either loopback family", async () => {
+test("raw transport connects localhost names directly to either loopback family", async () => {
   for (const address of ["::1", "127.0.0.1"]) {
     const server = await rawHttpServer({ hostname: address, closeAfterResponse: true });
     const client = new RawHttpClient();
@@ -273,7 +274,7 @@ Deno.test("raw transport connects localhost names directly to either loopback fa
   }
 });
 
-Deno.test("raw transport exposes response headers before the body arrives", async () => {
+test("raw transport exposes response headers before the body arrives", async () => {
   let releaseBody!: () => void;
   const bodyGate = new Promise<void>((resolve) => { releaseBody = resolve; });
   let notifyHeaders!: (status: number) => void;
@@ -301,7 +302,7 @@ Deno.test("raw transport exposes response headers before the body arrives", asyn
   }
 });
 
-Deno.test("Downloader metadata keeps ordered duplicates and visible ASCII only", async () => {
+test("Downloader metadata keeps ordered duplicates and visible ASCII only", async () => {
   const server = await rawHttpServer();
   const downloader = new Downloader({ httpOnly: true });
   try {
@@ -320,10 +321,10 @@ Deno.test("Downloader metadata keeps ordered duplicates and visible ASCII only",
   }
 });
 
-Deno.test("Downloader sends the non-default Host port without replaying response cookies", async () => {
+test("Downloader sends the non-default Host port without replaying response cookies", async () => {
   const cookies: Array<string | null> = [];
   const hosts: Array<string | null> = [];
-  const server = serve((request) => {
+  const server = await serve((request) => {
     cookies.push(request.headers.get("cookie"));
     hosts.push(request.headers.get("host"));
     return new Response("ok", { headers: { "set-cookie": "sid=secret; Path=/" } });
@@ -342,9 +343,9 @@ Deno.test("Downloader sends the non-default Host port without replaying response
   }
 });
 
-Deno.test("raw HTTPS falls back to HTTP/1 and reuses its pooled TLS socket", async () => {
-  const cert = await Deno.readTextFile(new URL("./fixtures/h2-cert.pem", import.meta.url));
-  const key = await Deno.readTextFile(new URL("./fixtures/h2-key.pem", import.meta.url));
+test("raw HTTPS falls back to HTTP/1 and reuses its pooled TLS socket", async () => {
+  const cert = await node_read_text_file(new URL("./fixtures/h2-cert.pem", import.meta.url));
+  const key = await node_read_text_file(new URL("./fixtures/h2-key.pem", import.meta.url));
   const server = createHttpsServer({ key, cert, ALPNProtocols: ["http/1.1"] }, (_request, response) => {
     response.writeHead(200, { "content-length": "2" });
     response.end("ok");
@@ -367,9 +368,9 @@ Deno.test("raw HTTPS falls back to HTTP/1 and reuses its pooled TLS socket", asy
   }
 });
 
-Deno.test("raw transport tags connection, response read, and timeout failures", async () => {
+test("raw transport tags connection, response read, and timeout failures", async () => {
   const client = new RawHttpClient();
-  const unused = Deno.listen({ hostname: "127.0.0.1", port: 0 });
+  const unused = await node_listen({ hostname: "127.0.0.1", port: 0 });
   assert(unused.addr.transport === "tcp");
   const unusedPort = unused.addr.port;
   unused.close();
@@ -406,10 +407,10 @@ async function rawBodyText(response: RawResponse): Promise<string> {
 
 async function rawHttpServer(options: { hostname?: string; response?: Uint8Array; delayMs?: number; closeAfterResponse?: boolean; headThenBody?: { head: Uint8Array; body: Uint8Array; bodyGate: Promise<void> } } = {}): Promise<{ origin: string; port: number; connections: number; paths: string[]; close(): Promise<void> }> {
   const hostname = options.hostname ?? "127.0.0.1";
-  const listener = Deno.listen({ hostname, port: 0 });
+  const listener = await node_listen({ hostname, port: 0 });
   assert(listener.addr.transport === "tcp");
   const paths: string[] = [];
-  const active = new Set<Deno.Conn>();
+  const active = new Set<NodeConnection>();
   let connections = 0;
   let failure: unknown;
   let closing = false;
@@ -421,14 +422,14 @@ async function rawHttpServer(options: { hostname?: string; response?: Uint8Array
         try {
           await serveHttp1Connection(connection, paths, options);
         } catch (error) {
-          if (!closing && !(error instanceof Deno.errors.BadResource)) failure = error;
+          if (!closing && !(node_is_error(error, "EBADF"))) failure = error;
         } finally {
           active.delete(connection);
           connection.close();
         }
       }
     } catch (error) {
-      if (!closing && !(error instanceof Deno.errors.BadResource)) failure = error;
+      if (!closing && !(node_is_error(error, "EBADF"))) failure = error;
     }
   })();
   return {
@@ -447,9 +448,9 @@ async function rawHttpServer(options: { hostname?: string; response?: Uint8Array
 }
 
 async function heldHttp1Server(): Promise<{ origin: string; waitForRequests(count: number): Promise<void>; release(path: string): void; releaseAll(): void; close(): Promise<void> }> {
-  const listener = Deno.listen({ hostname: "127.0.0.1", port: 0 });
+  const listener = await node_listen({ hostname: "127.0.0.1", port: 0 });
   assert(listener.addr.transport === "tcp");
-  const active = new Set<Deno.Conn>();
+  const active = new Set<NodeConnection>();
   const workers = new Set<Promise<void>>();
   const gates = new Map<string, Promise<void>>();
   const openGates = new Map<string, () => void>();
@@ -463,7 +464,7 @@ async function heldHttp1Server(): Promise<{ origin: string; waitForRequests(coun
     openGates.set(path, open);
     return gate;
   };
-  for (let index = 0; index < 64; index++) hold(`/held/${index}`);
+  for (let index = 0; index < 64; index++) void hold(`/held/${index}`);
   const defaultGate = hold("*");
   const serving = (async () => {
     try {
@@ -476,7 +477,7 @@ async function heldHttp1Server(): Promise<{ origin: string; waitForRequests(coun
             await (gates.get(path) ?? defaultGate);
             await writeBytes(connection, new TextEncoder().encode("HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nreleased"));
           } catch (error) {
-            if (!closing && !(error instanceof Deno.errors.BadResource)) failure = error;
+            if (!closing && !(node_is_error(error, "EBADF"))) failure = error;
           } finally {
             active.delete(connection);
             connection.close();
@@ -486,7 +487,7 @@ async function heldHttp1Server(): Promise<{ origin: string; waitForRequests(coun
         void worker.finally(() => workers.delete(worker));
       }
     } catch (error) {
-      if (!closing && !(error instanceof Deno.errors.BadResource)) failure = error;
+      if (!closing && !(node_is_error(error, "EBADF"))) failure = error;
     }
   })();
   return {
@@ -510,7 +511,7 @@ async function heldHttp1Server(): Promise<{ origin: string; waitForRequests(coun
   };
 }
 
-async function readHttpPath(connection: Deno.Conn): Promise<string> {
+async function readHttpPath(connection: NodeConnection): Promise<string> {
   let pending: Uint8Array<ArrayBufferLike> = new Uint8Array(0);
   let end = findHeaderEnd(pending);
   while (end < 0) {
@@ -526,7 +527,7 @@ async function readHttpPath(connection: Deno.Conn): Promise<string> {
   return path;
 }
 
-async function serveHttp1Connection(connection: Deno.Conn, paths: string[], options: { response?: Uint8Array; delayMs?: number; closeAfterResponse?: boolean; headThenBody?: { head: Uint8Array; body: Uint8Array; bodyGate: Promise<void> } }): Promise<void> {
+async function serveHttp1Connection(connection: NodeConnection, paths: string[], options: { response?: Uint8Array; delayMs?: number; closeAfterResponse?: boolean; headThenBody?: { head: Uint8Array; body: Uint8Array; bodyGate: Promise<void> } }): Promise<void> {
   let pending: Uint8Array<ArrayBufferLike> = new Uint8Array(0);
   for (;;) {
     let end = findHeaderEnd(pending);
@@ -579,7 +580,7 @@ function concatBytes(first: Uint8Array, second: Uint8Array): Uint8Array {
   return result;
 }
 
-async function writeBytes(connection: Deno.Conn, bytes: Uint8Array): Promise<void> {
+async function writeBytes(connection: NodeConnection, bytes: Uint8Array): Promise<void> {
   let offset = 0;
   while (offset < bytes.length) offset += await connection.write(bytes.subarray(offset));
 }

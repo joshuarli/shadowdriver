@@ -30,7 +30,7 @@ function video_url(): string {
   return `https://scontent.cdninstagram.com/video.mp4?efg=${efg}`;
 }
 
-Deno.test("browser rate-limit tracking preserves URL and retry delay and raises once", () => {
+test("browser rate-limit tracking preserves URL and retry delay and raises once", () => {
   const handlers = new Map<string, (event: unknown) => void>();
   const tab = { add_handler(method: string, handler: (event: unknown) => void) { handlers.set(method, handler); } };
   const reports: RateLimitError[] = [];
@@ -54,7 +54,7 @@ Deno.test("browser rate-limit tracking preserves URL and retry delay and raises 
   assert(reports.length === 1);
 });
 
-Deno.test("browser login guard recognizes the account login route", () => {
+test("browser login guard recognizes the account login route", () => {
   let rejected = false;
   try { raise_if_login("https://www.instagram.com/accounts/login/?next=/"); }
   catch (error) { rejected = String(error).includes("Instagram login required"); }
@@ -62,7 +62,7 @@ Deno.test("browser login guard recognizes the account login route", () => {
   raise_if_login("https://www.instagram.com/");
 });
 
-Deno.test("browser extension setup suppresses only expected uBlock setup errors", async () => {
+test("browser extension setup suppresses only expected uBlock setup errors", async () => {
   const options = { live: false, extensions: ["custom"], ublock: true, verbose: false };
   const original_error = console.error;
   console.error = () => undefined;
@@ -77,7 +77,7 @@ Deno.test("browser extension setup suppresses only expected uBlock setup errors"
   assert(observed === failure, String(observed));
 });
 
-Deno.test("image observation deduplicates Instagram originals and ignores non-image endpoints", () => {
+test("image observation deduplicates Instagram originals and ignores non-image endpoints", () => {
   let handler: ((event: unknown) => void) | undefined;
   const urls = observe_image_urls({ add_handler: (_method: string, callback: (event: unknown) => void) => { handler = callback; } } as never);
   const original = "https://scontent.cdninstagram.com/v/t51.2885-15/image.jpg?stp=dst-jpg_p1080x1080";
@@ -88,7 +88,7 @@ Deno.test("image observation deduplicates Instagram originals and ignores non-im
   assert(JSON.stringify(urls) === JSON.stringify([original]));
 });
 
-Deno.test("new browser tabs block the app's known noisy request", async () => {
+test("new browser tabs block the app's known noisy request", async () => {
   const blocks: unknown[] = [];
   const handlers = new Map<string, (event: unknown) => void>();
   const tab = {
@@ -109,7 +109,7 @@ Deno.test("new browser tabs block the app's known noisy request", async () => {
   assert(logs.length === 1 && logs[0]?.includes("HTTP 429") && logs[0]?.includes("POST1"));
 });
 
-Deno.test("tab setup failure remains primary when tab cleanup also fails", async () => {
+test("tab setup failure remains primary when tab cleanup also fails", async () => {
   const setup_error = new Error("request blocking failed");
   let close_calls = 0;
   const tab = {
@@ -126,7 +126,7 @@ Deno.test("tab setup failure remains primary when tab cleanup also fails", async
   assert(failure === setup_error && close_calls === 1, String(failure));
 });
 
-Deno.test("browser session cleanup preserves the operation error", async () => {
+test("browser session cleanup preserves the operation error", async () => {
   const primary = new Error("scrape failed");
   let close_calls = 0;
   const browser = { close: async () => { close_calls++; throw new Error("browser close failed"); } };
@@ -149,7 +149,7 @@ Deno.test("browser session cleanup preserves the operation error", async () => {
   assert(output.length === 1 && output[0]?.includes("browser close failed"));
 });
 
-Deno.test("tab acquisition failure closes the browser without replacing its cause", async () => {
+test("tab acquisition failure closes the browser without replacing its cause", async () => {
   const primary = new Error("tab setup failed");
   let close_calls = 0;
   const browser = { close: async () => { close_calls++; throw new Error("browser close failed"); } };
@@ -171,7 +171,7 @@ Deno.test("tab acquisition failure closes the browser without replacing its caus
   assert(output.length === 1 && output[0]?.includes("browser close failed"));
 });
 
-Deno.test("browser cancellation waits for active browser shutdown", async () => {
+test("browser cancellation waits for active browser shutdown", async () => {
   const controller = new AbortController();
   let shutdown_started!: () => void;
   let release_shutdown!: () => void;
@@ -210,7 +210,7 @@ Deno.test("browser cancellation waits for active browser shutdown", async () => 
   assert(failure === controller.signal.reason && finished);
 });
 
-Deno.test("live browser sessions connect in headful mode", async () => {
+test("live browser sessions connect in headful mode", async () => {
   let headless: boolean | undefined;
   const browser = { close: async () => undefined };
   await with_browser_effects(
@@ -223,7 +223,7 @@ Deno.test("live browser sessions connect in headful mode", async () => {
   assert(headless === false);
 });
 
-Deno.test("browser network diagnostics include failed HTTP and transport details", async () => {
+test("browser network diagnostics include failed HTTP and transport details", async () => {
   const handlers = new Map<string, (event: unknown) => void>();
   const tab = {
     block_requests: async () => undefined,
@@ -255,7 +255,7 @@ Deno.test("browser network diagnostics include failed HTTP and transport details
   assert(output.length === 2 && output[0]?.includes("HTTP 503") && output[1]?.includes("net::ERR_FAILED"));
 });
 
-Deno.test("blocked client errors stay silent unless verbose requests one notice per URL", async () => {
+test("blocked client errors stay silent unless verbose requests one notice per URL", async () => {
   const original_error = console.error;
   const output: string[] = [];
   console.error = (...values: unknown[]) => { output.push(values.join(" ")); };
@@ -287,7 +287,7 @@ Deno.test("blocked client errors stay silent unless verbose requests one notice 
   assert(Number(output.length) === 1 && output[0]?.includes("[ublock] cdn.example/script.js?token=1"));
 });
 
-Deno.test("video response bodies become complete captured tracks after loading finishes", async () => {
+test("video response bodies become complete captured tracks after loading finishes", async () => {
   const handlers = new Map<string, (event: unknown) => void>();
   const bytes = new Uint8Array([1, 2, 3, 4]);
   const body = btoa(String.fromCharCode(...bytes));
@@ -304,7 +304,7 @@ Deno.test("video response bodies become complete captured tracks after loading f
   assert(capture.is_complete(url) && capture.assemble(url)?.join(",") === bytes.join(","));
 });
 
-Deno.test("failed and unsuccessful video responses never become captured media", async () => {
+test("failed and unsuccessful video responses never become captured media", async () => {
   const handlers = new Map<string, (event: unknown) => void>();
   let body_reads = 0;
   const tab = {
@@ -323,7 +323,7 @@ Deno.test("failed and unsuccessful video responses never become captured media",
   assert(body_reads === 0 && !capture.is_complete(failed_url));
 });
 
-Deno.test("video response body failures are drained and left to the fallback path", async () => {
+test("video response body failures are drained and left to the fallback path", async () => {
   const handlers = new Map<string, (event: unknown) => void>();
   const tab = {
     add_handler: (method: string, handler: (event: unknown) => void) => { handlers.set(method, handler); },
@@ -340,7 +340,7 @@ Deno.test("video response body failures are drained and left to the fallback pat
   assert(!capture.is_complete([...bases][0]!));
 });
 
-Deno.test("video observation caps concurrent response-body reads at four", async () => {
+test("video observation caps concurrent response-body reads at four", async () => {
   const handlers = new Map<string, (event: unknown) => void>();
   const releases: Array<() => void> = [];
   let active_reads = 0;
@@ -369,7 +369,7 @@ Deno.test("video observation caps concurrent response-body reads at four", async
   await capture.drain();
 });
 
-Deno.test("video observation evicts the oldest unfinished request at its metadata limit", async () => {
+test("video observation evicts the oldest unfinished request at its metadata limit", async () => {
   const handlers = new Map<string, (event: unknown) => void>();
   const read_ids: string[] = [];
   const tab = {

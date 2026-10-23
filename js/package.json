@@ -1,16 +1,19 @@
 {
   "version": "0.1.0",
   "private": true,
-  "packageManager": "pnpm@11.0.2",
+  "packageManager": "pnpm@12.15.0",
   "scripts": {
     "build": "rm -rf generated && tsc -p tsconfig.json",
-    "check": "oxlint src && tsc --noEmit -p tsconfig.json",
-    "lint": "oxlint src",
+    "check": "pnpm run lint && pnpm run typecheck",
+    "lint": "oxlint --deny-warnings src",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "devDependencies": {
-    "oxlint": "1.83.0",
-    "oxlint-tsgolint": "7.0.2002",
+    "oxlint": "1.89.0",
+    "oxlint-tsgolint": "7.0.2005",
     "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=26.12.0"
   }
 }

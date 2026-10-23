@@ -19,7 +19,7 @@ function json(body: unknown, status = 200, headers: HeadersInit = {}): Response 
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
 }
 
-Deno.test("web API headers, authentication, URL validation, and HTTP error metadata match Python", async () => {
+test("web API headers, authentication, URL validation, and HTTP error metadata match Python", async () => {
   const headers = auth_headers({ csrftoken: "csrf", sessionid: "session", ds_user_id: "3" }, "https://www.instagram.com/alice/");
   assert(headers.Cookie === "csrftoken=csrf; ds_user_id=3; sessionid=session");
   assert(headers["X-CSRFToken"] === "csrf" && headers["X-IG-App-ID"] === "936619743392459");
@@ -67,7 +67,7 @@ Deno.test("web API headers, authentication, URL validation, and HTTP error metad
   assert(new InstagramHttpError("x", 429, 20_000).backoff_seconds() === 7200);
 });
 
-Deno.test("authenticated requests retry transient responses but never retry HTTP 429", async () => {
+test("authenticated requests retry transient responses but never retry HTTP 429", async () => {
   let attempts = 0;
   await with_fetch(async () => {
     attempts++;
@@ -84,7 +84,7 @@ Deno.test("authenticated requests retry transient responses but never retry HTTP
   assert(attempts === 1);
 });
 
-Deno.test("profile ID falls back to username feed for the rate-limited profile-info endpoint", async () => {
+test("profile ID falls back to username feed for the rate-limited profile-info endpoint", async () => {
   const urls: string[] = [];
   await with_fetch(async (input) => {
     const url = String(input);
@@ -96,7 +96,7 @@ Deno.test("profile ID falls back to username feed for the rate-limited profile-i
   assert(urls.length === 2 && urls[1]?.includes("feed/user/alice/username"));
 });
 
-Deno.test("profile ID rejects a missing user from both web endpoints", async () => {
+test("profile ID rejects a missing user from both web endpoints", async () => {
   await with_fetch(async () => json({ data: { user: null } }), async () => {
     let rejected = false;
     try { await profile_id("missing", { csrftoken: "c", sessionid: "s" }); }
@@ -105,7 +105,7 @@ Deno.test("profile ID rejects a missing user from both web endpoints", async () 
   });
 });
 
-Deno.test("timeline parsing handles image, video, carousel, placeholders, and usernames", () => {
+test("timeline parsing handles image, video, carousel, placeholders, and usernames", () => {
   const image = post_from_timeline_node({ code: "IMG1", media_type: 1, image_versions2: { candidates: [
     { url: "https://cdn/null.jpg", width: 1000, height: 1000 }, { url: "https://cdn/image.jpg", width: 800, height: 600 },
   ] } }, "alice");
@@ -120,7 +120,7 @@ Deno.test("timeline parsing handles image, video, carousel, placeholders, and us
   assert(post_from_timeline_node({ code: "BAD/ID", media_type: 1 }) === null);
 });
 
-Deno.test("timeline carousel keeps usable media when sibling items are missing", () => {
+test("timeline carousel keeps usable media when sibling items are missing", () => {
   const post = post_from_timeline_node({
     code: "PARTIAL1",
     media_type: 8,
@@ -136,7 +136,7 @@ Deno.test("timeline carousel keeps usable media when sibling items are missing",
   assert(post_from_timeline_node({ code: "EMPTY1", media_type: 1, image_versions2: { candidates: [{ url: "" }] } }) === null);
 });
 
-Deno.test("timeline requests paginate and translate malformed or failed responses", async () => {
+test("timeline requests paginate and translate malformed or failed responses", async () => {
   const urls: string[] = [];
   await with_fetch(async (input) => {
     urls.push(String(input));
@@ -166,7 +166,7 @@ Deno.test("timeline requests paginate and translate malformed or failed response
   });
 });
 
-Deno.test("following pagination deduplicates users and saves complete replacements transactionally", async () => {
+test("following pagination deduplicates users and saves complete replacements transactionally", async () => {
   const urls: string[] = [];
   await with_fetch(async (input) => {
     const url = String(input);
@@ -194,7 +194,7 @@ Deno.test("following pagination deduplicates users and saves complete replacemen
   });
 });
 
-Deno.test("following rejects repeated cursors and does not replace cached state after a failed page", async () => {
+test("following rejects repeated cursors and does not replace cached state after a failed page", async () => {
   await with_fetch(async (input) => {
     const url = String(input);
     if (url.includes("web_profile_info")) return json({ data: { user: { id: "123" } } });

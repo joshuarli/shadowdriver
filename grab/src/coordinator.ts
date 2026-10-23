@@ -1,3 +1,6 @@
+import { inspect } from "node:util";
+import { is_system_error } from "./system_error.ts";
+import * as fs from "node:fs/promises";
 /** Process-level lifecycle for one or more independent site crawls. */
 import { DatabaseSync } from "node:sqlite";
 import { BrowserCommonOptions, BrowserError, BrowserOptions, Pool } from "shadowdriver";
@@ -95,7 +98,7 @@ async function run_coordinated(
     if (roots.has(root)) throw new TypeError(`website seeds share output directory: ${host}`);
     roots.add(root);
   }
-  await Deno.mkdir(outputRoot, { recursive: true });
+  await fs.mkdir(outputRoot, { recursive: true });
   const batchStarted = Date.now();
   if (options.crawl.persist !== false && options.crawl.retry_failed !== true &&
     (options.resume === false || options.refresh === true)) {
@@ -130,7 +133,7 @@ async function run_coordinated(
     const previousRunIds = new Map<string, number>();
     const siteLogs = new Map<number, string>();
     for (const site of sites) {
-      await Deno.mkdir(site.siteRoot, { recursive: true });
+      await fs.mkdir(site.siteRoot, { recursive: true });
       previousRunIds.set(site.siteRoot, await latest_run_id(site.siteRoot, reserved));
       const path = await mirrorPath(site.siteRoot, `${reserved}/grab.log`, true);
       await multiplexer.register_site(path);
@@ -359,14 +362,14 @@ async function append_chromium_stats(
   const path = await mirrorPath(site.root, relative, true);
   let headerNeeded = false;
   try {
-    const info = await Deno.lstat(path);
-    if (info.isSymlink || !info.isFile) throw new Error(`unsafe telemetry path ${path}`);
+    const info = await fs.lstat(path);
+    if (info.isSymbolicLink() || !info.isFile()) throw new Error(`unsafe telemetry path ${path}`);
   } catch (error) {
-    if (!(error instanceof Deno.errors.NotFound)) throw error;
+    if (!(is_system_error(error, "ENOENT"))) throw error;
     headerNeeded = true;
   }
   const metadataPath = await mirrorPath(site.root, `${site.reserved}/chromium-telemetry.meta`, true);
-  await Deno.writeTextFile(metadataPath, `mode=${mode}\n`);
+  await fs.writeFile(metadataPath, `mode=${mode}\n`);
   const fields = stats.cdp as unknown as Record<string, number>;
   const total = (field: "memory_bytes" | "rss_bytes" | "cpu_time_seconds") =>
     stats.processes.reduce((sum, process) => sum + (typeof process[field] === "number" ? process[field]! : 0), 0);
@@ -394,21 +397,21 @@ async function append_chromium_stats(
     ...stats.tabs.map((tab) => [timestamp, "tab", ...Array(50).fill(""), clean_tsv(tab.target_id), clean_tsv(tab.url),
       tab.heap_used_bytes ?? "", tab.heap_total_bytes ?? ""].join("\t")),
   ].join("\n") + "\n";
-  const file = await Deno.open(path, { create: true, append: true, write: true });
+  const file = await fs.open(path, "a");
   try {
     const output = new TextEncoder().encode(`${headerNeeded ? `${CHROMIUM_LOG_HEADER}\n` : ""}${rows}`);
     let offset = 0;
-    while (offset < output.length) offset += await file.write(output.subarray(offset));
+    while (offset < output.length) offset += (await file.write(output.subarray(offset))).bytesWritten;
     await file.sync();
-  } finally { file.close(); }
+  } finally { await file.close(); }
 }
 
 function clean_tsv(value: string): string { return value.replace(/[\t\r\n]/g, " "); }
 
 async function latest_run_id(siteRoot: string, reserved: string): Promise<number> {
   const path = await mirrorPath(siteRoot, `${reserved}/state.db`);
-  try { if (!(await Deno.stat(path)).isFile) return 0; }
-  catch (error) { if (error instanceof Deno.errors.NotFound) return 0; throw error; }
+  try { if (!(await fs.stat(path)).isFile()) return 0; }
+  catch (error) { if (is_system_error(error, "ENOENT")) return 0; throw error; }
   const database = new DatabaseSync(path, { readOnly: true });
   try {
     const row = database.prepare("SELECT COALESCE(MAX(id),0) AS id FROM crawl_runs").get();
@@ -430,33 +433,33 @@ function install_shutdown_handlers(pool: Pool, runtimeBudget: RuntimeBudget): {
   };
   const onInterruptInt = onInterrupt("SIGINT");
   const onInterruptTerm = onInterrupt("SIGTERM");
-  Deno.addSignalListener("SIGINT", onInterruptInt);
+  process.on("SIGINT", onInterruptInt);
   try {
-    Deno.addSignalListener("SIGTERM", onInterruptTerm);
+    process.on("SIGTERM", onInterruptTerm);
   } catch (error) {
-    Deno.removeSignalListener("SIGINT", onInterruptInt);
+    process.off("SIGINT", onInterruptInt);
     throw error;
   }
   return {
     signal: () => received,
     remove: () => {
-      Deno.removeSignalListener("SIGINT", onInterruptInt);
-      Deno.removeSignalListener("SIGTERM", onInterruptTerm);
+      process.off("SIGINT", onInterruptInt);
+      process.off("SIGTERM", onInterruptTerm);
     },
   };
 }
 
 async function reset_state(siteRoot: string, reserved: string): Promise<void> {
-  await Deno.mkdir(siteRoot, { recursive: true });
+  await fs.mkdir(siteRoot, { recursive: true });
   for (const suffix of ["", "-wal", "-shm", "-journal"]) {
     const local = `${reserved}/state.db${suffix}`;
     const path = await mirrorPath(siteRoot, local, true);
     try {
-      const info = await Deno.lstat(path);
-      if (info.isSymlink || !info.isFile) throw new Error(`unsafe state path ${path}`);
-      await Deno.remove(path);
+      const info = await fs.lstat(path);
+      if (info.isSymbolicLink() || !info.isFile()) throw new Error(`unsafe state path ${path}`);
+      await fs.rm(path);
     } catch (error) {
-      if (!(error instanceof Deno.errors.NotFound)) throw error;
+      if (!(is_system_error(error, "ENOENT"))) throw error;
     }
   }
 }
@@ -468,8 +471,8 @@ async function record_run_page_errors(
   terminationReason: CrawlResult["termination_reason"],
 ): Promise<void> {
   const statePath = await mirrorPath(siteRoot, `${reserved}/state.db`);
-  try { if (!(await Deno.stat(statePath)).isFile) return; }
-  catch (error) { if (error instanceof Deno.errors.NotFound) return; throw error; }
+  try { if (!(await fs.stat(statePath)).isFile()) return; }
+  catch (error) { if (is_system_error(error, "ENOENT")) return; throw error; }
   const database = new DatabaseSync(statePath);
   try {
     with_state_transaction(database, () => {
@@ -527,7 +530,7 @@ async function with_console_logging<T>(
     const level = levels[method];
     const detail = values.at(-1) instanceof Error ? values.at(-1) : undefined;
     const messageValues = detail === undefined ? values : values.slice(0, -1);
-    const message = messageValues.map((value) => typeof value === "string" ? value : Deno.inspect(value)).join(" ");
+    const message = messageValues.map((value) => typeof value === "string" ? value : inspect(value)).join(" ");
     if (current_site() !== null) {
       logger.log(level, "grab.cloner", message, detail);
     } else {

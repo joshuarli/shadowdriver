@@ -5,7 +5,7 @@ function assert(value: unknown, message = "assertion failed"): asserts value {
   if (!value) throw new Error(message);
 }
 
-Deno.test("DASH parser selects the highest resolution video and highest bitrate audio", () => {
+test("DASH parser selects the highest resolution video and highest bitrate audio", () => {
   const manifest = `<MPD><Period>
     <AdaptationSet contentType="video" mimeType="video/mp4">
       <Representation width="640" height="360" bandwidth="400000"><BaseURL>https://cdn/video-low.mp4</BaseURL></Representation>
@@ -22,7 +22,7 @@ Deno.test("DASH parser selects the highest resolution video and highest bitrate 
   assert(parse_hq_video_tracks(manifest.replace("<MPD>", "<!DOCTYPE MPD [<!ENTITY x SYSTEM 'file:///etc/passwd'>]><MPD>")) === null);
 });
 
-Deno.test("shortcode media ID decoding rejects values outside the URL-safe alphabet", () => {
+test("shortcode media ID decoding rejects values outside the URL-safe alphabet", () => {
   assert(shortcode_to_media_id("POST1") === "255403253");
   let rejected = false;
   try { shortcode_to_media_id("bad!"); }

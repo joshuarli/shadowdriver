@@ -52,10 +52,11 @@ Chromium processes.
 
 ## Browser tests
 
-Run `make pnpm-bootstrap` from the repository root first. From `ts/` or `grab/`,
-run `../.work/pnpm/bin/pnpm run test:browser`. These suites use local Chromium,
-disposable profiles, and local HTTP servers. Set `SHADOWDRIVER_CHROMIUM_BINARY`
-to select their executable. Their profiles live under `.work/tmp/`.
+Install Node.js 26 and pnpm 12.15.0 first. Run
+`pnpm --dir ts run test:browser` or `pnpm --dir grab run test:browser` from the
+repository root. These suites use local Chromium, disposable profiles, and
+local HTTP servers. Set `SHADOWDRIVER_CHROMIUM_BINARY` to select their
+executable. Their profiles live under `.work/tmp/`.
 
 `tests/chromium_acceptance.rs` is the ignored product acceptance test run by
 the sibling chromium-build macOS `test-staged` phase. That runner supplies its

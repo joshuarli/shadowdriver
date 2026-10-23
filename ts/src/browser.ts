@@ -1,3 +1,10 @@
+import { lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import type { FileHandle } from "node:fs/promises";
+import type { Readable } from "node:stream";
 import { resolveEndpointWithRetry } from "./browser_discovery.ts";
 import {
   BackendError,
@@ -29,6 +36,8 @@ import type { LaunchOptions } from "./cdp.ts";
 import { Browser as BrowserProtocol, Emulation, Input, Memory, Network, Page, Runtime, SystemInfo, Target } from "./protocol.generated.ts";
 import type { CdpCommand } from "./protocol.ts";
 import { DOCUMENT_START, FETCH_BYTES, FINAL_READINESS, FORCE_LAZY, POOL_STEALTH, PRE_CAPTURE, PRELOAD, SCROLL, TAB_READINESS } from "./browser_scripts.generated.ts";
+import { nodeProcess } from "./node_process.ts";
+import type { ManagedProcess } from "./node_process.ts";
 
 export const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36";
@@ -113,16 +122,12 @@ function parse_process_time(value: string): number | undefined {
 }
 
 async function process_snapshot(): Promise<Map<number, ProcessSnapshot> | undefined> {
-  if (Deno.build.os === "windows") return undefined;
-  let output: Deno.CommandOutput;
+  if (process.platform === "win32") return undefined;
+  let output;
   try {
-    output = await new Deno.Command("ps", {
-      args: ["ax", "-o", "pid=,ppid=,time=,rss="],
-      stdout: "piped",
-      stderr: "null",
-    }).output();
+    output = await nodeProcess.command_output("ps", ["ax", "-o", "pid=,ppid=,time=,rss="]);
   } catch (error) {
-    if (error instanceof Deno.errors.NotCapable || error instanceof Deno.errors.NotFound || error instanceof Deno.errors.PermissionDenied) return undefined;
+    if (hasSystemCode(error, ["ENOENT", "EACCES", "EPERM"])) return undefined;
     throw error;
   }
   if (!output.success) return undefined;
@@ -163,12 +168,12 @@ export function process_tree(rootPid: number, processes: ReadonlyMap<number, Pro
 }
 
 async function open_fd_count(): Promise<number | undefined> {
-  if (Deno.build.os === "windows") return undefined;
+  if (process.platform === "win32") return undefined;
   let count = 0;
   try {
-    for await (const _entry of Deno.readDir("/dev/fd")) count += 1;
+    count = (await readdir("/dev/fd")).length;
   } catch (error) {
-    if (error instanceof Deno.errors.NotCapable || error instanceof Deno.errors.NotFound || error instanceof Deno.errors.PermissionDenied) return undefined;
+    if (hasSystemCode(error, ["ENOENT", "EACCES", "EPERM"])) return undefined;
     throw error;
   }
   return count;
@@ -199,32 +204,36 @@ export interface TabOptions {
 }
 
 function isDirectory(path: string): Promise<boolean> {
-  return Deno.stat(path).then((info) => info.isDirectory).catch(() => false);
+  return stat(path).then((info) => info.isDirectory()).catch(() => false);
 }
 
 function isFile(path: string): Promise<boolean> {
-  return Deno.stat(path).then((info) => info.isFile).catch(() => false);
+  return stat(path).then((info) => info.isFile()).catch(() => false);
+}
+
+function hasSystemCode(error: unknown, codes: readonly string[]): boolean {
+  return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" && codes.includes(error.code);
 }
 
 function expandHome(path: string): string {
   if (path === "~" || path.startsWith("~/")) {
-    const home = Deno.env.get("HOME");
+    const home = process.env.HOME;
     if (home !== undefined) return `${home}${path.slice(1)}`;
   }
   return path;
 }
 
 export async function default_chromium_binary(): Promise<string> {
-  const explicit = Deno.env.get("SHADOWDRIVER_CHROMIUM_BINARY");
+  const explicit = process.env.SHADOWDRIVER_CHROMIUM_BINARY;
   if (explicit !== undefined && explicit !== "") return explicit;
-  const candidates = Deno.build.os === "darwin"
+  const candidates = process.platform === "darwin"
     ? [
       "/Applications/Chromium.app/Contents/MacOS/Chromium",
       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
       "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
       "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
     ]
-    : Deno.build.os === "linux"
+    : process.platform === "linux"
     ? [
       "/usr/bin/chromium",
       "/usr/bin/chromium-browser",
@@ -236,9 +245,9 @@ export async function default_chromium_binary(): Promise<string> {
   for (const candidate of candidates) {
     if (await isFile(candidate)) return candidate;
   }
-  const path = Deno.env.get("PATH") ?? "";
+  const path = process.env.PATH ?? "";
   const names = ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "chrome", "microsoft-edge"];
-  for (const directory of path.split(Deno.build.os === "windows" ? ";" : ":")) {
+  for (const directory of path.split(delimiter)) {
     if (directory === "") continue;
     for (const name of names) {
       const candidate = `${directory}/${name}`;
@@ -249,7 +258,7 @@ export async function default_chromium_binary(): Promise<string> {
 }
 
 export async function default_profile_dir(): Promise<string> {
-  const home = Deno.env.get("HOME") ?? Deno.cwd();
+  const home = process.env.HOME ?? process.cwd();
   return `${home}/.cache/shadowdriver/chromium-profile`;
 }
 
@@ -259,7 +268,7 @@ function profileRecordPath(profileDir: string): string {
 
 async function readProfileRecord(profileDir: string): Promise<ProfileRecord | undefined> {
   try {
-    const value: unknown = JSON.parse(await Deno.readTextFile(profileRecordPath(profileDir)));
+  const value: unknown = JSON.parse(await readFile(profileRecordPath(profileDir), "utf8"));
     if (typeof value === "object" && value !== null) {
       const record = value as Record<string, unknown>;
       if (typeof record.pid === "number" && typeof record.port === "number") {
@@ -274,15 +283,19 @@ async function readProfileRecord(profileDir: string): Promise<ProfileRecord | un
 
 async function saveProfileRecord(profileDir: string, record: ProfileRecord): Promise<void> {
   const tempPath = `${profileRecordPath(profileDir)}.${crypto.randomUUID()}.tmp`;
-  await Deno.writeTextFile(tempPath, JSON.stringify(record));
-  await Deno.rename(tempPath, profileRecordPath(profileDir));
+  await writeFile(tempPath, JSON.stringify(record));
+  await rename(tempPath, profileRecordPath(profileDir));
 }
 
 async function allocatePort(): Promise<number> {
-  const listener = Deno.listen({ hostname: "127.0.0.1", port: 0 });
-  const address = listener.addr;
+  const listener = createServer();
+  listener.listen(0, "127.0.0.1");
+  await once(listener, "listening");
+  const address = listener.address();
+  const closed = once(listener, "close");
   listener.close();
-  if (address.transport !== "tcp") throw new BackendError("free port lookup returned a non-TCP address");
+  await closed;
+  if (address === null || typeof address === "string") throw new BackendError("free port lookup returned a non-TCP address");
   return address.port;
 }
 
@@ -295,7 +308,7 @@ function chromium_args(
   keepBrowserExtensions = false,
   identityMode: BrowserIdentityModeType = BrowserIdentityMode.EMULATED,
 ): string[] {
-  const browserNativeMac = Deno.build.os === "darwin" && identityMode === BrowserIdentityMode.BROWSER_NATIVE;
+  const browserNativeMac = process.platform === "darwin" && identityMode === BrowserIdentityMode.BROWSER_NATIVE;
   const args: string[] = [];
   if (headless) {
     args.push("--headless=new");
@@ -346,7 +359,7 @@ function chromium_args(
       "--disable-extensions",
     );
   }
-  const rendererLimit = Deno.env.get("SHADOWDRIVER_RENDERER_PROCESS_LIMIT");
+  const rendererLimit = process.env.SHADOWDRIVER_RENDERER_PROCESS_LIMIT;
   if (rendererLimit !== undefined && /^\d+$/.test(rendererLimit) && Number(rendererLimit) > 0) {
     args.push(`--renderer-process-limit=${rendererLimit}`);
   }
@@ -356,7 +369,7 @@ function chromium_args(
 
 function applyNativeCompatibility(args: string[], identity: BrowserIdentityModeType, mode: NativeCompatibilityMode): string[] {
   if (mode === NativeCompatibilityMode.ENABLED) {
-    if (Deno.build.os !== "darwin" || identity !== BrowserIdentityMode.BROWSER_NATIVE) throw new BackendError("native compatibility requires macOS BrowserNative identity");
+    if (process.platform !== "darwin" || identity !== BrowserIdentityMode.BROWSER_NATIVE) throw new BackendError("native compatibility requires macOS BrowserNative identity");
     args.push("--native-automation-compatibility");
   }
   return args;
@@ -364,7 +377,7 @@ function applyNativeCompatibility(args: string[], identity: BrowserIdentityModeT
 
 async function verifyNativeCompatibility(connection: CdpConnection, mode: NativeCompatibilityMode): Promise<void> {
   if (mode === NativeCompatibilityMode.DISABLED) return;
-  if (Deno.build.os !== "darwin") throw new BackendError("native compatibility requires macOS");
+  if (process.platform !== "darwin") throw new BackendError("native compatibility requires macOS");
   const target = await connection.send(Target.createTarget({url:"about:blank"}));
   try {
     const attached = await connection.send(Target.attachToTarget({targetId:target.targetId,flatten:true}));
@@ -377,7 +390,7 @@ async function verifyNativeCompatibility(connection: CdpConnection, mode: Native
 }
 
 async function validateManagedLaunch(record: ProfileRecord, profile: string, binary: string, args: readonly string[]): Promise<void> {
-  const expectedBinary = await Deno.realPath(binary);
+  const expectedBinary = await realpath(binary);
   if ([expectedBinary,...args].some(value=>/\s/.test(value))) throw new BackendError("cannot verify warm browser launch arguments containing whitespace; close it explicitly first");
   const rows = await process_command_rows();
   const process = rows?.find(row=>row.pid===record.pid);
@@ -397,10 +410,10 @@ export async function chromium_startup_environment(options: {
   keep_browser_extensions?: boolean;
   extensions?: readonly string[];
 } = {}): Promise<ChromiumStartupEnvironment> {
-  const profileRoot = expandHome(options.profile_root ?? `${Deno.env.get("HOME") ?? Deno.cwd()}/.cache/shadowdriver`);
-  await Deno.mkdir(profileRoot, { recursive: true });
+  const profileRoot = expandHome(options.profile_root ?? `${process.env.HOME ?? process.cwd()}/.cache/shadowdriver`);
+  await mkdir(profileRoot, { recursive: true });
   const profileDir = `${profileRoot}/profile`;
-  await Deno.mkdir(profileDir, { recursive: true });
+  await mkdir(profileDir, { recursive: true });
   const extensions = [...(options.extensions ?? [])];
   if ((options.ublock ?? true) && !(options.keep_browser_extensions ?? false)) {
     extensions.unshift(await ensure_ublock_origin());
@@ -423,8 +436,8 @@ export async function chromium_startup_environment(options: {
 }
 
 export async function ensure_ublock_origin(): Promise<string> {
-  const root = Deno.env.get("SHADOWDRIVER_CACHE_DIR") ??
-    (Deno.env.get("HOME") === undefined ? undefined : `${Deno.env.get("HOME")}/.cache/shadowdriver`);
+  const root = process.env.SHADOWDRIVER_CACHE_DIR ??
+    (process.env.HOME === undefined ? undefined : `${process.env.HOME}/.cache/shadowdriver`);
   if (root === undefined) throw new UblockError("HOME is not set; cannot locate shadowdriver cache directory");
   return await ensureUblockOrigin(defaultUblockDownloadOptions(root));
 }
@@ -438,7 +451,7 @@ async function extension_has_background_target(extensionPath: string): Promise<b
   const manifestPath = `${extensionPath}/manifest.json`;
   let manifestText: string;
   try {
-    manifestText = await Deno.readTextFile(manifestPath);
+    manifestText = await readFile(manifestPath, "utf8");
   } catch (error) {
     throw new BackendError(`read extension manifest ${manifestPath}: ${String(error)}`);
   }
@@ -519,7 +532,7 @@ export class Browser {
   readonly #cdpMetrics: CdpConnectionRegistry;
   readonly #connections = new Set<CdpConnection>();
   readonly #controlUrl: string;
-  readonly #child: Deno.ChildProcess | undefined;
+  readonly #child: ManagedProcess | undefined;
   readonly #profile_record: ProfileRecord | undefined;
   readonly #temporaryProfile: boolean;
   readonly #tabs = new Set<Tab>();
@@ -533,7 +546,7 @@ export class Browser {
     profileDir: string,
     options: BrowserConnectOptions,
     controlUrl: string,
-    child?: Deno.ChildProcess,
+    child?: ManagedProcess,
     record?: ProfileRecord,
     temporaryProfile = false,
   ) {
@@ -579,7 +592,7 @@ export class Browser {
     const cdpMetrics = new CdpConnectionRegistry();
     let binary = options.binary ?? await default_chromium_binary();
     let profileDir = expandHome(options.profile_dir ?? await default_profile_dir());
-    let child: Deno.ChildProcess | undefined;
+    let child: ManagedProcess | undefined;
     let record: ProfileRecord | undefined;
     let controlUrl = options.control_url;
     let temporaryProfile = false;
@@ -589,20 +602,20 @@ export class Browser {
         const environment = options.startup_environment;
         binary = environment.binary;
         profileDir = environment.profile_dir;
-        await Deno.mkdir(profileDir, { recursive: true });
+        await mkdir(profileDir, { recursive: true });
         if (environment.args.some((argument) => argument.startsWith("--load-extension="))) {
           await enable_extension_developer_mode(profileDir);
         }
-        child = spawnChromium(binary, [...environment.args]);
+        child = await spawnChromium(binary, [...environment.args]);
         record = { pid: child.pid, port: environment.port };
         controlUrl = environment.control_url;
       } else if (controlUrl === undefined) {
         const persistent = options.persistent ?? true;
         if (!persistent && options.profile_dir === undefined) {
-          profileDir = await Deno.makeTempDir({ prefix: "shadowdriver-profile-" });
+          profileDir = await mkdtemp(join(tmpdir(), "shadowdriver-profile-"));
           temporaryProfile = true;
         }
-        await Deno.mkdir(profileDir, { recursive: true });
+        await mkdir(profileDir, { recursive: true });
         const saved = persistent && !options.fresh_browser ? await readProfileRecord(profileDir) : undefined;
         if (saved !== undefined) {
           const expectedArgs=applyNativeCompatibility(chromium_args(profileDir,saved.port,options.headless??true,options.http_only??false,options.extensions??[],false,identityMode),identityMode,options.native_compatibility??NativeCompatibilityMode.DISABLED);
@@ -612,7 +625,7 @@ export class Browser {
           try {
               connection = await connectToBrowser(savedControlUrl, cdpMetrics);
           } catch {
-            await Deno.remove(profileRecordPath(profileDir)).catch(() => undefined);
+            await rm(profileRecordPath(profileDir), { force: true }).catch(() => undefined);
           }
           if (connection !== undefined) {
             try {
@@ -641,7 +654,7 @@ export class Browser {
         if (args.some((argument) => argument.startsWith("--load-extension="))) {
           await enable_extension_developer_mode(profileDir);
         }
-        child = spawnChromium(binary, args);
+        child = await spawnChromium(binary, args);
         record = { pid: child.pid, port };
         controlUrl = `http://127.0.0.1:${port}`;
         if (persistent) await saveProfileRecord(profileDir, record);
@@ -654,8 +667,8 @@ export class Browser {
       return new Browser(connection, cdpMetrics, profileDir, options, controlUrl, child, record, temporaryProfile);
     } catch (error) {
       if (child !== undefined) await stopChild(child);
-      if (temporaryProfile) await Deno.remove(profileDir, { recursive: true }).catch(() => undefined);
-      if (record !== undefined) await Deno.remove(profileRecordPath(profileDir)).catch(() => undefined);
+      if (temporaryProfile) await rm(profileDir, { recursive: true, force: true }).catch(() => undefined);
+      if (record !== undefined) await rm(profileRecordPath(profileDir), { force: true }).catch(() => undefined);
       throw error;
     }
   }
@@ -904,7 +917,7 @@ export class Browser {
     }
     this.#closeConnections();
     if (this.#temporaryProfile && this.#child !== undefined) {
-      void this.#child.status.then(() => Deno.remove(this.profile_dir, { recursive: true })).catch(() => undefined);
+      void this.#child.status.then(() => rm(this.profile_dir, { recursive: true, force: true })).catch(() => undefined);
     }
   }
 
@@ -922,10 +935,10 @@ export class Browser {
       this.force_terminate();
     }
     if (this.#profile_record !== undefined) {
-      await Deno.remove(profileRecordPath(this.profile_dir)).catch(() => undefined);
+      await rm(profileRecordPath(this.profile_dir), { force: true }).catch(() => undefined);
     }
     this.#closeConnections();
-    if (this.#temporaryProfile) await Deno.remove(this.profile_dir, { recursive: true }).catch(() => undefined);
+    if (this.#temporaryProfile) await rm(this.profile_dir, { recursive: true, force: true }).catch(() => undefined);
   }
 
   #closeConnections(): void {
@@ -1367,17 +1380,12 @@ function resourceDestination(type: string): string {
   }
 }
 
-function spawnChromium(binary: string, args: string[]): Deno.ChildProcess {
+async function spawnChromium(binary: string, args: string[]): Promise<ManagedProcess> {
   try {
-    return new Deno.Command(binary, {
-      args,
-      stdin: "null",
-      stdout: "null",
-      stderr: "null",
-    }).spawn();
+    return await nodeProcess.spawn_process(binary, args, ["ignore", "ignore", "ignore"]);
   } catch (error) {
-    if (error instanceof Deno.errors.NotFound || error instanceof Deno.errors.PermissionDenied || error instanceof Deno.errors.NotCapable) {
-      throw new BackendError(`could not start Chromium binary ${binary}: ${error.message}`, { cause: error });
+    if (hasSystemCode(error, ["ENOENT", "EACCES", "EPERM"])) {
+      throw new BackendError(`could not start Chromium binary ${binary}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     }
     throw error;
   }
@@ -1385,13 +1393,13 @@ function spawnChromium(binary: string, args: string[]): Deno.ChildProcess {
 
 async function enable_extension_developer_mode(profileDir: string): Promise<void> {
   const preferencesPath = `${profileDir}/Default/Preferences`;
-  await Deno.mkdir(`${profileDir}/Default`, { recursive: true });
+  await mkdir(`${profileDir}/Default`, { recursive: true });
   let preferences: Record<string, JSONValue> = {};
   try {
-    const parsed = JSON.parse(await Deno.readTextFile(preferencesPath)) as JSONValue;
+    const parsed = JSON.parse(await readFile(preferencesPath, "utf8")) as JSONValue;
     if (isRecord(parsed)) preferences = parsed;
   } catch (error) {
-    if (!(error instanceof Deno.errors.NotFound || error instanceof SyntaxError)) throw error;
+    if (!(hasSystemCode(error, ["ENOENT"]) || error instanceof SyntaxError)) throw error;
   }
   const currentExtensions = preferences.extensions;
   const extensionPreferences = currentExtensions !== undefined && isRecord(currentExtensions) ? currentExtensions : {};
@@ -1400,7 +1408,7 @@ async function enable_extension_developer_mode(profileDir: string): Promise<void
   uiPreferences.developer_mode = true;
   extensionPreferences.ui = uiPreferences;
   preferences.extensions = extensionPreferences;
-  await Deno.writeTextFile(preferencesPath, JSON.stringify(preferences));
+  await writeFile(preferencesPath, JSON.stringify(preferences));
 }
 
 function eventMapping(name: string): EventMapping {
@@ -1532,7 +1540,7 @@ export async function browser_log_tail(lines = 40, profileDir?: string): Promise
   const path = `${profile}/chromium.log`;
   let content: string;
   try {
-    content = await Deno.readTextFile(path);
+    content = await readFile(path, "utf8");
   } catch (error) {
     return `Browser log unavailable at ${path}: ${error instanceof Error ? error.message : String(error)}`;
   }
@@ -1543,7 +1551,7 @@ export async function browser_log_tail(lines = 40, profileDir?: string): Promise
 
 export async function kill(profileDir?: string): Promise<void> {
   const profile = expandHome(profileDir ?? await default_profile_dir());
-  if (Deno.build.os !== "windows") {
+  if (process.platform !== "win32") {
     const rows = await process_command_rows();
     if (rows === undefined) throw new Error("enumerate Chromium processes failed");
     const roots = rows.filter((row) => is_profile_browser_root(row.command, profile));
@@ -1593,9 +1601,9 @@ export async function kill(profileDir?: string): Promise<void> {
     }
   }
   try {
-    await Deno.remove(profileRecordPath(profile));
+    await rm(profileRecordPath(profile));
   } catch (error) {
-    if (!(error instanceof Deno.errors.NotFound)) throw error;
+    if (!hasSystemCode(error, ["ENOENT"])) throw error;
   }
 }
 
@@ -1611,12 +1619,8 @@ const profile_browser_names = new Set([
 ]);
 
 async function process_command_rows(): Promise<ProcessCommandRow[] | undefined> {
-  if (Deno.build.os === "windows") return [];
-  const result = await new Deno.Command("ps", {
-    args: ["ax", "-o", "pid=,ppid=,command="],
-    stdout: "piped",
-    stderr: "null",
-  }).output();
+  if (process.platform === "win32") return [];
+  const result = await nodeProcess.command_output("ps", ["ax", "-o", "pid=,ppid=,command="]);
   if (!result.success) return undefined;
   const rows: ProcessCommandRow[] = [];
   for (const line of new TextDecoder().decode(result.stdout).split("\n")) {
@@ -1660,12 +1664,12 @@ function profile_process_tree(roots: readonly ProcessCommandRow[], rows: readonl
   return tree;
 }
 
-function signal_process(pid: number, signal: Deno.Signal): void {
-  if (pid === Deno.pid) return;
+function signal_process(pid: number, signal: NodeJS.Signals): void {
+  if (pid === process.pid) return;
   try {
-    Deno.kill(pid, signal);
+    nodeProcess.kill(pid, signal);
   } catch (error) {
-    if (!(error instanceof Deno.errors.NotFound)) throw error;
+    if (!hasSystemCode(error, ["ESRCH"])) throw error;
   }
 }
 
@@ -1709,16 +1713,15 @@ function interactive_launch_plan(
   return { command: executable, args: browserArgs };
 }
 
-async function pipe_to_log(stream: ReadableStream<Uint8Array>, log: Deno.FsFile): Promise<void> {
-  const reader = stream.getReader();
-  try {
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) return;
-      await log.write(chunk.value);
+async function pipe_to_log(stream: Readable | null, log: FileHandle): Promise<void> {
+  if (stream === null) throw new Error("Chromium output stream was not piped");
+  for await (const rawChunk of stream) {
+    const chunk = typeof rawChunk === "string" ? Buffer.from(rawChunk) : rawChunk;
+    let offset = 0;
+    while (offset < chunk.byteLength) {
+      const result = await log.write(chunk, offset, chunk.byteLength - offset);
+      offset += result.bytesWritten;
     }
-  } finally {
-    reader.releaseLock();
   }
 }
 
@@ -1732,32 +1735,27 @@ export async function launch_browser_window(
   const profile = expandHome(profileDir ?? await default_profile_dir());
   const executable = binary ?? await default_chromium_binary();
   await kill(profile);
-  await Deno.mkdir(profile, { recursive: true });
+  await mkdir(profile, { recursive: true });
   if (extraArgs.some((argument) => argument === "--load-extension" || argument.startsWith("--load-extension="))) {
     await enable_extension_developer_mode(profile);
   }
   const plan = interactive_launch_plan(profile, executable, url, extraArgs);
-  const log = await Deno.open(`${profile}/chromium.log`, { create: true, append: true, write: true });
+  const log = await open(`${profile}/chromium.log`, "a");
   try {
-    const child = new Deno.Command(plan.command, {
-      args: [...plan.args],
-      stdin: "null",
-      stdout: "piped",
-      stderr: "piped",
-    }).spawn();
+    const child = await nodeProcess.spawn_process(plan.command, [...plan.args], ["ignore", "pipe", "pipe"]);
     child.unref();
     void Promise.all([pipe_to_log(child.stdout, log), pipe_to_log(child.stderr, log)]).then(
-      () => log.close(),
-      (error) => {
-        log.close();
+      async () => await log.close(),
+      async (error) => {
+        await log.close();
         console.error(error);
       },
     );
   } catch (error) {
-    log.close();
+    await log.close();
     throw error;
   }
-  await Deno.writeTextFile(`${profile}/browser-launched`, `${Math.floor(Date.now() / 1000)}\n`);
+  await writeFile(`${profile}/browser-launched`, `${Math.floor(Date.now() / 1000)}\n`);
 }
 
 export async function wait_browser_window_exit(
@@ -1780,7 +1778,7 @@ export async function wait_browser_window_exit_with_processes(
   validateDuration(poll_interval, "poll_interval");
   validateDuration(startup_timeout, "startup_timeout");
   const marker = `${profile}/browser-launched`;
-  const launchedAt = await Deno.readTextFile(marker).then((content) => {
+  const launchedAt = await readFile(marker, "utf8").then((content) => {
     const seconds = Number(content.trim());
     return Number.isSafeInteger(seconds) && seconds >= 0 ? seconds * 1000 : undefined;
   }).catch(() => undefined);
@@ -1795,7 +1793,7 @@ export async function wait_browser_window_exit_with_processes(
     }
     const artifacts = await singleton_artifacts(profile);
     if (artifacts.length > 0) {
-      await Deno.remove(marker).catch(() => undefined);
+      await rm(marker, { force: true }).catch(() => undefined);
       const tail = await browser_log_tail(40, profile);
       throw new BrowserCrashedError([
         "Chromium exited unexpectedly; this looks like a crash rather than a manual window close.",
@@ -1806,12 +1804,12 @@ export async function wait_browser_window_exit_with_processes(
       ].filter(Boolean).join("\n"));
     }
     if (observed) {
-      await Deno.remove(marker).catch(() => undefined);
+      await rm(marker, { force: true }).catch(() => undefined);
       return;
     }
     const markerFresh = launchedAt !== undefined && (Date.now() - launchedAt) / 1000 < startup_timeout;
     if (!markerFresh || performance.now() - started >= startup_timeout * 1000) {
-      await Deno.remove(marker).catch(() => undefined);
+      await rm(marker, { force: true }).catch(() => undefined);
       if (markerFresh) {
         const tail = await browser_log_tail(40, profile);
         throw new BrowserCrashedError([
@@ -1831,10 +1829,10 @@ async function singleton_artifacts(profile: string): Promise<string[]> {
   const present: string[] = [];
   for (const name of ["SingletonLock", "SingletonSocket", "SingletonCookie"]) {
     try {
-      await Deno.lstat(`${profile}/${name}`);
+      await lstat(`${profile}/${name}`);
       present.push(name);
     } catch (error) {
-      if (!(error instanceof Deno.errors.NotFound)) throw error;
+      if (!hasSystemCode(error, ["ENOENT"])) throw error;
     }
   }
   return present;
@@ -1854,7 +1852,7 @@ export function ignoredBrowserError(error: unknown): Error {
   return asError(error, "browser operation failed");
 }
 
-async function stopChild(child: Deno.ChildProcess): Promise<void> {
+async function stopChild(child: ManagedProcess): Promise<void> {
   try { child.kill("SIGTERM"); } catch { /* The owned process may have already exited. */ }
   const controller = new AbortController();
   try {

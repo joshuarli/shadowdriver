@@ -1,3 +1,5 @@
+import * as fsSync from "node:fs";
+import { is_system_error } from "./system_error.ts";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 import { resolve } from "node:path";
@@ -88,12 +90,12 @@ function value(row: Record<string, SQLOutputValue>, key: string): SQLOutputValue
 
 /** The source is opened read-only and snapshotted; every imported row belongs to one target transaction. */
 export function import_db(source_path: string, target_path = DB_PATH): Record<Table, number> {
-  const sourceFile = resolve(source_path.startsWith("~/") ? `${Deno.env.get("HOME") ?? ""}/${source_path.slice(2)}` : source_path);
+  const sourceFile = resolve(source_path.startsWith("~/") ? `${process.env.HOME ?? ""}/${source_path.slice(2)}` : source_path);
   const targetFile = resolve(target_path);
-  if (!Deno.statSync(sourceFile).isFile) throw new ImportDbError("source database is not a file");
+  if (!fsSync.statSync(sourceFile).isFile()) throw new ImportDbError("source database is not a file");
   let targetReal = targetFile;
-  try { targetReal = Deno.realPathSync(targetFile); } catch (error) { if (!(error instanceof Deno.errors.NotFound)) throw error; }
-  if (Deno.realPathSync(sourceFile) === targetReal) throw new ImportDbError("source and target database are the same file");
+  try { targetReal = fsSync.realpathSync(targetFile); } catch (error) { if (!(is_system_error(error, "ENOENT"))) throw error; }
+  if (fsSync.realpathSync(sourceFile) === targetReal) throw new ImportDbError("source and target database are the same file");
   const source = new DatabaseSync(sourceFile, { readOnly: true });
   let target: DatabaseSync | null = null;
   try {

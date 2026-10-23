@@ -5,7 +5,7 @@ function assert(value: unknown, message = "assertion failed"): asserts value {
   if (!value) throw new Error(message);
 }
 
-Deno.test("update scans normal and saved scopes before downloading", async () => {
+test("update scans normal and saved scopes before downloading", async () => {
   const calls: string[] = [];
   await update_profiles_and_download(
     async (saved) => { calls.push(saved ? "saved" : "profile"); },
@@ -15,7 +15,7 @@ Deno.test("update scans normal and saved scopes before downloading", async () =>
   assert(JSON.stringify(calls) === JSON.stringify(["profile", "saved", "download"]));
 });
 
-Deno.test("update continues to the saved scan and download after an ordinary profile failure", async () => {
+test("update continues to the saved scan and download after an ordinary profile failure", async () => {
   const calls: string[] = [];
   const errors: string[] = [];
   const original_error = console.error;
@@ -32,7 +32,7 @@ Deno.test("update continues to the saved scan and download after an ordinary pro
   assert(errors[1] === "update: saved-profile scan phase failed; continuing to downloads (Error: saved grid failed)");
 });
 
-Deno.test("update stops immediately on HTTP 429 and does not download", async () => {
+test("update stops immediately on HTTP 429 and does not download", async () => {
   const calls: string[] = [];
   let received: unknown;
   try {
@@ -46,7 +46,7 @@ Deno.test("update stops immediately on HTTP 429 and does not download", async ()
   assert(JSON.stringify(calls) === JSON.stringify(["profile"]));
 });
 
-Deno.test("update does not report cancellation as an ordinary scan failure", async () => {
+test("update does not report cancellation as an ordinary scan failure", async () => {
   const controller = new AbortController();
   controller.abort(new Error("cancelled"));
   let reported = false;

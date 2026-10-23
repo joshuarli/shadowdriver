@@ -1,14 +1,15 @@
+import { node_read_text_file, node_remove, node_serve, node_write_text_file } from "../support.ts";
 import { Browser, BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, Pool, default_chromium_binary, kill, profile_process_commands } from "../../mod.ts";
 import { browser_recovery_state } from "../../src/browser.ts";
 import { CdpPeer, assert, equal, tempProfileDirectory } from "../support.ts";
 
-function controlServer(endpoint: () => string): { url: string; close(): Promise<void> } {
-  const server = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, (request) => {
+async function controlServer(endpoint: () => string): Promise<{ url: string; close(): Promise<void> }> {
+  const server = await node_serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, (request) => {
     if (new URL(request.url).pathname !== "/json/version") return new Response("not found", { status: 404 });
     return Response.json({ webSocketDebuggerUrl: endpoint() });
   });
-  assert(server.addr.transport === "tcp");
-  return { url: `http://127.0.0.1:${server.addr.port}`, close: () => server.shutdown() };
+  assert(server.port > 0);
+  return { url: `http://127.0.0.1:${server.port}`, close: () => server.close() };
 }
 
 async function waitForProcessExit(profile: string, pid: number): Promise<void> {
@@ -21,12 +22,12 @@ async function waitForProcessExit(profile: string, pid: number): Promise<void> {
 }
 
 async function profilePid(profile: string): Promise<number> {
-  const record = JSON.parse(await Deno.readTextFile(`${profile}/.shadowdriver-session.json`)) as { pid?: unknown };
+  const record = JSON.parse(await node_read_text_file(`${profile}/.shadowdriver-session.json`)) as { pid?: unknown };
   assert(typeof record.pid === "number" && Number.isSafeInteger(record.pid) && record.pid > 0);
   return record.pid;
 }
 
-Deno.test("Browser saved-profile attachment does not own the launched process", async () => {
+test("Browser saved-profile attachment does not own the launched process", async () => {
   const profile = await tempProfileDirectory("shadowdriver-ts-browser-ownership-");
   const binary = await default_chromium_binary();
   let owner: Browser | undefined;
@@ -41,14 +42,14 @@ Deno.test("Browser saved-profile attachment does not own the launched process", 
   } finally {
     await attached?.close();
     await owner?.close(true);
-    await Deno.remove(profile, { recursive: true });
+    await node_remove(profile, { recursive: true });
   }
   assert(owner !== undefined && browser_recovery_state(owner).process_exited);
 });
 
-Deno.test("Pool reconnects a closed CDP socket to the same endpoint without advancing generation", async () => {
-  const peer = new CdpPeer();
-  const control = controlServer(() => peer.endpoint);
+test("Pool reconnects a closed CDP socket to the same endpoint without advancing generation", async () => {
+  const peer = await CdpPeer.start();
+  const control = await controlServer(() => peer.endpoint);
   let pool: Pool | undefined;
   try {
     pool = await Pool.create(new BrowserOptions(
@@ -72,11 +73,11 @@ Deno.test("Pool reconnects a closed CDP socket to the same endpoint without adva
   }
 });
 
-Deno.test("Pool advances generation when reconnecting to a changed CDP endpoint", async () => {
-  const firstPeer = new CdpPeer();
-  const replacementPeer = new CdpPeer();
+test("Pool advances generation when reconnecting to a changed CDP endpoint", async () => {
+  const firstPeer = await CdpPeer.start();
+  const replacementPeer = await CdpPeer.start();
   let endpoint = firstPeer.endpoint;
-  const control = controlServer(() => endpoint);
+  const control = await controlServer(() => endpoint);
   let pool: Pool | undefined;
   try {
     pool = await Pool.create(new BrowserOptions(
@@ -105,13 +106,13 @@ Deno.test("Pool advances generation when reconnecting to a changed CDP endpoint"
   }
 });
 
-Deno.test("Pool reattaches through a saved profile after a non-owned control socket fails", async () => {
-  const firstPeer = new CdpPeer();
-  const replacementPeer = new CdpPeer();
+test("Pool reattaches through a saved profile after a non-owned control socket fails", async () => {
+  const firstPeer = await CdpPeer.start();
+  const replacementPeer = await CdpPeer.start();
   const profile = await tempProfileDirectory("shadowdriver-ts-profile-recovery-");
   let endpoint = firstPeer.endpoint;
-  const directControl = controlServer(() => endpoint);
-  const savedProfileControl = controlServer(() => replacementPeer.endpoint);
+  const directControl = await controlServer(() => endpoint);
+  const savedProfileControl = await controlServer(() => replacementPeer.endpoint);
   let pool: Pool | undefined;
   try {
     pool = await Pool.create(new BrowserOptions(
@@ -121,8 +122,8 @@ Deno.test("Pool reattaches through a saved profile after a non-owned control soc
     const first = await pool.render("https://example.com/");
     equal(first.browser_generation, 1);
 
-    await Deno.writeTextFile(`${profile}/.shadowdriver-session.json`, JSON.stringify({
-      pid: Deno.pid,
+    await node_write_text_file(`${profile}/.shadowdriver-session.json`, JSON.stringify({
+      pid: process.pid,
       port: Number(new URL(savedProfileControl.url).port),
     }));
     await firstPeer.disconnect();
@@ -138,17 +139,17 @@ Deno.test("Pool reattaches through a saved profile after a non-owned control soc
     await replacementPeer.close();
     await directControl.close();
     await savedProfileControl.close();
-    await Deno.remove(profile, { recursive: true });
+    await node_remove(profile, { recursive: true });
   }
 });
 
-Deno.test("Pool replaces a dead owned Chromium and advances generation provenance", async () => {
+test("Pool replaces a dead owned Chromium and advances generation provenance", async () => {
   const profile = await tempProfileDirectory("shadowdriver-ts-pool-recovery-");
-  const server = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, () =>
+  const server = await node_serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, () =>
     new Response("<html><head><title>recovered</title></head><body>recovered</body></html>", { headers: { "content-type": "text/html" } })
   );
-  assert(server.addr.transport === "tcp");
-  const origin = `http://127.0.0.1:${server.addr.port}`;
+  assert(server.port > 0);
+  const origin = `http://127.0.0.1:${server.port}`;
   let pool: Pool | undefined;
   try {
     pool = await Pool.create(new BrowserOptions(
@@ -162,7 +163,7 @@ Deno.test("Pool replaces a dead owned Chromium and advances generation provenanc
     equal(firstProvenance.generation, 1);
     const firstPid = await profilePid(profile);
 
-    Deno.kill(firstPid, "SIGKILL");
+    process.kill(firstPid, "SIGKILL");
     await waitForProcessExit(profile, firstPid);
 
     const second = await pool.render(origin);
@@ -174,8 +175,8 @@ Deno.test("Pool replaces a dead owned Chromium and advances generation provenanc
     assert(await profilePid(profile) !== firstPid, "the saved profile PID did not advance to a replacement Chromium");
   } finally {
     await pool?.terminate();
-    await server.shutdown();
+    await server.close();
     await kill(profile);
-    await Deno.remove(profile, { recursive: true });
+    await node_remove(profile, { recursive: true });
   }
 });

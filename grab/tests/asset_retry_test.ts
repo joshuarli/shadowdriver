@@ -1,7 +1,7 @@
 import { HostRetryBatches } from "../src/asset_retry.ts";
 import { equal } from "./support.ts";
 
-Deno.test("HostRetryBatches coalesces same-host retries until the latest deadline", () => {
+test("HostRetryBatches coalesces same-host retries until the latest deadline", () => {
   const batches = new HostRetryBatches<string>();
   equal(batches.enqueue("example.com", "/a.css", 100), true);
   equal(batches.enqueue("example.com", "/b.css", 150), false);
@@ -12,7 +12,7 @@ Deno.test("HostRetryBatches coalesces same-host retries until the latest deadlin
   equal(batches.size, 0);
 });
 
-Deno.test("HostRetryBatches keeps retry coordinators separate by host", () => {
+test("HostRetryBatches keeps retry coordinators separate by host", () => {
   const batches = new HostRetryBatches<string>();
   equal(batches.enqueue("one.example", "/a.css", 100), true);
   equal(batches.enqueue("two.example", "/b.css", 100), true);

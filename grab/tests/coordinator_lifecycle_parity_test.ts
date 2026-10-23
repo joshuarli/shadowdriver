@@ -1,3 +1,4 @@
+import { NodeCommand, node_make_temp_dir, node_read_directory, node_read_file_info, node_read_text_file, node_remove } from "./support.ts";
 import { DatabaseSync } from "node:sqlite";
 import { Pool } from "shadowdriver";
 import type { ChromiumStats } from "shadowdriver";
@@ -5,8 +6,8 @@ import { run } from "../src/coordinator.ts";
 import { Seen } from "../src/seen.ts";
 import { assert, equal, rejects } from "./support.ts";
 
-Deno.test("Coordinator resets state for no-resume and refresh before browser startup", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-coordinator-reset-" });
+test("Coordinator resets state for no-resume and refresh before browser startup", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-coordinator-reset-" });
   const statePath = `${root}/example.test/_grab/state.db`;
   const originalCreate = Pool.create;
   try {
@@ -21,7 +22,7 @@ Deno.test("Coordinator resets state for no-resume and refresh before browser sta
       state.close();
       let stateExistsDuringStartup = false;
       Pool.create = async () => {
-        stateExistsDuringStartup = await Deno.stat(statePath).then((info) => info.isFile).catch(() => false);
+        stateExistsDuringStartup = await node_read_file_info(statePath).then((info) => info.isFile()).catch(() => false);
         throw new Error("stop before crawl");
       };
       await rejects(() => run({
@@ -29,18 +30,18 @@ Deno.test("Coordinator resets state for no-resume and refresh before browser sta
       }), (error) => error instanceof Error && error.message.includes("failed to start browser"));
       equal(stateExistsDuringStartup, !entry.resets);
       if (!entry.resets) {
-        assert(await Deno.stat(statePath).then((info) => info.isFile));
+        assert(await node_read_file_info(statePath).then((info) => info.isFile()));
       } else {
-        assert(!(await Deno.stat(statePath).then(() => true).catch(() => false)));
+        assert(!(await node_read_file_info(statePath).then(() => true).catch(() => false)));
       }
     }
-  } finally { Pool.create = originalCreate; await Deno.remove(root, { recursive: true }); }
+  } finally { Pool.create = originalCreate; await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Coordinator applies quiet and log-level thresholds to runtime warnings", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-coordinator-log-level-" });
+test("Coordinator applies quiet and log-level thresholds to runtime warnings", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-coordinator-log-level-" });
   const originalCreate = Pool.create;
-  const originalWrite = Deno.stderr.writeSync;
+  const originalWrite = process.stderr.write;
   try {
     const cases = [
       { options: { quiet: true, logLevel: "trace" }, expected: true },
@@ -49,10 +50,10 @@ Deno.test("Coordinator applies quiet and log-level thresholds to runtime warning
     ] as const;
     for (const entry of cases) {
       const stderr: string[] = [];
-      Deno.stderr.writeSync = (bytes) => {
-        stderr.push(new TextDecoder().decode(bytes));
-        return bytes.length;
-      };
+      process.stderr.write = ((bytes: string | Uint8Array) => {
+        stderr.push(typeof bytes === "string" ? bytes : new TextDecoder().decode(bytes));
+        return true;
+      }) as typeof process.stderr.write;
       Pool.create = () => {
         console.warn("filtered warning");
         return Promise.reject(new Error("stop before crawl"));
@@ -65,13 +66,13 @@ Deno.test("Coordinator applies quiet and log-level thresholds to runtime warning
     }
   } finally {
     Pool.create = originalCreate;
-    Deno.stderr.writeSync = originalWrite;
-    await Deno.remove(root, { recursive: true });
+    process.stderr.write = originalWrite;
+    await node_remove(root, { recursive: true });
   }
 });
 
-Deno.test("Coordinator writes site-scoped warnings to grab.log in quiet mode", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-coordinator-site-log-" });
+test("Coordinator writes site-scoped warnings to grab.log in quiet mode", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-coordinator-site-log-" });
   const originalCreate = Pool.create;
   const pool = fakePool(async (url) => {
     console.warn("site-scoped runtime warning");
@@ -80,13 +81,13 @@ Deno.test("Coordinator writes site-scoped warnings to grab.log in quiet mode", a
   try {
     Pool.create = () => Promise.resolve(pool);
     await run({ seeds: ["https://example.test/"], crawl: { out_dir: root, follow_sitemap: false }, quiet: true });
-    const log = await Deno.readTextFile(`${root}/example.test/_grab/grab.log`);
+    const log = await node_read_text_file(`${root}/example.test/_grab/grab.log`);
     assert(log.includes("WARN grab::cloner: site-scoped runtime warning"), log);
-  } finally { Pool.create = originalCreate; await Deno.remove(root, { recursive: true }); }
+  } finally { Pool.create = originalCreate; await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Coordinator records not-found pages as run errors in cumulative status", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-coordinator-not-found-" });
+test("Coordinator records not-found pages as run errors in cumulative status", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-coordinator-not-found-" });
   const originalCreate = Pool.create;
   let renders = 0;
   const pool = fakePool(async (url) => {
@@ -102,11 +103,11 @@ Deno.test("Coordinator records not-found pages as run errors in cumulative statu
       equal(db.prepare("SELECT outcome,finished_at IS NOT NULL AS finished FROM capture_attempts").get(), { outcome: "not_found", finished: 1 });
       equal(db.prepare("SELECT pages,page_errors FROM crawl_runs").get(), { pages: 0, page_errors: 1 });
     } finally { db.close(); }
-  } finally { Pool.create = originalCreate; await Deno.remove(root, { recursive: true }); }
+  } finally { Pool.create = originalCreate; await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Chromium telemetry sanitizes tab fields without changing the TSV column count", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-coordinator-telemetry-fields-" });
+test("Chromium telemetry sanitizes tab fields without changing the TSV column count", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-coordinator-telemetry-fields-" });
   const originalCreate = Pool.create;
   const stats: ChromiumStats = {
     ...telemetry_stats(),
@@ -118,17 +119,17 @@ Deno.test("Chromium telemetry sanitizes tab fields without changing the TSV colu
   try {
     Pool.create = () => Promise.resolve(fakePool(async (url) => capture(url), stats));
     await run({ seeds: ["https://example.test/"], crawl: { out_dir: root, follow_sitemap: false }, quiet: true });
-    const rows = (await Deno.readTextFile(`${root}/example.test/_grab/chromium.log`))
+    const rows = (await node_read_text_file(`${root}/example.test/_grab/chromium.log`))
       .trimEnd().split("\n").map((line) => line.split("\t"));
     const tab = rows.find((row) => row[1] === "tab");
     assert(tab !== undefined);
     equal(tab.length, 56);
     equal(tab.slice(52), ["tab 1", "https://example.com/a b c", "0", "0"]);
-  } finally { Pool.create = originalCreate; await Deno.remove(root, { recursive: true }); }
+  } finally { Pool.create = originalCreate; await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Coordinator records bounded shutdown and samples telemetry before closing the site", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-coordinator-bounded-" });
+test("Coordinator records bounded shutdown and samples telemetry before closing the site", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-coordinator-bounded-" });
   const originalCreate = Pool.create;
   const pool = fakePool(async () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -150,20 +151,20 @@ Deno.test("Coordinator records bounded shutdown and samples telemetry before clo
         status: "interrupted", termination_reason: "runtime-budget", finished: 1,
       });
     } finally { db.close(); }
-    assert(await Deno.stat(`${root}/example.test/_grab/grab.log`).then((info) => info.isFile));
-    const telemetry = (await Deno.readTextFile(`${root}/example.test/_grab/chromium.log`)).trimEnd().split("\n").map((row) => row.split("\t"));
+    assert(await node_read_file_info(`${root}/example.test/_grab/grab.log`).then((info) => info.isFile()));
+    const telemetry = (await node_read_text_file(`${root}/example.test/_grab/chromium.log`)).trimEnd().split("\n").map((row) => row.split("\t"));
     equal(telemetry[0]?.length, 56);
     equal(telemetry[0]?.[0], "timestamp_ms");
     equal(telemetry[1]?.[1], "snapshot");
     equal(telemetry[1]?.[2], "3");
     equal(telemetry[2]?.slice(48, 52), ["browser", "42", "1.5", "4096"]);
     equal(telemetry[3]?.slice(52), ["tab-1", "https://example.test/", "2048", "4096"]);
-    equal(await Deno.readTextFile(`${root}/example.test/_grab/chromium-telemetry.meta`), "mode=single-site-process\n");
-  } finally { Pool.create = originalCreate; await Deno.remove(root, { recursive: true }); }
+    equal(await node_read_text_file(`${root}/example.test/_grab/chromium-telemetry.meta`), "mode=single-site-process\n");
+  } finally { Pool.create = originalCreate; await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Coordinator passes debug-trace directory to failed page capture", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-coordinator-trace-" });
+test("Coordinator passes debug-trace directory to failed page capture", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-coordinator-trace-" });
   const traceDir = `${root}/traces`;
   const originalCreate = Pool.create;
   const pool = fakePool(async () => { throw new Error("trace capture failure"); }, telemetry_stats());
@@ -175,16 +176,16 @@ Deno.test("Coordinator passes debug-trace directory to failed page capture", asy
       quiet: true,
     });
     const traces: string[] = [];
-    for await (const entry of Deno.readDir(traceDir)) if (entry.isFile) traces.push(entry.name);
+    for await (const entry of node_read_directory(traceDir)) if (entry.isFile()) traces.push(entry.name);
     equal(traces.length, 1);
-    const trace = JSON.parse(await Deno.readTextFile(`${traceDir}/${traces[0]}`));
+    const trace = JSON.parse(await node_read_text_file(`${traceDir}/${traces[0]}`));
     equal(trace.url, "https://example.test/");
     equal(trace.error, "Error: trace capture failure");
-  } finally { Pool.create = originalCreate; await Deno.remove(root, { recursive: true }); }
+  } finally { Pool.create = originalCreate; await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Coordinator retires telemetry only after each site's final sample", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-coordinator-telemetry-sites-" });
+test("Coordinator retires telemetry only after each site's final sample", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-coordinator-telemetry-sites-" });
   const originalCreate = Pool.create;
   const pool = fakePool(async (url) => {
     await new Promise((resolve) => setTimeout(resolve, url.includes("fast") ? 10 : 80));
@@ -197,19 +198,19 @@ Deno.test("Coordinator retires telemetry only after each site's final sample", a
       crawl: { out_dir: root, follow_sitemap: false },
       quiet: true,
     });
-    const fast = (await Deno.readTextFile(`${root}/fast.example.test/_grab/chromium.log`)).trimEnd().split("\n");
-    const slow = (await Deno.readTextFile(`${root}/slow.example.test/_grab/chromium.log`)).trimEnd().split("\n");
+    const fast = (await node_read_text_file(`${root}/fast.example.test/_grab/chromium.log`)).trimEnd().split("\n");
+    const slow = (await node_read_text_file(`${root}/slow.example.test/_grab/chromium.log`)).trimEnd().split("\n");
     equal(fast.length, 1 + 2 * 3);
     equal(slow.length, 1 + 3 * 3);
-    equal(await Deno.readTextFile(`${root}/fast.example.test/_grab/chromium-telemetry.meta`), "mode=shared-process\n");
-    equal(await Deno.readTextFile(`${root}/slow.example.test/_grab/chromium-telemetry.meta`), "mode=shared-process\n");
-  } finally { Pool.create = originalCreate; await Deno.remove(root, { recursive: true }); }
+    equal(await node_read_text_file(`${root}/fast.example.test/_grab/chromium-telemetry.meta`), "mode=shared-process\n");
+    equal(await node_read_text_file(`${root}/slow.example.test/_grab/chromium-telemetry.meta`), "mode=shared-process\n");
+  } finally { Pool.create = originalCreate; await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Coordinator unwinds a pool when cookie startup fails and preserves the startup error", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-coordinator-startup-" });
+test("Coordinator unwinds a pool when cookie startup fails and preserves the startup error", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-coordinator-startup-" });
   const originalCreate = Pool.create;
-  const originalWrite = Deno.stderr.writeSync;
+  const originalWrite = process.stderr.write;
   let terminated = 0;
   try {
     Pool.create = () => Promise.resolve({
@@ -217,10 +218,10 @@ Deno.test("Coordinator unwinds a pool when cookie startup fails and preserves th
       terminate: async () => { terminated += 1; throw new Error("pool cleanup failed"); },
     } as unknown as Pool);
     const stderr: string[] = [];
-    Deno.stderr.writeSync = (bytes) => {
-      stderr.push(new TextDecoder().decode(bytes));
-      return bytes.length;
-    };
+    process.stderr.write = ((bytes: string | Uint8Array) => {
+      stderr.push(typeof bytes === "string" ? bytes : new TextDecoder().decode(bytes));
+      return true;
+    }) as typeof process.stderr.write;
     await rejects(() => run({
       seeds: ["https://example.test/"], crawl: { out_dir: root, persist: false }, cookiesFile: "/fake/cookies",
     }), (error) => error instanceof Error && error.message.includes("failed to install cookies from /fake/cookies: cookie rejected"));
@@ -228,22 +229,19 @@ Deno.test("Coordinator unwinds a pool when cookie startup fails and preserves th
     assert(stderr.join("").includes("pool cleanup failed"));
   } finally {
     Pool.create = originalCreate;
-    Deno.stderr.writeSync = originalWrite;
-    await Deno.remove(root, { recursive: true });
+    process.stderr.write = originalWrite;
+    await node_remove(root, { recursive: true });
   }
 });
 
-Deno.test({
-  name: "Coordinator handles SIGINT and SIGTERM as durable interruptions",
-  permissions: { read: true, write: true, env: true, net: true, sys: true, run: [Deno.execPath()] },
-  fn: async () => {
+test("Coordinator handles SIGINT and SIGTERM as durable interruptions", async () => {
     for (const [signal, exitCode] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
-      const root = await Deno.makeTempDir({ prefix: "grab-coordinator-signal-" });
+      const root = await node_make_temp_dir({ prefix: "grab-coordinator-signal-" });
       const outputRoot = `${root}/mirror`;
       const marker = `${root}/render-started`;
-      const child = new Deno.Command(Deno.execPath(), {
-        args: ["run", "--allow-read", "--allow-write", "--allow-env", "--allow-net", "--allow-sys", "tests/fixtures/coordinator_signal_child.ts", outputRoot, marker],
-        cwd: Deno.cwd(), stdout: "piped", stderr: "piped",
+      const child = new NodeCommand(process.execPath, {
+        args: ["tests/fixtures/coordinator_signal_child.mjs", outputRoot, marker],
+        cwd: process.cwd(), stdout: "piped", stderr: "piped",
       }).spawn();
       try {
         await wait_for_file(marker, 5_000);
@@ -267,16 +265,15 @@ Deno.test({
           });
           equal(db.prepare("SELECT COUNT(*) AS count FROM capture_attempts WHERE finished_at IS NULL").get(), { count: 0 });
         } finally { db.close(); }
-        assert(!(await Deno.stat(`${outputRoot}/example.test/_grab/diagnostics/integrity.json`).then(() => true).catch(() => false)));
-        assert(await Deno.stat(`${outputRoot}/example.test/_grab/grab.log`).then((info) => info.isFile));
+        assert(!(await node_read_file_info(`${outputRoot}/example.test/_grab/diagnostics/integrity.json`).then(() => true).catch(() => false)));
+        assert(await node_read_file_info(`${outputRoot}/example.test/_grab/grab.log`).then((info) => info.isFile()));
       } finally {
         try { child.kill("SIGKILL"); } catch { }
         await child.status;
-        await Deno.remove(root, { recursive: true });
+        await node_remove(root, { recursive: true });
       }
     }
-  },
-});
+  });
 
 function fakePool(render: (url: string) => Promise<ReturnType<typeof capture>>, stats?: ChromiumStats): Pool {
   return {
@@ -332,7 +329,7 @@ function capture(url: string) {
 async function wait_for_file(path: string, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (await Deno.stat(path).then(() => true).catch(() => false)) return;
+    if (await node_read_file_info(path).then(() => true).catch(() => false)) return;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   throw new Error(`readiness file did not appear: ${path}`);
