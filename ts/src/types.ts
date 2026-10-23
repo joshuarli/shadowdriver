@@ -10,6 +10,15 @@ export const VisualStabilityMode = {
 } as const;
 export type VisualStabilityMode = (typeof VisualStabilityMode)[keyof typeof VisualStabilityMode];
 
+export const NativeCompatibilityMode = { DISABLED: "disabled", ENABLED: "enabled" } as const;
+export type NativeCompatibilityMode = (typeof NativeCompatibilityMode)[keyof typeof NativeCompatibilityMode];
+
+export const BrowserInstrumentation = {
+  INSTRUMENTED_CAPTURE: "instrumented_capture",
+  PASSIVE: "passive",
+} as const;
+export type BrowserInstrumentation = (typeof BrowserInstrumentation)[keyof typeof BrowserInstrumentation];
+
 export const BrowserIdentityMode = {
   EMULATED: "emulated",
   BROWSER_NATIVE: "browser_native",
@@ -172,6 +181,9 @@ export interface CaptureComponentProvenance {
 }
 
 export interface BrowserProvenance {
+  readonly native_compatibility: NativeCompatibilityMode;
+  readonly instrumentation: BrowserInstrumentation;
+  readonly launch_policy_verified: boolean;
   readonly generation: number;
   readonly product: string;
   readonly revision: string;
@@ -287,6 +299,8 @@ function compareUtf8(left: string, right: string): number {
 }
 
 export class BrowserCommonOptions {
+  native_compatibility: NativeCompatibilityMode;
+  instrumentation: BrowserInstrumentation;
   identity_mode: BrowserIdentityMode;
   headless: boolean;
   workers: number;
@@ -307,6 +321,8 @@ export class BrowserCommonOptions {
   visual_stability_tolerance_bytes: number;
 
   constructor(options: Partial<BrowserCommonOptions> = {}) {
+    this.native_compatibility = options.native_compatibility ?? NativeCompatibilityMode.DISABLED;
+    this.instrumentation = options.instrumentation ?? BrowserInstrumentation.INSTRUMENTED_CAPTURE;
     this.identity_mode = options.identity_mode ?? BrowserIdentityMode.EMULATED;
     this.headless = options.headless ?? true;
     this.workers = options.workers ?? 1;
@@ -338,6 +354,7 @@ export class BrowserCommonOptions {
 }
 
 export class ChromiumStartupEnvironment {
+  native_compatibility: NativeCompatibilityMode;
   binary: string;
   profile_dir: string;
   port: number;
@@ -354,6 +371,7 @@ export class ChromiumStartupEnvironment {
     headless: boolean;
     http_only: boolean;
     identity_mode?: BrowserIdentityMode;
+    native_compatibility?: NativeCompatibilityMode;
     extensions?: readonly string[];
     args?: readonly string[];
   }) {
@@ -362,6 +380,7 @@ export class ChromiumStartupEnvironment {
     this.port = options.port;
     this.headless = options.headless;
     this.http_only = options.http_only;
+    this.native_compatibility = options.native_compatibility ?? NativeCompatibilityMode.DISABLED;
     this.identity_mode = options.identity_mode ?? BrowserIdentityMode.EMULATED;
     this.#extensions = [...(options.extensions ?? [])];
     this.#args = [...(options.args ?? [])];

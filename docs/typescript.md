@@ -53,6 +53,21 @@ const pool = await Pool.create(new BrowserOptions(
 ));
 ```
 
+For passive automation, pass `instrumentation: BrowserInstrumentation.PASSIVE`
+to `Browser.connect`. The default is `INSTRUMENTED_CAPTURE`. Passive tabs omit
+library capture globals and prototype wrappers. `ready()` rejects unavailable
+activity observations. Use `document_ready()` for DOM readiness. `Pool.create`
+rejects passive capture before launch.
+
+`native_compatibility: NativeCompatibilityMode.ENABLED` separately requests the
+macOS browser overlay. Match this setting in startup environments and connection
+or pool options. The SDK checks the native UA and webdriver behavior under a
+CDP automation override. A browser that ignores the switch is rejected.
+`BrowserProvenance.launch_policy_verified` remains false for explicit external
+attachment. Managed reuse checks the live process and its requested launch
+arguments. Warm reuse with unverifiable whitespace in process arguments is
+rejected because the current process inspection cannot recover those boundaries.
+
 The implementation supports typed render policies and policy hashes, strict
 screenshot stability, and page/frame/worker network controls. A render
 deadline cancels slot acquisition and outstanding CDP commands, then awaits

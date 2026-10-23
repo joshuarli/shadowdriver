@@ -32,6 +32,8 @@ class TestNamespace:
         "Tab",
         "BrowserSessionContext",
         "BrowserIdentityMode",
+        "BrowserInstrumentation",
+        "NativeCompatibilityMode",
         "JSONScalar",
         "JSONValue",
         "__version__",
@@ -318,6 +320,12 @@ class TestApiSignatures:
             visual_stability=shadowdriver.VisualStabilityMode.LAYOUT_ONLY,
             visual_stability_tolerance_bytes=0,
         )
+        assert common.instrumentation == shadowdriver.BrowserInstrumentation.INSTRUMENTED_CAPTURE
+        assert common.native_compatibility == shadowdriver.NativeCompatibilityMode.DISABLED
+        common.instrumentation = shadowdriver.BrowserInstrumentation.PASSIVE
+        common.native_compatibility = shadowdriver.NativeCompatibilityMode.ENABLED
+        assert common.instrumentation == shadowdriver.BrowserInstrumentation.PASSIVE
+        assert common.native_compatibility == shadowdriver.NativeCompatibilityMode.ENABLED
         assert common.identity_mode == mode.EMULATED
         common.identity_mode = mode.BROWSER_NATIVE
         assert common.identity_mode == mode.BROWSER_NATIVE

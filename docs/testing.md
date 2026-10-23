@@ -61,3 +61,31 @@ to select their executable. Their profiles live under `.work/tmp/`.
 the sibling chromium-build macOS `test-staged` phase. That runner supplies its
 staged Chromium executable, profile, and extension. Keep the test source and
 browser contract in Shadowdriver.
+
+## Native automation signal acceptance
+
+`ts/tests/browser/native_stealth_test.ts` runs separately from product
+compatibility acceptance. The chromium-build `test-staged` phase runs both
+before promotion. The signal test requires macOS arm64 and a staged executable
+under chromium-build's `.work`.
+
+The test compares a headed control, a headless control, explicit automation,
+native compatibility with direct CDP, passive automation, passive restart, and
+instrumented capture. Each run checks first navigation, reload, and a new target.
+The local fixture includes a network cross-site OOPIF, an opaque frame, and
+dedicated, shared, and service workers. Client-hint checks parse brand/version
+structures and negotiate full-version hints. Worker request hints can be absent
+under Chromium policy. Missing identity results and target observations fail.
+The visual fixture uses an explicit sRGB profile and compares decoded PNG pixels
+and captured HTML content. This profile is a fixture setting.
+
+Set `NATIVE_STEALTH_EXECUTABLE` and `NATIVE_STEALTH_REPORT` to run the signal test
+manually. The report must be under Shadowdriver's `.work`. The default asserts
+native compatibility. `NATIVE_STEALTH_EXPECT_COMPATIBILITY=0` records and checks
+an unpatched baseline. That baseline run does not establish a stealth pass.
+
+The Rust `persistent_identity_policy_mismatch_is_rejected` regression covers
+both identity transitions, same-policy reuse, external attachment, and missing
+or stale metadata. `staged_passive_automation_has_no_capture_footprint` checks
+page-authored observations from the Rust crawler and rejects unavailable
+instrumented readiness.

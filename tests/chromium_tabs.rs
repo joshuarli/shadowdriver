@@ -152,6 +152,8 @@ async fn chromium_options(
     let browser_native = identity_mode == BrowserIdentityMode::BrowserNative;
     Ok(BrowserOptions {
         common: BrowserCommonOptions {
+            instrumentation: shadowdriver::BrowserInstrumentation::InstrumentedCapture,
+            native_compatibility: shadowdriver::NativeCompatibilityMode::Disabled,
             identity_mode,
             headless: true,
             workers: 4,

@@ -244,6 +244,28 @@ fn owns_profile(executable: &Path, args: &[Vec<u8>], profile: &Path) -> bool {
         && profiles.len() == 1 && profiles[0] == profile
 }
 
+pub(crate) fn validate_browser_launch(profile: &Path, binary: &Path, expected_args: &[String]) -> Result<(), String> {
+    let pid = read_browser_pid(profile).ok_or("managed browser PID is missing")?;
+    let (executable, args) = process_identity(pid).ok_or("managed browser process identity is unavailable")?;
+    if !owns_profile(&executable, &args, profile) {
+        return Err("managed browser PID no longer owns the profile".into());
+    }
+    validate_launch_identity(&executable, &args, binary, expected_args)
+}
+
+fn validate_launch_identity(executable: &Path, args: &[Vec<u8>], binary: &Path, expected_args: &[String]) -> Result<(), String> {
+    let actual = executable.canonicalize().map_err(|error| format!("resolve running Chromium executable: {error}"))?;
+    let expected = binary.canonicalize().map_err(|error| format!("resolve requested Chromium executable: {error}"))?;
+    if actual != expected {
+        return Err("managed browser executable differs from the requested executable".into());
+    }
+    let expected: Vec<Vec<u8>> = expected_args.iter().map(|arg| arg.as_bytes().to_vec()).collect();
+    if args.get(1..) != Some(expected.as_slice()) {
+        return Err("managed browser launch policy differs from the requested policy; close the warm browser explicitly before changing policy".into());
+    }
+    Ok(())
+}
+
 fn profile_pid_owned(pid: u32, profile: &Path) -> bool {
     process_identity(pid).is_some_and(|(executable, args)| owns_profile(&executable, &args, profile))
 }

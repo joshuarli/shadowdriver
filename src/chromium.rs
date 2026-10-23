@@ -591,6 +591,7 @@ pub struct Options {
 /// for browser state and process ownership files.
 #[derive(Debug, Clone)]
 pub struct ChromiumStartupOptions {
+    pub native_compatibility: crate::NativeCompatibilityMode,
     pub binary: PathBuf,
     pub profile_root: PathBuf,
     pub headless: bool,
@@ -612,6 +613,7 @@ impl ChromiumStartupOptions {
             profile_root,
             headless: true,
             http_only: false,
+            native_compatibility: crate::NativeCompatibilityMode::Disabled,
             identity_mode: crate::BrowserIdentityMode::Emulated,
             ublock: true,
             keep_browser_extensions: false,
@@ -706,6 +708,7 @@ fn is_executable_file(path: &Path) -> bool {
 /// extension behavior as `Pool`.
 #[derive(Debug, Clone)]
 pub struct ChromiumStartupEnvironment {
+    pub native_compatibility: crate::NativeCompatibilityMode,
     pub binary: PathBuf,
     pub profile_dir: PathBuf,
     pub port: u16,
@@ -754,7 +757,7 @@ pub async fn chromium_startup_environment(
         extensions.insert(0, ublock);
     }
     let port = process::free_port()?;
-    let args = chromium_args(
+    let mut args = chromium_args(
         &profile_dir,
         port,
         options.headless,
@@ -763,7 +766,9 @@ pub async fn chromium_startup_environment(
         options.keep_browser_extensions,
         options.identity_mode,
     );
+    apply_native_compatibility(&mut args, options.identity_mode, options.native_compatibility)?;
     Ok(ChromiumStartupEnvironment {
+        native_compatibility: options.native_compatibility,
         binary: options.binary,
         profile_dir,
         port,
@@ -786,11 +791,15 @@ async fn populate_browser_provenance(
         .conn
         .as_ref()
         .ok_or_else(|| "browser provenance requested without a CDP connection".to_owned())?;
+    validate_existing_launch(opts)?;
+    verify_native_compatibility(conn, opts.common.native_compatibility).await?;
     let viewport_height = if opts.common.headless { 947 } else { 1080 };
     let launch_policy = BrowserLaunchPolicy {
+                instrumentation: opts.common.instrumentation,
         headless: opts.common.headless,
         http_only: opts.common.http_only,
         identity_mode: opts.common.identity_mode,
+        native_compatibility: opts.common.native_compatibility,
         stealth: opts.common.identity_mode == crate::BrowserIdentityMode::Emulated
             && opts.stealth,
         user_agent: if opts.common.identity_mode == crate::BrowserIdentityMode::Emulated {
@@ -829,6 +838,9 @@ async fn populate_browser_provenance(
         )
         .await?,
     );
+    if let Some(provenance) = &mut state.provenance {
+        provenance.launch_policy_verified = opts.control_url.is_none();
+    }
     state.generation = generation;
     Ok(())
 }
@@ -868,6 +880,9 @@ pub(crate) async fn browser_provenance_for_connection(
         &capture_components,
     );
     Ok(BrowserSessionProvenance {
+        instrumentation: launch_policy.instrumentation,
+        native_compatibility: launch_policy.native_compatibility,
+        launch_policy_verified: false,
         generation,
         product,
         revision,
@@ -1012,8 +1027,11 @@ struct BrowserState {
 
 impl Pool {
     pub async fn new(mut opts: Options) -> Result<Self, String> {
+        if opts.common.instrumentation == crate::BrowserInstrumentation::Passive {
+            return Err("Pool rendering requires instrumented capture; use CrawlerSession for passive automation".into());
+        }
         if let Some(environment) = &opts.startup_environment
-            && environment.identity_mode != opts.common.identity_mode
+            && (environment.identity_mode != opts.common.identity_mode || environment.native_compatibility != opts.common.native_compatibility)
         {
             return Err(format!(
                 "Chromium startup identity mode ({}) does not match pool identity mode ({})",
@@ -1021,6 +1039,7 @@ impl Pool {
                 opts.common.identity_mode.as_str(),
             ));
         }
+        apply_native_compatibility(&mut Vec::new(), opts.common.identity_mode, opts.common.native_compatibility)?;
         let cdp_metrics = Arc::new(CdpMetricsRegistry::default());
         let mut state = if let Some(control_url) = &opts.control_url {
             let browser_ws_url = resolve_browser_ws_url(control_url).await?;
@@ -1053,6 +1072,7 @@ impl Pool {
             if opts.fresh_browser {
                 launch_managed_browser(&opts, &cdp_metrics).await?
             } else {
+                validate_existing_launch(&opts)?;
                 // Try to connect to an already-running browser. Retry a few
                 // times to handle the race where another process is mid-launch
                 // and hasn't written the devtools-port file yet.
@@ -1080,6 +1100,7 @@ impl Pool {
                             Err(e) => {
                                 // Final fallback: another process may have
                                 // beaten us to it despite our checks.
+                                validate_existing_launch(&opts)?;
                                 if let Some(state) = try_connect_existing(
                                     &opts.profile_dir,
                                     &opts.extensions,
@@ -3937,6 +3958,9 @@ async fn launch_managed_browser(
     cdp_metrics: &Arc<CdpMetricsRegistry>,
 ) -> Result<BrowserState, String> {
     process::wait_for_browser_cleanup(&opts.profile_dir).await;
+    if !process::profile_process_commands(&opts.profile_dir).is_empty() && !process::browser_pid_alive(&opts.profile_dir) {
+        return Err("profile has a live browser without verified managed ownership; attach explicitly or close it first".into());
+    }
     // Move the blocking process termination off the async runtime so the
     // caller (connection()) doesn't hold the state lock across a multi-
     // second std::thread::sleep.
@@ -3960,6 +3984,7 @@ async fn launch_managed_browser(
         let headless = opts.common.headless;
         let http_only = opts.common.http_only;
         let identity_mode = opts.common.identity_mode;
+        let native_compatibility = opts.common.native_compatibility;
         let child = rt::spawn_blocking(move || {
             let child = match environment {
             Some(environment) => launch_chromium_with_args(
@@ -3975,6 +4000,7 @@ async fn launch_managed_browser(
                 http_only,
                 &extensions,
                 identity_mode,
+                native_compatibility,
             ),
             }?;
             let pid = child.id();
@@ -4045,12 +4071,13 @@ pub(crate) fn launch_chromium(
     http_only: bool,
     extensions: &[PathBuf],
     identity_mode: crate::BrowserIdentityMode,
+    native_compatibility: crate::NativeCompatibilityMode,
 ) -> Result<Child, String> {
     std::fs::create_dir_all(profile_dir).map_err(|e| format!("create profile dir: {e}"))?;
     if !extensions.is_empty() {
         set_developer_mode_pref(profile_dir);
     }
-    let args = chromium_args(
+    let mut args = chromium_args(
         profile_dir,
         port,
         headless,
@@ -4059,6 +4086,7 @@ pub(crate) fn launch_chromium(
         false,
         identity_mode,
     );
+    apply_native_compatibility(&mut args, identity_mode, native_compatibility)?;
     launch_chromium_with_args(binary, profile_dir, &args)
 }
 
@@ -4091,7 +4119,62 @@ fn launch_chromium_with_args(
         .map_err(|e| format!("spawn Chromium: {e} (tried {})", binary.display()))
 }
 
-fn chromium_args(
+pub(crate) async fn verify_native_compatibility(conn: &CdpConnection, mode: crate::NativeCompatibilityMode) -> Result<(), String> {
+    if mode == crate::NativeCompatibilityMode::Disabled { return Ok(()); }
+    if !cfg!(target_os = "macos") { return Err("native compatibility requires macOS".into()); }
+    let target = target::methods::CreateTarget::new("about:blank").send(conn.transport()).await
+        .map_err(|error| format!("create native compatibility probe: {error}"))?;
+    let result = async {
+        let attached = target::methods::AttachToTarget::new(target.target_id.clone()).send(conn.transport()).await
+            .map_err(|error| error.to_string())?;
+        let session = conn.session(attached.session_id.as_str());
+        emulation::methods::SetAutomationOverride::new(true).send(&session).await.map_err(|error| error.to_string())?;
+        let observed = runtime::methods::Evaluate::new("navigator.webdriver === false && !navigator.userAgent.includes('Headless')")
+            .with_return_by_value(true).send(&session).await.map_err(|error| error.to_string())?;
+        if observed.result.value != Some(serde_json::Value::Bool(true)) {
+            return Err("native compatibility is not active: Chromium may not support --native-automation-compatibility".into());
+        }
+        Ok(())
+    }.await;
+    let cleanup = close_target(conn, target.target_id.as_str()).await;
+    match (result, cleanup) {
+        (Err(error), cleanup) => {
+            if let Err(cleanup_error) = cleanup { tracing::error!(%cleanup_error, "close native compatibility probe failed"); }
+            Err(error)
+        }
+        (Ok(()), Err(error)) => Err(format!("close native compatibility probe: {error}")),
+        (Ok(()), Ok(())) => Ok(()),
+    }
+}
+
+fn validate_existing_launch(opts: &Options) -> Result<(), String> {
+    if let Some(port) = read_devtools_port(&opts.profile_dir)
+        && process::browser_pid_alive(&opts.profile_dir)
+    {
+        let args = if let Some(environment) = &opts.startup_environment {
+            environment.args.clone()
+        } else {
+            let mut args = chromium_args(&opts.profile_dir, port, opts.common.headless,
+                opts.common.http_only, &opts.extensions, false, opts.common.identity_mode);
+            apply_native_compatibility(&mut args, opts.common.identity_mode, opts.common.native_compatibility)?;
+            args
+        };
+        process::validate_browser_launch(&opts.profile_dir, &opts.binary, &args)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn apply_native_compatibility(args: &mut Vec<String>, identity: crate::BrowserIdentityMode, mode: crate::NativeCompatibilityMode) -> Result<(), String> {
+    if mode == crate::NativeCompatibilityMode::Enabled {
+        if !cfg!(target_os = "macos") || identity != crate::BrowserIdentityMode::BrowserNative {
+            return Err("native compatibility requires macOS BrowserNative identity".into());
+        }
+        args.push("--native-automation-compatibility".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn chromium_args(
     profile_dir: &Path,
     port: u16,
     headless: bool,
@@ -4130,7 +4213,7 @@ fn chromium_args_for_platform(
         if !browser_native_macos {
             args.push("--disable-gpu".to_string());
         }
-        args.push("--window-size=1680,1050".to_string());
+        args.push(if browser_native_macos { "--window-size=1920,1080" } else { "--window-size=1680,1050" }.to_string());
     } else {
         args.push("--start-maximized".to_string());
     }
@@ -5556,6 +5639,8 @@ mod tests {
         Pool {
             opts: Options {
                 common: BrowserCommonOptions {
+            instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,
+            native_compatibility: crate::NativeCompatibilityMode::Disabled,
                     identity_mode: crate::BrowserIdentityMode::Emulated,
                     headless: true,
                     workers: 1,
@@ -5881,6 +5966,8 @@ mod tests {
         });
         let transport = conn.transport().clone();
         let policy = BrowserLaunchPolicy {
+                instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,
+            native_compatibility: crate::NativeCompatibilityMode::Disabled,
             headless: true,
             http_only: false,
             identity_mode: crate::BrowserIdentityMode::BrowserNative,
@@ -6344,6 +6431,8 @@ mod tests {
     fn test_user_agent_is_threaded_through_options() {
         let opts = Options {
             common: BrowserCommonOptions {
+            instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,
+            native_compatibility: crate::NativeCompatibilityMode::Disabled,
                 identity_mode: crate::BrowserIdentityMode::Emulated,
                 headless: true,
                 workers: 1,

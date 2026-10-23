@@ -47,6 +47,39 @@ impl PyBrowserIdentityMode {
         }
     }
 }
+#[pyclass(name = "BrowserInstrumentation", module = "shadowdriver", eq, from_py_object)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PyBrowserInstrumentation {
+    #[pyo3(name = "INSTRUMENTED_CAPTURE")]
+    InstrumentedCapture,
+    #[pyo3(name = "PASSIVE")]
+    Passive,
+}
+
+impl PyBrowserInstrumentation {
+    const fn to_rust(self) -> ::shadowdriver::BrowserInstrumentation {
+        match self {Self::InstrumentedCapture => ::shadowdriver::BrowserInstrumentation::InstrumentedCapture,Self::Passive => ::shadowdriver::BrowserInstrumentation::Passive,}
+    }
+}
+
+#[pyclass(name = "NativeCompatibilityMode", module = "shadowdriver", eq, from_py_object)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PyNativeCompatibilityMode {
+    #[pyo3(name = "DISABLED")]
+    Disabled,
+    #[pyo3(name = "ENABLED")]
+    Enabled,
+}
+
+impl PyNativeCompatibilityMode {
+    const fn to_rust(self) -> ::shadowdriver::NativeCompatibilityMode {
+        match self {Self::Disabled => ::shadowdriver::NativeCompatibilityMode::Disabled,Self::Enabled => ::shadowdriver::NativeCompatibilityMode::Enabled,}
+    }
+    const fn from_rust(value: ::shadowdriver::NativeCompatibilityMode) -> Self {
+        match value {::shadowdriver::NativeCompatibilityMode::Disabled => Self::Disabled,::shadowdriver::NativeCompatibilityMode::Enabled => Self::Enabled,}
+    }
+}
+
 pyo3::create_exception!(shadowdriver, BackendError, pyo3::exceptions::PyException);
 pyo3::create_exception!(shadowdriver, UblockError, pyo3::exceptions::PyException);
 pyo3::create_exception!(
@@ -81,6 +114,8 @@ struct PyOptions {
     persistent: bool,
     stealth: bool,
     identity_mode: PyBrowserIdentityMode,
+    instrumentation: PyBrowserInstrumentation,
+    native_compatibility: PyNativeCompatibilityMode,
     terminate: bool,
     extensions: Vec<PathBuf>,
 }
@@ -181,6 +216,12 @@ impl PyTab {
         let tab = self.inner.clone();
         let timeout = duration_secs(timeout.unwrap_or(20.0), "timeout")?;
         tab.ready(timeout).await.map_err(to_py_err)
+    }
+
+    #[pyo3(signature = (timeout=None))]
+    async fn document_ready(&self, timeout: Option<f64>) -> PyResult<()> {
+        let timeout = duration_secs(timeout.unwrap_or(20.0), "timeout")?;
+        self.inner.document_ready(timeout).await.map_err(to_py_err)
     }
 
     async fn evaluate(&self, js: String) -> PyResult<Py<PyAny>> {
@@ -301,7 +342,7 @@ impl PyBrowserSessionContext {
 }
 
 #[pyfunction]
-#[pyo3(signature = (*, binary=None, profile_dir=None, headless=true, persistent=true, stealth=true, extensions=None, identity_mode=None))]
+#[pyo3(signature = (*, binary=None, profile_dir=None, headless=true, persistent=true, stealth=true, extensions=None, identity_mode=None, instrumentation=None, native_compatibility=None))]
 async fn ensure_browser(
     binary: Option<PathBuf>,
     profile_dir: Option<PathBuf>,
@@ -310,6 +351,8 @@ async fn ensure_browser(
     stealth: bool,
     extensions: Option<Vec<PathBuf>>,
     identity_mode: Option<PyBrowserIdentityMode>,
+    instrumentation: Option<PyBrowserInstrumentation>,
+    native_compatibility: Option<PyNativeCompatibilityMode>,
 ) -> PyResult<(PyBrowser, PyTab)> {
     let options = options(
         binary,
@@ -320,13 +363,15 @@ async fn ensure_browser(
         true,
         extensions,
         identity_mode,
+        instrumentation,
+        native_compatibility,
     )?;
     let (browser, tab) = ensure_browser_inner(options).await?;
     Ok((PyBrowser { inner: browser }, py_tab(tab)))
 }
 
 #[pyfunction]
-#[pyo3(signature = (*, binary=None, profile_dir=None, headless=true, persistent=true, stealth=true, terminate=true, extensions=None, identity_mode=None))]
+#[pyo3(signature = (*, binary=None, profile_dir=None, headless=true, persistent=true, stealth=true, terminate=true, extensions=None, identity_mode=None, instrumentation=None, native_compatibility=None))]
 fn browser_session(
     binary: Option<PathBuf>,
     profile_dir: Option<PathBuf>,
@@ -336,6 +381,8 @@ fn browser_session(
     terminate: bool,
     extensions: Option<Vec<PathBuf>>,
     identity_mode: Option<PyBrowserIdentityMode>,
+    instrumentation: Option<PyBrowserInstrumentation>,
+    native_compatibility: Option<PyNativeCompatibilityMode>,
 ) -> PyResult<PyBrowserSessionContext> {
     Ok(PyBrowserSessionContext {
         options: options(
@@ -347,6 +394,8 @@ fn browser_session(
             terminate,
             extensions,
             identity_mode,
+        instrumentation,
+        native_compatibility,
         )?,
         state: Arc::new(Mutex::new(None)),
     })
@@ -410,7 +459,7 @@ async fn ensure_ublock_origin() -> PyResult<PathBuf> {
 }
 
 #[pyfunction]
-#[pyo3(signature = (profile_root=None, binary=None, headless=true, http_only=false, ublock=true, keep_browser_extensions=false, extensions=None, identity_mode=None))]
+#[pyo3(signature = (profile_root=None, binary=None, headless=true, http_only=false, ublock=true, keep_browser_extensions=false, extensions=None, identity_mode=None, native_compatibility=None))]
 /// Resolve the Chromium launch environment shadowdriver would use.
 ///
 /// The returned `ChromiumStartupEnvironment` is the same object type
@@ -429,10 +478,12 @@ async fn chromium_startup_environment(
     keep_browser_extensions: bool,
     extensions: Option<Vec<PathBuf>>,
     identity_mode: Option<PyBrowserIdentityMode>,
+    native_compatibility: Option<PyNativeCompatibilityMode>,
 ) -> PyResult<Py<pool::PyChromiumStartupEnvironment>> {
     let profile_root = profile_root.unwrap_or_else(managed_profile_dir);
     let mut options = ChromiumStartupOptions::new(profile_root);
     options.binary = binary.unwrap_or_else(default_binary);
+    options.native_compatibility = native_compatibility.unwrap_or(PyNativeCompatibilityMode::Disabled).to_rust();
     options.headless = headless;
     options.http_only = http_only;
     options.ublock = ublock;
@@ -742,6 +793,8 @@ fn shadowdriver(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("UBLOCK_ORIGIN_VERSION", UBLOCK_ORIGIN_VERSION)?;
     m.add_class::<PyBrowser>()?;
     m.add_class::<PyBrowserIdentityMode>()?;
+    m.add_class::<PyBrowserInstrumentation>()?;
+    m.add_class::<PyNativeCompatibilityMode>()?;
     m.add_class::<PyTab>()?;
     m.add_class::<PyBrowserSessionContext>()?;
     m.add_function(wrap_pyfunction!(ensure_browser, m)?)?;
@@ -785,6 +838,8 @@ async fn ensure_browser_inner(options: PyOptions) -> PyResult<(CrawlerSession, C
     opts.persistent = options.persistent;
     opts.stealth = options.stealth;
     opts.identity_mode = options.identity_mode.to_rust();
+    opts.instrumentation = options.instrumentation.to_rust();
+    opts.native_compatibility = options.native_compatibility.to_rust();
     opts.extensions = options.extensions.clone();
     let browser = CrawlerSession::ensure_chromium(opts)
         .await
@@ -823,6 +878,9 @@ pub(crate) fn provenance_to_py(
         BrowserIdentityMode::BrowserNative => "browser_native",
     };
     value.set_item("identity_mode", identity_mode)?;
+    value.set_item("instrumentation", if provenance.instrumentation == ::shadowdriver::BrowserInstrumentation::Passive { "passive" } else { "instrumented_capture" })?;
+    value.set_item("native_compatibility", if provenance.native_compatibility == ::shadowdriver::NativeCompatibilityMode::Enabled { "enabled" } else { "disabled" })?;
+    value.set_item("launch_policy_verified", provenance.launch_policy_verified)?;
     value.set_item("viewport_width", provenance.viewport_width)?;
     value.set_item("viewport_height", provenance.viewport_height)?;
     value.set_item("locale", &provenance.locale)?;
@@ -862,6 +920,8 @@ fn options(
     terminate: bool,
     extensions: Option<Vec<PathBuf>>,
     identity_mode: Option<PyBrowserIdentityMode>,
+    instrumentation: Option<PyBrowserInstrumentation>,
+    native_compatibility: Option<PyNativeCompatibilityMode>,
 ) -> PyResult<PyOptions> {
     Ok(PyOptions {
         binary: binary.unwrap_or_else(default_binary),
@@ -869,6 +929,8 @@ fn options(
         headless,
         persistent,
         stealth,
+        instrumentation: instrumentation.unwrap_or(PyBrowserInstrumentation::InstrumentedCapture),
+        native_compatibility: native_compatibility.unwrap_or(PyNativeCompatibilityMode::Disabled),
         identity_mode: identity_mode.unwrap_or(PyBrowserIdentityMode::Emulated),
         terminate,
         extensions: extensions.unwrap_or_default(),

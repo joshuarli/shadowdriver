@@ -85,6 +85,8 @@ pub async fn render_pool(
             })?;
     Pool::new(BrowserOptions {
         common: BrowserCommonOptions {
+            instrumentation: shadowdriver::BrowserInstrumentation::InstrumentedCapture,
+            native_compatibility: shadowdriver::NativeCompatibilityMode::Disabled,
             identity_mode: shadowdriver::BrowserIdentityMode::Emulated,
             headless: true,
             workers: 4,

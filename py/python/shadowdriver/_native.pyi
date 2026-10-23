@@ -84,6 +84,14 @@ class BrowserProvenance(TypedDict):
     capture_components: list[CaptureComponentProvenance]
 
 # Constant enums. Instances are only ever produced by the native module.
+class BrowserInstrumentation:
+    INSTRUMENTED_CAPTURE: BrowserInstrumentation
+    PASSIVE: BrowserInstrumentation
+
+class NativeCompatibilityMode:
+    DISABLED: NativeCompatibilityMode
+    ENABLED: NativeCompatibilityMode
+
 class BrowserIdentityMode:
     EMULATED: BrowserIdentityMode
     BROWSER_NATIVE: BrowserIdentityMode
@@ -213,7 +221,11 @@ class BrowserCommonOptions:
         visual_stability: VisualStabilityMode,
         visual_stability_tolerance_bytes: int,
         identity_mode: BrowserIdentityMode | None = None,
+        native_compatibility: NativeCompatibilityMode | None = None,
+        instrumentation: BrowserInstrumentation | None = None,
     ) -> None: ...
+    instrumentation: BrowserInstrumentation
+    native_compatibility: NativeCompatibilityMode
     identity_mode: BrowserIdentityMode
     headless: bool
     workers: int
@@ -244,6 +256,7 @@ class ChromiumStartupEnvironment:
         extensions: Sequence[str | Path],
         args: Sequence[str],
         identity_mode: BrowserIdentityMode | None = None,
+        native_compatibility: NativeCompatibilityMode | None = None,
     ) -> None: ...
     @property
     def binary(self) -> Path: ...
@@ -256,6 +269,7 @@ class ChromiumStartupEnvironment:
     port: int
     headless: bool
     http_only: bool
+    native_compatibility: NativeCompatibilityMode
     identity_mode: BrowserIdentityMode
     @property
     def extensions(self) -> list[Path]: ...
@@ -623,6 +637,7 @@ class Tab:
     ) -> Awaitable[JSONValue]: ...
     def navigate(self, url: str, wait: str = "none", timeout: float = 15.0) -> Awaitable[None]: ...
     def ready(self, timeout: float | None = None) -> Awaitable[None]: ...
+    def document_ready(self, timeout: float | None = None) -> Awaitable[None]: ...
     def evaluate(self, js: str) -> Awaitable[JSONValue]: ...
     def activate(self) -> Awaitable[None]: ...
     def close(self) -> Awaitable[None]: ...
@@ -653,6 +668,8 @@ def ensure_browser(
     stealth: bool = True,
     extensions: Sequence[str | Path] | None = None,
     identity_mode: BrowserIdentityMode | None = None,
+    instrumentation: BrowserInstrumentation | None = None,
+    native_compatibility: NativeCompatibilityMode | None = None,
 ) -> Awaitable[tuple[Browser, Tab]]: ...
 def browser_session(
     *,
@@ -664,6 +681,8 @@ def browser_session(
     terminate: bool = True,
     extensions: Sequence[str | Path] | None = None,
     identity_mode: BrowserIdentityMode | None = None,
+    instrumentation: BrowserInstrumentation | None = None,
+    native_compatibility: NativeCompatibilityMode | None = None,
 ) -> BrowserSessionContext: ...
 def navigate(tab: Tab, url: str, timeout: float | None = None) -> Awaitable[None]: ...
 def fetch_bytes(tab: Tab, url: str) -> Awaitable[bytes]: ...
@@ -708,6 +727,7 @@ def chromium_startup_environment(
     keep_browser_extensions: bool = False,
     extensions: Sequence[str | Path] | None = None,
     identity_mode: BrowserIdentityMode | None = None,
+    native_compatibility: NativeCompatibilityMode | None = None,
 ) -> Awaitable[ChromiumStartupEnvironment]: ...
 
 UBLOCK_ORIGIN_VERSION: str

@@ -1,6 +1,12 @@
 # Native macOS Chromium Campaign
 
-**Status:** P5 is complete. Shadowdriver BrowserNative checks pass, including TypeScript and Grab. Thirteen IG failures reproduce on clean pre-campaign HEAD. Candidate `51e713b5` passed the expanded headless and headed `test-staged` matrix from both its staged and relocated app paths. Its package is under chromium-build's `.work`. The gated Emulated and BrowserNative comparison passed all 40 timed samples. The results do not support a speedup claim outside the observed spread.
+**Status:** Native stealth follow-up is in progress. The prior compatibility campaign is historical evidence, not stealth completion. Current staged baseline exposes `HeadlessChrome`; explicit `--enable-automation` makes native `navigator.webdriver` true. Ordinary headless on this executable already returns false. New passive and native compatibility policies are under implementation; final candidate verification remains open.
+
+**Follow-up acceptance:** Require native opt-in UA normalization and a native false webdriver getter under explicit automation flags, with the disabled behavior retained. Require first-inline-script observations across network frames, opaque frames, workers, reload, new targets, and restart. Passive automation must publish no library capture globals or replace page prototypes, and must reject unavailable instrumentation-dependent capture/readiness. Managed persistent reuse must verify the live executable and launch arguments; external launch policy remains unverified. Keep product compatibility and signal acceptance separate.
+
+**Current execution:** One incremental Chromium build is active in the existing build tree. The immutable staged base remains available. The macOS-only ordered overlay has applied with zero fuzz and zero offsets. No native candidate result is claimed yet. Toolbox backlog is delegated to a Luna high worker; its legacy findings were already fixed or removed in owner history, and the worker closed their accounting on its backlog branch.
+
+**Next milestone:** Verify passive instrumentation and persistent policy regressions, stage the compiled native overlay, then run same-executable headed/headless/direct/passive/instrumented differential observations and the full affected product acceptance matrix. Leave missing observations and unresolved surfaces open.
 
 **Goal:** Deliver a current unbranded arm64 macOS Chromium that keeps normal desktop and unified-headless capabilities, works with Shadowdriver through an explicit browser-native identity policy, preserves CDP and capture behavior, and carries only evidence-backed macOS changes.
 

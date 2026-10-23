@@ -21,10 +21,10 @@ Deno.test("provenance hashes match the Rust schema", async () => {
   const policyHash = launchPolicyHash(policy);
   const browserNativeHash = launchPolicyHash({ ...policy, identity_mode: "browser_native" });
   assert(policyHash !== browserNativeHash);
-  equal(policyHash, "f98afe1506a075581260ac9265ec167b8932b2bb67cef2894d396f05bed8f1c4");
+  equal(policyHash, "7f40a4002e2f0300a39c78c2022a870dee53d6d4d92374d0d36cd773563713b2");
   equal(
     captureBuildHash("0.1.0", policyHash, [], [captureComponent("one", "1"), captureComponent("two", "2")]),
-    "471b900d64da9fc53af5c9c3871640dd32a8742a611322258c93aa8fcea6a1e5",
+    "7d83141ab9c3a117a3b7d3746e0bc8e08eaabe73ac05193762570e35dc389f7f",
   );
 
   await Deno.mkdir(scratchDir, { recursive: true });
