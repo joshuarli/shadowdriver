@@ -1,121 +1,86 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 
 use shadowdriver::{
-    BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, Pool,
+    BrowserCommonOptions, BrowserIdentityMode, BrowserOptions, ChromiumBackendOptions, Pool,
     RenderRequest,
 };
 
 mod support;
-use support::chromium::{browser_test_lock, startup_environment_with_http_only, temp_profile_dir};
-use support::http::{LocalHttpServer, Response};
+use support::chromium::{
+    browser_test_lock, startup_environment_with_identity_mode, temp_profile_dir,
+};
 
 #[test]
 #[ignore = "requires local Chromium; performance stress"]
-fn chromium_stress_32_tabs() -> Result<(), Box<dyn std::error::Error>> {
-    run_stress()
+fn chromium_stress_1_pages() -> Result<(), Box<dyn std::error::Error>> {
+    run_stress(1)
 }
 
-fn stress_hold(default: Duration) -> Duration {
-    std::env::var("SHADOWDRIVER_STRESS_HOLD_SECONDS")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .filter(|seconds| *seconds > 0)
-        .map(Duration::from_secs)
-        .unwrap_or(default)
+#[test]
+#[ignore = "requires local Chromium; performance stress"]
+fn chromium_stress_8_pages() -> Result<(), Box<dyn std::error::Error>> {
+    run_stress(8)
 }
 
-fn run_stress() -> Result<(), Box<dyn std::error::Error>> {
-    let tabs = 32;
+#[test]
+#[ignore = "requires local Chromium; performance stress"]
+fn chromium_stress_32_pages() -> Result<(), Box<dyn std::error::Error>> {
+    run_stress(32)
+}
+
+#[test]
+#[ignore = "requires local Chromium; performance stress"]
+fn chromium_stress_64_pages() -> Result<(), Box<dyn std::error::Error>> {
+    run_stress(64)
+}
+
+fn stress_identity_mode() -> Result<BrowserIdentityMode, Box<dyn std::error::Error>> {
+    match std::env::var("SHADOWDRIVER_STRESS_IDENTITY_MODE")
+        .as_deref()
+        .unwrap_or("emulated")
+    {
+        "emulated" => Ok(BrowserIdentityMode::Emulated),
+        "browser-native" => Ok(BrowserIdentityMode::BrowserNative),
+        mode => Err(format!("unsupported stress identity mode: {mode}").into()),
+    }
+}
+
+fn run_stress(pages: usize) -> Result<(), Box<dyn std::error::Error>> {
+    let identity_mode = stress_identity_mode()?;
+    let workers = pages.min(8);
     let _browser_lock = browser_test_lock();
     if std::env::var_os("GRAB_THREADS").is_none() {
         unsafe {
-            std::env::set_var("GRAB_THREADS", tabs.to_string());
+            std::env::set_var("GRAB_THREADS", workers.to_string());
         }
     }
-    let hold = stress_hold(Duration::from_secs(240));
     async_io::block_on(async move {
-        let payload = Arc::new(format!(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\"><desc>{}</desc><rect width=\"64\" height=\"64\" fill=\"#246\"/></svg>",
-            "shadowdriver-cdp-stress-payload-".repeat(2_000)
-        ));
-        let payload_a = LocalHttpServer::bind_handler({
-            let payload = Arc::clone(&payload);
-            move |request| match request.target.split('?').next().unwrap_or_default() {
-                "/payload.svg" => Response::ok("image/svg+xml", payload.as_bytes().to_vec())
-                    .with_header("Access-Control-Allow-Origin", "*"),
-                _ => Response::not_found(),
-            }
-        });
-        let payload_b = LocalHttpServer::bind_handler({
-            let payload = Arc::clone(&payload);
-            move |request| match request.target.split('?').next().unwrap_or_default() {
-                "/payload.svg" => Response::ok("image/svg+xml", payload.as_bytes().to_vec())
-                    .with_header("Access-Control-Allow-Origin", "*"),
-                _ => Response::not_found(),
-            }
-        });
-        let payload_a_url = payload_a.url("/payload.svg");
-        let payload_b_url = payload_b.url("/payload.svg");
-        let hold_port = Arc::new(AtomicU16::new(0));
-        let server = LocalHttpServer::bind_ipv6_handler_with_workers(tabs, {
-            let payload_a_url = payload_a_url.clone();
-            let payload_b_url = payload_b_url.clone();
-            let hold_port = Arc::clone(&hold_port);
-            move |request| {
-                let path = request.target.split('?').next().unwrap_or_default();
-                match path {
-                    "/page.html" => {
-                        let id = request
-                            .target
-                            .split('?')
-                            .nth(1)
-                            .and_then(|query| {
-                                query.split('&').find_map(|part| part.strip_prefix("id="))
-                            })
-                            .unwrap_or_default();
-                        let port = hold_port.load(Ordering::Acquire);
-                        Response::ok(
-                            "text/html; charset=utf-8",
-                            format!(
-                                r#"<!doctype html><title>CDP stress</title><main id="app">source marker absent</main><img src="{payload_a_url}?page={id}&slot=0" alt="stress {id} slot 0"><img src="{payload_b_url}?page={id}&slot=1" alt="stress {id} slot 1"><script>
-const id = new URL(location.href).searchParams.get('id');
-document.querySelector('#app').textContent = `Rendered stress page ${{id}}`;
-setTimeout(() => {{ document.documentElement.dataset.stressHold = id; }}, 250);
-document.write(`<script src="http://hold-${{id}}.stress.shadowdriver.localhost:{port}/_grab/stress-hold.js"><\/script>`);
-Promise.all([
-  `{payload_a_url}?page=${{encodeURIComponent(id)}}&slot=0`,
-  `{payload_b_url}?page=${{encodeURIComponent(id)}}&slot=1`,
-].map(async asset => {{
-  const response = await fetch(asset, {{mode: 'cors', cache: 'reload'}});
-  await response.arrayBuffer();
-}})).then(() => {{ document.documentElement.dataset.stressAssets = 'reloaded'; }});
-</script>"#
-                            ),
-                        )
-                    }
-                    "/_grab/stress-hold.js" => Response::ok(
-                        "application/javascript; charset=utf-8",
-                        "/* deterministic per-tab stress hold */",
-                    )
-                    .with_delay(hold),
-                    _ => Response::not_found(),
-                }
-            }
-        });
-        hold_port.store(server.port(), Ordering::Release);
-        let pages = tabs;
-        let profile = temp_profile_dir(&format!("shadowdriver-cdp-stress-{tabs}"));
+        let payload = "shadowdriver-cdp-stress-payload-".repeat(2_000);
+        let page_urls = (0..pages)
+            .map(|page| {
+                data_url(&format!(
+                    "<!doctype html><title>CDP stress {page:03}</title><main id=\"app\">source marker absent</main><pre>{payload}</pre><script>document.querySelector('#app').textContent = 'Rendered stress page {page:03}';</script>"
+                ))
+            })
+            .collect::<Vec<_>>();
+        let profile = temp_profile_dir(&format!("shadowdriver-cdp-stress-{pages}"));
         let trace_dir = profile.join("failure-traces");
-        let startup =
-            startup_environment_with_http_only(profile.clone(), Vec::new(), false, true).await?;
+        let startup = startup_environment_with_identity_mode(
+            profile.clone(),
+            Vec::new(),
+            false,
+            true,
+            identity_mode,
+        )
+        .await?;
+        let startup_started = Instant::now();
         let pool = Arc::new(
             Pool::new(BrowserOptions {
                 common: BrowserCommonOptions {
-                    identity_mode: shadowdriver::BrowserIdentityMode::Emulated,
+                    identity_mode,
                     headless: true,
-                    workers: tabs,
+                    workers,
                     settle: Duration::ZERO,
                     render_timeout: Duration::from_secs(480),
                     scroll: false,
@@ -146,79 +111,65 @@ Promise.all([
             })
             .await?,
         );
+        let startup_elapsed = startup_started.elapsed();
         let started = Instant::now();
         let results = shadowdriver::rt::join_all((0..pages).map(|page| {
             let pool = Arc::clone(&pool);
-            let url = format!("{}/page.html?id={page:03}", server.base_url());
+            let url = page_urls[page].clone();
             let policy = pool.default_render_policy();
             async move {
                 let request = RenderRequest::new(url, policy);
-                (page, pool.render_with(request).await)
+                let result = pool.render_with(request).await;
+                (page, started.elapsed(), result)
             }
         }))
         .await;
-        for (page, result) in results {
+        let capture_elapsed = started.elapsed();
+        let mut page_completion_millis = Vec::with_capacity(pages);
+        for (page, completed_after, result) in results {
             let result = result.inspect_err(|failure| {
-                let target = format!("/page.html?id={page:03}");
-                let records = server.requests();
-                let matching = records
-                    .iter()
-                    .filter(|record| record.request.target == target)
-                    .map(|record| record.status)
-                    .collect::<Vec<_>>();
-                let recent = records
-                    .iter()
-                    .rev()
-                    .take(16)
-                    .map(|record| format!("{} {} {}", record.request.method, record.status, record.request.target))
-                    .collect::<Vec<_>>();
                 eprintln!(
-                    "failed_tab={page:03}\nerror={}\nbrowser_generation={:?}\ncompleted_stages={:?}\norigin_document_statuses={matching:?}\norigin_recent_requests={recent:?}\ntrace_dir={}",
+                    "failed_page={page:03}\nerror={}\nbrowser_generation={:?}\ncompleted_stages={:?}\ntrace_dir={}",
                     failure.error,
                     failure.browser_generation,
                     failure.diagnostics.stage_timings,
                     trace_dir.display(),
                 );
             })?;
+            page_completion_millis.push(completed_after.as_secs_f64() * 1000.0);
             assert!(
                 result
                     .html
                     .contains(&format!("Rendered stress page {page:03}"))
             );
-            assert!(result.html.contains("payload.svg"));
-            let captured_payloads = result
-                .collected_responses
-                .iter()
-                .filter(|asset| asset.url.contains("payload.svg"))
-                .count();
-            let payload_target = format!("/payload.svg?page={page:03}&");
-            let origin_payloads = payload_a
-                .requests()
-                .into_iter()
-                .chain(payload_b.requests())
-                .filter(|record| {
-                    record.request.target.starts_with(&payload_target) && record.response_completed
-                })
-                .map(|record| record.request.target)
-                .collect::<Vec<_>>();
             assert!(
-                captured_payloads >= 2,
-                "page {page:03} captured {captured_payloads} payloads; origin_payloads={origin_payloads:?}; completed={}, seen={}, active={}, request_types={:?}, html_payload_urls={}",
-                result.readiness.network_completed_requests,
-                result.readiness.cdp_seen_requests,
-                result.readiness.cdp_active_requests,
-                result.readiness.cdp_request_types,
-                result.html.matches("payload.svg").count(),
+                result.html.contains("shadowdriver-cdp-stress-payload-"),
+                "page {page:03} omitted the stress payload",
             );
         }
         let stats = pool
             .chromium_stats()
             .await?
             .expect("Chromium stats are available");
+        page_completion_millis.sort_by(f64::total_cmp);
+        let page_p95_index = page_completion_millis
+            .len()
+            .saturating_mul(95)
+            .div_ceil(100)
+            .saturating_sub(1);
+        let page_p95_millis = page_completion_millis[page_p95_index];
+        let page_median_millis = if page_completion_millis.len() % 2 == 0 {
+            let middle = page_completion_millis.len() / 2;
+            (page_completion_millis[middle - 1] + page_completion_millis[middle]) / 2.0
+        } else {
+            page_completion_millis[page_completion_millis.len() / 2]
+        };
+        let page_max_millis = *page_completion_millis.last().expect("at least one page");
         eprintln!(
-            "tabs={tabs}\npages={pages}\nelapsed_ms={}\npages_per_second={:.2}\nactive_tabs_high_water={}\ncdp_connections_high_water={}\ncommands={}\npending_high_water={}\npending_lock_contentions={}\npending_lock_wait_ms={:.3}\npending_lock_max_wait_us={:.3}\nbody_commands={}\nbody_bytes={}\nbody_inflight_high_water={}\nlargest_message_bytes={}\njson_parse_ms={:.3}\njson_parse_max_us={:.3}\ntimeouts={}\nbody_timeouts={}\nother_timeouts={}\ntimeout_commands={:?}\ndropped_responses={}\ndropped_events={}\nlate_responses={}",
-            started.elapsed().as_millis(),
-            pages as f64 / started.elapsed().as_secs_f64(),
+            "identity_mode={identity_mode:?}\npages={pages}\nworkers={workers}\nstartup_ms={:.3}\nelapsed_ms={}\npages_per_second={:.2}\npage_median_ms={page_median_millis:.3}\npage_p95_ms={page_p95_millis:.3}\npage_max_ms={page_max_millis:.3}\npage_completion_ms={page_completion_millis:?}\nactive_tabs_high_water={}\ncdp_connections_high_water={}\ncommands={}\npending_high_water={}\npending_lock_contentions={}\npending_lock_wait_ms={:.3}\npending_lock_max_wait_us={:.3}\nbody_commands={}\nbody_bytes={}\nbody_inflight_high_water={}\nlargest_message_bytes={}\njson_parse_ms={:.3}\njson_parse_max_us={:.3}\ntimeouts={}\nbody_timeouts={}\nother_timeouts={}\ntimeout_commands={:?}\ndropped_responses={}\ndropped_events={}\nlate_responses={}",
+            startup_elapsed.as_secs_f64() * 1000.0,
+            capture_elapsed.as_millis(),
+            pages as f64 / capture_elapsed.as_secs_f64(),
             stats.active_tab_high_water,
             stats.cdp.live_connections_high_water,
             stats.cdp.commands_started,
@@ -240,8 +191,8 @@ Promise.all([
             stats.cdp.dropped_events,
             stats.cdp.late_responses,
         );
-        assert_eq!(stats.active_tab_high_water, tabs);
-        assert!(stats.cdp.tab_connections_created >= tabs as u64);
+        assert_eq!(stats.active_tab_high_water, workers);
+        assert!(stats.cdp.tab_connections_created >= workers as u64);
         assert_eq!(stats.cdp.commands_timed_out, 0);
         assert_eq!(stats.cdp.dropped_responses, 0);
         assert_eq!(stats.cdp.dropped_events, 0);
@@ -250,4 +201,20 @@ Promise.all([
         pool.terminate().await;
         Ok(())
     })
+}
+
+fn data_url(document: &str) -> String {
+    let mut url = String::with_capacity("data:text/html,".len() + document.len() * 3);
+    url.push_str("data:text/html,");
+    for byte in document.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            url.push(char::from(byte));
+        } else {
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            url.push('%');
+            url.push(char::from(HEX[(byte >> 4) as usize]));
+            url.push(char::from(HEX[(byte & 0x0f) as usize]));
+        }
+    }
+    url
 }

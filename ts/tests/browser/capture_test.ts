@@ -38,6 +38,7 @@ Deno.test("BrowserNative keeps Chromium identity and capture setup on the staged
         settle: 0.05,
         render_timeout: 10,
         scroll: false,
+        visual_stability: VisualStabilityMode.STRICT_SCREENSHOT,
         locale: "fr-FR",
         timezone_id: "Pacific/Kiritimati",
         http_only: true,
