@@ -1,0 +1,113 @@
+[build-system]
+requires = ["maturin>=1.15,<2"]
+build-backend = "maturin"
+
+[project]
+name = "shadowdriver"
+dynamic = ["version"]
+description = "Headless Chromium automation via CDP"
+readme = "README.md"
+requires-python = ">=3.15"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["chromium", "cdp", "browser", "automation", "headless"]
+authors = [{ name = "Joshua Li" }]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS :: MacOS X",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Topic :: Internet :: WWW/HTTP",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/joshuarli/shadowdriver"
+Repository = "https://github.com/joshuarli/shadowdriver"
+
+[tool.maturin]
+bindings = "pyo3"
+module-name = "shadowdriver._native"
+python-source = "python"
+profile = "dist"
+strip = true
+compatibility = "pypi"
+auditwheel = "repair"
+# Not `locked`: the release build compiles from a generated sdist, whose
+# workspace maturin trims to `py`'s actual path-dependency closure (dropping
+# the maintainer-only shadowdriver-cdp-codegen member and its exclusive
+# dependencies). `--locked` demands the checkout's Cargo.lock exactly match a
+# fresh resolve of that trimmed manifest, which it structurally cannot once
+# codegen's dependencies drop out. Keep registry access enabled so a clean
+# sdist build can fetch its dependencies; maintainer builds opt into `--offline`
+# after populating the local cache.
+
+[tool.maturin.target.aarch64-apple-darwin]
+macos-deployment-target = "11.0"
+
+[tool.maturin.target.x86_64-apple-darwin]
+macos-deployment-target = "11.0"
+
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "python/**/*.py" },
+    { file = "python/**/*.pyi" },
+    { file = "src/**/*.rs" },
+    { file = "../Cargo.toml" },
+    { file = "../Cargo.lock" },
+    { file = "../src/**/*.rs" },
+    { file = "../js/**/*.js" },
+]
+
+[dependency-groups]
+dev = [
+    "maturin>=1.15,<2",
+    "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.0",
+    "ruff>=0.16",
+    "ty>=0.0.42",
+]
+
+[tool.ty.environment]
+root = ["python"]
+
+[tool.ty.src]
+include = ["python", "tests", "tools"]
+
+[tool.ruff]
+target-version = "py315"
+line-length = 120
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+known-first-party = ["shadowdriver"]
+
+[tool.ruff.lint]
+select = [
+  "F",
+  "E",
+  "W",
+  "I",
+  "N",
+  "UP",
+  "B",
+  "A",
+  "SIM",
+  "RUF",
+  "PT",
+  "RET",
+  "PIE",
+  "C4",
+  "T20",
+  "TCH",
+  "PERF",
+  "FURB",
+]
+ignore = ["E501", "SIM105", "T201", "RET505", "SIM108", "TCH"]

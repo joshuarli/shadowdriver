@@ -1,6 +1,6 @@
 # shadowdriver
 
-Headless Chromium automation for Rust and Deno TypeScript callers. It drives Chromium directly through CDP; Selenium and a WebDriver server are not required.
+Headless Chromium automation for Rust, Python, and Deno TypeScript callers. It drives Chromium directly through CDP; Selenium and a WebDriver server are not required.
 
 Chromium is installed separately. Set `SHADOWDRIVER_CHROMIUM_BINARY` to its executable path when it is not found automatically.
 
@@ -70,6 +70,11 @@ deno run --allow-run --allow-env --allow-read --allow-write --allow-net example.
 
 See the [TypeScript user guide](ts/README.md) for SDK details.
 See [rendering and capture](docs/rendering.md) for identity and capture policy.
+
+## Python
+
+The PyO3 package in `py/` requires Python 3.15 or newer. See the
+[Python SDK guide](py/README.md) for installation and API details.
 
 ## Help and license
 
