@@ -70,4 +70,9 @@ request disallowed URLs. Robots and sitemap response bodies have byte limits.
 Saved HTML removes scripts and event-handler attributes and neutralizes unsafe
 JavaScript URLs.
 
+## Investigations
+
+- [CloudFront access-denied investigation](CLOUDFRONT.md)
+- [Helium browser investigation](HELIUM.md)
+
 **License:** MIT. See [../LICENSE](../LICENSE).

@@ -110,3 +110,43 @@ fn persistent_identity_policy_mismatch_is_rejected() -> Result<(), Box<dyn std::
         Ok(())
     })
 }
+
+#[test]
+#[ignore = "requires the staged native compatibility candidate"]
+fn persistent_native_compatibility_policy_mismatch_is_rejected() -> Result<(), Box<dyn std::error::Error>> {
+    let _browser_lock = browser_test_lock();
+    async_io::block_on(async {
+        let binary = std::path::PathBuf::from(std::env::var("SHADOWDRIVER_CHROMIUM_BINARY")?);
+        for initial in [shadowdriver::NativeCompatibilityMode::Disabled, shadowdriver::NativeCompatibilityMode::Enabled] {
+            let profile = temp_profile_dir("shadowdriver-native-policy-reuse");
+            let _cleanup = PersistentProfile(profile.clone());
+            let mut options = ChromiumSessionOptions::new(binary.clone(), profile.clone());
+            options.identity_mode = shadowdriver::BrowserIdentityMode::BrowserNative;
+            options.native_compatibility = initial;
+            let session = CrawlerSession::ensure_chromium(options.clone()).await?;
+            session.close(false).await;
+            drop(session);
+            let same = CrawlerSession::ensure_chromium(options.clone()).await?;
+            assert!(same.provenance().await?.launch_policy_verified);
+            same.close(false).await;
+            drop(same);
+            options.native_compatibility = if initial == shadowdriver::NativeCompatibilityMode::Disabled {
+                shadowdriver::NativeCompatibilityMode::Enabled
+            } else { shadowdriver::NativeCompatibilityMode::Disabled };
+            assert!(CrawlerSession::ensure_chromium(options.clone()).await.is_err());
+            assert!(shadowdriver::process::browser_pid_alive(&profile));
+            let port = std::fs::read_to_string(profile.join("devtools-port"))?;
+            options.control_url = Some(format!("http://127.0.0.1:{}", port.trim()));
+            let external = CrawlerSession::ensure_chromium(options).await;
+            if initial == shadowdriver::NativeCompatibilityMode::Disabled {
+                assert!(external.is_err(), "an ignored native compatibility request was accepted");
+            } else {
+                let external = external?;
+                assert!(!external.provenance().await?.launch_policy_verified);
+                external.close(false).await;
+            }
+            assert!(shadowdriver::process::browser_pid_alive(&profile));
+        }
+        Ok(())
+    })
+}
