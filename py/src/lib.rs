@@ -662,7 +662,11 @@ fn interactive_browser_args(profile_dir: &Path, extra_args: &[String], url: &str
     args.extend([
         "--no-first-run".to_string(),
         "--no-default-browser-check".to_string(),
-        "--use-mock-keychain".to_string(),
+    ]);
+    if cfg!(target_os = "macos") {
+        args.push("--use-mock-keychain".to_string());
+    }
+    args.extend([
         "--disable-hang-monitor".to_string(),
         "--disable-prompt-on-repost".to_string(),
     ]);
@@ -1126,5 +1130,18 @@ mod lifecycle_tests {
         assert!(clipped.ends_with("€"));
         assert!(clipped.contains(" ... "));
         assert!(clipped.len() <= 955);
+    }
+
+    #[test]
+    fn interactive_browser_uses_mock_keychain_only_on_macos() {
+        let args = super::interactive_browser_args(
+            std::path::Path::new("/profile"),
+            &[],
+            "about:blank",
+        );
+        assert_eq!(
+            args.iter().any(|argument| argument == "--use-mock-keychain"),
+            cfg!(target_os = "macos")
+        );
     }
 }

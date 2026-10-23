@@ -702,7 +702,10 @@ Deno.test("Pool passes HTTP-only startup configuration to Chromium", async () =>
   let args: readonly string[] = [];
   try {
     Deno.Command = class {
-      constructor(_binary: string, options: Deno.CommandOptions) { args = options.args ?? []; }
+      constructor(binary: string, options: Deno.CommandOptions) {
+        if (binary === "ps") return new command(binary, options);
+        args = options.args ?? [];
+      }
       spawn() { throw new Error("stop before launching"); }
     } as unknown as typeof Deno.Command;
     const config = new BrowserOptions(new BrowserCommonOptions({ http_only: true }), new ChromiumBackendOptions({ binary: "chromium", profile_dir: root, fresh_browser: true }));

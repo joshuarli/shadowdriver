@@ -171,7 +171,7 @@ Deno.test("direct interactive launch logs output and enables extension developer
           `--user-data-dir=${profile}`,
           "--no-first-run",
           "--no-default-browser-check",
-          "--use-mock-keychain",
+          ...(Deno.build.os === "darwin" ? ["--use-mock-keychain"] : []),
           "--disable-hang-monitor",
           "--disable-prompt-on-repost",
           "--load-extension=/tmp/extension",

@@ -122,7 +122,7 @@ Deno.test("capture takes redirect status and headers from the final main documen
   } finally { await server.close(); }
 });
 
-Deno.test("capture enforces HTTP network policy in the page, worker and cross-site iframe", async () => {
+Deno.test("capture enforces HTTP network policy in the page, workers and cross-site iframe", async () => {
   let blockedRequests = 0;
   const blocked = serve(() => { blockedRequests++; return new Response("blocked"); });
   let privateRequests = 0;
@@ -130,11 +130,12 @@ Deno.test("capture enforces HTTP network policy in the page, worker and cross-si
   const server = serve((request) => {
     const path = new URL(request.url).pathname;
     if (path === "/worker.js") return new Response(`fetch('${blocked.origin}/worker').catch(() => null).then(() => postMessage('done'));`, { headers: { "content-type": "application/javascript" } });
+    if (path === "/service-worker.js") return new Response(`oninstall=()=>self.skipWaiting();onactivate=e=>e.waitUntil(clients.claim());onmessage=e=>e.waitUntil(fetch('${blocked.origin}/service-worker').catch(()=>null).then(()=>e.ports[0].postMessage('done')));`,{headers:{"content-type":"application/javascript"}});
     if (path === "/private/image.svg") { privateRequests++; return new Response("<svg/>"); }
     if (path === "/frame") return new Response(`<html><body>child<script>fetch('${blocked.origin}/iframe').catch(() => null).then(() => parent.postMessage('done','*'));</script></body></html>`, { headers: { "content-type": "text/html" } });
     return new Response(`<html><head><title>network policy</title></head><body>
       <img src="${blocked.origin}/image.svg"><img src="/private/image.svg"><iframe src="${rootOrigin.replace("127.0.0.1", "localhost")}/frame"></iframe>
-      <script>const w=new Worker('/worker.js');w.onmessage=()=>document.body.dataset.worker='done';onmessage=()=>document.body.dataset.frame='done';</script>
+      <script>const w=new Worker('/worker.js');w.onmessage=()=>document.body.dataset.worker='done';onmessage=()=>document.body.dataset.frame='done';navigator.serviceWorker.register('/service-worker.js').then(()=>navigator.serviceWorker.ready).then(registration=>{const channel=new MessageChannel();channel.port1.onmessage=()=>document.body.dataset.serviceWorker='done';registration.active.postMessage('start',[channel.port2]);});</script>
       </body></html>`, { headers: { "content-type": "text/html" } });
   });
   rootOrigin = server.origin;
@@ -147,6 +148,7 @@ Deno.test("capture enforces HTTP network policy in the page, worker and cross-si
       equal(privateRequests, 0);
       assert(result.html.includes('data-worker="done"'), "worker did not reach its request");
       assert(result.html.includes('data-frame="done"'), "iframe did not reach its request");
+      assert(result.html.includes('data-service-worker="done"'), "service worker did not reach its request");
       assert(result.diagnostics.network_observations.filter((entry) => entry.failure_reason === "network_access_policy").length >= 4);
     });
   } finally { await server.close(); await blocked.close(); }

@@ -1457,8 +1457,8 @@ mod tests {
                     provenance_config: CrawlerProvenanceConfig {
                         launch_policy_verified: false,
                         launch_policy: BrowserLaunchPolicy {
-                instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,
-            native_compatibility: crate::NativeCompatibilityMode::Disabled,
+                            instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,
+                            native_compatibility: crate::NativeCompatibilityMode::Disabled,
                             headless: true,
                             http_only: false,
                             identity_mode,

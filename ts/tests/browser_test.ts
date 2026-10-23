@@ -62,13 +62,46 @@ Deno.test("passive automation installs only explicit caller scripts on main and 
   equal(provenance.launch_policy_verified,false);
 });
 
+Deno.test("paused service worker releases startup after queuing runtime, network and identity setup", async () => {
+  const pending:Array<{command:Parameters<CdpPeer["respond"]>[0];socket:WebSocket}>=[];
+  let attached=false;
+  const peer=new CdpPeer((command,peer,socket)=>{
+    if(command.sessionId==="paused-worker"&&["Runtime.enable","Network.enable","Network.setUserAgentOverride"].includes(command.method)){
+      pending.push({command,socket});return;
+    }
+    if(command.sessionId==="paused-worker"&&command.method==="Runtime.runIfWaitingForDebugger"){
+      for(const queued of pending.splice(0))peer.respond(queued.command,queued.socket);
+    }
+    peer.respond(command,socket);
+    if(!attached&&command.method==="Target.setAutoAttach"&&command.sessionId==="session-target-1"){
+      attached=true;peer.event(socket,"Target.attachedToTarget",{sessionId:"paused-worker",targetInfo:{targetId:"worker",type:"service_worker",title:"",url:"https://example.test/sw.js",attached:true,canAccessOpener:false},waitingForDebugger:true},command.sessionId);
+    }
+  });
+  const browser=await Browser.connect({control_url:peer.endpoint,user_agent:"legacy-agent"});
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  try{
+    const tab=await browser.new_tab();
+    await tab._trackChildren({pauseOnStart:true,configure:async()=>{}});
+    await Promise.race([tab._childrenReady(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error("service worker startup deadlock")),1000)})]);
+    const methods=peer.commands.filter(command=>command.sessionId==="paused-worker").map(command=>command.method);
+    const release=methods.indexOf("Runtime.runIfWaitingForDebugger");
+    for(const method of ["Runtime.enable","Network.enable","Network.setUserAgentOverride"])assert(methods.indexOf(method)>=0&&methods.indexOf(method)<release);
+  }finally{clearTimeout(timer);await browser.close();await peer.close();}
+});
+
 Deno.test("native compatibility rejects an unsupported browser without terminating an external process", async () => {
-  const peer = new CdpPeer((command,peer,socket)=>peer.respond(command,socket));
-  try {
-    await rejects(()=>Browser.connect({control_url:peer.endpoint,identity_mode:BrowserIdentityMode.BROWSER_NATIVE,native_compatibility:NativeCompatibilityMode.ENABLED}),error=>error instanceof BackendError);
-    assert(peer.commands.some(command=>command.method === "Target.closeTarget"));
-    assert(!peer.commands.some(command=>command.method === "Browser.close"));
-  } finally { await peer.close(); }
+  for (const cleanupFails of [false, true]) {
+    const peer = new CdpPeer((command, peer, socket) => {
+      if (cleanupFails && command.method === "Target.closeTarget") {
+        socket.send(JSON.stringify({ id: command.id, error: { code: -1, message: "probe target cleanup failed" } }));
+      } else peer.respond(command, socket);
+    });
+    try {
+      await rejects(() => Browser.connect({ control_url: peer.endpoint, identity_mode: BrowserIdentityMode.BROWSER_NATIVE, native_compatibility: NativeCompatibilityMode.ENABLED }), error => error instanceof BackendError);
+      if (Deno.build.os === "darwin") assert(peer.commands.some(command => command.method === "Target.closeTarget"));
+      assert(!peer.commands.some(command => command.method === "Browser.close"));
+    } finally { await peer.close(); }
+  }
 });
 
 Deno.test("Emulated keeps identity and stealth overrides on page and attached child targets", async () => {
@@ -87,7 +120,7 @@ Deno.test("Emulated keeps identity and stealth overrides on page and attached ch
   equal(provenance.timezone, "Europe/Paris");
 });
 
-Deno.test("BrowserNative launch arguments omit macOS identity and capability overrides", async () => {
+Deno.test("managed launch arguments use Chromium's mock keychain only on macOS", async () => {
   const root = `${scratchDir}browser-native-launch-${crypto.randomUUID()}`;
   await Deno.mkdir(scratchDir, { recursive: true });
   try {
@@ -101,14 +134,14 @@ Deno.test("BrowserNative launch arguments omit macOS identity and capability ove
       identity_mode: BrowserIdentityMode.EMULATED,
       ublock: false,
     });
-    const flags = [
+    const nativeOmissions = [
       "--disable-gpu",
       "--disable-blink-features=AutomationControlled",
-      "--use-mock-keychain",
       "--allow-running-insecure-content",
     ];
-    equal(flags.map((flag) => native.args.includes(flag)), flags.map(() => Deno.build.os !== "darwin"));
-    equal(flags.map((flag) => emulated.args.includes(flag)), flags.map(() => true));
+    equal(nativeOmissions.map((flag) => native.args.includes(flag)), nativeOmissions.map(() => Deno.build.os !== "darwin"));
+    equal(native.args.includes("--use-mock-keychain"), Deno.build.os === "darwin");
+    equal(emulated.args.includes("--use-mock-keychain"), Deno.build.os === "darwin");
     assert(native.args.includes(Deno.build.os === "darwin" ? "--window-size=1920,1080" : "--window-size=1680,1050"));
   } finally { await Deno.remove(root, { recursive: true }); await Deno.remove(`${root}-emulated`, { recursive: true }); }
 });

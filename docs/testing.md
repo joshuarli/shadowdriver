@@ -1,5 +1,13 @@
 # Testing
 
+Native acceptance can reuse a completed headed observation report through
+`NATIVE_STEALTH_HEADED_REFERENCE`. That path keeps every new browser headless
+and verifies the reference's browser version, host, and fixture policy. The
+report marks the headed control as reused. `CHROMIUM_TEST_HEADLESS_ONLY=1`
+omits the product harness's visible-window check and reports it as not run.
+The chromium-build `test-staged --headed-reference PATH` command coordinates
+both settings and records this narrower acceptance scope.
+
 ## Standard commands
 
 - `cargo test --locked --workspace` runs Rust unit and integration tests for

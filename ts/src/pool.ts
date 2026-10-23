@@ -493,8 +493,7 @@ export class Pool {
       await tab._trackChildren({
         pauseOnStart: policy.load_deferred_before_frames || restricted,
         configure: async (sessionId, type) => {
-          // Worker HTTP requests are intercepted by their owning page; workers do not expose Fetch.
-          if (type === "iframe" || type === "page") await enableNetworkPolicy(sessionId);
+          if (type === "iframe" || type === "page" || type === "service_worker") await enableNetworkPolicy(sessionId);
           if (type === "iframe" || type === "page") {
             for (const hook of docHooks) await tab._sendInSession(sessionId, Page.addScriptToEvaluateOnNewDocument({ source: hook.source }));
           }

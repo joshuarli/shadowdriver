@@ -53,8 +53,9 @@ overrides on those targets. BrowserNative takes precedence over the configured
 identity fields and legacy `stealth` option. The capture viewport and
 document-start capture scripts still apply.
 
-On macOS, BrowserNative launches omit `--disable-gpu`,
-`--disable-blink-features=AutomationControlled`, `--use-mock-keychain`, and
+Managed macOS launches pass `--use-mock-keychain`, which selects Chromium's
+fake Keychain provider. BrowserNative launches keep this flag and omit
+`--disable-gpu`, `--disable-blink-features=AutomationControlled`, and
 `--allow-running-insecure-content`. Other platforms keep the existing launch
 flags. A `ChromiumStartupEnvironment` must use the same mode as its pool; the
 pool rejects mismatches. A pool attached through `control_url` cannot change

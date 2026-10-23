@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use miniserde::json::{self, Object, Value};
 use shadowdriver::crawler::EventHandler;
@@ -60,39 +60,21 @@ async fn run() -> Result<(), Box<dyn Error>> {
         "Shadowdriver did not retain the requested BrowserNative headless extension policy",
     )?;
     let targets = session.command("Target.getTargets", empty_object()).await?;
-    let extension_url = match field(&targets, "targetInfos") {
+    let ublock_background = match field(&targets, "targetInfos") {
         Some(Value::Array(targets)) => targets.iter().find_map(|target| {
             let url = field_text(target, "url")?;
-            url.starts_with("chrome-extension://").then(|| url.to_owned())
+            (url.starts_with("chrome-extension://") && url.ends_with("/background.html"))
+                .then(|| url.to_owned())
         }),
         _ => None,
     }
-    .ok_or("uBlock did not expose an active extension page")?;
-    let extension_id = extension_url
-        .strip_prefix("chrome-extension://")
-        .and_then(|url| url.split('/').next())
-        .ok_or("uBlock extension target had an invalid URL")?;
-    let filters_tab = session.new_tab(TabOptions::default()).await?;
-    filters_tab
-        .navigate(
-            &format!("chrome-extension://{extension_id}/3p-filters.html"),
-            "complete",
-            Duration::from_secs(15),
-        )
-        .await?;
-    let filter_state = evaluate_text(
-        &filters_tab,
-        "JSON.stringify((()=>{const entry=document.querySelector('#lists .listEntry[data-key=\"easylist\"]');return {enabled:entry?.querySelector('input[type=checkbox]')?.checked,failed:entry?.querySelector('.status.failed')?.classList.contains('on')===true}})())",
+    .ok_or("uBlock background page did not appear as an active extension target")?;
+    let core_result = run_browser_checks(
+        &session,
+        &server,
+        &ublock_background,
     )
-    .await?;
-    let filter_state = json::from_str::<Value>(&filter_state)?;
-    ensure(
-        matches!(field(&filter_state, "enabled"), Some(Value::Bool(true)))
-            && matches!(field(&filter_state, "failed"), Some(Value::Bool(false))),
-        format!("uBlock EasyList was not ready: {}", serialize(&filter_state)),
-    )?;
-    filters_tab.close().await?;
-    let core_result = run_browser_checks(&session, &server).await;
+    .await;
     if let Err(error) = &core_result {
         eprintln!("fixture origins: main={} frame=opaque data URL", server.base_url());
         eprintln!(
@@ -154,10 +136,19 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     run_extension_acceptance(&binary, &profile, &server, &proxy_url, 2).await?;
     run_extension_acceptance(&binary, &profile, &server, &proxy_url, 3).await?;
-    run_headed_acceptance(&binary, &profile, &server, &proxy_url).await?;
+    let headed = match env::var("CHROMIUM_TEST_HEADLESS_ONLY").as_deref() {
+        Ok("1") => false,
+        Ok("0") | Err(env::VarError::NotPresent) => true,
+        _ => return Err("CHROMIUM_TEST_HEADLESS_ONLY must be 0 or 1".into()),
+    };
+    if headed {
+        run_headed_acceptance(&binary, &profile, &server, &proxy_url).await?;
+    } else {
+        println!("headed app acceptance not run: headless-only execution requested");
+    }
 
     println!(
-        "shadowdriver acceptance passed: product={} revision={} network=loopback-fixture-and-proxy-sink browser_native=first-navigation,reload,new-target,restart,frame,dedicated-worker,shared-worker,service-worker cdp=contexts,console,exception,binding,response-body,interception,screenshot,pdf extensions=mv2,mv3 ublock=local-filter pages=32,64 admission={PAGE_ADMISSION} headed=true",
+        "shadowdriver acceptance passed: product={} revision={} network=loopback-fixture-and-proxy-sink browser_native=first-navigation,reload,new-target,restart,frame,dedicated-worker,shared-worker,service-worker cdp=contexts,console,exception,binding,response-body,interception,screenshot,pdf extensions=mv2,mv3 ublock=local-filter pages=32,64 admission={PAGE_ADMISSION} headed={headed}",
         provenance.product,
         provenance.revision
     );
@@ -167,7 +158,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
 async fn run_browser_checks(
     session: &CrawlerSession,
     server: &LocalHttpServer,
+    ublock_background: &str,
 ) -> Result<(), Box<dyn Error>> {
+    let ublock_filter_lists = wait_for_ublock_ready(session, ublock_background).await?;
+    ensure(
+        ublock_filter_lists.iter().any(|list| list == "easylist"),
+        format!("uBlock became ready without EasyList enabled: {ublock_filter_lists:?}"),
+    )?;
     let tab = session.new_tab(TabOptions::default()).await?;
     eprintln!("core: created identity target at {}", server.url("/identity"));
     let execution_contexts = Arc::new(Mutex::new(Vec::new()));
@@ -220,9 +217,16 @@ async fn run_browser_checks(
     )
     .await?;
     eprintln!("core: CDP domains enabled; navigating identity target");
-    tab.navigate(&server.url("/identity"), "complete", Duration::from_secs(20))
+    let identity_url = server.url("/identity");
+    tab.navigate(&identity_url, "complete", Duration::from_secs(20))
         .await
-        .map_err(|error| failure(format!("navigate {}: {error}", server.url("/identity"))))?;
+        .map_err(|error| {
+            failure(format!(
+                "navigate {identity_url}: {error}; requests={:?}; failures={:?}",
+                event_snapshot(&request_events),
+                event_snapshot(&failed_requests)
+            ))
+        })?;
 
     let identity = evaluate_identity(&tab).await?;
     let user_agent = verify_identity_surfaces(&identity, &server.requests())?;
@@ -331,7 +335,7 @@ async fn run_browser_checks(
                 .iter()
                 .any(|record| record.request.target.starts_with("/ads_controller.js")),
         format!(
-            "uBlock did not block its local EasyList fixture: result={ublock_script}, requests={:?}, failures={:?}",
+            "uBlock did not block its local EasyList fixture (background={ublock_background}, ready_lists={ublock_filter_lists:?}): result={ublock_script}, requests={:?}, failures={:?}",
             server.requests(),
             event_snapshot(&failed_requests)
         ),
@@ -367,6 +371,176 @@ async fn run_browser_checks(
         "browser identity surfaces passed: userAgent={user_agent} requestHeaders=User-Agent,Sec-CH-UA,Sec-CH-UA-Platform reload=true frameOrigin=opaque-data-url workerTypes=dedicated,shared,service"
     );
     Ok(())
+}
+
+async fn wait_for_ublock_ready(
+    session: &CrawlerSession,
+    background_url: &str,
+) -> Result<Vec<String>, Box<dyn Error>> {
+    let responses = Arc::new(Mutex::new(Vec::new()));
+    let _responses = session.add_handler(
+        "Target.receivedMessageFromTarget",
+        stored_event_handler(Arc::clone(&responses)),
+    );
+    let readiness_deadline = Instant::now() + Duration::from_secs(30);
+    let mut attached_target_id = None;
+    let mut target_session = None;
+    let mut command_id = 8091;
+    let mut last_status = "uBlock background did not answer the readiness probe".to_owned();
+    loop {
+        if Instant::now() >= readiness_deadline {
+            return Err(failure(format!(
+                "uBlock filter engine did not become ready within 30 seconds: state={last_status}"
+            )));
+        }
+        let Some(target_id) = current_ublock_target(session, background_url).await? else {
+            async_io::Timer::after(Duration::from_millis(100)).await;
+            continue;
+        };
+        if attached_target_id.as_deref() != Some(target_id.as_str()) {
+            let attached = session
+                .command(
+                    "Target.attachToTarget",
+                    object_value(&[
+                        ("targetId", string_value(&target_id)),
+                        ("flatten", Value::Bool(false)),
+                    ]),
+                )
+                .await?;
+            target_session = Some(
+                field_text(&attached, "sessionId")
+                    .ok_or("CDP did not return the uBlock background session id")?
+                    .to_owned(),
+            );
+            attached_target_id = Some(target_id);
+        }
+        let target_session = target_session
+            .as_deref()
+            .ok_or("uBlock background target was not attached")?;
+        send_background_evaluate(
+            session,
+            target_session,
+            command_id,
+            "JSON.stringify(globalThis.µBlock ? {readyToFilter: globalThis.µBlock.readyToFilter, allReadyAfter: globalThis.µBlock.supportStats?.allReadyAfter, selectedFilterLists: globalThis.µBlock.selectedFilterLists} : {state: 'starting'})",
+        )
+        .await?;
+        let response_deadline = (Instant::now() + Duration::from_millis(250)).min(readiness_deadline);
+        while Instant::now() < response_deadline {
+            if let Some(response) =
+                background_evaluate_response(&responses, target_session, command_id)?
+            {
+                let value = evaluate_value(&response)?;
+                let status: serde_json::Value = serde_json::from_str(&value)?;
+                last_status = status.to_string();
+                if status.get("readyToFilter").and_then(serde_json::Value::as_bool)
+                    == Some(true)
+                    && status
+                        .get("allReadyAfter")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some()
+                {
+                    let filter_lists = status
+                        .get("selectedFilterLists")
+                        .and_then(serde_json::Value::as_array)
+                        .ok_or("uBlock readiness probe omitted selectedFilterLists")?
+                        .iter()
+                        .map(|list| {
+                            list.as_str()
+                                .map(str::to_owned)
+                                .ok_or("uBlock selected a non-string filter-list key")
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    session
+                        .command(
+                            "Target.detachFromTarget",
+                            object_value(&[("sessionId", string_value(target_session))]),
+                        )
+                        .await?;
+                    return Ok(filter_lists);
+                }
+                break;
+            }
+            async_io::Timer::after(Duration::from_millis(20)).await;
+        }
+        command_id += 1;
+        async_io::Timer::after(Duration::from_millis(100)).await;
+    }
+}
+
+async fn current_ublock_target(
+    session: &CrawlerSession,
+    background_url: &str,
+) -> Result<Option<String>, Box<dyn Error>> {
+    let targets = session.command("Target.getTargets", empty_object()).await?;
+    Ok(match field(&targets, "targetInfos") {
+        Some(Value::Array(targets)) => targets.iter().find_map(|target| {
+            (field_text(target, "url") == Some(background_url))
+                .then(|| field_text(target, "targetId"))
+                .flatten()
+                .map(str::to_owned)
+        }),
+        _ => None,
+    })
+}
+
+async fn send_background_evaluate(
+    session: &CrawlerSession,
+    target_session: &str,
+    command_id: u64,
+    expression: &str,
+) -> Result<(), Box<dyn Error>> {
+    let message = serde_json::json!({
+        "id": command_id,
+        "method": "Runtime.evaluate",
+        "params": {
+            "expression": expression,
+            "awaitPromise": false,
+            "returnByValue": true
+        }
+    })
+    .to_string();
+    session
+        .command(
+            "Target.sendMessageToTarget",
+            object_value(&[
+                ("sessionId", string_value(target_session)),
+                ("message", string_value(&message)),
+            ]),
+        )
+        .await?;
+    Ok(())
+}
+
+fn background_evaluate_response(
+    events: &Arc<Mutex<Vec<String>>>,
+    target_session: &str,
+    command_id: u64,
+) -> Result<Option<serde_json::Value>, Box<dyn Error>> {
+    for event in event_snapshot(events) {
+        let event = json::from_str::<Value>(&event)?;
+        if field_text(&event, "sessionId") != Some(target_session) {
+            continue;
+        }
+        let Some(message) = field_text(&event, "message") else {
+            continue;
+        };
+        let response: serde_json::Value = serde_json::from_str(message)?;
+        if response.get("id").and_then(serde_json::Value::as_u64) == Some(command_id) {
+            return Ok(Some(response));
+        }
+    }
+    Ok(None)
+}
+
+fn evaluate_value(response: &serde_json::Value) -> Result<String, Box<dyn Error>> {
+    if let Some(error) = response.get("error") {
+        return Err(failure(format!("uBlock readiness probe failed: {error}")));
+    }
+    response
+        .pointer("/result/result/value")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| failure(format!("uBlock readiness probe returned no value: {response}")))
 }
 
 async fn run_page_wave(
@@ -908,7 +1082,7 @@ window.firstObservation={globals:Object.getOwnPropertyNames(window).filter(name=
         let mut options = ChromiumSessionOptions::new(binary,profile.clone());
         options.persistent = false;
         options.identity_mode = BrowserIdentityMode::BrowserNative;
-    options.native_compatibility = acceptance_native_compatibility()?;
+        options.native_compatibility = acceptance_native_compatibility()?;
         options.instrumentation = shadowdriver::BrowserInstrumentation::Passive;
         isolate_profile_network(&profile,&fixture.base_url())?;
         let session = CrawlerSession::ensure_chromium(options).await?;
@@ -921,6 +1095,7 @@ window.firstObservation={globals:Object.getOwnPropertyNames(window).filter(name=
                 let observed = evaluate_json(&tab,"JSON.stringify(firstObservation)").await?;
                 ensure(matches!(field(&observed,"globals"), Some(Value::Array(globals)) if globals.is_empty()), "passive crawler publishes library globals")?;
                 ensure(field_text(&observed,"attachShadow") == Some("function attachShadow() { [native code] }"),"passive crawler replaced attachShadow")?;
+                ensure(matches!(field(&observed,"descriptor"), Some(Value::Bool(true))),"passive crawler changed attachShadow enumerability")?;
                 ensure(tab.ready(Duration::from_millis(100)).await.is_err(),"passive crawler invented readiness observations")?;
                 tab.close().await?;
             }

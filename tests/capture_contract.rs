@@ -115,7 +115,23 @@ fn render_network_access_policy_blocks_explicit_http_prefix_without_blocking_ori
     let server = LocalHttpServer::bind_handler(|request| match request.target.as_str() {
         "/" => Response::ok(
             "text/html; charset=utf-8",
-            "<!doctype html><html><body><p>generic request-rule fixture</p><img src=\"/runtime/tracker.png\"></body></html>",
+            r#"<!doctype html><html><body><p>generic request-rule fixture</p><img src="/runtime/tracker.png"><script>
+window.workerResult=(async()=>{
+  await navigator.serviceWorker.register('/worker.js');
+  const registration=await navigator.serviceWorker.ready;
+  const channel=new MessageChannel();
+  const result=new Promise(resolve=>channel.port1.onmessage=event=>{channel.port1.close();resolve(event.data)});
+  registration.active.postMessage('start',[channel.port2]);
+  const value=await result;
+  if(value!=='blocked')throw new Error('service worker request escaped interception');
+  document.body.dataset.serviceWorker=value;
+  return value;
+})();
+</script></body></html>"#,
+        ),
+        "/worker.js" => Response::ok(
+            "application/javascript",
+            "oninstall=()=>self.skipWaiting();onactivate=event=>event.waitUntil(clients.claim());onmessage=event=>event.waitUntil(fetch('/runtime/service-tracker').then(()=>event.ports[0].postMessage('allowed'),()=>event.ports[0].postMessage('blocked')));",
         ),
         "/runtime/tracker.png" => Response::ok("image/png", "not-an-image"),
         _ => Response::not_found(),
@@ -132,6 +148,12 @@ fn render_network_access_policy_blocks_explicit_http_prefix_without_blocking_ori
         allowed_http_origins: Vec::new(),
         blocked_http_url_prefixes: vec![server.url("/runtime/")],
     };
+    policy.hooks.push(ScriptHook {
+        id: "await-service-worker-policy".to_owned(),
+        phase: HookPhase::BeforeCapture,
+        source: "Promise.race([window.workerResult,new Promise((_,reject)=>setTimeout(()=>reject(new Error('service worker policy deadline')),10000))])".to_owned(),
+        failure_policy: HookFailurePolicy::FailRender,
+    });
     let result = async_io::block_on(pool.render_with(RenderRequest::new(server.url("/"), policy)))?;
     assert!(
         result
@@ -144,6 +166,13 @@ fn render_network_access_policy_blocks_explicit_http_prefix_without_blocking_ori
                     && observation.failure_reason == "blocked by render network policy"
             })
     );
+    assert!(result.html.contains("data-service-worker=\"blocked\""));
+    assert!(result.diagnostics.network_observations.iter().any(|observation| {
+        observation.url == server.url("/runtime/service-tracker")
+            && observation.failed
+            && observation.failure_reason == "blocked by render network policy"
+    }));
+    assert!(!server.requests().iter().any(|record| record.request.target.starts_with("/runtime/")));
     async_io::block_on(pool.terminate());
     Ok(())
 }
