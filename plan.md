@@ -278,7 +278,7 @@ The public Rust option/provenance fields and TypeScript options change. The camp
 - TypeScript API and target path: [ts/src/browser.ts](ts/src/browser.ts#L174), [ts/src/browser.ts](ts/src/browser.ts#L753), [ts/src/browser.ts](ts/src/browser.ts#L868), [ts/src/types.ts](ts/src/types.ts#L369), [ts/src/pool.ts](ts/src/pool.ts#L149).
 - Provenance: [src/provenance.rs](src/provenance.rs#L49), [ts/src/provenance.ts](ts/src/provenance.ts#L5).
 - Script generation and browser tests: [js/src/chromium/stealth.ts](js/src/chromium/stealth.ts#L381), [tests/browser_scripts.rs](tests/browser_scripts.rs#L378), [docs/testing.md](docs/testing.md), [docs/typescript.md](docs/typescript.md).
-- chromium-build rules and implementation: sibling repository `AGENTS.md`; `scripts/macos_backend.py` path guard, lock update, and staged-app runner; `config/macos.inputs.lock`; `config/profiles/macos-release.gn`. The acceptance test lives in Shadowdriver's `tests/chromium_acceptance.rs`.
+- chromium-build owns the sibling macOS workroot and path guard, lock update, and staged-app runner. Its input lock and macos-release profile define the pinned app build. The acceptance test lives in Shadowdriver's `tests/chromium_acceptance.rs`.
 - The historical [CDP performance report](docs/cdp-performance.md) is context only; its revision and Chromium version do not match this campaign.
 
 ## Decision and campaign log
