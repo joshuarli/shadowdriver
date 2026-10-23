@@ -300,6 +300,7 @@ fn normalized_http_origin(value: &str) -> Option<String> {
 /// or auto-attach policy. Without this, sub-document requests from an iframe or
 /// worker carry the raw headless identity.
 struct ChildSessionSetup {
+    service_worker: bool,
     identity_mode: crate::BrowserIdentityMode,
     user_agent: String,
     locale: String,
@@ -323,6 +324,10 @@ async fn prepare_child_session(
     setup: &ChildSessionSetup,
     document_start_hooks: &[ScriptHook],
 ) {
+    if setup.service_worker {
+        prepare_service_worker_session(conn, child_session, setup).await;
+        return;
+    }
     let session = conn.session(child_session);
     if let Err(error) = page::methods::Enable::default().send(&session).await {
         tracing::debug!(%error, "child session page setup failed");
@@ -374,6 +379,47 @@ async fn prepare_child_session(
     let _ = runtime::methods::RunIfWaitingForDebugger::default()
         .send(&session)
         .await;
+}
+
+async fn prepare_service_worker_session(
+    conn: &Connection,
+    child_session: &str,
+    setup: &ChildSessionSetup,
+) {
+    let session = conn.session(child_session);
+    if setup.has_network_request_policy {
+        if let Err(error) = enable_http_request_interception(conn, child_session).await {
+            tracing::error!(%error, "service worker interception setup failed");
+            return;
+        }
+    }
+    let identity_setup = async {
+        if setup.identity_mode == crate::BrowserIdentityMode::Emulated {
+            network::methods::SetUserAgentOverride::new(setup.user_agent.as_str())
+                .with_accept_language(setup.locale.as_str())
+                .with_platform("MacIntel")
+                .send(&session)
+                .await?;
+        }
+        Ok::<(), CdpError>(())
+    };
+    let configuration = rt::try_join4(
+        runtime::methods::Enable::default().send(&session),
+        network::methods::Enable::default().send(&session),
+        identity_setup,
+        target::methods::SetAutoAttach::new(
+            true,
+            setup.load_deferred_before_frames || setup.has_network_request_policy,
+        ).send(&session),
+    );
+    let release = runtime::methods::RunIfWaitingForDebugger::default().send(&session);
+    let (configuration, release) = futures_lite::future::zip(configuration, release).await;
+    if let Err(error) = configuration {
+        tracing::error!(%error, "service worker session setup failed");
+    }
+    if let Err(error) = release {
+        tracing::error!(%error, "service worker startup release failed");
+    }
 }
 
 async fn enable_http_request_interception(
@@ -1883,6 +1929,7 @@ impl Pool {
                     );
                     let conn = handler_conn.clone();
                     let setup = ChildSessionSetup {
+                        service_worker: event.target_info.type_ == "service_worker",
                         identity_mode,
                         user_agent: user_agent.clone(),
                         locale: locale.clone(),
@@ -4243,7 +4290,7 @@ fn chromium_args_for_platform(
         "--no-first-run".to_string(),
         "--no-default-browser-check".to_string(),
     ]);
-    if !browser_native_macos {
+    if is_macos {
         args.push("--use-mock-keychain".to_string());
     }
     args.push(format!("--disable-features={disable_features}{extension_disable_features}"));
@@ -5590,6 +5637,7 @@ mod tests {
         });
         let transport = conn.transport().clone();
         let setup = ChildSessionSetup {
+            service_worker: false,
             identity_mode,
             user_agent: "legacy-agent".to_owned(),
             locale: "fr-FR".to_owned(),
@@ -5632,6 +5680,42 @@ mod tests {
         transport.close();
         async_io::block_on(transport.closed());
         commands
+    }
+
+    #[test]
+    fn paused_service_worker_queues_setup_before_releasing_startup() {
+        async_io::block_on(async {
+            let peer=FakePeer::start(Handshake::Valid);
+            let conn=CdpConnection::connect(peer.url()).await.unwrap();
+            peer.handshake().await;
+            let transport=conn.transport().clone();
+            let setup=ChildSessionSetup {
+                service_worker:true,identity_mode:crate::BrowserIdentityMode::Emulated,
+                user_agent:"legacy-agent".into(),locale:"en-US".into(),timezone_id:"UTC".into(),
+                stealth:true,has_network_request_policy:false,load_deferred_before_frames:true,
+            };
+            let operation=rt::spawn(async move {prepare_child_session(conn.transport(),"service-worker",&setup,&[]).await});
+            let mut pending=Vec::new();
+            let mut methods=Vec::new();
+            for _ in 0..5 {
+                let text=rt::timeout(Duration::from_secs(1),peer.read_text()).await.unwrap_or_else(|_|panic!("service worker setup must not wait for a renderer reply before release"));
+                let command:serde_json::Value=serde_json::from_str(&text).unwrap();
+                let method=command["method"].as_str().unwrap();
+                let id=command["id"].as_u64().unwrap();
+                methods.push(method.to_owned());
+                if method=="Runtime.runIfWaitingForDebugger" {
+                    for pending_id in pending.drain(..) {peer.reply(pending_id,serde_json::json!({})).await;}
+                    peer.reply(id,serde_json::json!({})).await;
+                }else if method=="Target.setAutoAttach" {peer.reply(id,serde_json::json!({})).await;}
+                else {pending.push(id);}
+            }
+            operation.await.unwrap();
+            let release=methods.iter().position(|method|method=="Runtime.runIfWaitingForDebugger").unwrap();
+            for method in ["Runtime.enable","Network.enable","Network.setUserAgentOverride"] {
+                assert!(methods.iter().position(|candidate|candidate==method).unwrap()<release);
+            }
+            transport.close();transport.closed().await;
+        });
     }
 
     fn ownership_test_pool(profile: PathBuf, child: process::BrowserChild) -> Pool {
@@ -5836,7 +5920,10 @@ mod tests {
         assert!(args.contains(&"--headless=new".to_string()));
         assert!(args.contains(&"--remote-debugging-port=9222".to_string()));
         assert!(args.contains(&"--user-data-dir=/tmp/profile".to_string()));
-        assert!(args.contains(&"--use-mock-keychain".to_string()));
+        assert_eq!(
+            args.contains(&"--use-mock-keychain".to_string()),
+            cfg!(target_os = "macos")
+        );
         assert!(args.contains(&"--disable-extensions".to_string()));
         assert!(!args.iter().any(|arg| arg == "--no-sandbox"));
     }
@@ -5856,12 +5943,12 @@ mod tests {
         for forbidden in [
             "--disable-gpu",
             "--disable-blink-features=AutomationControlled",
-            "--use-mock-keychain",
             "--allow-running-insecure-content",
         ] {
             assert!(!args.iter().any(|arg| arg == forbidden), "{forbidden}");
         }
-        assert!(args.iter().any(|arg| arg == "--window-size=1680,1050"));
+        assert!(args.iter().any(|arg| arg == "--use-mock-keychain"));
+        assert!(args.iter().any(|arg| arg == "--window-size=1920,1080"));
 
         let emulated = chromium_args_for_platform(
             Path::new("/tmp/profile"),
@@ -5895,11 +5982,11 @@ mod tests {
         for preserved in [
             "--disable-gpu",
             "--disable-blink-features=AutomationControlled",
-            "--use-mock-keychain",
             "--allow-running-insecure-content",
         ] {
             assert!(linux_native.iter().any(|arg| arg == preserved), "{preserved}");
         }
+        assert!(!linux_native.iter().any(|arg| arg == "--use-mock-keychain"));
     }
 
     #[test]
@@ -6143,10 +6230,11 @@ mod tests {
 
             assert_eq!(environment.profile_dir, root.join("profile"));
             assert!(environment.port > 0);
-            assert!(
+            assert_eq!(
                 environment
                     .args
-                    .contains(&"--use-mock-keychain".to_string())
+                    .contains(&"--use-mock-keychain".to_string()),
+                cfg!(target_os = "macos")
             );
             assert!(environment.args.contains(&format!(
                 "--user-data-dir={}",

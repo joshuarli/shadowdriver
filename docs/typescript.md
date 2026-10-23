@@ -36,8 +36,8 @@ run.
 If you create a `ChromiumStartupEnvironment`, pass the same mode to
 `chromium_startup_environment` and the pool's `BrowserCommonOptions`.
 `Browser.connect` rejects a startup environment built with a different mode.
-On macOS, BrowserNative launches omit `--disable-gpu`,
-`--disable-blink-features=AutomationControlled`, `--use-mock-keychain`, and
+On macOS, BrowserNative launches keep `--use-mock-keychain` and omit
+`--disable-gpu`, `--disable-blink-features=AutomationControlled`, and
 `--allow-running-insecure-content`. Other platforms keep the current flags.
 
 `BrowserProvenance.identity_mode` reports the selected mode. BrowserNative

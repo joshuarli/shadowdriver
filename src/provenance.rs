@@ -536,6 +536,12 @@ mod tests {
             "7f40a4002e2f0300a39c78c2022a870dee53d6d4d92374d0d36cd773563713b2"
         );
         assert_ne!(emulated.stable_hash(), browser_native.stable_hash());
+        let mut passive=browser_native.clone();
+        passive.instrumentation=crate::BrowserInstrumentation::Passive;
+        assert_ne!(browser_native.stable_hash(),passive.stable_hash());
+        let mut native_compatibility=browser_native.clone();
+        native_compatibility.native_compatibility=crate::NativeCompatibilityMode::Enabled;
+        assert_ne!(browser_native.stable_hash(),native_compatibility.stable_hash());
     }
 
     #[test]

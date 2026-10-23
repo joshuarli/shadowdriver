@@ -295,7 +295,8 @@ function chromium_args(
   keepBrowserExtensions = false,
   identityMode: BrowserIdentityModeType = BrowserIdentityMode.EMULATED,
 ): string[] {
-  const browserNativeMac = Deno.build.os === "darwin" && identityMode === BrowserIdentityMode.BROWSER_NATIVE;
+  const isMacOS = Deno.build.os === "darwin";
+  const browserNativeMac = isMacOS && identityMode === BrowserIdentityMode.BROWSER_NATIVE;
   const args: string[] = [];
   if (headless) {
     args.push("--headless=new");
@@ -319,7 +320,7 @@ function chromium_args(
     "--no-default-browser-check",
   );
   if (!browserNativeMac) args.push("--disable-blink-features=AutomationControlled");
-  if (!browserNativeMac) args.push("--use-mock-keychain");
+  if (isMacOS) args.push("--use-mock-keychain");
   args.push(`--disable-features=${disabledFeatures}`);
   if (!browserNativeMac) args.push("--allow-running-insecure-content");
   args.push(
@@ -365,14 +366,33 @@ function applyNativeCompatibility(args: string[], identity: BrowserIdentityModeT
 async function verifyNativeCompatibility(connection: CdpConnection, mode: NativeCompatibilityMode): Promise<void> {
   if (mode === NativeCompatibilityMode.DISABLED) return;
   if (Deno.build.os !== "darwin") throw new BackendError("native compatibility requires macOS");
-  const target = await connection.send(Target.createTarget({url:"about:blank"}));
+  const target = await connection.send(Target.createTarget({ url: "about:blank" }));
   try {
-    const attached = await connection.send(Target.attachToTarget({targetId:target.targetId,flatten:true}));
-    await connection.send(Emulation.setAutomationOverride({enabled:true}),attached.sessionId);
-    const result = await connection.send(Runtime.evaluate({expression:"navigator.webdriver === false && !navigator.userAgent.includes('Headless')",returnByValue:true}),attached.sessionId);
+    const attached = await connection.send(Target.attachToTarget({ targetId: target.targetId, flatten: true }));
+    await connection.send(Emulation.setAutomationOverride({ enabled: true }), attached.sessionId);
+    const result = await connection.send(Runtime.evaluate({ expression: "navigator.webdriver === false && !navigator.userAgent.includes('Headless')", returnByValue: true }), attached.sessionId);
     if (result.result.value !== true) throw new BackendError("native compatibility is not active: Chromium may not support --native-automation-compatibility");
-  } finally {
-    await connection.send(Target.closeTarget({targetId:target.targetId}));
+  } catch (error) {
+    try {
+      await connection.send(Target.closeTarget({ targetId: target.targetId }));
+    } catch (cleanupError) {
+      console.error("native compatibility probe target cleanup failed:", cleanupError);
+    }
+    throw error;
+  }
+  await connection.send(Target.closeTarget({ targetId: target.targetId }));
+}
+
+async function rejectLiveProfile(profile: string): Promise<void> {
+  let processes;
+  try {
+    processes = await process_command_rows();
+  } catch (cause) {
+    throw new BackendError("cannot verify browser profile ownership before launch", { cause });
+  }
+  if (processes === undefined) throw new BackendError("cannot verify browser profile ownership before launch");
+  if (processes.some(process => is_profile_browser_root(process.command, profile))) {
+    throw new BackendError("profile has a live browser without compatible managed reuse; attach explicitly or close it first");
   }
 }
 
@@ -593,6 +613,7 @@ export class Browser {
         if (environment.args.some((argument) => argument.startsWith("--load-extension="))) {
           await enable_extension_developer_mode(profileDir);
         }
+        await rejectLiveProfile(profileDir);
         child = spawnChromium(binary, [...environment.args]);
         record = { pid: child.pid, port: environment.port };
         controlUrl = environment.control_url;
@@ -617,11 +638,11 @@ export class Browser {
           if (connection !== undefined) {
             try {
               await require_extension_target(connection, profileDir, options.extensions ?? []);
+              await verifyNativeCompatibility(connection, options.native_compatibility ?? NativeCompatibilityMode.DISABLED);
             } catch (error) {
               connection.close();
               throw error;
             }
-            await verifyNativeCompatibility(connection,options.native_compatibility??NativeCompatibilityMode.DISABLED);
             return new Browser(connection, cdpMetrics, profileDir, options, savedControlUrl, undefined, saved);
           }
         }
@@ -641,6 +662,7 @@ export class Browser {
         if (args.some((argument) => argument.startsWith("--load-extension="))) {
           await enable_extension_developer_mode(profileDir);
         }
+        await rejectLiveProfile(profileDir);
         child = spawnChromium(binary, args);
         record = { pid: child.pid, port };
         controlUrl = `http://127.0.0.1:${port}`;
@@ -961,6 +983,16 @@ export class Browser {
   async _prepareChild(connection: CdpConnection, sessionId: string, type: string, signal: AbortSignal): Promise<void> {
     const send = <Result>(command: CdpCommand<Result>): Promise<Result> => connection.send(command, sessionId, 30_000, signal);
     const emulated = (this.#options.identity_mode ?? BrowserIdentityMode.EMULATED) === BrowserIdentityMode.EMULATED;
+    if (type === "service_worker") {
+      const runtimeSetup = send(Runtime.enable());
+      const networkSetup = send(Network.enable({ maxTotalBufferSize: 64 * 1024 * 1024, maxResourceBufferSize: 16 * 1024 * 1024 }));
+      const identitySetup = emulated && this.#options.user_agent
+        ? send(Network.setUserAgentOverride({ userAgent: this.#options.user_agent, acceptLanguage: this.#options.locale ?? "en-US" }))
+        : Promise.resolve();
+      const release = send(Runtime.runIfWaitingForDebugger());
+      await Promise.all([runtimeSetup, networkSetup, identitySetup, release]);
+      return;
+    }
     await send(Runtime.enable()).catch(() => undefined);
     await send(Network.enable({ maxTotalBufferSize: 64 * 1024 * 1024, maxResourceBufferSize: 16 * 1024 * 1024 })).catch(() => undefined);
     if (emulated && this.#options.user_agent) await send(Network.setUserAgentOverride({ userAgent: this.#options.user_agent, acceptLanguage: this.#options.locale ?? "en-US" })).catch(() => undefined);
@@ -1297,8 +1329,10 @@ export class Tab {
       this.#connection.record_child_tab_session_opened(session, this.#sessionId);
       const task = (async () => {
         try {
+          const serviceWorker = params.targetInfo.type === "service_worker";
+          if (serviceWorker) await options.configure(session, params.targetInfo.type);
           await this.#browser._prepareChild(this.#connection, session, params.targetInfo.type, this.#signal);
-          await options.configure(session, params.targetInfo.type);
+          if (!serviceWorker) await options.configure(session, params.targetInfo.type);
           await this._sendInSession(session, Target.setAutoAttach({ autoAttach: true, waitForDebuggerOnStart: options.pauseOnStart, flatten: true }));
           if (options.pauseOnStart) await this._sendInSession(session, Runtime.runIfWaitingForDebugger());
         } catch (error) {
@@ -1700,12 +1734,12 @@ function interactive_launch_plan(
     `--user-data-dir=${profile}`,
     "--no-first-run",
     "--no-default-browser-check",
-    "--use-mock-keychain",
     "--disable-hang-monitor",
     "--disable-prompt-on-repost",
     ...extraArgs,
     url,
   ];
+  if (Deno.build.os === "darwin") browserArgs.splice(3, 0, "--use-mock-keychain");
   return { command: executable, args: browserArgs };
 }
 
