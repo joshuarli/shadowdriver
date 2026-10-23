@@ -5,6 +5,10 @@ owns Chromium launch, CDP transport, page rendering, crawler sessions, and
 process cleanup. Two workspace members produce the typed CDP protocol
 boundary; see [CDP protocol generation](cdp-protocol.md).
 
+The `py/` package exposes the Rust session and pool APIs through PyO3. Its
+public package and Python 3.15 setup are described in the
+[Python SDK guide](../py/README.md).
+
 The `ts/` package implements the browser, tab, and pooled-render APIs in Deno.
 It speaks CDP over Deno WebSockets and starts Chromium through Deno's process
 APIs. Its public operations return promises, while Effect 4 scopes browser and
@@ -198,6 +202,7 @@ SHA-256, and caches the unpacked extension under
 | `src/provenance.rs` | Stable hashes for browser launch, extensions, and embedded capture components. |
 | `src/rt.rs` | Local async runtime facade, task spawning, timers, channels, mutexes, and semaphores. |
 | `src/ublock.rs` | Verified uBlock Origin download, unpacking, and versioned cache reuse. |
+| `py/` | PyO3 extension and typed Python package for session and pooled-render callers. |
 | `js/src/` | Canonical browser-side TypeScript sources and ambient browser-type declarations. |
 | `js/generated/` | Compiler-emitted standalone browser programs embedded at compile time; never hand-edit. Includes lifecycle, readiness, preload, capture, stealth, and scroll helpers. |
 | `ts/` | Direct Deno/TypeScript browser, tab, utility, and pooled-render implementation. |

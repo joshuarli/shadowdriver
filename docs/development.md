@@ -12,6 +12,8 @@ Run commands from the repository root unless noted otherwise.
 | Install TypeScript package dependencies | `make ts-deps` |
 | Build browser scripts | `make js-build` |
 | Check browser scripts | `make js-check` |
+| Build the Python extension | `cd py && uv run maturin develop` |
+| Check the Python crate | `cargo check -p shadowdriver-py` |
 | Regenerate CDP bindings offline | `cargo run -p shadowdriver-cdp-codegen -- generate` |
 | Check generated CDP bindings | `cargo run -p shadowdriver-cdp-codegen -- check` |
 | Refresh the pinned CDP snapshot | `cargo run -p shadowdriver-cdp-codegen -- update <immutable-commit>` |
@@ -26,6 +28,9 @@ from `ts/`. Refresh protocol bindings from the pinned snapshots with
 
 The SDK typecheck uses Cloudflare's `tsrs`. On macOS, use an arm64 machine;
 `tsrs` does not provide an Intel macOS binary.
+
+The Python SDK requires Python 3.15 or newer. Its Rust extension is a workspace
+member; Python package commands and the public API guide are in `py/README.md`.
 
 ## Boundaries
 

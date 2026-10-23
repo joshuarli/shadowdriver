@@ -4,6 +4,7 @@
 
 - `cargo test --locked --workspace` runs Rust unit and integration tests for
   every workspace member that do not require a live Chromium instance.
+- `cd py && uv sync && uv run pytest` runs the Python SDK suite.
 - `make ts-check` checks the TypeScript SDK.
 - `make grab-check` checks grab.
 - `make ig-check` checks ig.
@@ -15,6 +16,10 @@ Most Chromium integration and stress tests are marked `#[ignore]` because they
 need a local Chromium binary, extra time, or public internet access. The
 uBlock smoke test and download checks are especially environment-dependent.
 Use the narrowest target while investigating a failure.
+
+Python package tests that launch Chromium also require `SHADOWDRIVER_CHROMIUM_BINARY`
+to point to the intended executable. The SDK's package and wheel-metadata checks
+do not launch a browser.
 
 ## CDP protocol and transport coverage
 
