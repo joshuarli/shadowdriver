@@ -155,6 +155,7 @@ export class Pool {
     const launchOptions: BrowserConnectOptions = {
       headless: common.headless,
       http_only: common.http_only,
+      identity_mode: common.identity_mode,
       persistent: !backend.fresh_browser,
       stealth: backend.stealth,
       locale: common.locale,

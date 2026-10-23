@@ -1,6 +1,6 @@
 import { Browser, BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, Pool, default_chromium_binary, kill, profile_process_commands } from "../../mod.ts";
 import { browser_recovery_state } from "../../src/browser.ts";
-import { CdpPeer, assert, equal } from "../support.ts";
+import { CdpPeer, assert, equal, tempProfileDirectory } from "../support.ts";
 
 function controlServer(endpoint: () => string): { url: string; close(): Promise<void> } {
   const server = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, (request) => {
@@ -27,7 +27,7 @@ async function profilePid(profile: string): Promise<number> {
 }
 
 Deno.test("Browser saved-profile attachment does not own the launched process", async () => {
-  const profile = await Deno.makeTempDir({ prefix: "shadowdriver-ts-browser-ownership-" });
+  const profile = await tempProfileDirectory("shadowdriver-ts-browser-ownership-");
   const binary = await default_chromium_binary();
   let owner: Browser | undefined;
   let attached: Browser | undefined;
@@ -108,7 +108,7 @@ Deno.test("Pool advances generation when reconnecting to a changed CDP endpoint"
 Deno.test("Pool reattaches through a saved profile after a non-owned control socket fails", async () => {
   const firstPeer = new CdpPeer();
   const replacementPeer = new CdpPeer();
-  const profile = await Deno.makeTempDir({ prefix: "shadowdriver-ts-profile-recovery-" });
+  const profile = await tempProfileDirectory("shadowdriver-ts-profile-recovery-");
   let endpoint = firstPeer.endpoint;
   const directControl = controlServer(() => endpoint);
   const savedProfileControl = controlServer(() => replacementPeer.endpoint);
@@ -143,7 +143,7 @@ Deno.test("Pool reattaches through a saved profile after a non-owned control soc
 });
 
 Deno.test("Pool replaces a dead owned Chromium and advances generation provenance", async () => {
-  const profile = await Deno.makeTempDir({ prefix: "shadowdriver-ts-pool-recovery-" });
+  const profile = await tempProfileDirectory("shadowdriver-ts-pool-recovery-");
   const server = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, () =>
     new Response("<html><head><title>recovered</title></head><body>recovered</body></html>", { headers: { "content-type": "text/html" } })
   );

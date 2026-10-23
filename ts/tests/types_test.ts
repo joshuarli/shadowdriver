@@ -1,6 +1,7 @@
 import * as publicApi from "../mod.ts";
 import {
   BrowserCommonOptions,
+  BrowserIdentityMode,
   BrowserError,
   BrowserOptions,
   HookFailurePolicy,
@@ -114,7 +115,7 @@ Deno.test("option list reads are defensive copies and assignments replace values
 
 Deno.test("public module exports a versioned typed SDK surface", () => {
   const required = [
-    "BackendError", "Browser", "BrowserCommonOptions", "BrowserCrashedError", "BrowserError", "BrowserInUseError",
+    "BackendError", "Browser", "BrowserCommonOptions", "BrowserCrashedError", "BrowserError", "BrowserIdentityMode", "BrowserInUseError",
     "BrowserOptions", "BrowserSessionContext", "ChromiumBackendOptions", "ChromiumStartupEnvironment",
     "DEFAULT_USER_AGENT", "HookFailurePolicy", "HookPhase", "NetworkAccessPolicy", "Pool", "ProtocolError",
     "ReadinessReason", "RenderError", "RenderPolicy", "RenderRequest", "RenderStage", "ScriptHook", "Tab",
@@ -275,5 +276,6 @@ Deno.test("RenderPolicy stable_hash changes when capture behavior or hook identi
   const hookB = new ScriptHook("b", HookPhase.BEFORE_CAPTURE, "b", HookFailurePolicy.CONTINUE);
   equal(new RenderPolicy({ hooks: [hookA, hookB] }).stable_hash() === new RenderPolicy({ hooks: [hookB, hookA] }).stable_hash(), false);
   equal(new BrowserCommonOptions().workers, 1);
+  equal(new BrowserCommonOptions().identity_mode, BrowserIdentityMode.EMULATED);
   equal(new BrowserOptions().backend instanceof Object, true);
 });

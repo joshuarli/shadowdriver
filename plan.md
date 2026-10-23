@@ -1,6 +1,6 @@
 # Native macOS Chromium Campaign
 
-**Status:** Ready for a staged campaign launch. Shadowdriver changes and the chromium-build branch/source refresh can proceed in the stated order after launch. Chromium source fetch/prepare, compilation, browser launches, and browser acceptance remain on hold until the owner lifts the quiet-host hold.
+**Status:** Active. Shadowdriver BrowserNative source work and non-browser checks pass, including the TypeScript SDK and Grab. The root `make test` target reaches IG and reports 13 failures that also reproduce on clean pre-campaign HEAD. Candidate-backed smoke tests remain pending. chromium-build path policy and source lock are refreshed, and Chromium 156.0.8078.47 is fetched and prepared under `chromium-build/.work/`. Kache 1.0.0 is configured with its store, config, runtime, and logs under that workroot. The bounded compile remains gated by the missing Metal Toolchain in Xcode 27.1.
 
 **Goal:** Deliver a current unbranded arm64 macOS Chromium that keeps normal desktop and unified-headless capabilities, works with Shadowdriver through an explicit browser-native identity policy, preserves CDP and capture behavior, and carries only evidence-backed macOS changes.
 
@@ -15,26 +15,26 @@
 5. Pass browser identity, CDP, macOS product, and consumer acceptance on the built candidate.
 6. Measure performance, memory, and bundle size against an exact-input baseline; package the accepted normal Chromium.app without installing or distributing it.
 
-**Last accepted checkpoint:** Survey only; no implementation edits, tests, browser launches, or Chromium builds have been made. Shadowdriver is at e37dfb12; chromium-build is at 10bf6a83.
+**Last accepted checkpoint:** Shadowdriver BrowserNative source, Rust/TypeScript checks, and Grab's 500-test suite pass. Grab now persists `identity_mode` through a v1-to-v2 SQLite migration. The IG failures are unchanged at clean pre-campaign HEAD. Final browser acceptance remains pending. chromium-build path-policy and Kache cache tests pass. The source lock, fetch, and 110-patch preparation completed under the repository workroot. Both repositories remain uncommitted. chromium-build origin/master remains `10bf6a83`.
 
-**Provisional work:** One integrated candidate group. No parallel writers.
+**Provisional work:** Candidate-backed Rust and TypeScript BrowserNative smoke tests, followed by one bounded Chromium compile and cache check. The current Kache store has no build entries yet. The small-build/cache gate is blocked by the local Xcode Metal Toolchain prerequisite. No Chromium compile or browser launch has run. No commits are authorized.
 
-**Current steering:** The owner chose an explicit browser-native mode for the native macOS Chromium caller and asked to preserve other callers. The owner also instructed that Chromium must not be built while the host needs to stay quiet. Do not start a Chromium build, source fetch/prepare, browser launch, or browser acceptance until the owner lifts that hold. Small Shadowdriver source edits and non-browser checks may proceed only after an explicit campaign launch.
+**Current steering:** The owner chose an explicit browser-native mode for the native macOS Chromium caller and asked to preserve other callers. The owner authorized source refresh, fetch, and preparation after the Shadowdriver source checkpoint. The owner also authorized one bounded Chromium build after `smoke-preflight` succeeds. Keep one Chromium build at a time. Establish compiler-cache behavior before increasing `--jobs` or widening acceptance. Run final Shadowdriver smoke only with the candidate executable from chromium-build's `.work` manifest through `SHADOWDRIVER_CHROMIUM_BINARY`; never use `/Applications/Chromium.app`.
 
-**Next substantive milestone:** A Rust/TypeScript BrowserNative pilot whose default emulation path remains unchanged and whose provenance distinguishes the two modes.
+**Next substantive milestone:** Resume the Chromium lane when a usable Xcode Metal Toolchain is available. Run the smallest useful Ninja target with one job, measure Kache activity, then run candidate-backed Shadowdriver smoke against the locally staged binary.
 
 ## Charter
 
-- This is a plan, not execution authority. An explicit launch of this campaign authorizes the listed local source edits, focused checks, branch refresh, and lock update. It does not authorize Chromium compilation, large source fetches, browser launches, package installation, distribution, commits, or pushes while the current hold applies. The owner must explicitly lift the quiet-host hold before any of those build/runtime actions.
+- The owner explicitly launched this campaign and authorized the listed source edits, focused checks, branch refresh, and lock update. After Shadowdriver source work and the latest lock are ready, one bounded small build and compiler-cache validation are authorized. Do not widen build concurrency or start product acceptance until those results are reviewed. Do not install or distribute Chromium. Commits and pushes remain unauthorized.
 - Replace chromium-build’s `/Volumes/dev` path policy with a repository-local workroot under `chromium-build/.work/`. Keep Shadowdriver scratch and generated state under `shadowdriver/.work/`. Resolve the read-only Shadowdriver checkout from the sibling repository layout used by this campaign. Do not create a symlink or mount to preserve the old path.
 - No commits or pushes are authorized. Do not run formatters, linters, pre-commit hooks, CI, or unrelated repository-wide audits. Do not change the pinned Rust nightly. Add no dependencies.
-- The initial lane width and ceiling are both one. Keep one active Shadowdriver candidate and one browser/build acceptance slot. A single Chromium build tree is the memory ceiling; measure peak memory at the first permitted build before considering any concurrency increase. There is no measured host memory budget yet.
+- Keep one active Shadowdriver candidate and one browser/build acceptance slot. The owner authorized one independent metadata/path lane while Shadowdriver remains primary. A single Chromium build tree is the memory ceiling; measure peak memory at the first small build before considering any concurrency increase.
 - Keep all campaign worktrees and scratch under `.work/` in the repository that owns them. The Shadowdriver repository already excludes `.work/` through `.git/info/exclude`. Do not use system temporary paths or an inherited `$TMPDIR`; set `TMPDIR` explicitly to the owning repository’s `.work/tmp`.
 - Before writing in either repository, ensure its `.work/` is ignored through `.git/info/exclude` and create `.work/tmp`. Set `TMPDIR` to that repository’s `.work/tmp` for commands that use temporary files. Keep chromium-build generated state inside its own `.work/` workroot.
 - Keep upstream source inputs stable during a validation wave. After each completed wave, and after five attempted items if none completes, review substantive progress, blockers, and the next delivery in this file. Stop adding provisional work if review or acceptance queues grow.
 - A failing item gets two focused attempts. Then establish root cause, record the failing evidence and retry condition here, and park it. Do not relabel inherited failures or weaken acceptance. A change that helps unchanged callers is valid; test both it and a genuine regression.
 - Fix parity and completeness before optimization. Performance numbers are usable only when perf-gate-ready returns 0 immediately before measurement and -1 immediately after. Discard a measurement that overlaps host load. If the host stays busy, record “perf gate deferred: host busy”; that is not a pass and does not support a performance claim or release.
-- The executor may revise methods within these bounds. It may not change the owner’s order, native-mode intent, proof floor, repository-local `.work/` policy, or quiet-host hold. The plan does not grant missing authority.
+- The executor may revise methods within these bounds. It may not change the owner’s order, native-mode intent, proof floor, or repository-local `.work/` policy. One bounded small build and cache validation are authorized after Shadowdriver source checks and the refreshed lock; wider builds wait for review of that evidence.
 
 ## Decisions
 
@@ -43,7 +43,7 @@
 - Add an explicit BrowserNative policy selected by the native macOS Chromium caller. Preserve current behavior for other callers by default.
 - Fix Shadowdriver first, then update/rebase chromium-build, then continue the campaign.
 - Keep all generated work under `.work/` in the repository that owns it; do not require `/Volumes/dev`.
-- Do not build Chromium while the host needs to stay quiet.
+- The owner authorized one bounded small Chromium build and cache validation after Shadowdriver source checks and the refreshed lock. Wider builds remain sequential and require review of the small-build evidence.
 
 ### Prescribed
 
@@ -81,17 +81,21 @@
 ### chromium-build
 
 - The sibling checkout is clean at master 10bf6a83d67edbd39779ebed120113b4b7545d79. A read-only remote query returned the same origin/master commit, so no branch rebase is currently indicated. Recheck when the campaign reaches that phase.
-- The macOS arm64 lock is Chromium 153.0.8010.52 with matching ungoogled release 153.0.8010.52-1; the locked macOS reference is 152.0.7977.82. Recheck all values at execution.
+- At campaign start, the macOS arm64 lock was Chromium 153.0.8010.52 with matching ungoogled release 153.0.8010.52-1 and a macOS reference at 152.0.7977.82. The path lane refreshed the lock with `update-lock --latest` to matching Chromium and ungoogled 156.0.8078.47; the reference commit is current but its version remains unknown and it is not imported.
 - On 2026-10-22, the latest published ungoogled source release observed was 155.0.8059.84-1; its release page identifies Linux artifacts. Google Chrome stable was 156.0.8078.47/.48. These are distinct versions and do not imply that ungoogled’s latest source is the current Chrome security baseline or an available macOS binary. The supported refresh is update-lock --latest, which must be rerun at execution time. See [Google Chrome stable release](https://chromereleases.googleblog.com/2026/10/stable-channel-update-for-desktop_02018666648.html) and [ungoogled Chromium 155 release](https://github.com/ungoogled-software/ungoogled-chromium/releases/tag/155.0.8059.84-1).
 - The macOS profile builds a non-component arm64 desktop app with extensions/PDF, one locale, and no ThinLTO or PGO. It sets safe_browsing_mode=0, so do not claim that the build retains every stock Chrome protection. Its current linker restriction is documented in the chromium-build AGENTS.md; do not flip those switches without exact-toolchain evidence.
-- The current harness checks 32 distinct pages, but does not prove full GUI behavior, separate MV2/MV3 operation, actual uBlock request blocking, semantic screenshot fidelity, or relocation. The macOS acceptance harness is under chromium-build/scripts/shadowdriver_acceptance.rs; its generated manifest hard-codes the Shadowdriver checkout path.
-- The macOS backend currently rejects this checkout because its repository and workroot guards, disk check, app validation, and reference paths assume `/Volumes/dev`. The planned path-policy change must confine generated state to `chromium-build/.work/` and resolve the sibling Shadowdriver source path. The current checkout also has no sibling `helium` directory, while full `doctor` requires both reference trees; determine whether that full preflight is needed and report the missing Helium reference separately. No browser build or macOS acceptance has been run.
+- The current staged harness checks 32 distinct pages, but does not prove full GUI behavior, separate MV2/MV3 operation, actual uBlock request blocking, semantic screenshot fidelity, or relocation. Its generated manifest now points to the sibling Shadowdriver checkout, and the harness requests BrowserNative mode.
+- The macOS backend confines workroots and supplied apps to `chromium-build/.work/` and resolves reference paths from sibling checkouts. No sibling `helium` directory exists; full `doctor` still requires it. `smoke-preflight` is the available host-only check. The source archive is fetched and prepared under `.work`; no Chromium app has been built.
 
 ### Measurements and inherited failures
 
-- No build time, startup time, throughput, CPU, energy, peak-memory, or bundle-size baseline was measured. The host is being kept quiet and no browser was launched. Do not cite the historical [CDP performance report](docs/cdp-performance.md) as a comparable baseline; it covers a different revision and Chromium 150.
-- No tests were run in this planning task. Existing tests that assert emulation are known requirements, not known failures. Establish current test reds and the non-browser edit loop after a campaign launch; record exact commands/results here before changing behavior.
-- The strongest currently available evidence is source inspection, the locked-input state, the matching origin commit, the backend’s path guard, and the user’s explicit quiet-host instruction. Runtime identity and performance claims remain unverified.
+- No build time, startup time, throughput, CPU, energy, peak-memory, or bundle-size baseline was measured. No browser was launched. Do not cite the historical [CDP performance report](docs/cdp-performance.md) as a comparable baseline; it covers a different revision and Chromium 150.
+- `make test` passed the Rust workspace and CDP binding check, TypeScript typecheck plus 102 tests, and Grab typecheck plus 500 tests. IG typecheck passed; its suite ended with 141 passed and 13 failed.
+- All 13 IG test failures reproduced in a clean worktree at pre-campaign HEAD. Eleven post/download cases use fake tabs without `_documentReady` or `activate`; two CLI cases run preflight without Deno run permission, so Chromium and ffmpeg version checks are denied. The campaign changed no IG files.
+- The focused Grab persistence and coordinator test files passed 33 tests. The v1-to-v2 migration preserves session rows, defaults old rows to `emulated`, and rolls back malformed state. `git diff --check` passed.
+- Candidate-backed identity, CDP, and product behavior remain unverified. The final smoke uses `SHADOWDRIVER_CHROMIUM_BINARY` pointing inside the staged candidate app.
+- Chromium-build's 28 focused macOS backend tests pass, and the generated Shadowdriver acceptance harness passes `cargo check --offline` against the changed public API. Xcode 27.1 (Build 27A9275) still has no usable Metal Toolchain. Repository instructions prohibit modifying Xcode. `cache-stats` selects Kache and finds no GN output to inspect; the source archive is fetched and prepared under `.work`.
+- The strongest current evidence is the passing Shadowdriver crate suite, focused fake-CDP tests, and independent review with no demonstrated findings. Candidate runtime identity and performance remain unverified.
 
 ## Sequence
 
@@ -115,28 +119,31 @@ BrowserNative assertions:
 
 Do not broaden into global stealth cleanup or change consumer defaults.
 
-**Focused proof after a launch, before any browser launch is allowed:**
+**Focused non-browser proof:**
 
-    cargo test -p shadowdriver identity_mode
-    make js-build
-    ./.work/pnpm/bin/pnpm --dir js run typecheck
-    make ts-deps
-    ./.work/pnpm/bin/pnpm --dir ts run typecheck
+    TMPDIR="$(pwd -P)/.work/tmp" cargo test -p shadowdriver browser_native -- --nocapture
+    TMPDIR="$(pwd -P)/.work/tmp" cargo test -p shadowdriver launch_policy_hash_includes_identity_mode
+    TMPDIR="$(pwd -P)/.work/tmp" cargo test -p shadowdriver component_and_capture_hashes_are_order_independent
+    TMPDIR="$(pwd -P)/.work/tmp" ./.work/pnpm/bin/pnpm --dir ts run typecheck
+    (cd ts && TMPDIR=../.work/tmp ../.work/pnpm/bin/pnpm exec deno test --allow-net --allow-env --allow-read --allow-write --allow-run=unzip tests/browser_test.ts tests/provenance_test.ts tests/types_test.ts)
 
-Browser-backed proof is deferred by the quiet-host hold. Add it to the existing browser harness and run the named Rust and TypeScript tests after the owner lifts the hold. Do not treat the focused non-browser checks as runtime acceptance.
+Candidate-backed proof follows the bounded build and cache review. Set the override to the executable inside chromium-build's staged candidate app before either browser suite. The Rust test helper resolves this environment variable and stores profiles under `shadowdriver/.work/`.
 
-Point Shadowdriver browser tests at the staged app executable through SHADOWDRIVER_CHROMIUM_BINARY so the proof uses the exact candidate.
+    workroot="$(cd ../chromium-build && pwd -P)/.work/macos-arm64"
+    candidate_app=$(jaq -r '.app' "$workroot/stage/candidate.json")
+    export SHADOWDRIVER_CHROMIUM_BINARY="$candidate_app/Contents/MacOS/Chromium"
+    TMPDIR="$(pwd -P)/.work/tmp" cargo test -p shadowdriver --test chromium_tabs browser_native_identity -- --ignored --exact --nocapture
+    TMPDIR="$(pwd -P)/.work/tmp" ./.work/pnpm/bin/pnpm --dir ts run test:browser
 
-    cargo test -p shadowdriver --test browser_scripts browser_native_identity -- --ignored --exact
-    pnpm --dir ts run test:browser
+Never use `/Applications/Chromium.app` for this final smoke. The staged executable path is the acceptance input.
 
 **Exit:** focused tests prove default Emulated behavior and policy hashing; browser tests prove the identity assertions above on the same candidate browser before this item is accepted.
 
 ### P2 — Rebase and refresh chromium-build
 
-This phase may start after S1.1’s Shadowdriver source changes and focused non-browser checks are complete. Browser-backed Shadowdriver acceptance remains deferred until the quiet-host hold is lifted; it does not block the requested branch and lock refresh.
+This phase may start after Shadowdriver source changes and focused non-browser checks are complete. Candidate-backed browser acceptance remains deferred until chromium-build has produced a local candidate executable.
 
-**S2.1 — Refresh the chromium-build branch.** Verify both worktrees are clean and preserve all user changes. Fetch chromium-build origin. Rebase local macOS work on current origin/master only if origin advanced; the surveyed branch was already equal. Do not fetch or prepare Chromium source.
+**S2.1 — Refresh the chromium-build branch.** Verify both worktrees are clean and preserve all user changes. Fetch chromium-build origin. Rebase local macOS work on current origin/master only if origin advanced; the surveyed branch was already equal.
 
 **S2.2 — Move the macOS backend to repository-local work state.** On the refreshed branch, update the macOS backend, its focused path tests, and active setup instructions together. Accept the repository at its checkout path and keep its workroot within `repo_root/.work/`, defaulting to `repo_root/.work/macos-arm64`. Replace the global path-prefix assumptions in repository/workroot validation, compiler-cache executable checks, doctor disk reporting, and supplied-app validation with checks rooted in this repository’s `.work/`. Keep `/tmp` forbidden and preserve the existing ownership checks. Test acceptance of the default repository-local root and rejection of `/tmp`, the repository root, paths outside `.work/`, and symlink escapes. Resolve the Shadowdriver dependency and read-only reference checkouts relative to the sibling repository layout; keep missing optional references visible, and do not weaken any required-reference check. Generate the acceptance harness manifest with the resolved sibling Shadowdriver path instead of a fixed absolute path. Update the active macOS instructions to use the default repository-local workroot. Keep Linux paths and behavior unchanged. Adapt the backend path tests to create scratch beneath chromium-build’s `.work/tmp` rather than `/Volumes/dev` or the system temporary directory.
 
@@ -146,13 +153,17 @@ The current sibling Shadowdriver checkout is `../shadowdriver`; no sibling `heli
 
     TMPDIR="$(pwd -P)/.work/tmp" ./chromium-build --platform macos --arch arm64 --profile macos-release update-lock --latest
 
-Do not fetch or prepare the multi-gigabyte Chromium source while the quiet-host hold applies. Do not build yet.
+After the Shadowdriver source checkpoint and lock review, the owner authorized fetching and preparing the multi-gigabyte source under chromium-build's `.work/`. Keep source inputs fixed during the validation wave. The owner has authorized one small build/cache validation after `smoke-preflight` succeeds; pause before widening build concurrency or acceptance.
 
-**Exit:** local branch is current with origin/master; macOS backend writes stay under `chromium-build/.work/`; focused path tests pass; the lock exactly identifies latest supported version-matched inputs at execution time; only intended macOS lock data changed; no source archive was downloaded.
+**Exit:** local branch is current with origin/master; macOS backend writes stay under `chromium-build/.work/`; focused path and cache tests pass; the lock exactly identifies the latest supported version-matched inputs; locked Chromium source is fetched and prepared under the workroot; only intended macOS lock data changed.
+
+**S2.4 — Run one bounded compile and inspect cache behavior.** After `smoke-preflight` succeeds, choose the smallest useful Chromium Ninja target, build it with one job, and inspect compiler-cache statistics before and after. Do not install Xcode components, Homebrew packages, or a compiler-cache tool as part of this campaign. Kache 1.0.0 is available; chromium-build now keeps its store, config, runtime, and logs under `.work`. The initial cache baseline is empty. Do not widen the build if the cache misses or writes outside the workroot.
+
+**Current result:** `smoke-preflight` failed because Xcode 27.1 has no usable Metal Toolchain. `cache-stats` selects Kache 1.0.0, reports an empty local store under `.work`, and marks Ninja state unavailable until GN configuration. The locked source archive and acceptance dependencies are present under `.work`; preparation applied 110 ungoogled patches. No Chromium compile or browser launch has run.
 
 ### P3 — Same-version parity and minimal native changes
 
-**S3.1 — Establish the exact-input reference and patch only proven gaps.** After the owner lifts the hold, build the unmodified locked base and run the Shadowdriver harness in BrowserNative. Capture browser identity from requests and JavaScript across all required contexts. Compare the base and candidate on identical source, GN args, toolchain, host, and fixture. Audit donor patches only where they map to a reproduced mismatch. Do not carry Clark, Clearcote, or other donor changes by default. These builds and the later five-sample measurement wave are expensive; report the expected run cost before starting them.
+**S3.1 — Establish the exact-input reference and patch only proven gaps.** After reviewing the small-build/cache evidence, build the unmodified locked base and run the Shadowdriver harness in BrowserNative against the local staged executable. Set `SHADOWDRIVER_CHROMIUM_BINARY` to `$candidate_app/Contents/MacOS/Chromium`; never use `/Applications/Chromium.app` for final smoke. Capture browser identity from requests and JavaScript across all required contexts. Compare the base and candidate on identical source, GN args, toolchain, host, and fixture. Audit donor patches only where they map to a reproduced mismatch. Do not carry Clark, Clearcote, or other donor changes by default. These builds and the later five-sample measurement wave are expensive; report the expected run cost before starting them.
 
     TMPDIR="$(pwd -P)/.work/tmp" ./chromium-build --platform macos --arch arm64 --profile macos-release build
     TMPDIR="$(pwd -P)/.work/tmp" ./chromium-build --platform macos --arch arm64 --profile macos-release stage-runtime
@@ -201,7 +212,7 @@ Use /usr/bin/time -l for peak memory and du -sk on the packaged app for bundle s
 
 Investigate native graphics first. Consider PGO/ThinLTO or scheduling changes only when measurements identify a bottleneck and the exact toolchain supports them. Reuse completed measurements only while the source, dependencies, environment, effective policy, and workload match. Keep one build at a time.
 
-**S5.2 — Package and close.** Package only after staged acceptance. Keep the normal desktop app and existing signing/bundle audit. Do not install or distribute it. At close, run the narrow changed-area checks, the codegen check only if protocol bindings changed, and the repository consumer suite once because the public policy spans Rust, TypeScript, Grab, and IG. Run browser-backed suites only after the owner lifts the quiet-host hold.
+**S5.2 — Package and close.** Package only after staged acceptance. Keep the normal desktop app and existing signing/bundle audit. Do not install or distribute it. At close, run the narrow changed-area checks, the codegen check only if protocol bindings changed, and the repository consumer suite once because the public policy spans Rust, TypeScript, Grab, and IG. Run browser-backed suites with `SHADOWDRIVER_CHROMIUM_BINARY` set to the staged local candidate executable.
 
     TMPDIR="$(pwd -P)/.work/tmp" ./chromium-build --platform macos --arch arm64 --profile macos-release package
 
@@ -222,9 +233,7 @@ At the campaign close, run the narrow commands for changed areas first. Run make
 
 ## Execution boundary
 
-The planning request authorizes editing this supplied plan only. It authorizes no code changes, tests, builds, fetches, branch changes, lock changes, or browser launches in this turn.
-
-After an explicit campaign launch, source changes and named non-browser checks are in scope. Refreshing chromium-build origin and its lock is in scope after S1.1. Chromium source fetch/prepare, compilation, browser launch/acceptance, and packaging stay prohibited until the owner explicitly lifts the quiet-host hold. All generated state belongs under `.work/` in its owning repository. Commits, pushes, installation, and distribution remain unauthorized.
+The owner launched the campaign. Shadowdriver source changes and named focused checks are in scope now. Chromium-build origin refresh, its macOS path-policy update, and lock refresh may proceed in the assigned isolated worktree while Shadowdriver remains the primary delivery. After those inputs and the Shadowdriver code checkpoint are ready, one small source build and cache validation are authorized. Later widened builds and browser/product acceptance remain sequential and evidence-gated. All generated state belongs under `.work/` in its owning repository. Commits, pushes, installation, and distribution remain unauthorized.
 
 The public Rust option/provenance fields and TypeScript options change. The campaign must update API docs and examples with the default and mode precedence. The Rust field additions can break downstream exhaustive struct literals and must be surfaced in the completion report.
 
@@ -251,15 +260,15 @@ The public Rust option/provenance fields and TypeScript options change. The camp
 - 2026-10-22 — Owner selected explicit BrowserNative mode for the native macOS caller, preserving existing callers’ default behavior.
 - 2026-10-22 — Owner ordered Shadowdriver fixes before chromium-build branch/source refresh and remaining campaign work.
 - 2026-10-22 — Owner overruled the `/Volumes/dev` requirement and directed each repository to use its own `.work/` for generated work.
-- 2026-10-22 — Owner placed a quiet-host hold on Chromium builds. No build or browser runtime evidence was gathered.
-- 2026-10-22 — Survey found chromium-build origin/master equal to local master; no rebase was needed at survey time. The macOS lock was 153.0.8010.52. The supported latest-lock update must be reevaluated when the campaign reaches P2.
-- Current accepted campaign revision: none. Current provisional work: none. Current blocker: quiet-host hold prevents Chromium build and browser proof; the path policy adaptation is planned work rather than an external prerequisite.
+- 2026-10-22 — Owner initially asked to keep the host quiet; that hold was later superseded by authorization for one bounded small build/cache validation. No Chromium build or browser runtime evidence has been gathered yet.
+- 2026-10-22 — Survey found chromium-build origin/master equal to local master; no rebase was needed. Its initial macOS lock was 153.0.8010.52.
+- 2026-10-22 — Owner launched the campaign, prioritized Shadowdriver, authorized a parallel chromium-build refresh lane, and authorized a small build/cache validation after Shadowdriver source work and lock refresh.
+- 2026-10-22 — `git fetch origin` found chromium-build `origin/master` still at `10bf6a83`; created isolated worktree `.work/wt/chromium-refresh` for path-policy and lock work. `perf-gate-ready -s` reported ready with 18 cores, 40.8/48.0 GiB memory free, and 1455 GiB disk free.
+- 2026-10-22 — Chromium-build path tests passed (23); `update-lock --latest` resolved Chromium and ungoogled 156.0.8078.47. The updated Shadowdriver staged harness passed `cargo check --offline`.
+- 2026-10-22 — Host preflight failed because Xcode 27.1 (Build 27A9275) lacks a usable Metal Toolchain. `cache-stats` selects Kache. The Chromium archive is fetched and prepared; no Chromium compilation or browser launch occurred.
+- Current accepted campaign revision: no commits. Shadowdriver source, crate tests, and focused checks are accepted; final candidate smoke waits on a locally built app. Chromium-build path policy and lock are accepted; the small compile waits on the host Metal Toolchain. Final Shadowdriver smoke must set `SHADOWDRIVER_CHROMIUM_BINARY` to the executable named by the staged candidate manifest under `.work`, never `/Applications/Chromium.app`.
 
 ## For the owner afterwards
 
-Review the public Rust source-compatibility note and the BrowserNative precedence rule before launching the executor. No commits or cherry-picks exist at planning time.
-
-Suggested launch request, once the owner wants implementation to begin:
-
-    Execute plan.md. Start with the Shadowdriver-only BrowserNative pilot. Then refresh chromium-build and its source lock with all generated state under each repository's .work/. Keep Chromium source fetch/prepare, builds, and browser launches on hold until I explicitly lift the quiet-host hold.
+The independent BrowserNative review found no demonstrated defects. The public Rust source-compatibility note and BrowserNative precedence rule are documented. No commits or cherry-picks exist. The owner authorized the small build/cache validation after Shadowdriver source review and lock refresh. Final browser tests must use the locally staged Chromium executable via `SHADOWDRIVER_CHROMIUM_BINARY`.
 

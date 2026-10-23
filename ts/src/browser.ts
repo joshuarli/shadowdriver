@@ -3,12 +3,13 @@ import {
   BackendError,
   BrowserCrashedError,
   BrowserError,
+  BrowserIdentityMode,
   BrowserInUseError,
   ChromiumStartupEnvironment,
   ProtocolError,
   UblockError,
 } from "./types.ts";
-import type { BrowserProvenance, ChromiumProcessStats, ChromiumTabStats, JSONValue } from "./types.ts";
+import type { BrowserIdentityMode as BrowserIdentityModeType, BrowserProvenance, ChromiumProcessStats, ChromiumTabStats, JSONValue } from "./types.ts";
 import { defaultUblockDownloadOptions, ensureUblockOrigin } from "./ublock.ts";
 import { captureBuildHash, captureComponent, compareUtf8, extensionProvenance, launchPolicyHash } from "./provenance.ts";
 import { SHADOWDRIVER_VERSION } from "./version.ts";
@@ -174,6 +175,7 @@ async function open_fd_count(): Promise<number | undefined> {
 export interface BrowserConnectOptions extends LaunchOptions {
   headless?: boolean;
   persistent?: boolean;
+  identity_mode?: BrowserIdentityModeType;
   stealth?: boolean;
   extensions?: readonly string[];
   user_agent?: string;
@@ -287,10 +289,14 @@ function chromium_args(
   httpOnly: boolean,
   extensions: readonly string[],
   keepBrowserExtensions = false,
+  identityMode: BrowserIdentityModeType = BrowserIdentityMode.EMULATED,
 ): string[] {
+  const browserNativeMac = Deno.build.os === "darwin" && identityMode === BrowserIdentityMode.BROWSER_NATIVE;
   const args: string[] = [];
   if (headless) {
-    args.push("--headless=new", "--disable-gpu", "--window-size=1680,1050");
+    args.push("--headless=new");
+    if (!browserNativeMac) args.push("--disable-gpu");
+    args.push("--window-size=1680,1050");
   } else {
     args.push("--start-maximized");
   }
@@ -305,12 +311,14 @@ function chromium_args(
     `--remote-debugging-port=${port}`,
     "--remote-debugging-address=127.0.0.1",
     `--user-data-dir=${profileDir}`,
-    "--disable-blink-features=AutomationControlled",
     "--no-first-run",
     "--no-default-browser-check",
-    "--use-mock-keychain",
-    `--disable-features=${disabledFeatures}`,
-    "--allow-running-insecure-content",
+  );
+  if (!browserNativeMac) args.push("--disable-blink-features=AutomationControlled");
+  if (!browserNativeMac) args.push("--use-mock-keychain");
+  args.push(`--disable-features=${disabledFeatures}`);
+  if (!browserNativeMac) args.push("--allow-running-insecure-content");
+  args.push(
     "--disable-hang-monitor",
     "--disable-prompt-on-repost",
     "--disable-background-timer-throttling",
@@ -347,6 +355,7 @@ export async function chromium_startup_environment(options: {
   binary?: string;
   headless?: boolean;
   http_only?: boolean;
+  identity_mode?: BrowserIdentityModeType;
   ublock?: boolean;
   keep_browser_extensions?: boolean;
   extensions?: readonly string[];
@@ -362,14 +371,16 @@ export async function chromium_startup_environment(options: {
   const port = await allocatePort();
   const headless = options.headless ?? true;
   const httpOnly = options.http_only ?? false;
+  const identityMode = options.identity_mode ?? BrowserIdentityMode.EMULATED;
   return new ChromiumStartupEnvironment({
     binary: options.binary ?? await default_chromium_binary(),
     profile_dir: profileDir,
     port,
     headless,
     http_only: httpOnly,
+    identity_mode: identityMode,
     extensions,
-    args: chromium_args(profileDir, port, headless, httpOnly, extensions, options.keep_browser_extensions ?? false),
+    args: chromium_args(profileDir, port, headless, httpOnly, extensions, options.keep_browser_extensions ?? false, identityMode),
   });
 }
 
@@ -517,6 +528,12 @@ export class Browser {
   }
 
   static async connect(options: BrowserConnectOptions = {}): Promise<Browser> {
+    const identityMode = options.identity_mode ?? BrowserIdentityMode.EMULATED;
+    if (options.startup_environment !== undefined && options.startup_environment.identity_mode !== identityMode) {
+      throw new BackendError(
+        `Chromium startup identity mode (${options.startup_environment.identity_mode}) does not match connection identity mode (${identityMode})`,
+      );
+    }
     const cdpMetrics = new CdpConnectionRegistry();
     let binary = options.binary ?? await default_chromium_binary();
     let profileDir = expandHome(options.profile_dir ?? await default_profile_dir());
@@ -566,7 +583,15 @@ export class Browser {
 
         const port = await allocatePort();
         const extensions = [...(options.extensions ?? [])];
-        const args = chromium_args(profileDir, port, options.headless ?? true, options.http_only ?? false, extensions);
+        const args = chromium_args(
+          profileDir,
+          port,
+          options.headless ?? true,
+          options.http_only ?? false,
+          extensions,
+          false,
+          identityMode,
+        );
         if (args.some((argument) => argument.startsWith("--load-extension="))) {
           await enable_extension_developer_mode(profileDir);
         }
@@ -605,13 +630,16 @@ export class Browser {
     const extensions = await Promise.all((this.#options.extensions ?? []).map(extensionProvenance));
     extensions.sort((left, right) => compareUtf8(left.name, right.name) || compareUtf8(left.version, right.version) || compareUtf8(left.content_hash, right.content_hash));
     const headless = this.#options.headless ?? true;
+    const identityMode = this.#options.identity_mode ?? BrowserIdentityMode.EMULATED;
+    const emulated = identityMode === BrowserIdentityMode.EMULATED;
     const policy = {
       headless,
       http_only: this.#options.http_only ?? false,
-      stealth: this.#options.stealth ?? true,
-      user_agent: this.#options.user_agent ?? "",
-      locale: this.#options.locale ?? "",
-      timezone_id: this.#options.timezone_id ?? "",
+      identity_mode: identityMode,
+      stealth: emulated && (this.#options.stealth ?? true),
+      user_agent: emulated ? this.#options.user_agent ?? "" : "",
+      locale: emulated ? this.#options.locale ?? "" : "",
+      timezone_id: emulated ? this.#options.timezone_id ?? "" : "",
       load_deferred_before_frames: this.#options.load_deferred_before_frames ?? true,
       collect_assets: this.#options.collect_assets ?? true,
       viewport_width: 1920,
@@ -635,6 +663,7 @@ export class Browser {
       user_agent: requiredVersionField(version, "userAgent"),
       js_version: requiredVersionField(version, "jsVersion"),
       headless,
+      identity_mode: identityMode,
       viewport_width: 1920,
       viewport_height: headless ? 947 : 1080,
       locale: policy.locale === "" ? undefined : policy.locale,
@@ -761,14 +790,17 @@ export class Browser {
           deviceScaleFactor: 1,
           mobile: false,
         }));
-        await tab.send(Emulation.setLocaleOverride({ locale: this.#options.locale ?? "en-US" }));
-        await tab.send(Emulation.setTimezoneOverride({ timezoneId: this.#options.timezone_id ?? "America/Los_Angeles" }));
-        const userAgent = this.#options.user_agent;
-        if (userAgent !== undefined && userAgent !== "") {
-          await tab.send(Network.setUserAgentOverride({ userAgent }));
-        }
-        if (apply_stealth ?? this.#options.stealth ?? true) {
-          await tab.send(Page.addScriptToEvaluateOnNewDocument({ source: POOL_STEALTH }));
+        const emulated = (this.#options.identity_mode ?? BrowserIdentityMode.EMULATED) === BrowserIdentityMode.EMULATED;
+        if (emulated) {
+          await tab.send(Emulation.setLocaleOverride({ locale: this.#options.locale ?? "en-US" }));
+          await tab.send(Emulation.setTimezoneOverride({ timezoneId: this.#options.timezone_id ?? "America/Los_Angeles" }));
+          const userAgent = this.#options.user_agent;
+          if (userAgent !== undefined && userAgent !== "") {
+            await tab.send(Network.setUserAgentOverride({ userAgent }));
+          }
+          if (apply_stealth ?? this.#options.stealth ?? true) {
+            await tab.send(Page.addScriptToEvaluateOnNewDocument({ source: POOL_STEALTH }));
+          }
         }
         await tab.send(Page.addScriptToEvaluateOnNewDocument({ source: DOCUMENT_START }));
         if (preload_script !== undefined) {
@@ -867,14 +899,17 @@ export class Browser {
 
   async _prepareChild(connection: CdpConnection, sessionId: string, type: string, signal: AbortSignal): Promise<void> {
     const send = <Result>(command: CdpCommand<Result>): Promise<Result> => connection.send(command, sessionId, 30_000, signal);
+    const emulated = (this.#options.identity_mode ?? BrowserIdentityMode.EMULATED) === BrowserIdentityMode.EMULATED;
     await send(Runtime.enable()).catch(() => undefined);
     await send(Network.enable({ maxTotalBufferSize: 64 * 1024 * 1024, maxResourceBufferSize: 16 * 1024 * 1024 })).catch(() => undefined);
-    if (this.#options.user_agent) await send(Network.setUserAgentOverride({ userAgent: this.#options.user_agent, acceptLanguage: this.#options.locale ?? "en-US" })).catch(() => undefined);
+    if (emulated && this.#options.user_agent) await send(Network.setUserAgentOverride({ userAgent: this.#options.user_agent, acceptLanguage: this.#options.locale ?? "en-US" })).catch(() => undefined);
     if (type === "iframe" || type === "page") {
       await send(Page.enable()).catch(() => undefined);
-      await send(Emulation.setLocaleOverride({ locale: this.#options.locale ?? "en-US" })).catch(() => undefined);
-      await send(Emulation.setTimezoneOverride({ timezoneId: this.#options.timezone_id ?? "America/Los_Angeles" })).catch(() => undefined);
-      if (this.#options.stealth ?? true) await send(Page.addScriptToEvaluateOnNewDocument({ source: POOL_STEALTH })).catch(() => undefined);
+      if (emulated) {
+        await send(Emulation.setLocaleOverride({ locale: this.#options.locale ?? "en-US" })).catch(() => undefined);
+        await send(Emulation.setTimezoneOverride({ timezoneId: this.#options.timezone_id ?? "America/Los_Angeles" })).catch(() => undefined);
+        if (this.#options.stealth ?? true) await send(Page.addScriptToEvaluateOnNewDocument({ source: POOL_STEALTH })).catch(() => undefined);
+      }
       await send(Page.addScriptToEvaluateOnNewDocument({ source: DOCUMENT_START })).catch(() => undefined);
     }
   }

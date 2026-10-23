@@ -1,5 +1,11 @@
 import type { JSONValue } from "../src/types.ts";
 
+export async function tempProfileDirectory(prefix: string): Promise<string> {
+  const root = new URL("../../.work/tmp/", import.meta.url).pathname;
+  await Deno.mkdir(root, { recursive: true });
+  return await Deno.makeTempDir({ dir: root, prefix });
+}
+
 export function assert(condition: unknown, message = "assertion failed"): asserts condition {
   if (!condition) throw new Error(message);
 }

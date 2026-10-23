@@ -32,6 +32,7 @@ pub struct ChromiumSessionOptions {
     pub extensions: Vec<PathBuf>,
     pub headless: bool,
     pub persistent: bool,
+    pub identity_mode: crate::BrowserIdentityMode,
     pub stealth: bool,
     pub viewport_width: u64,
     pub viewport_height: u64,
@@ -46,6 +47,7 @@ impl ChromiumSessionOptions {
             extensions: Vec::new(),
             headless: true,
             persistent: true,
+            identity_mode: crate::BrowserIdentityMode::Emulated,
             stealth: true,
             viewport_width: DEFAULT_WIDTH,
             viewport_height: DEFAULT_HEIGHT,
@@ -244,7 +246,8 @@ impl CrawlerProvenanceConfig {
             launch_policy: BrowserLaunchPolicy {
                 headless: opts.headless,
                 http_only: false,
-                stealth: opts.stealth,
+                identity_mode: opts.identity_mode,
+                stealth: opts.identity_mode == crate::BrowserIdentityMode::Emulated && opts.stealth,
                 user_agent: String::new(),
                 locale: String::new(),
                 timezone_id: String::new(),
@@ -417,9 +420,16 @@ impl CrawlerSession {
         let binary = opts.binary.clone();
         let profile_dir = opts.profile_dir.clone();
         let extensions = opts.extensions.clone();
+        let identity_mode = opts.identity_mode;
         let child = rt::spawn_blocking(move || {
             let child = crate::chromium::launch_chromium(
-                &binary, &profile_dir, port, opts.headless, false, &extensions,
+                &binary,
+                &profile_dir,
+                port,
+                opts.headless,
+                false,
+                &extensions,
+                identity_mode,
             )?;
             let pid = child.id();
             let child = process::BrowserChild::new(child, profile_dir.clone());
@@ -930,7 +940,10 @@ impl CrawlerSession {
             network::methods::Enable::default()
                 .send(&session).await.map_err(CrawlerError::from)?;
             tab.add_preload_source(crate::document_start_js()).await?;
-            if opts.apply_stealth {
+            if opts.apply_stealth
+                && inner.provenance_config.launch_policy.identity_mode
+                    == crate::BrowserIdentityMode::Emulated
+            {
                 tab.add_preload_source(default_stealth_js()).await?;
             }
             if let Some(script) = opts.preload_script {
@@ -1364,6 +1377,14 @@ mod tests {
     }
 
     fn test_tab(conn: CdpConnection, context: &str) -> CrawlerTab {
+        test_tab_with_mode(conn, context, crate::BrowserIdentityMode::Emulated)
+    }
+
+    fn test_tab_with_mode(
+        conn: CdpConnection,
+        context: &str,
+        identity_mode: crate::BrowserIdentityMode,
+    ) -> CrawlerTab {
         CrawlerTab {
             session: CrawlerSession {
                 inner: Arc::new(ChromiumSessionInner {
@@ -1381,6 +1402,7 @@ mod tests {
                         launch_policy: BrowserLaunchPolicy {
                             headless: true,
                             http_only: false,
+                            identity_mode,
                             stealth: true,
                             user_agent: String::new(),
                             locale: String::new(),
@@ -1434,7 +1456,11 @@ mod tests {
         close_fails: bool,
     ) {
         let peer = FakePeer::start(Handshake::Valid);
-        let tab = test_tab(connected_fake_peer(&peer), "unused");
+        let tab = test_tab_with_mode(
+            connected_fake_peer(&peer),
+            "unused",
+            crate::BrowserIdentityMode::Emulated,
+        );
         let session = tab.session.clone();
         let operation = crate::rt::spawn(async move {
             session.new_tab(TabOptions {
@@ -1531,6 +1557,69 @@ mod tests {
             });
         }
         assert!(tab.session.inner.targets.lock().unwrap().is_empty());
+        close_test_connection(tab);
+    }
+
+    #[test]
+    fn browser_native_crawler_keeps_document_setup_and_viewport_without_stealth() {
+        let peer = FakePeer::start(Handshake::Valid);
+        let session_tab = test_tab_with_mode(
+            connected_fake_peer(&peer),
+            "unused",
+            crate::BrowserIdentityMode::BrowserNative,
+        );
+        let session = session_tab.session.clone();
+        let operation = crate::rt::spawn(async move { session.new_tab(TabOptions::default()).await });
+
+        async_io::block_on(async {
+            let request = peer.read_text().await;
+            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            assert_eq!(command["method"], "Target.getTargets");
+            peer.reply(request_id(&request), json!({"targetInfos": []})).await;
+
+            let request = peer.read_text().await;
+            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            assert_eq!(command["method"], "Target.createTarget");
+            peer.reply(request_id(&request), json!({"targetId": "target-native"})).await;
+
+            let request = peer.read_text().await;
+            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            assert_eq!(command["method"], "Target.attachToTarget");
+            peer.reply(
+                request_id(&request),
+                json!({"sessionId": "session-native"}),
+            )
+            .await;
+
+            for method in [
+                "Page.enable",
+                "Runtime.enable",
+                "Network.enable",
+                "Page.addScriptToEvaluateOnNewDocument",
+                "Emulation.setDeviceMetricsOverride",
+            ] {
+                let request = peer.read_text().await;
+                let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+                assert_eq!(command["method"], method);
+                assert_eq!(command["sessionId"], "session-native");
+                if method == "Page.addScriptToEvaluateOnNewDocument" {
+                    assert_eq!(command["params"]["source"], crate::document_start_js());
+                }
+                if method == "Emulation.setDeviceMetricsOverride" {
+                    assert_eq!(command["params"]["width"], DEFAULT_WIDTH);
+                    assert_eq!(command["params"]["height"], DEFAULT_HEIGHT);
+                }
+                let response = if method == "Page.addScriptToEvaluateOnNewDocument" {
+                    json!({"identifier": "document-start"})
+                } else {
+                    json!({})
+                };
+                peer.reply(request_id(&request), response).await;
+            }
+        });
+
+        let result = async_io::block_on(operation).expect("tab creation task");
+        let tab = result.expect("native browser tab");
         close_test_connection(tab);
     }
 

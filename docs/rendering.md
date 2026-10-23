@@ -41,6 +41,36 @@ then follows this sequence:
 Callers should use `BrowserCommonOptions` and the typed result instead of
 reconstructing readiness from logs.
 
+## Browser identity mode
+
+`BrowserCommonOptions.identity_mode` defaults to `BrowserIdentityMode::Emulated`.
+Emulated mode applies the configured user agent, locale, timezone, and stealth
+script to page and attached targets.
+
+Set `BrowserIdentityMode::BrowserNative` when Chromium owns browser identity.
+Shadowdriver then omits UA and platform, locale, timezone, and stealth-script
+overrides on those targets. BrowserNative takes precedence over the configured
+identity fields and legacy `stealth` option. The capture viewport and
+document-start capture scripts still apply.
+
+On macOS, BrowserNative launches omit `--disable-gpu`,
+`--disable-blink-features=AutomationControlled`, `--use-mock-keychain`, and
+`--allow-running-insecure-content`. Other platforms keep the existing launch
+flags. A `ChromiumStartupEnvironment` must use the same mode as its pool; the
+pool rejects mismatches. A pool attached through `control_url` cannot change
+the external browser's launch flags.
+
+The mode appears in `BrowserSessionProvenance` and its launch-policy hash.
+BrowserNative provenance omits locale and timezone because Shadowdriver does
+not send those overrides. The browser's observed user agent remains available
+as `user_agent`.
+
+Rust adds `identity_mode` to `BrowserCommonOptions`,
+`ChromiumSessionOptions`, `ChromiumStartupOptions`,
+`ChromiumStartupEnvironment`, `BrowserLaunchPolicy`, and
+`BrowserSessionProvenance`. Downstream exhaustive struct literals must set the
+new field. Use `BrowserIdentityMode::Emulated` to preserve existing behavior.
+
 ## Provenance and typed render policies
 
 `Pool` captures `BrowserSessionProvenance` once when Chromium starts and again
