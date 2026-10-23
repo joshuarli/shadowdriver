@@ -62,6 +62,37 @@ impl BrowserIdentityMode {
     }
 }
 
+/// Requests the opt-in macOS native automation compatibility overlay.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum NativeCompatibilityMode {
+    #[default]
+    Disabled,
+    Enabled,
+}
+
+impl NativeCompatibilityMode {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self { Self::Disabled => "disabled", Self::Enabled => "enabled" }
+    }
+}
+
+/// Selects observable capture instrumentation independently of browser identity.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BrowserInstrumentation {
+    #[default]
+    InstrumentedCapture,
+    Passive,
+}
+
+impl BrowserInstrumentation {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::InstrumentedCapture => "instrumented_capture",
+            Self::Passive => "passive",
+        }
+    }
+}
+
 /// Stable execution points for application-supplied browser hooks. The small
 /// set is intentional: it makes a capture policy inspectable without turning
 /// shadowdriver into a site-specific scripting framework.
@@ -390,6 +421,8 @@ impl std::error::Error for RenderFailure {
 
 #[derive(Debug, Clone)]
 pub struct BrowserCommonOptions {
+    pub native_compatibility: NativeCompatibilityMode,
+    pub instrumentation: BrowserInstrumentation,
     pub identity_mode: BrowserIdentityMode,
     pub headless: bool,
     pub workers: usize,

@@ -75,6 +75,19 @@ browser, tab = await shadowdriver.ensure_browser(
 )
 ```
 
+Use `instrumentation=BrowserInstrumentation.PASSIVE` for direct automation
+without the library's capture globals or prototype wrappers. The default is
+`INSTRUMENTED_CAPTURE`. Passive `ready()` rejects unavailable activity
+observations. `document_ready()` and complete navigation wait for document readiness. Pool capture
+requires instrumented mode.
+
+`native_compatibility=NativeCompatibilityMode.ENABLED` requests the opt-in
+macOS Chromium overlay and verifies its behavior before returning the session.
+The default is `DISABLED`. BrowserNative alone does not enable native signal
+normalization. Match native compatibility settings in startup environments and
+pool options. Provenance distinguishes requested policy from verified managed
+launches with `launch_policy_verified`.
+
 ### `browser_session()`
 
 Context manager that handles setup and teardown automatically:

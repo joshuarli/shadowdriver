@@ -26,6 +26,8 @@ const DEFAULT_WIDTH: u64 = 1920;
 const DEFAULT_HEIGHT: u64 = 1080;
 #[derive(Debug, Clone)]
 pub struct ChromiumSessionOptions {
+    pub native_compatibility: crate::NativeCompatibilityMode,
+    pub instrumentation: crate::BrowserInstrumentation,
     pub binary: PathBuf,
     pub profile_dir: PathBuf,
     pub control_url: Option<String>,
@@ -41,6 +43,8 @@ pub struct ChromiumSessionOptions {
 impl ChromiumSessionOptions {
     pub fn new(binary: PathBuf, profile_dir: PathBuf) -> Self {
         ChromiumSessionOptions {
+            instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,
+            native_compatibility: crate::NativeCompatibilityMode::Disabled,
             binary,
             profile_dir,
             control_url: None,
@@ -227,6 +231,7 @@ struct TabCreationState {
 struct CrawlerProvenanceConfig {
     launch_policy: BrowserLaunchPolicy,
     extensions: Vec<ExtensionProvenance>,
+    launch_policy_verified: bool,
 }
 
 impl CrawlerProvenanceConfig {
@@ -244,6 +249,8 @@ impl CrawlerProvenanceConfig {
             })?;
         Ok(Self {
             launch_policy: BrowserLaunchPolicy {
+                instrumentation: opts.instrumentation,
+                native_compatibility: opts.native_compatibility,
                 headless: opts.headless,
                 http_only: false,
                 identity_mode: opts.identity_mode,
@@ -257,6 +264,7 @@ impl CrawlerProvenanceConfig {
                 viewport_height: opts.viewport_height,
             },
             extensions,
+            launch_policy_verified: false,
         })
     }
 }
@@ -285,15 +293,20 @@ impl CrawlerSession {
             return Ok(provenance);
         }
         let config = self.inner.provenance_config.clone();
-        let provenance = crate::chromium::browser_provenance_for_connection(
+        let mut provenance = crate::chromium::browser_provenance_for_connection(
             &self.inner.conn,
             1,
             &config.launch_policy,
-            config.extensions,
-            Vec::new(),
+            config.extensions.clone(),
+            if config.launch_policy.instrumentation == crate::BrowserInstrumentation::Passive { Vec::new() } else {
+                let mut components = vec![crate::CaptureComponentProvenance::from_bytes("document-start", crate::document_start_js().as_bytes())];
+                if config.launch_policy.stealth { components.push(crate::CaptureComponentProvenance::from_bytes("chromium-stealth", default_stealth_js().as_bytes())); }
+                components
+            },
         )
         .await
         .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
+        provenance.launch_policy_verified = config.launch_policy_verified;
         *self.inner.provenance.lock().unwrap() = Some(provenance.clone());
         Ok(provenance)
     }
@@ -313,8 +326,16 @@ impl CrawlerSession {
     }
 
     pub async fn ensure_chromium(opts: ChromiumSessionOptions) -> Result<Self, CrawlerError> {
+        if opts.instrumentation == crate::BrowserInstrumentation::Passive
+            && opts.identity_mode == crate::BrowserIdentityMode::Emulated && opts.stealth
+        {
+            return Err(CrawlerError::backend(BackendErrorKind::Startup,
+                "passive automation requires BrowserNative identity or stealth=false"));
+        }
+        crate::chromium::apply_native_compatibility(&mut Vec::new(), opts.identity_mode, opts.native_compatibility)
+            .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
         process::wait_for_browser_cleanup(&opts.profile_dir).await;
-        let provenance_config = CrawlerProvenanceConfig::from_options(&opts)?;
+        let mut provenance_config = CrawlerProvenanceConfig::from_options(&opts)?;
         if let Some(control_url) = &opts.control_url {
             let browser_ws_url = crate::chromium::resolve_browser_ws_url(control_url)
                 .await
@@ -333,6 +354,8 @@ impl CrawlerSession {
                 .await
                 .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
             }
+            crate::chromium::verify_native_compatibility(&conn, opts.native_compatibility).await
+                .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
             return Ok(connect_chromium(
                 conn,
                 &opts.profile_dir,
@@ -348,6 +371,13 @@ impl CrawlerSession {
         {
             let control_url = format!("http://127.0.0.1:{port}");
             if process::browser_pid_alive(&opts.profile_dir) {
+                let mut args = crate::chromium::chromium_args(&opts.profile_dir, port, opts.headless,
+                    false, &opts.extensions, false, opts.identity_mode);
+                crate::chromium::apply_native_compatibility(&mut args, opts.identity_mode, opts.native_compatibility)
+                    .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
+                process::validate_browser_launch(&opts.profile_dir, &opts.binary, &args)
+                    .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
+                provenance_config.launch_policy_verified = true;
                 match crate::chromium::resolve_browser_ws_url(&control_url).await {
                     Ok(browser_ws_url) => {
                         let conn =
@@ -359,10 +389,6 @@ impl CrawlerSession {
                                         message,
                                     )
                                 })?;
-                        // An existing persistent browser may have been
-                        // launched before extensions were requested. Reusing
-                        // it would silently skip uBlock, so require an
-                        // extension target before accepting the connection.
                         if !opts.extensions.is_empty()
                             && crate::chromium::require_extension_target(
                                 &conn,
@@ -375,6 +401,8 @@ impl CrawlerSession {
                             process::terminate_profile_processes(&opts.profile_dir);
                             process::cleanup_chromium_profile(&opts.profile_dir);
                         } else {
+                            crate::chromium::verify_native_compatibility(&conn, opts.native_compatibility).await
+                                .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
                             return Ok(connect_chromium(
                                 conn,
                                 &opts.profile_dir,
@@ -399,6 +427,10 @@ impl CrawlerSession {
             ));
         }
 
+        if !process::profile_process_commands(&opts.profile_dir).is_empty() && !process::browser_pid_alive(&opts.profile_dir) {
+            return Err(CrawlerError::backend(BackendErrorKind::Process,
+                "profile has a live browser without verified managed ownership; attach explicitly or close it first"));
+        }
         if opts.persistent {
             if process::browser_pid_alive(&opts.profile_dir) {
                 return Err(CrawlerError::backend(
@@ -421,6 +453,7 @@ impl CrawlerSession {
         let profile_dir = opts.profile_dir.clone();
         let extensions = opts.extensions.clone();
         let identity_mode = opts.identity_mode;
+        let native_compatibility = opts.native_compatibility;
         let child = rt::spawn_blocking(move || {
             let child = crate::chromium::launch_chromium(
                 &binary,
@@ -430,6 +463,7 @@ impl CrawlerSession {
                 false,
                 &extensions,
                 identity_mode,
+                native_compatibility,
             )?;
             let pid = child.id();
             let child = process::BrowserChild::new(child, profile_dir.clone());
@@ -470,6 +504,9 @@ impl CrawlerSession {
             child.terminate().await;
             return Err(CrawlerError::backend(BackendErrorKind::Startup, message));
         }
+        crate::chromium::verify_native_compatibility(&conn, opts.native_compatibility).await
+            .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
+        provenance_config.launch_policy_verified = true;
         crate::chromium::save_devtools_port(&opts.profile_dir, port);
         Ok(connect_chromium(
             conn,
@@ -582,26 +619,42 @@ impl CrawlerTab {
             ));
         }
         if wait == "complete" {
-            self.ready(timeout).await?;
+            if self.session.inner.provenance_config.launch_policy.instrumentation == crate::BrowserInstrumentation::Passive {
+                self.document_ready(timeout).await?;
+            } else {
+                self.ready(timeout).await?;
+            }
         }
         Ok(())
     }
 
     pub async fn ready(&self, timeout: Duration) -> Result<(), CrawlerError> {
+        if self.session.inner.provenance_config.launch_policy.instrumentation == crate::BrowserInstrumentation::Passive {
+            return Err(CrawlerError::backend(BackendErrorKind::Startup,
+                "application readiness requires instrumented capture; use document_ready for passive automation"));
+        }
+        self.wait_for_readiness(timeout, false).await
+    }
+
+    pub async fn document_ready(&self, timeout: Duration) -> Result<(), CrawlerError> {
+        self.wait_for_readiness(timeout, true).await
+    }
+
+    async fn wait_for_readiness(&self, timeout: Duration, document_only: bool) -> Result<(), CrawlerError> {
         let deadline = crate::rt::Instant::now() + timeout;
         loop {
             let remaining = deadline.saturating_duration_since(crate::rt::Instant::now());
             if remaining.is_zero() {
                 return Err(tab_readiness_timeout(timeout));
             }
-            let readiness = match rt::timeout(remaining, self.evaluate(tab_readiness_js())).await {
+            let readiness = match rt::timeout(remaining, self.evaluate(if document_only { "document.readyState" } else { tab_readiness_js() })).await {
                 Ok(readiness) => readiness?,
                 Err(_) => return Err(tab_readiness_timeout(timeout)),
             };
             if crate::rt::Instant::now() >= deadline {
                 return Err(tab_readiness_timeout(timeout));
             }
-            if tab_readiness_ready(&readiness) {
+            if (document_only && matches!(&readiness, json::Value::String(state) if state == "complete")) || (!document_only && tab_readiness_ready(&readiness)) {
                 return Ok(());
             }
             let remaining = deadline.saturating_duration_since(crate::rt::Instant::now());
@@ -939,8 +992,11 @@ impl CrawlerSession {
                 .send(&session).await.map_err(CrawlerError::from)?;
             network::methods::Enable::default()
                 .send(&session).await.map_err(CrawlerError::from)?;
-            tab.add_preload_source(crate::document_start_js()).await?;
-            if opts.apply_stealth
+            if inner.provenance_config.launch_policy.instrumentation == crate::BrowserInstrumentation::InstrumentedCapture {
+                tab.add_preload_source(crate::document_start_js()).await?;
+            }
+            if inner.provenance_config.launch_policy.instrumentation == crate::BrowserInstrumentation::InstrumentedCapture
+                && opts.apply_stealth
                 && inner.provenance_config.launch_policy.identity_mode
                     == crate::BrowserIdentityMode::Emulated
             {
@@ -1399,7 +1455,10 @@ mod tests {
                     persistent: true,
                     control_url: None,
                     provenance_config: CrawlerProvenanceConfig {
+                        launch_policy_verified: false,
                         launch_policy: BrowserLaunchPolicy {
+                instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,
+            native_compatibility: crate::NativeCompatibilityMode::Disabled,
                             headless: true,
                             http_only: false,
                             identity_mode,

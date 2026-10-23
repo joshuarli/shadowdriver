@@ -4,6 +4,8 @@ import {
   BrowserCrashedError,
   BrowserError,
   BrowserIdentityMode,
+  BrowserInstrumentation,
+  NativeCompatibilityMode,
   BrowserInUseError,
   ChromiumStartupEnvironment,
   ProtocolError,
@@ -176,6 +178,8 @@ export interface BrowserConnectOptions extends LaunchOptions {
   headless?: boolean;
   persistent?: boolean;
   identity_mode?: BrowserIdentityModeType;
+  instrumentation?: BrowserInstrumentation;
+  native_compatibility?: NativeCompatibilityMode;
   stealth?: boolean;
   extensions?: readonly string[];
   user_agent?: string;
@@ -296,7 +300,7 @@ function chromium_args(
   if (headless) {
     args.push("--headless=new");
     if (!browserNativeMac) args.push("--disable-gpu");
-    args.push("--window-size=1680,1050");
+    args.push(browserNativeMac ? "--window-size=1920,1080" : "--window-size=1680,1050");
   } else {
     args.push("--start-maximized");
   }
@@ -350,12 +354,45 @@ function chromium_args(
   return args;
 }
 
+function applyNativeCompatibility(args: string[], identity: BrowserIdentityModeType, mode: NativeCompatibilityMode): string[] {
+  if (mode === NativeCompatibilityMode.ENABLED) {
+    if (Deno.build.os !== "darwin" || identity !== BrowserIdentityMode.BROWSER_NATIVE) throw new BackendError("native compatibility requires macOS BrowserNative identity");
+    args.push("--native-automation-compatibility");
+  }
+  return args;
+}
+
+async function verifyNativeCompatibility(connection: CdpConnection, mode: NativeCompatibilityMode): Promise<void> {
+  if (mode === NativeCompatibilityMode.DISABLED) return;
+  if (Deno.build.os !== "darwin") throw new BackendError("native compatibility requires macOS");
+  const target = await connection.send(Target.createTarget({url:"about:blank"}));
+  try {
+    const attached = await connection.send(Target.attachToTarget({targetId:target.targetId,flatten:true}));
+    await connection.send(Emulation.setAutomationOverride({enabled:true}),attached.sessionId);
+    const result = await connection.send(Runtime.evaluate({expression:"navigator.webdriver === false && !navigator.userAgent.includes('Headless')",returnByValue:true}),attached.sessionId);
+    if (result.result.value !== true) throw new BackendError("native compatibility is not active: Chromium may not support --native-automation-compatibility");
+  } finally {
+    await connection.send(Target.closeTarget({targetId:target.targetId}));
+  }
+}
+
+async function validateManagedLaunch(record: ProfileRecord, profile: string, binary: string, args: readonly string[]): Promise<void> {
+  const expectedBinary = await Deno.realPath(binary);
+  if ([expectedBinary,...args].some(value=>/\s/.test(value))) throw new BackendError("cannot verify warm browser launch arguments containing whitespace; close it explicitly first");
+  const rows = await process_command_rows();
+  const process = rows?.find(row=>row.pid===record.pid);
+  if (process === undefined || !is_profile_browser_root(process.command,profile) || process.command !== [expectedBinary,...args].join(" ")) {
+    throw new BackendError("managed browser executable or launch policy differs or cannot be verified; close the warm browser explicitly before changing policy");
+  }
+}
+
 export async function chromium_startup_environment(options: {
   profile_root?: string;
   binary?: string;
   headless?: boolean;
   http_only?: boolean;
   identity_mode?: BrowserIdentityModeType;
+  native_compatibility?: NativeCompatibilityMode;
   ublock?: boolean;
   keep_browser_extensions?: boolean;
   extensions?: readonly string[];
@@ -379,8 +416,9 @@ export async function chromium_startup_environment(options: {
     headless,
     http_only: httpOnly,
     identity_mode: identityMode,
+    native_compatibility: options.native_compatibility ?? NativeCompatibilityMode.DISABLED,
     extensions,
-    args: chromium_args(profileDir, port, headless, httpOnly, extensions, options.keep_browser_extensions ?? false, identityMode),
+    args: applyNativeCompatibility(chromium_args(profileDir, port, headless, httpOnly, extensions, options.keep_browser_extensions ?? false, identityMode),identityMode,options.native_compatibility ?? NativeCompatibilityMode.DISABLED),
   });
 }
 
@@ -529,11 +567,15 @@ export class Browser {
 
   static async connect(options: BrowserConnectOptions = {}): Promise<Browser> {
     const identityMode = options.identity_mode ?? BrowserIdentityMode.EMULATED;
-    if (options.startup_environment !== undefined && options.startup_environment.identity_mode !== identityMode) {
+    if (options.startup_environment !== undefined && (options.startup_environment.identity_mode !== identityMode || options.startup_environment.native_compatibility !== (options.native_compatibility ?? NativeCompatibilityMode.DISABLED))) {
       throw new BackendError(
         `Chromium startup identity mode (${options.startup_environment.identity_mode}) does not match connection identity mode (${identityMode})`,
       );
     }
+    if (options.instrumentation === BrowserInstrumentation.PASSIVE && identityMode === BrowserIdentityMode.EMULATED && (options.stealth ?? true)) {
+      throw new BackendError("passive automation requires BrowserNative identity or stealth=false");
+    }
+    applyNativeCompatibility([],identityMode,options.native_compatibility??NativeCompatibilityMode.DISABLED);
     const cdpMetrics = new CdpConnectionRegistry();
     let binary = options.binary ?? await default_chromium_binary();
     let profileDir = expandHome(options.profile_dir ?? await default_profile_dir());
@@ -563,6 +605,8 @@ export class Browser {
         await Deno.mkdir(profileDir, { recursive: true });
         const saved = persistent && !options.fresh_browser ? await readProfileRecord(profileDir) : undefined;
         if (saved !== undefined) {
+          const expectedArgs=applyNativeCompatibility(chromium_args(profileDir,saved.port,options.headless??true,options.http_only??false,options.extensions??[],false,identityMode),identityMode,options.native_compatibility??NativeCompatibilityMode.DISABLED);
+          await validateManagedLaunch(saved,profileDir,binary,expectedArgs);
           const savedControlUrl = `http://127.0.0.1:${saved.port}`;
           let connection: CdpConnection | undefined;
           try {
@@ -577,6 +621,7 @@ export class Browser {
               connection.close();
               throw error;
             }
+            await verifyNativeCompatibility(connection,options.native_compatibility??NativeCompatibilityMode.DISABLED);
             return new Browser(connection, cdpMetrics, profileDir, options, savedControlUrl, undefined, saved);
           }
         }
@@ -592,6 +637,7 @@ export class Browser {
           false,
           identityMode,
         );
+        applyNativeCompatibility(args,identityMode,options.native_compatibility??NativeCompatibilityMode.DISABLED);
         if (args.some((argument) => argument.startsWith("--load-extension="))) {
           await enable_extension_developer_mode(profileDir);
         }
@@ -604,6 +650,7 @@ export class Browser {
       if (controlUrl === undefined) throw new BackendError("a Chromium control URL could not be resolved");
       const extensions = options.startup_environment?.extensions ?? options.extensions ?? [];
       const connection = await connectToBrowserWithExtensions(controlUrl, profileDir, extensions, cdpMetrics);
+      try { await verifyNativeCompatibility(connection,options.native_compatibility??NativeCompatibilityMode.DISABLED); } catch(error) { connection.close(); throw error; }
       return new Browser(connection, cdpMetrics, profileDir, options, controlUrl, child, record, temporaryProfile);
     } catch (error) {
       if (child !== undefined) await stopChild(child);
@@ -636,6 +683,8 @@ export class Browser {
       headless,
       http_only: this.#options.http_only ?? false,
       identity_mode: identityMode,
+      instrumentation: this.#options.instrumentation ?? BrowserInstrumentation.INSTRUMENTED_CAPTURE,
+      native_compatibility: this.#options.native_compatibility ?? NativeCompatibilityMode.DISABLED,
       stealth: emulated && (this.#options.stealth ?? true),
       user_agent: emulated ? this.#options.user_agent ?? "" : "",
       locale: emulated ? this.#options.locale ?? "" : "",
@@ -646,7 +695,7 @@ export class Browser {
       viewport_height: headless ? 947 : 1080,
     };
     const policyHash = launchPolicyHash(policy);
-    const captureComponents = [
+    const captureComponents = policy.instrumentation === BrowserInstrumentation.PASSIVE ? [] : [
       captureComponent("auto-scroll", SCROLL),
       captureComponent("document-start", DOCUMENT_START),
       captureComponent("final-readiness", FINAL_READINESS),
@@ -656,6 +705,9 @@ export class Browser {
       ...(policy.stealth ? [captureComponent("chromium-stealth", POOL_STEALTH)] : []),
     ].sort((left, right) => compareUtf8(left.name, right.name));
     return {
+      instrumentation: policy.instrumentation,
+      native_compatibility: policy.native_compatibility,
+      launch_policy_verified: this.#options.control_url === undefined,
       generation: 1,
       product: requiredVersionField(version, "product"),
       revision: requiredVersionField(version, "revision"),
@@ -745,6 +797,9 @@ export class Browser {
 
   async #new_tab(preload_script?: string, apply_stealth?: boolean, signal?: AbortSignal, telemetry?: TabStartupTelemetry): Promise<Tab> {
     if (this.#closed) throw new BrowserInUseError("browser session is closed");
+    if (this.instrumentation === BrowserInstrumentation.PASSIVE && this.#options.identity_mode !== BrowserIdentityMode.BROWSER_NATIVE && apply_stealth === true) {
+      throw new BackendError("passive automation cannot install a stealth script");
+    }
     const target = await record_tab_startup_stage(telemetry, "target_create", () =>
       this.#connection.send(Target.createTarget({ url: "about:blank" }), undefined, 30_000, signal, (result) => {
         if (result.targetId !== "") void this.#connection.send(Target.closeTarget({ targetId: result.targetId }), undefined, 3000).catch(() => undefined);
@@ -802,7 +857,9 @@ export class Browser {
             await tab.send(Page.addScriptToEvaluateOnNewDocument({ source: POOL_STEALTH }));
           }
         }
-        await tab.send(Page.addScriptToEvaluateOnNewDocument({ source: DOCUMENT_START }));
+        if (this.#options.instrumentation !== BrowserInstrumentation.PASSIVE) {
+          await tab.send(Page.addScriptToEvaluateOnNewDocument({ source: DOCUMENT_START }));
+        }
         if (preload_script !== undefined) {
           await tab.send(Page.addScriptToEvaluateOnNewDocument({ source: preload_script }));
         }
@@ -812,6 +869,10 @@ export class Browser {
       await tab.close().catch(() => undefined);
       throw error;
     }
+  }
+
+  get instrumentation(): BrowserInstrumentation {
+    return this.#options.instrumentation ?? BrowserInstrumentation.INSTRUMENTED_CAPTURE;
   }
 
   async command(method: string, params: JSONValue = {}, timeout = 30): Promise<JSONValue> {
@@ -910,7 +971,9 @@ export class Browser {
         await send(Emulation.setTimezoneOverride({ timezoneId: this.#options.timezone_id ?? "America/Los_Angeles" })).catch(() => undefined);
         if (this.#options.stealth ?? true) await send(Page.addScriptToEvaluateOnNewDocument({ source: POOL_STEALTH })).catch(() => undefined);
       }
-      await send(Page.addScriptToEvaluateOnNewDocument({ source: DOCUMENT_START })).catch(() => undefined);
+      if (this.#options.instrumentation !== BrowserInstrumentation.PASSIVE) {
+        await send(Page.addScriptToEvaluateOnNewDocument({ source: DOCUMENT_START }));
+      }
     }
   }
 
@@ -985,14 +1048,21 @@ export class Tab {
         }
         finally { controller.abort(); this.#signal?.removeEventListener("abort", abort); }
       }
-      if (wait === "complete") await this.#waitReady(timeout, false, deadline);
+      if (wait === "complete") await this.#waitReady(timeout, this.#browser.instrumentation === BrowserInstrumentation.PASSIVE, deadline);
     } finally {
       unsubscribe?.();
     }
   }
 
   async ready(timeout = 20): Promise<void> {
+    if (this.#browser.instrumentation === BrowserInstrumentation.PASSIVE) {
+      throw new BackendError("application readiness requires instrumented capture; use document_ready for passive automation");
+    }
     await this.#waitReady(timeout, false);
+  }
+
+  async document_ready(timeout = 20): Promise<void> {
+    await this.#waitReady(timeout, true);
   }
 
   async _documentReady(timeout: number): Promise<void> {

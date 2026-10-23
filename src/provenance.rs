@@ -50,6 +50,8 @@ impl From<std::io::Error> for ProvenanceError {
 /// Filesystem locations and Chromium's dynamic debugger port cannot appear here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrowserLaunchPolicy {
+    pub native_compatibility: crate::NativeCompatibilityMode,
+    pub instrumentation: crate::BrowserInstrumentation,
     pub headless: bool,
     pub http_only: bool,
     pub identity_mode: crate::BrowserIdentityMode,
@@ -66,7 +68,9 @@ pub struct BrowserLaunchPolicy {
 impl BrowserLaunchPolicy {
     pub fn stable_hash(&self) -> String {
         let mut hash = Sha256::new();
-        hash.field(b"schema", b"shadowdriver-launch-policy-v2");
+        hash.field(b"schema", b"shadowdriver-launch-policy-v3");
+        hash.field(b"native_compatibility", self.native_compatibility.as_str().as_bytes());
+        hash.field(b"instrumentation", self.instrumentation.as_str().as_bytes());
         hash.bool_field(b"headless", self.headless);
         hash.bool_field(b"http_only", self.http_only);
         hash.field(b"identity_mode", self.identity_mode.as_str().as_bytes());
@@ -149,6 +153,9 @@ impl CaptureComponentProvenance {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrowserSessionProvenance {
+    pub native_compatibility: crate::NativeCompatibilityMode,
+    pub instrumentation: crate::BrowserInstrumentation,
+    pub launch_policy_verified: bool,
     /// Monotonic identity of the Chromium process generation within one pool.
     /// A CDP WebSocket reconnect retains this value; a process replacement
     /// increments it.
@@ -503,6 +510,8 @@ mod tests {
 
     fn policy() -> BrowserLaunchPolicy {
         BrowserLaunchPolicy {
+                instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,
+            native_compatibility: crate::NativeCompatibilityMode::Disabled,
             headless: true,
             http_only: false,
             identity_mode: crate::BrowserIdentityMode::Emulated,
@@ -524,7 +533,7 @@ mod tests {
         browser_native.identity_mode = crate::BrowserIdentityMode::BrowserNative;
         assert_eq!(
             emulated.stable_hash(),
-            "f98afe1506a075581260ac9265ec167b8932b2bb67cef2894d396f05bed8f1c4"
+            "7f40a4002e2f0300a39c78c2022a870dee53d6d4d92374d0d36cd773563713b2"
         );
         assert_ne!(emulated.stable_hash(), browser_native.stable_hash());
     }
@@ -579,7 +588,7 @@ mod tests {
         assert_eq!(left, right);
         assert_eq!(
             left,
-            "471b900d64da9fc53af5c9c3871640dd32a8742a611322258c93aa8fcea6a1e5"
+            "7d83141ab9c3a117a3b7d3746e0bc8e08eaabe73ac05193762570e35dc389f7f"
         );
     }
 }

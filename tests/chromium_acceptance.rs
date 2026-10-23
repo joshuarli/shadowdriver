@@ -28,6 +28,14 @@ fn staged_chromium_acceptance() -> Result<(), Box<dyn Error>> {
     async_io::block_on(run())
 }
 
+fn acceptance_native_compatibility() -> Result<shadowdriver::NativeCompatibilityMode, Box<dyn Error>> {
+    match env::var("CHROMIUM_TEST_NATIVE_COMPATIBILITY").as_deref() {
+        Ok("enabled") => Ok(shadowdriver::NativeCompatibilityMode::Enabled),
+        Ok("disabled") | Err(env::VarError::NotPresent) => Ok(shadowdriver::NativeCompatibilityMode::Disabled),
+        _ => Err("CHROMIUM_TEST_NATIVE_COMPATIBILITY must be enabled or disabled".into()),
+    }
+}
+
 async fn run() -> Result<(), Box<dyn Error>> {
     let binary = PathBuf::from(env::var("CHROMIUM_TEST_EXECUTABLE")?);
     let profile = PathBuf::from(env::var("CHROMIUM_TEST_PROFILE")?);
@@ -38,6 +46,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     options.headless = true;
     options.persistent = false;
     options.identity_mode = BrowserIdentityMode::BrowserNative;
+    options.native_compatibility = acceptance_native_compatibility()?;
     options.stealth = true;
     options.extensions = vec![ublock.clone()];
     isolate_profile_network(&profile, &proxy_url)?;
@@ -454,6 +463,7 @@ async fn run_extension_acceptance(
     options.headless = true;
     options.persistent = false;
     options.identity_mode = BrowserIdentityMode::BrowserNative;
+    options.native_compatibility = acceptance_native_compatibility()?;
     options.stealth = true;
     options.extensions = vec![extension.clone()];
     isolate_profile_network(&profile, proxy_url)?;
@@ -503,6 +513,7 @@ async fn run_headed_acceptance(
     options.headless = false;
     options.persistent = false;
     options.identity_mode = BrowserIdentityMode::BrowserNative;
+    options.native_compatibility = acceptance_native_compatibility()?;
     options.stealth = true;
     isolate_profile_network(&profile, proxy_url)?;
     let session = CrawlerSession::ensure_chromium(options).await?;
@@ -883,4 +894,39 @@ where
         }
     })
     .await
+}
+
+#[test]
+#[ignore = "requires the staged Chromium executable"]
+fn staged_passive_automation_has_no_capture_footprint() -> Result<(), Box<dyn Error>> {
+    async_io::block_on(async {
+        let binary = PathBuf::from(env::var("CHROMIUM_TEST_EXECUTABLE")?);
+        let profile = PathBuf::from(env::var("CHROMIUM_TEST_PROFILE")?).join("passive-regression");
+        let fixture = LocalHttpServer::bind_handler(|_| html_response(r#"<!doctype html><script>
+window.firstObservation={globals:Object.getOwnPropertyNames(window).filter(name=>/^__(grab|shadowdriver)/.test(name)),attachShadow:String(Element.prototype.attachShadow),descriptor:Object.getOwnPropertyDescriptor(Element.prototype,"attachShadow").enumerable};
+</script><div>passive fixture</div>"#.into()));
+        let mut options = ChromiumSessionOptions::new(binary,profile.clone());
+        options.persistent = false;
+        options.identity_mode = BrowserIdentityMode::BrowserNative;
+    options.native_compatibility = acceptance_native_compatibility()?;
+        options.instrumentation = shadowdriver::BrowserInstrumentation::Passive;
+        isolate_profile_network(&profile,&fixture.base_url())?;
+        let session = CrawlerSession::ensure_chromium(options).await?;
+        let result = async {
+            let provenance = session.provenance().await?;
+            ensure(provenance.instrumentation == shadowdriver::BrowserInstrumentation::Passive && provenance.capture_components.is_empty(), "passive provenance claims capture instrumentation")?;
+            for _ in 0..2 {
+                let tab = session.new_tab(TabOptions::default()).await?;
+                tab.navigate(&fixture.url("/fixture"),"complete",Duration::from_secs(10)).await?;
+                let observed = evaluate_json(&tab,"JSON.stringify(firstObservation)").await?;
+                ensure(matches!(field(&observed,"globals"), Some(Value::Array(globals)) if globals.is_empty()), "passive crawler publishes library globals")?;
+                ensure(field_text(&observed,"attachShadow") == Some("function attachShadow() { [native code] }"),"passive crawler replaced attachShadow")?;
+                ensure(tab.ready(Duration::from_millis(100)).await.is_err(),"passive crawler invented readiness observations")?;
+                tab.close().await?;
+            }
+            Ok::<(),Box<dyn Error>>(())
+        }.await;
+        session.close(true).await;
+        result
+    })
 }

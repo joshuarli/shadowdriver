@@ -1,4 +1,4 @@
-import { BackendError, Browser, BrowserCrashedError, BrowserError, BrowserIdentityMode, ChromiumStartupEnvironment, ProtocolError, browser_session, chromium_startup_environment, ensure_browser } from "../mod.ts";
+import { BackendError, Browser, BrowserCrashedError, BrowserError, BrowserIdentityMode, BrowserInstrumentation, NativeCompatibilityMode, ChromiumStartupEnvironment, ProtocolError, browser_session, chromium_startup_environment, ensure_browser } from "../mod.ts";
 import { POOL_STEALTH } from "../src/browser_scripts.generated.ts";
 import { wait_browser_window_exit_with_processes } from "../src/browser.ts";
 import { browser_recovery_state } from "../src/browser.ts";
@@ -7,7 +7,7 @@ import * as publicApi from "../mod.ts";
 
 const scratchDir = new URL("../../.work/tmp/", import.meta.url).pathname;
 
-async function identityTargetCommands(identity_mode: BrowserIdentityMode) {
+async function identityTargetCommands(identity_mode: BrowserIdentityMode, instrumentation = BrowserInstrumentation.INSTRUMENTED_CAPTURE as BrowserInstrumentation) {
   const peer = new CdpPeer((command, peer, socket) => {
     if (command.method === "Target.setAutoAttach" && command.sessionId === "session-target-1") {
       peer.event(socket, "Target.attachedToTarget", {
@@ -21,6 +21,7 @@ async function identityTargetCommands(identity_mode: BrowserIdentityMode) {
   const browser = await Browser.connect({
     control_url: peer.endpoint,
     identity_mode,
+    instrumentation,
     stealth: true,
     user_agent: "legacy-agent",
     locale: "fr-FR",
@@ -49,6 +50,25 @@ Deno.test("BrowserNative skips identity and stealth overrides on page and attach
   equal(provenance.identity_mode, BrowserIdentityMode.BROWSER_NATIVE);
   equal(provenance.locale, undefined);
   equal(provenance.timezone, undefined);
+});
+
+Deno.test("passive automation installs only explicit caller scripts on main and child targets", async () => {
+  const {commands,provenance} = await identityTargetCommands(BrowserIdentityMode.BROWSER_NATIVE,BrowserInstrumentation.PASSIVE);
+  const scripts = commands.filter(command=>command.method === "Page.addScriptToEvaluateOnNewDocument");
+  equal(scripts.length,1);
+  equal(scripts[0]!.params.source,"window.callerPreload = true;");
+  equal(provenance.instrumentation,BrowserInstrumentation.PASSIVE);
+  equal(provenance.capture_components,[]);
+  equal(provenance.launch_policy_verified,false);
+});
+
+Deno.test("native compatibility rejects an unsupported browser without terminating an external process", async () => {
+  const peer = new CdpPeer((command,peer,socket)=>peer.respond(command,socket));
+  try {
+    await rejects(()=>Browser.connect({control_url:peer.endpoint,identity_mode:BrowserIdentityMode.BROWSER_NATIVE,native_compatibility:NativeCompatibilityMode.ENABLED}),error=>error instanceof BackendError);
+    assert(peer.commands.some(command=>command.method === "Target.closeTarget"));
+    assert(!peer.commands.some(command=>command.method === "Browser.close"));
+  } finally { await peer.close(); }
 });
 
 Deno.test("Emulated keeps identity and stealth overrides on page and attached child targets", async () => {
@@ -89,7 +109,7 @@ Deno.test("BrowserNative launch arguments omit macOS identity and capability ove
     ];
     equal(flags.map((flag) => native.args.includes(flag)), flags.map(() => Deno.build.os !== "darwin"));
     equal(flags.map((flag) => emulated.args.includes(flag)), flags.map(() => true));
-    assert(native.args.includes("--window-size=1680,1050"));
+    assert(native.args.includes(Deno.build.os === "darwin" ? "--window-size=1920,1080" : "--window-size=1680,1050"));
   } finally { await Deno.remove(root, { recursive: true }); await Deno.remove(`${root}-emulated`, { recursive: true }); }
 });
 

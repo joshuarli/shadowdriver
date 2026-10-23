@@ -6,6 +6,8 @@ export interface BrowserLaunchPolicy {
   headless: boolean;
   http_only: boolean;
   identity_mode: BrowserIdentityMode;
+  native_compatibility?: import("./types.ts").NativeCompatibilityMode;
+  instrumentation?: import("./types.ts").BrowserInstrumentation;
   stealth: boolean;
   user_agent: string;
   locale: string;
@@ -70,7 +72,9 @@ export async function extensionTreeHash(root: string): Promise<string> {
 
 export function launchPolicyHash(policy: BrowserLaunchPolicy): string {
   return hashFieldsSync([
-    ["schema", "shadowdriver-launch-policy-v2"],
+    ["schema", "shadowdriver-launch-policy-v3"],
+    ["native_compatibility", policy.native_compatibility ?? "disabled"],
+    ["instrumentation", policy.instrumentation ?? "instrumented_capture"],
     ["headless", bool(policy.headless)],
     ["http_only", bool(policy.http_only)],
     ["identity_mode", policy.identity_mode],

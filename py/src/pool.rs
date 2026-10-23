@@ -18,7 +18,7 @@ use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
-use crate::{PyBrowserIdentityMode, duration_secs, with_gil};
+use crate::{PyBrowserIdentityMode, PyBrowserInstrumentation, PyNativeCompatibilityMode, duration_secs, with_gil};
 
 /// Final visual-stability check performed by a render.
 #[pyclass(
@@ -559,7 +559,9 @@ impl PyRenderPolicy {
 )]
 #[derive(Debug, Clone)]
 pub struct PyBrowserCommonOptions {
+    pub instrumentation: PyBrowserInstrumentation,
     pub identity_mode: PyBrowserIdentityMode,
+    pub native_compatibility: PyNativeCompatibilityMode,
     pub headless: bool,
     pub workers: usize,
     pub settle: f64,
@@ -582,7 +584,7 @@ pub struct PyBrowserCommonOptions {
 #[pymethods]
 impl PyBrowserCommonOptions {
     #[new]
-    #[pyo3(signature = (headless, workers, settle, render_timeout, scroll, locale, timezone_id, load_deferred_before_frames, document_start_hooks, pre_capture_hooks, http_only, collect_assets, body_concurrency_per_tab, ignored_target_url_prefixes, tab_jitter, visual_stability, visual_stability_tolerance_bytes, identity_mode=None))]
+    #[pyo3(signature = (headless, workers, settle, render_timeout, scroll, locale, timezone_id, load_deferred_before_frames, document_start_hooks, pre_capture_hooks, http_only, collect_assets, body_concurrency_per_tab, ignored_target_url_prefixes, tab_jitter, visual_stability, visual_stability_tolerance_bytes, identity_mode=None, native_compatibility=None, instrumentation=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         headless: bool,
@@ -603,8 +605,12 @@ impl PyBrowserCommonOptions {
         visual_stability: PyVisualStabilityMode,
         visual_stability_tolerance_bytes: u64,
         identity_mode: Option<PyBrowserIdentityMode>,
+        native_compatibility: Option<PyNativeCompatibilityMode>,
+        instrumentation: Option<PyBrowserInstrumentation>,
     ) -> Self {
         Self {
+            instrumentation: instrumentation.unwrap_or(PyBrowserInstrumentation::InstrumentedCapture),
+            native_compatibility: native_compatibility.unwrap_or(PyNativeCompatibilityMode::Disabled),
             identity_mode: identity_mode.unwrap_or(PyBrowserIdentityMode::Emulated),
             headless,
             workers,
@@ -630,6 +636,8 @@ impl PyBrowserCommonOptions {
 impl PyBrowserCommonOptions {
     fn to_rust(&self) -> PyResult<BrowserCommonOptions> {
         Ok(BrowserCommonOptions {
+            instrumentation: self.instrumentation.to_rust(),
+            native_compatibility: self.native_compatibility.to_rust(),
             identity_mode: self.identity_mode.to_rust(),
             headless: self.headless,
             workers: self.workers,
@@ -672,6 +680,7 @@ pub struct PyChromiumStartupEnvironment {
     pub headless: bool,
     pub http_only: bool,
     pub identity_mode: PyBrowserIdentityMode,
+    pub native_compatibility: PyNativeCompatibilityMode,
     pub extensions: Vec<PathBuf>,
     pub args: Vec<String>,
 }
@@ -679,7 +688,7 @@ pub struct PyChromiumStartupEnvironment {
 #[pymethods]
 impl PyChromiumStartupEnvironment {
     #[new]
-    #[pyo3(signature = (binary, profile_dir, port, headless, http_only, extensions, args, identity_mode=None))]
+    #[pyo3(signature = (binary, profile_dir, port, headless, http_only, extensions, args, identity_mode=None, native_compatibility=None))]
     fn new(
         binary: PathBuf,
         profile_dir: PathBuf,
@@ -689,6 +698,7 @@ impl PyChromiumStartupEnvironment {
         extensions: Vec<PathBuf>,
         args: Vec<String>,
         identity_mode: Option<PyBrowserIdentityMode>,
+        native_compatibility: Option<PyNativeCompatibilityMode>,
     ) -> Self {
         Self {
             binary,
@@ -696,6 +706,7 @@ impl PyChromiumStartupEnvironment {
             port,
             headless,
             http_only,
+            native_compatibility: native_compatibility.unwrap_or(PyNativeCompatibilityMode::Disabled),
             identity_mode: identity_mode.unwrap_or(PyBrowserIdentityMode::Emulated),
             extensions,
             args,
@@ -719,6 +730,7 @@ impl PyChromiumStartupEnvironment {
             headless,
             http_only,
             identity_mode,
+            native_compatibility,
             extensions,
             args,
         } = environment;
@@ -729,6 +741,7 @@ impl PyChromiumStartupEnvironment {
             headless,
             http_only,
             identity_mode: PyBrowserIdentityMode::from_rust(identity_mode),
+            native_compatibility: PyNativeCompatibilityMode::from_rust(native_compatibility),
             extensions,
             args,
         }
@@ -736,6 +749,7 @@ impl PyChromiumStartupEnvironment {
 
     fn to_rust(&self) -> ChromiumStartupEnvironment {
         ChromiumStartupEnvironment {
+            native_compatibility: self.native_compatibility.to_rust(),
             binary: self.binary.clone(),
             profile_dir: self.profile_dir.clone(),
             port: self.port,

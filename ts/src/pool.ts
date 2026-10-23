@@ -14,6 +14,7 @@ import { RenderTrace } from "./debug_trace.ts";
 import {
   BackendError,
   BrowserCommonOptions,
+  BrowserInstrumentation,
   BrowserCrashedError,
   BrowserError,
   BrowserOptions,
@@ -148,6 +149,9 @@ export class Pool {
 
   static async create(options: BrowserOptions): Promise<Pool> {
     const common = new BrowserCommonOptions(options.common);
+    if (common.instrumentation === BrowserInstrumentation.PASSIVE) {
+      throw new BackendError("Pool rendering requires instrumented capture; use Browser for passive automation");
+    }
     if (!Number.isSafeInteger(common.workers) || common.workers < 1) throw new RangeError("workers must be a positive integer");
     const backend = options.backend;
     if (!Number.isSafeInteger(common.body_concurrency_per_tab) || common.body_concurrency_per_tab < 1) throw new RangeError("body_concurrency_per_tab must be a positive integer");
@@ -156,6 +160,8 @@ export class Pool {
       headless: common.headless,
       http_only: common.http_only,
       identity_mode: common.identity_mode,
+      instrumentation: common.instrumentation,
+      native_compatibility: common.native_compatibility,
       persistent: !backend.fresh_browser,
       stealth: backend.stealth,
       locale: common.locale,

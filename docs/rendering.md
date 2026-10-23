@@ -71,6 +71,44 @@ Rust adds `identity_mode` to `BrowserCommonOptions`,
 `BrowserSessionProvenance`. Downstream exhaustive struct literals must set the
 new field. Use `BrowserIdentityMode::Emulated` to preserve existing behavior.
 
+## Native compatibility and instrumentation
+
+BrowserNative selects identity ownership. Stock headless Chromium can still
+publish automation signals. `NativeCompatibilityMode::Enabled` separately
+requests the opt-in macOS Chromium overlay built by the sibling chromium-build
+repository. Its default is `Disabled`. Set the same value in startup options,
+startup environments, and pool options. Startup verifies native behavior under
+a CDP automation override. An ignored or unsupported switch fails startup.
+
+`BrowserInstrumentation::InstrumentedCapture` remains the default. It publishes
+capture state in the page world and wraps `Element.prototype.attachShadow`.
+These modifications are observable even with BrowserNative identity.
+
+`BrowserInstrumentation::Passive` omits the library's document-start capture
+and stealth scripts. Use `CrawlerSession` for passive automation. `Pool` rejects
+passive capture before launching a browser because its readiness, closed shadow
+root capture, reveal, and serialization depend on instrumentation. Passive
+`ready()` returns an error. `document_ready()` and navigation's `complete` wait
+check document readiness without claiming application activity observations.
+Caller-supplied preload scripts remain explicit main-world effects.
+
+Provenance records `instrumentation` and `native_compatibility`. The launch
+policy hash uses schema `shadowdriver-launch-policy-v3`. `launch_policy_verified`
+is true for managed launches and managed reuse whose live executable and full
+launch arguments match. Explicit external attachment leaves this value false.
+In that case, headless and identity fields describe requested driver policy,
+not verified external launch settings. Native compatibility requests still
+require the runtime behavior check before attachment succeeds.
+
+Persistent policy changes fail rather than silently reusing a browser with
+other launch arguments. Close the warm browser explicitly before switching
+launch policy. Missing or stale rendezvous metadata cannot authorize reuse or
+termination of an unverified process.
+
+The new fields in public Rust option, startup, and provenance structs require
+updates to exhaustive struct literals. Existing runtime defaults remain
+Emulated identity, instrumented capture, and disabled native compatibility.
+
 ## Provenance and typed render policies
 
 `Pool` captures `BrowserSessionProvenance` once when Chromium starts and again
