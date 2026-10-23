@@ -18,26 +18,14 @@ Use the narrowest target while investigating a failure.
 
 ## CDP protocol and transport coverage
 
-`cargo test --locked --workspace` (no `--ignored` needed) also covers the generated-protocol and
-transport layers, without a live Chromium instance:
+`cargo test --locked --workspace` also covers the generated protocol and
+transport layers without Chromium:
 
-- `crates/shadowdriver-cdp-codegen`'s own suite: parser/semantic/identifier
-  tests, byte-identical golden output, interrupted-publication recovery, and
-  `crates/shadowdriver-cdp-codegen/tests/checked_in_bindings.rs` (fails if
-  `crates/shadowdriver-cdp-protocol/src/generated/**` drifts from generator
-  output).
-- `src/cdp/connection.rs`'s `mod tests`: handshake/framing, correlation,
-  cancellation, strict response envelopes, error-bearing events, liveness,
-  and lifecycle, driven against
-  `src/cdp/testkit.rs`'s `FakePeer` (a real RFC 6455 server, no browser
-  required). This is also where the typed `Sender::send_cmd` decode path is
-  exercised end-to-end (see `an_empty_response_command_accepts_the_empty_object_chromium_actually_sends`),
-  as distinct from the dynamic `send_raw` path most of that module's other
-  tests use — the two are not equivalent coverage of the same code.
-- `tests/migration_guard.rs`: the reviewed allowlist of production call sites
-  that still reach Chromium through `CdpConnection::command`/`send_raw`
-  instead of a generated typed command. Fails if a new dynamic call site
-  appears anywhere else in `src/` or `src/blocking.rs`.
+- The code generator checks parsing, identifiers, semantic rules, golden
+  output, publication recovery, and checked-in bindings.
+- CDP connection tests use `FakePeer` to cover framing, correlation,
+  cancellation, response decoding, events, liveness, and lifecycle.
+- `tests/migration_guard.rs` enforces the reviewed dynamic-CDP call allowlist.
 
 ## Isolation
 
@@ -60,8 +48,11 @@ Chromium processes.
 ## Browser tests
 
 Run `make pnpm-bootstrap` from the repository root first. From `ts/` or `grab/`,
-run `../.work/pnpm/bin/pnpm run test:browser`. Both suites require local
-Chromium, disposable profiles, and local HTTP servers. Set
-`SHADOWDRIVER_CHROMIUM_BINARY` to select the exact executable; the Rust and
-TypeScript browser harnesses honor it. Their disposable profiles live under
-`.work/tmp/`.
+run `../.work/pnpm/bin/pnpm run test:browser`. These suites use local Chromium,
+disposable profiles, and local HTTP servers. Set `SHADOWDRIVER_CHROMIUM_BINARY`
+to select their executable. Their profiles live under `.work/tmp/`.
+
+`tests/chromium_acceptance.rs` is the ignored product acceptance test run by
+the sibling chromium-build macOS `test-staged` phase. That runner supplies its
+staged Chromium executable, profile, and extension. Keep the test source and
+browser contract in Shadowdriver.

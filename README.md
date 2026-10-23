@@ -51,9 +51,6 @@ grab https://example.com
 ig login
 ```
 
-To install only the TypeScript SDK dependencies for development, run
-`make ts-deps`.
-
 ```ts
 import { browser_session } from "./mod.ts";
 
@@ -72,6 +69,7 @@ deno run --allow-run --allow-env --allow-read --allow-write --allow-net example.
 ```
 
 See the [TypeScript user guide](ts/README.md) for SDK details.
+See [rendering and capture](docs/rendering.md) for identity and capture policy.
 
 ## Help and license
 
