@@ -1,10 +1,11 @@
 import { sha256Hex, sha256HexSync } from "./hash.ts";
 import { BackendError } from "./types.ts";
-import type { CaptureComponentProvenance, ExtensionProvenance } from "./types.ts";
+import type { BrowserIdentityMode, CaptureComponentProvenance, ExtensionProvenance } from "./types.ts";
 
 export interface BrowserLaunchPolicy {
   headless: boolean;
   http_only: boolean;
+  identity_mode: BrowserIdentityMode;
   stealth: boolean;
   user_agent: string;
   locale: string;
@@ -69,9 +70,10 @@ export async function extensionTreeHash(root: string): Promise<string> {
 
 export function launchPolicyHash(policy: BrowserLaunchPolicy): string {
   return hashFieldsSync([
-    ["schema", "shadowdriver-launch-policy-v1"],
+    ["schema", "shadowdriver-launch-policy-v2"],
     ["headless", bool(policy.headless)],
     ["http_only", bool(policy.http_only)],
+    ["identity_mode", policy.identity_mode],
     ["stealth", bool(policy.stealth)],
     ["user_agent", policy.user_agent],
     ["locale", policy.locale],

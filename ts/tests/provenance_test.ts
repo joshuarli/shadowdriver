@@ -8,6 +8,7 @@ Deno.test("provenance hashes match the Rust schema", async () => {
   const policy = {
     headless: true,
     http_only: false,
+    identity_mode: "emulated" as const,
     stealth: true,
     user_agent: "test-agent",
     locale: "en-US",
@@ -18,8 +19,13 @@ Deno.test("provenance hashes match the Rust schema", async () => {
     viewport_height: 947,
   };
   const policyHash = launchPolicyHash(policy);
-  equal(policyHash, "c77b30ebec600c365c7f1d02aee14b3cd698d5cf36a165f710312d1415e407d9");
-  equal(captureBuildHash("0.1.0", policyHash, [], [captureComponent("one", "1"), captureComponent("two", "2")]), "840493c17de674ba1923d42b56ef6313893fc5e5e04db548275e8fbc1d44678a");
+  const browserNativeHash = launchPolicyHash({ ...policy, identity_mode: "browser_native" });
+  assert(policyHash !== browserNativeHash);
+  equal(policyHash, "f98afe1506a075581260ac9265ec167b8932b2bb67cef2894d396f05bed8f1c4");
+  equal(
+    captureBuildHash("0.1.0", policyHash, [], [captureComponent("one", "1"), captureComponent("two", "2")]),
+    "471b900d64da9fc53af5c9c3871640dd32a8742a611322258c93aa8fcea6a1e5",
+  );
 
   await Deno.mkdir(scratchDir, { recursive: true });
   const root = await Deno.makeTempDir({ dir: scratchDir, prefix: "shadowdriver-provenance-" });

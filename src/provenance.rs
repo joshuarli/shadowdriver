@@ -52,6 +52,7 @@ impl From<std::io::Error> for ProvenanceError {
 pub struct BrowserLaunchPolicy {
     pub headless: bool,
     pub http_only: bool,
+    pub identity_mode: crate::BrowserIdentityMode,
     pub stealth: bool,
     pub user_agent: String,
     pub locale: String,
@@ -65,9 +66,10 @@ pub struct BrowserLaunchPolicy {
 impl BrowserLaunchPolicy {
     pub fn stable_hash(&self) -> String {
         let mut hash = Sha256::new();
-        hash.field(b"schema", b"shadowdriver-launch-policy-v1");
+        hash.field(b"schema", b"shadowdriver-launch-policy-v2");
         hash.bool_field(b"headless", self.headless);
         hash.bool_field(b"http_only", self.http_only);
+        hash.field(b"identity_mode", self.identity_mode.as_str().as_bytes());
         hash.bool_field(b"stealth", self.stealth);
         hash.field(b"user_agent", self.user_agent.as_bytes());
         hash.field(b"locale", self.locale.as_bytes());
@@ -157,6 +159,7 @@ pub struct BrowserSessionProvenance {
     pub user_agent: String,
     pub js_version: String,
     pub headless: bool,
+    pub identity_mode: crate::BrowserIdentityMode,
     pub viewport_width: u64,
     pub viewport_height: u64,
     pub locale: Option<String>,
@@ -502,6 +505,7 @@ mod tests {
         BrowserLaunchPolicy {
             headless: true,
             http_only: false,
+            identity_mode: crate::BrowserIdentityMode::Emulated,
             stealth: true,
             user_agent: "test-agent".to_owned(),
             locale: "en-US".to_owned(),
@@ -511,6 +515,18 @@ mod tests {
             viewport_width: 1920,
             viewport_height: 947,
         }
+    }
+
+    #[test]
+    fn launch_policy_hash_includes_identity_mode() {
+        let emulated = policy();
+        let mut browser_native = emulated.clone();
+        browser_native.identity_mode = crate::BrowserIdentityMode::BrowserNative;
+        assert_eq!(
+            emulated.stable_hash(),
+            "f98afe1506a075581260ac9265ec167b8932b2bb67cef2894d396f05bed8f1c4"
+        );
+        assert_ne!(emulated.stable_hash(), browser_native.stable_hash());
     }
 
     #[test]
@@ -561,5 +577,9 @@ mod tests {
         );
         let right = BrowserSessionProvenance::capture_build_hash_for(&policy(), &[], &[two, one]);
         assert_eq!(left, right);
+        assert_eq!(
+            left,
+            "471b900d64da9fc53af5c9c3871640dd32a8742a611322258c93aa8fcea6a1e5"
+        );
     }
 }

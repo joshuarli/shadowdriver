@@ -10,6 +10,12 @@ export const VisualStabilityMode = {
 } as const;
 export type VisualStabilityMode = (typeof VisualStabilityMode)[keyof typeof VisualStabilityMode];
 
+export const BrowserIdentityMode = {
+  EMULATED: "emulated",
+  BROWSER_NATIVE: "browser_native",
+} as const;
+export type BrowserIdentityMode = (typeof BrowserIdentityMode)[keyof typeof BrowserIdentityMode];
+
 export const HookPhase = {
   DOCUMENT_START: "document_start",
   AFTER_INITIAL_SETTLE: "after_initial_settle",
@@ -173,6 +179,7 @@ export interface BrowserProvenance {
   readonly user_agent: string;
   readonly js_version: string;
   readonly headless: boolean;
+  readonly identity_mode: BrowserIdentityMode;
   readonly viewport_width: number;
   readonly viewport_height: number;
   readonly locale: string | undefined;
@@ -280,6 +287,7 @@ function compareUtf8(left: string, right: string): number {
 }
 
 export class BrowserCommonOptions {
+  identity_mode: BrowserIdentityMode;
   headless: boolean;
   workers: number;
   settle: number;
@@ -299,6 +307,7 @@ export class BrowserCommonOptions {
   visual_stability_tolerance_bytes: number;
 
   constructor(options: Partial<BrowserCommonOptions> = {}) {
+    this.identity_mode = options.identity_mode ?? BrowserIdentityMode.EMULATED;
     this.headless = options.headless ?? true;
     this.workers = options.workers ?? 1;
     this.settle = options.settle ?? 1.5;
@@ -334,6 +343,7 @@ export class ChromiumStartupEnvironment {
   port: number;
   headless: boolean;
   http_only: boolean;
+  identity_mode: BrowserIdentityMode;
   #extensions: string[];
   #args: string[];
 
@@ -343,6 +353,7 @@ export class ChromiumStartupEnvironment {
     port: number;
     headless: boolean;
     http_only: boolean;
+    identity_mode?: BrowserIdentityMode;
     extensions?: readonly string[];
     args?: readonly string[];
   }) {
@@ -351,6 +362,7 @@ export class ChromiumStartupEnvironment {
     this.port = options.port;
     this.headless = options.headless;
     this.http_only = options.http_only;
+    this.identity_mode = options.identity_mode ?? BrowserIdentityMode.EMULATED;
     this.#extensions = [...(options.extensions ?? [])];
     this.#args = [...(options.args ?? [])];
   }

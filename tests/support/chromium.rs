@@ -4,8 +4,9 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use shadowdriver::{
-    BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, ChromiumStartupEnvironment,
-    ChromiumStartupOptions, DEFAULT_CHROMIUM_BINARY, Pool, VisualStabilityMode,
+    BrowserCommonOptions, BrowserIdentityMode, BrowserOptions, ChromiumBackendOptions,
+    ChromiumStartupEnvironment, ChromiumStartupOptions, Pool, VisualStabilityMode,
+    default_chromium_binary,
 };
 
 static BROWSER_TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -40,9 +41,27 @@ pub async fn startup_environment_with_http_only(
     ublock: bool,
     http_only: bool,
 ) -> Result<ChromiumStartupEnvironment, String> {
+    startup_environment_with_identity_mode(
+        profile_root,
+        extensions,
+        ublock,
+        http_only,
+        BrowserIdentityMode::Emulated,
+    )
+    .await
+}
+
+pub async fn startup_environment_with_identity_mode(
+    profile_root: PathBuf,
+    extensions: Vec<PathBuf>,
+    ublock: bool,
+    http_only: bool,
+    identity_mode: BrowserIdentityMode,
+) -> Result<ChromiumStartupEnvironment, String> {
     let mut options = ChromiumStartupOptions::new(profile_root);
-    options.binary = PathBuf::from(DEFAULT_CHROMIUM_BINARY);
+    options.binary = default_chromium_binary();
     options.http_only = http_only;
+    options.identity_mode = identity_mode;
     options.ublock = ublock;
     options.extensions = extensions;
     options.headless = std::env::var_os("SHADOWDRIVER_HEADFUL")
@@ -66,6 +85,7 @@ pub async fn render_pool(
             })?;
     Pool::new(BrowserOptions {
         common: BrowserCommonOptions {
+            identity_mode: shadowdriver::BrowserIdentityMode::Emulated,
             headless: true,
             workers: 4,
             settle,

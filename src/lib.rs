@@ -43,6 +43,25 @@ pub enum VisualStabilityMode {
     Disabled,
 }
 
+/// Selects whether Shadowdriver emulates browser identity or leaves identity to Chromium.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BrowserIdentityMode {
+    /// Keep Shadowdriver's current UA, platform, locale, timezone, and stealth behavior.
+    #[default]
+    Emulated,
+    /// Use Chromium's own identity and omit identity overrides and stealth scripts.
+    BrowserNative,
+}
+
+impl BrowserIdentityMode {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            BrowserIdentityMode::Emulated => "emulated",
+            BrowserIdentityMode::BrowserNative => "browser_native",
+        }
+    }
+}
+
 /// Stable execution points for application-supplied browser hooks. The small
 /// set is intentional: it makes a capture policy inspectable without turning
 /// shadowdriver into a site-specific scripting framework.
@@ -371,6 +390,7 @@ impl std::error::Error for RenderFailure {
 
 #[derive(Debug, Clone)]
 pub struct BrowserCommonOptions {
+    pub identity_mode: BrowserIdentityMode,
     pub headless: bool,
     pub workers: usize,
     pub settle: Duration,

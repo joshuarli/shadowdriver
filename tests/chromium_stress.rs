@@ -1,10 +1,9 @@
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 
 use shadowdriver::{
-    BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, DEFAULT_CHROMIUM_BINARY, Pool,
+    BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, Pool,
     RenderRequest,
 };
 
@@ -114,6 +113,7 @@ Promise.all([
         let pool = Arc::new(
             Pool::new(BrowserOptions {
                 common: BrowserCommonOptions {
+                    identity_mode: shadowdriver::BrowserIdentityMode::Emulated,
                     headless: true,
                     workers: tabs,
                     settle: Duration::ZERO,
@@ -133,7 +133,7 @@ Promise.all([
                     visual_stability_tolerance_bytes: 0,
                 },
                 backend: ChromiumBackendOptions {
-                    binary: PathBuf::from(DEFAULT_CHROMIUM_BINARY),
+                    binary: startup.binary.clone(),
                     profile_dir: profile,
                     control_url: None,
                     fresh_browser: true,

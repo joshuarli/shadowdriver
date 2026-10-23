@@ -1,11 +1,15 @@
 /** Durable crawl queue and capture manifest backed by Deno's node:sqlite API. */
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
-import type { BrowserProvenance } from "shadowdriver";
+import { BrowserIdentityMode, type BrowserProvenance } from "shadowdriver";
 import type { Progress } from "./stats.ts";
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export const MAX_DISCOVERY_EVIDENCE_BYTES = 2048;
 export const MAX_ATTEMPT_DIAGNOSTIC_BYTES = 256 * 1024;
+
+const IDENTITY_MODE_DEFAULT = BrowserIdentityMode.EMULATED;
+const IDENTITY_MODE_CHECK = `CHECK(identity_mode IN ('${BrowserIdentityMode.EMULATED}','${BrowserIdentityMode.BROWSER_NATIVE}'))`;
+const SQLITE_BUSY_TIMEOUT_MS = 5000;
 
 export type PageStatus = "seen" | "visited" | "failed" | "not_found" | "skipped" | "retry";
 export type AssetStatus = "seen" | "done" | "failed" | "retry";
@@ -94,7 +98,7 @@ export class SeenError extends Error {
 const CORE_SCHEMA = `
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
-PRAGMA busy_timeout=5000;
+PRAGMA busy_timeout=${SQLITE_BUSY_TIMEOUT_MS};
 PRAGMA user_version=${SCHEMA_VERSION};
 CREATE TABLE IF NOT EXISTS pages (
  key TEXT PRIMARY KEY, url TEXT NOT NULL DEFAULT '',
@@ -143,13 +147,13 @@ CREATE TABLE IF NOT EXISTS crawl_runs (
 CREATE INDEX IF NOT EXISTS crawl_runs_started_idx ON crawl_runs(started_at);
 `;
 
-// Evidence tables are part of schema v1 even when a caller only uses queue and manifest APIs.
 const EVIDENCE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS browser_sessions (
  id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER, verification_run_id INTEGER,
  generation INTEGER NOT NULL, product TEXT NOT NULL DEFAULT '', revision TEXT NOT NULL DEFAULT '',
  protocol_version TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '', js_version TEXT NOT NULL DEFAULT '',
- headless INTEGER NOT NULL DEFAULT 0, viewport_width INTEGER NOT NULL DEFAULT 0, viewport_height INTEGER NOT NULL DEFAULT 0,
+ headless INTEGER NOT NULL DEFAULT 0, identity_mode TEXT NOT NULL DEFAULT '${IDENTITY_MODE_DEFAULT}' ${IDENTITY_MODE_CHECK},
+ viewport_width INTEGER NOT NULL DEFAULT 0, viewport_height INTEGER NOT NULL DEFAULT 0,
  locale TEXT NOT NULL DEFAULT '', timezone TEXT NOT NULL DEFAULT '', launch_policy_hash TEXT NOT NULL DEFAULT '',
  capture_build_hash TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
  CHECK((run_id IS NOT NULL AND verification_run_id IS NULL) OR (run_id IS NULL AND verification_run_id IS NOT NULL)),
@@ -216,6 +220,26 @@ CREATE INDEX IF NOT EXISTS verification_pages_status_idx ON verification_pages(v
 function initialize(db: DatabaseSync): void {
   db.exec(CORE_SCHEMA);
   db.exec(EVIDENCE_SCHEMA);
+}
+
+function migrateSchema(db: DatabaseSync): number {
+  db.exec(`PRAGMA busy_timeout=${SQLITE_BUSY_TIMEOUT_MS}`);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const version = userVersion(db);
+    if (version === 1) {
+      db.exec(`ALTER TABLE browser_sessions ADD COLUMN identity_mode TEXT NOT NULL DEFAULT '${IDENTITY_MODE_DEFAULT}' ${IDENTITY_MODE_CHECK}`);
+      db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
+    } else if (version !== SCHEMA_VERSION) {
+      throw new SeenError(`unsupported state schema version ${version} during migration`);
+    }
+    db.exec("COMMIT");
+    return SCHEMA_VERSION;
+  } catch (error) {
+    try { db.exec("ROLLBACK"); }
+    catch (rollbackError) { throw new AggregateError([error, rollbackError], "browser provenance migration rollback failed"); }
+    throw new SeenError(`migrate state schema 1 to ${SCHEMA_VERSION}: ${errorText(error)}`);
+  }
 }
 /** Repair completions written by older runs that committed scheduler state before manifest state. */
 function recoverMissingCompletionManifest(db: DatabaseSync): void {
@@ -339,12 +363,19 @@ export class Seen {
       removeIfPresent(`${path}-shm`);
     }
     let db = new DatabaseSync(path);
-    if (stateFound && userVersion(db) !== SCHEMA_VERSION) {
-      db.close();
-      Deno.removeSync(path);
-      removeIfPresent(`${path}-wal`);
-      removeIfPresent(`${path}-shm`);
-      db = new DatabaseSync(path);
+    if (stateFound) {
+      let version = userVersion(db);
+      if (version === 1) {
+        try { version = migrateSchema(db); }
+        catch (error) { db.close(); throw error; }
+      }
+      if (version !== SCHEMA_VERSION) {
+        db.close();
+        Deno.removeSync(path);
+        removeIfPresent(`${path}-wal`);
+        removeIfPresent(`${path}-shm`);
+        db = new DatabaseSync(path);
+      }
     }
     try {
       initialize(db);
@@ -382,6 +413,13 @@ export class Seen {
     } catch (error) {
       database.close();
       throw new SeenError(`read state schema version: ${errorText(error)}`);
+    }
+    if (version === 1) {
+      try { version = migrateSchema(database); }
+      catch (error) {
+        database.close();
+        throw error;
+      }
     }
     if (version !== SCHEMA_VERSION) {
       database.close();
@@ -727,10 +765,10 @@ export class Seen {
     this.#db.exec("BEGIN");
     try {
       this.#db.prepare(`INSERT OR IGNORE INTO browser_sessions(run_id,generation,product,revision,protocol_version,user_agent,js_version,
-        headless,viewport_width,viewport_height,locale,timezone,launch_policy_hash,capture_build_hash,verification_run_id)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+        headless,identity_mode,viewport_width,viewport_height,locale,timezone,launch_policy_hash,capture_build_hash,verification_run_id)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
         runId, provenance.generation, provenance.product, provenance.revision, provenance.protocol_version,
-        provenance.user_agent, provenance.js_version, provenance.headless ? 1 : 0, provenance.viewport_width,
+        provenance.user_agent, provenance.js_version, provenance.headless ? 1 : 0, provenance.identity_mode, provenance.viewport_width,
         provenance.viewport_height, provenance.locale ?? "", provenance.timezone ?? "", provenance.launch_policy_hash,
         provenance.capture_build_hash, verificationRunId,
       );

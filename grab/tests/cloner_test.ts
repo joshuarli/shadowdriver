@@ -273,6 +273,7 @@ Deno.test("Cloner persists rendered readiness, diagnostics, and browser generati
     user_agent: "fixture-agent",
     js_version: "12.3",
     headless: true,
+    identity_mode: "emulated",
     viewport_width: 1280,
     viewport_height: 720,
     locale: "en-US",
@@ -323,11 +324,12 @@ Deno.test("Cloner persists rendered readiness, diagnostics, and browser generati
     try {
       equal(db.prepare("SELECT COUNT(*) AS count FROM browser_sessions").get()?.count, 1);
       const attempt = db.prepare(`SELECT a.outcome,a.browser_session_id,a.readiness_termination,a.readiness_json,
-        a.stage_timings_json,a.fingerprint_json,s.generation FROM capture_attempts a JOIN browser_sessions s ON s.id=a.browser_session_id`).get();
+        a.stage_timings_json,a.fingerprint_json,s.generation,s.identity_mode FROM capture_attempts a JOIN browser_sessions s ON s.id=a.browser_session_id`).get();
       assert(attempt !== undefined);
       equal(attempt.outcome, "success");
       equal(attempt.readiness_termination, "stable");
       equal(attempt.generation, 1);
+      equal(attempt.identity_mode, "emulated");
       assert(typeof attempt.browser_session_id === "number");
       assert(String(attempt.readiness_json).includes('"termination":"stable"'));
       assert(String(attempt.stage_timings_json).includes('"stage":"serialization"'));

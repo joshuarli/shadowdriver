@@ -1,8 +1,8 @@
-import { Browser, BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, NetworkAccessPolicy, Pool, RenderError, VisualStabilityMode, default_chromium_binary } from "../../mod.ts";
-import { assert, equal, rejects } from "../support.ts";
+import { Browser, BrowserCommonOptions, BrowserIdentityMode, BrowserOptions, ChromiumBackendOptions, NetworkAccessPolicy, Pool, RenderError, VisualStabilityMode, default_chromium_binary } from "../../mod.ts";
+import { assert, equal, rejects, tempProfileDirectory } from "../support.ts";
 
 async function withPool(run: (pool: Pool) => Promise<void>): Promise<void> {
-  const root = await Deno.makeTempDir({ prefix: "shadowdriver-ts-browser-" });
+  const root = await tempProfileDirectory("shadowdriver-ts-browser-");
   const pool = await Pool.create(new BrowserOptions(
     new BrowserCommonOptions({ workers: 2, settle: 0.05, render_timeout: 10, scroll: false }),
     new ChromiumBackendOptions({ binary: await default_chromium_binary(), profile_dir: root, fresh_browser: true, stealth: false }),
@@ -16,6 +16,59 @@ function serve(handler: (request: Request) => Response): { origin: string; close
   assert(server.addr.transport === "tcp");
   return { origin: `http://127.0.0.1:${server.addr.port}`, close: () => server.shutdown() };
 }
+
+Deno.test("BrowserNative keeps Chromium identity and capture setup on the staged candidate", async () => {
+  const override = Deno.env.get("SHADOWDRIVER_CHROMIUM_BINARY");
+  assert(override !== undefined && override !== "", "SHADOWDRIVER_CHROMIUM_BINARY must point to the staged candidate");
+  assert(override.includes("/.work/") && !override.startsWith("/Applications/"), "browser smoke must use the local staged candidate");
+  const binary = await default_chromium_binary();
+  equal(binary, override);
+  const profile = await tempProfileDirectory("shadowdriver-ts-browser-native-");
+  let requestUserAgent: string | null = null;
+  const server = serve((request) => {
+    requestUserAgent = request.headers.get("user-agent");
+    return new Response(`<html><head><script>document.title = JSON.stringify({ userAgent: navigator.userAgent, webdriver: navigator.webdriver, documentStart: window.__shadowdriverHook });</script></head><body>native identity</body></html>`, { headers: { "content-type": "text/html" } });
+  });
+  let pool: Pool | undefined;
+  try {
+    pool = await Pool.create(new BrowserOptions(
+      new BrowserCommonOptions({
+        identity_mode: BrowserIdentityMode.BROWSER_NATIVE,
+        workers: 1,
+        settle: 0.05,
+        render_timeout: 10,
+        scroll: false,
+        locale: "fr-FR",
+        timezone_id: "Pacific/Kiritimati",
+        http_only: true,
+        document_start_hooks: ["window.__shadowdriverHook = 'document-start';"],
+      }),
+      new ChromiumBackendOptions({
+        binary,
+        profile_dir: profile,
+        fresh_browser: true,
+        stealth: true,
+        user_agent: "shadowdriver-emulated-agent/1.0",
+      }),
+    ));
+    const result = await pool.render(server.origin);
+    const identity = JSON.parse(result.title) as { userAgent: string; webdriver: boolean; documentStart: string };
+    equal(identity.userAgent, requestUserAgent);
+    assert(identity.userAgent !== "shadowdriver-emulated-agent/1.0");
+    assert(typeof identity.webdriver === "boolean");
+    equal(identity.documentStart, "document-start");
+    equal(result.readiness.visual_layout_width, 1920);
+    const provenance = await pool.provenance();
+    equal(provenance.identity_mode, BrowserIdentityMode.BROWSER_NATIVE);
+    equal(provenance.locale, undefined);
+    equal(provenance.timezone, undefined);
+    equal(provenance.user_agent, identity.userAgent);
+  } finally {
+    await pool?.terminate();
+    await server.close();
+    await Deno.remove(profile, { recursive: true });
+  }
+});
 
 Deno.test("capture preserves form values, shadow DOM and canvas artifacts with measured readiness", async () => {
   const server = serve(() => new Response(`<html><head><title>capture</title></head><body>

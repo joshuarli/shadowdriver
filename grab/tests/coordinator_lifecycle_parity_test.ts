@@ -40,7 +40,7 @@ Deno.test("Coordinator resets state for no-resume and refresh before browser sta
 Deno.test("Coordinator applies quiet and log-level thresholds to runtime warnings", async () => {
   const root = await Deno.makeTempDir({ prefix: "grab-coordinator-log-level-" });
   const originalCreate = Pool.create;
-  const originalWarn = console.warn;
+  const originalWrite = Deno.stderr.writeSync;
   try {
     const cases = [
       { options: { quiet: true, logLevel: "trace" }, expected: true },
@@ -48,8 +48,11 @@ Deno.test("Coordinator applies quiet and log-level thresholds to runtime warning
       { options: { quiet: false, logLevel: "error" }, expected: false },
     ] as const;
     for (const entry of cases) {
-      const warnings: string[] = [];
-      console.warn = (...values) => warnings.push(values.join(" "));
+      const stderr: string[] = [];
+      Deno.stderr.writeSync = (bytes) => {
+        stderr.push(new TextDecoder().decode(bytes));
+        return bytes.length;
+      };
       Pool.create = () => {
         console.warn("filtered warning");
         return Promise.reject(new Error("stop before crawl"));
@@ -58,9 +61,13 @@ Deno.test("Coordinator applies quiet and log-level thresholds to runtime warning
         seeds: ["https://example.test/"], crawl: { out_dir: root, persist: false },
         quiet: entry.options.quiet, logLevel: entry.options.logLevel,
       }), (error) => error instanceof Error);
-      equal(warnings.includes("filtered warning"), entry.expected);
+      equal(stderr.join("").includes("filtered warning"), entry.expected);
     }
-  } finally { Pool.create = originalCreate; console.warn = originalWarn; await Deno.remove(root, { recursive: true }); }
+  } finally {
+    Pool.create = originalCreate;
+    Deno.stderr.writeSync = originalWrite;
+    await Deno.remove(root, { recursive: true });
+  }
 });
 
 Deno.test("Coordinator writes site-scoped warnings to grab.log in quiet mode", async () => {
@@ -202,23 +209,28 @@ Deno.test("Coordinator retires telemetry only after each site's final sample", a
 Deno.test("Coordinator unwinds a pool when cookie startup fails and preserves the startup error", async () => {
   const root = await Deno.makeTempDir({ prefix: "grab-coordinator-startup-" });
   const originalCreate = Pool.create;
+  const originalWrite = Deno.stderr.writeSync;
   let terminated = 0;
   try {
     Pool.create = () => Promise.resolve({
       set_cookies_file: async () => { throw new Error("cookie rejected"); },
       terminate: async () => { terminated += 1; throw new Error("pool cleanup failed"); },
     } as unknown as Pool);
-    const errors: string[] = [];
-    const originalError = console.error;
-    console.error = (...values) => errors.push(values.join(" "));
-    try {
-      await rejects(() => run({
-        seeds: ["https://example.test/"], crawl: { out_dir: root, persist: false }, cookiesFile: "/fake/cookies",
-      }), (error) => error instanceof Error && error.message.includes("failed to install cookies from /fake/cookies: cookie rejected"));
-    } finally { console.error = originalError; }
+    const stderr: string[] = [];
+    Deno.stderr.writeSync = (bytes) => {
+      stderr.push(new TextDecoder().decode(bytes));
+      return bytes.length;
+    };
+    await rejects(() => run({
+      seeds: ["https://example.test/"], crawl: { out_dir: root, persist: false }, cookiesFile: "/fake/cookies",
+    }), (error) => error instanceof Error && error.message.includes("failed to install cookies from /fake/cookies: cookie rejected"));
     equal(terminated, 1);
-    assert(errors.some((line) => line.includes("pool cleanup failed")));
-  } finally { Pool.create = originalCreate; await Deno.remove(root, { recursive: true }); }
+    assert(stderr.join("").includes("pool cleanup failed"));
+  } finally {
+    Pool.create = originalCreate;
+    Deno.stderr.writeSync = originalWrite;
+    await Deno.remove(root, { recursive: true });
+  }
 });
 
 Deno.test({

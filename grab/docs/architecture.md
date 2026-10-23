@@ -17,15 +17,18 @@ rows remain durable until their worker reaches a terminal state. Completion
 and manifest publication share a transaction, and opening older state repairs
 missing manifest rows for completed resources. Narrow update rejections retain
 the prior completed page state so a later wider update can admit it. A
-database with an incompatible schema version is removed and recreated. The
+version 1 database upgrades to version 2 in one transaction. Existing browser
+sessions receive `identity_mode = 'emulated'`, and all crawl and audit rows are
+preserved. A crawl removes and recreates other unsupported versions. The
 finalization pass rewrites known references and writes
 `_grab/diagnostics/integrity.json`. `status`, `explain`, and `diff` read the
 persistent capture state.
 
-`verify` opens the existing state for audit without resetting an unsupported
-schema. It appends verification runs and page diagnostics while leaving capture
-rows intact, links the replay browser generation as evidence, and serves the
-mirror on loopback under an egress policy that blocks requests outside it.
+`verify` upgrades version 1 state and rejects other unsupported versions
+without resetting them. It appends verification runs and page diagnostics
+while leaving capture rows intact, links the replay browser generation as
+evidence, and serves the mirror on loopback under an egress policy that blocks
+requests outside it.
 
 The `shadowdriver` SDK lives in the repository-root `ts/` directory.
 `src/mirror_policy.ts` exposes `offline_reveal_source()` and adds that source as

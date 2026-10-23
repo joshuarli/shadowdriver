@@ -20,6 +20,39 @@ its deadline. `Tab.navigate()` does the same when its requested load or
 readiness condition misses the timeout; `wait: "complete"` uses one deadline
 for both the load event and readiness checks.
 
+## Browser identity mode
+
+`BrowserCommonOptions.identity_mode` and `Browser.connect`'s
+`identity_mode` default to `BrowserIdentityMode.EMULATED`. Emulated mode keeps
+the configured user agent, locale, timezone, and stealth script on page and
+attached targets.
+
+Set `BrowserIdentityMode.BROWSER_NATIVE` when Chromium owns browser identity.
+Shadowdriver then skips UA and platform, locale, timezone, and stealth-script
+overrides. The mode takes precedence over `user_agent`, `locale`,
+`timezone_id`, and `stealth`. Capture viewport and document-start scripts still
+run.
+
+If you create a `ChromiumStartupEnvironment`, pass the same mode to
+`chromium_startup_environment` and the pool's `BrowserCommonOptions`.
+`Browser.connect` rejects a startup environment built with a different mode.
+On macOS, BrowserNative launches omit `--disable-gpu`,
+`--disable-blink-features=AutomationControlled`, `--use-mock-keychain`, and
+`--allow-running-insecure-content`. Other platforms keep the current flags.
+
+`BrowserProvenance.identity_mode` reports the selected mode. BrowserNative
+provenance leaves `locale` and `timezone` undefined because Shadowdriver does
+not send those overrides. `user_agent` reports Chromium's observed value.
+
+```ts
+const identity_mode = BrowserIdentityMode.BROWSER_NATIVE;
+const startup_environment = await chromium_startup_environment({ identity_mode });
+const pool = await Pool.create(new BrowserOptions(
+  new BrowserCommonOptions({ identity_mode }),
+  new ChromiumBackendOptions({ startup_environment }),
+));
+```
+
 The implementation supports typed render policies and policy hashes, strict
 screenshot stability, and page/frame/worker network controls. A render
 deadline cancels slot acquisition and outstanding CDP commands, then awaits

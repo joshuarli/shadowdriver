@@ -84,6 +84,7 @@ Deno.test("Seen stores one browser generation and links it to its capture attemp
       user_agent: "fixture-agent",
       js_version: "12.3",
       headless: true,
+      identity_mode: "browser_native",
       viewport_width: 1280,
       viewport_height: 720,
       locale: "en-US",
@@ -102,7 +103,9 @@ Deno.test("Seen stores one browser generation and links it to its capture attemp
     state.finishCaptureAttempt(attempt, "success");
     const db = new DatabaseSync(`${path}/state.db`, { readOnly: true });
     try {
-      equal(db.prepare("SELECT generation,product,headless FROM browser_sessions").get(), { generation: 1, product: "Chrome/152.0.0.0", headless: 1 });
+      equal(db.prepare("SELECT generation,product,headless,identity_mode FROM browser_sessions").get(), {
+        generation: 1, product: "Chrome/152.0.0.0", headless: 1, identity_mode: "browser_native",
+      });
       equal(db.prepare("SELECT browser_session_id FROM capture_attempts").get(), { browser_session_id: first });
       equal(db.prepare("SELECT extension_key,content_hash FROM browser_extensions").get(), { extension_key: "extension-content", content_hash: "extension-content" });
       equal(db.prepare("SELECT extension_id FROM browser_observed_extension_ids").get(), { extension_id: "abcdef" });
@@ -136,6 +139,7 @@ Deno.test("Seen records verification sessions and bounded page evidence without 
       user_agent: "fixture-agent",
       js_version: "12.3",
       headless: true,
+      identity_mode: "emulated",
       viewport_width: 1280,
       viewport_height: 720,
       locale: "en-US",
@@ -172,8 +176,8 @@ Deno.test("Seen records verification sessions and bounded page evidence without 
         page_key: key, url: key, local_path: "index.html", status: "passed", failure_kind: "", failure_reason: "",
         diagnostics_json: `${"x".repeat(MAX_ATTEMPT_DIAGNOSTIC_BYTES)}…[truncated]`,
       });
-      equal(db.prepare("SELECT generation,run_id,verification_run_id FROM browser_sessions").get(), {
-        generation: 7, run_id: null, verification_run_id: runId,
+      equal(db.prepare("SELECT generation,run_id,verification_run_id,identity_mode FROM browser_sessions").get(), {
+        generation: 7, run_id: null, verification_run_id: runId, identity_mode: "emulated",
       });
       equal(db.prepare("SELECT content_hash,status FROM capture_manifest WHERE kind='page' AND key=?").get(key), {
         content_hash: "source-hash", status: "visited",
@@ -200,6 +204,61 @@ Deno.test("Seen opens audit state without deleting an incompatible schema", asyn
     const check = new DatabaseSync(path, { readOnly: true });
     try { equal(check.prepare("SELECT value FROM sentinel").get(), { value: "keep" }); }
     finally { check.close(); }
+  } finally { await Deno.remove(root, { recursive: true }); }
+});
+
+Deno.test("Seen migrates v1 browser sessions and preserves emulated identity", async () => {
+  const root = await make_root("grab-v1-browser-session-migration");
+  const crawlPath = `${root}/crawl.db`;
+  const auditPath = `${root}/audit.db`;
+  try {
+    seedVersionOneBrowserSession(crawlPath);
+    seedVersionOneBrowserSession(auditPath);
+
+    const crawl = new Seen(0);
+    equal(crawl.open(crawlPath), { stateFound: true, visitedCount: 0, unseen: [], assetsUnseen: [] });
+    crawl.close();
+    const audit = new Seen(0);
+    audit.openForAudit(auditPath);
+    audit.close();
+
+    for (const path of [crawlPath, auditPath]) {
+      const check = new DatabaseSync(path, { readOnly: true });
+      try {
+        equal(check.prepare("PRAGMA user_version").get(), { user_version: SCHEMA_VERSION });
+        equal(check.prepare("SELECT generation,product,user_agent,locale,identity_mode FROM browser_sessions").get(), {
+          generation: 4, product: "Chromium/old", user_agent: "old-agent", locale: "en-US", identity_mode: "emulated",
+        });
+      } finally { check.close(); }
+    }
+  } finally { await Deno.remove(root, { recursive: true }); }
+});
+
+Deno.test("Seen rolls back a malformed v1 provenance migration", async () => {
+  const root = await make_root("grab-malformed-v1-migration");
+  const path = `${root}/state.db`;
+  try {
+    const database = new DatabaseSync(path);
+    database.exec("PRAGMA user_version=1; CREATE TABLE sentinel(value TEXT); INSERT INTO sentinel VALUES('keep');");
+    database.close();
+
+    const audit = new Seen(0);
+    let failure: unknown;
+    try { audit.openForAudit(path); } catch (error) { failure = error; }
+    audit.close();
+    assert(failure instanceof Error && failure.message.includes("migrate state schema 1 to 2"));
+
+    const crawl = new Seen(0);
+    failure = undefined;
+    try { crawl.open(path); } catch (error) { failure = error; }
+    crawl.close();
+    assert(failure instanceof Error && failure.message.includes("migrate state schema 1 to 2"));
+
+    const check = new DatabaseSync(path, { readOnly: true });
+    try {
+      equal(check.prepare("PRAGMA user_version").get(), { user_version: 1 });
+      equal(check.prepare("SELECT value FROM sentinel").get(), { value: "keep" });
+    } finally { check.close(); }
   } finally { await Deno.remove(root, { recursive: true }); }
 });
 
@@ -430,6 +489,7 @@ Deno.test("Seen schema keeps Python-compatible constraints and initializes idemp
         assert(created.assets?.includes("CHECK(status IN ('seen','done','failed','retry'))"));
         assert(created.capture_manifest?.includes("PRIMARY KEY(kind,key)"));
         assert(created.browser_sessions?.includes("CHECK((run_id IS NOT NULL AND verification_run_id IS NULL)"));
+        assert(created.browser_sessions?.includes("identity_mode TEXT NOT NULL DEFAULT 'emulated' CHECK(identity_mode IN ('emulated','browser_native'))"));
         assert(created.browser_sessions?.includes("UNIQUE(run_id,generation)"));
         assert(created.browser_sessions?.includes("UNIQUE(verification_run_id,generation)"));
         assert(created.capture_attempts?.includes("CHECK(kind IN ('page','asset'))"));
@@ -448,6 +508,15 @@ Deno.test("Seen schema keeps Python-compatible constraints and initializes idemp
     reopened.open(path);
     reopened.close();
     equal(snapshot(), first);
+
+    const database = new DatabaseSync(path);
+    let rejected = false;
+    try {
+      database.prepare("INSERT INTO browser_sessions(run_id,generation,identity_mode) VALUES(1,1,'unknown')").run();
+    } catch {
+      rejected = true;
+    } finally { database.close(); }
+    assert(rejected, "browser session identity mode must match the public enum");
   } finally { await Deno.remove(root, { recursive: true }); }
 });
 
@@ -546,4 +615,22 @@ async function make_root(prefix: string): Promise<string> {
   const root = `${parent}/${prefix}-${crypto.randomUUID()}`;
   await Deno.mkdir(root, { recursive: false });
   return root;
+}
+
+function seedVersionOneBrowserSession(path: string): void {
+  const database = new DatabaseSync(path);
+  database.exec(`PRAGMA user_version=1;
+    CREATE TABLE browser_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER, verification_run_id INTEGER,
+      generation INTEGER NOT NULL, product TEXT NOT NULL DEFAULT '', revision TEXT NOT NULL DEFAULT '',
+      protocol_version TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '', js_version TEXT NOT NULL DEFAULT '',
+      headless INTEGER NOT NULL DEFAULT 0, viewport_width INTEGER NOT NULL DEFAULT 0, viewport_height INTEGER NOT NULL DEFAULT 0,
+      locale TEXT NOT NULL DEFAULT '', timezone TEXT NOT NULL DEFAULT '', launch_policy_hash TEXT NOT NULL DEFAULT '',
+      capture_build_hash TEXT NOT NULL DEFAULT '',
+      CHECK((run_id IS NOT NULL AND verification_run_id IS NULL) OR (run_id IS NULL AND verification_run_id IS NOT NULL)),
+      UNIQUE(run_id,generation), UNIQUE(verification_run_id,generation)
+    );
+    INSERT INTO browser_sessions(run_id,generation,product,user_agent,locale)
+      VALUES(1,4,'Chromium/old','old-agent','en-US');`);
+  database.close();
 }

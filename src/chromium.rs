@@ -300,6 +300,7 @@ fn normalized_http_origin(value: &str) -> Option<String> {
 /// or auto-attach policy. Without this, sub-document requests from an iframe or
 /// worker carry the raw headless identity.
 struct ChildSessionSetup {
+    identity_mode: crate::BrowserIdentityMode,
     user_agent: String,
     locale: String,
     timezone_id: String,
@@ -337,18 +338,20 @@ async fn prepare_child_session(
     {
         tracing::debug!(%error, "child session request interception failed");
     }
-    let _ = network::methods::SetUserAgentOverride::new(setup.user_agent.as_str())
-        .with_accept_language(setup.locale.as_str())
-        .with_platform("MacIntel")
-        .send(&session)
-        .await;
-    let _ = emulation::methods::SetTimezoneOverride::new(setup.timezone_id.as_str())
-        .send(&session)
-        .await;
-    let _ = emulation::methods::SetLocaleOverride::default()
-        .with_locale(setup.locale.as_str())
-        .send(&session)
-        .await;
+    if setup.identity_mode == crate::BrowserIdentityMode::Emulated {
+        let _ = network::methods::SetUserAgentOverride::new(setup.user_agent.as_str())
+            .with_accept_language(setup.locale.as_str())
+            .with_platform("MacIntel")
+            .send(&session)
+            .await;
+        let _ = emulation::methods::SetTimezoneOverride::new(setup.timezone_id.as_str())
+            .send(&session)
+            .await;
+        let _ = emulation::methods::SetLocaleOverride::default()
+            .with_locale(setup.locale.as_str())
+            .send(&session)
+            .await;
+    }
     let _ = target::methods::SetAutoAttach::new(
         true,
         setup.load_deferred_before_frames || setup.has_network_request_policy,
@@ -363,7 +366,7 @@ async fn prepare_child_session(
             .send(&session)
             .await;
     }
-    if setup.stealth {
+    if setup.identity_mode == crate::BrowserIdentityMode::Emulated && setup.stealth {
         let _ = page::methods::AddScriptToEvaluateOnNewDocument::new(chromium_stealth_js())
             .send(&session)
             .await;
@@ -592,6 +595,7 @@ pub struct ChromiumStartupOptions {
     pub profile_root: PathBuf,
     pub headless: bool,
     pub http_only: bool,
+    pub identity_mode: crate::BrowserIdentityMode,
     pub ublock: bool,
     /// Keep extensions supplied by the browser itself, such as Helium's
     /// built-in uBlock Origin. This is distinct from loading an unpacked
@@ -608,6 +612,7 @@ impl ChromiumStartupOptions {
             profile_root,
             headless: true,
             http_only: false,
+            identity_mode: crate::BrowserIdentityMode::Emulated,
             ublock: true,
             keep_browser_extensions: false,
             extensions: Vec::new(),
@@ -706,6 +711,7 @@ pub struct ChromiumStartupEnvironment {
     pub port: u16,
     pub headless: bool,
     pub http_only: bool,
+    pub identity_mode: crate::BrowserIdentityMode,
     pub extensions: Vec<PathBuf>,
     pub args: Vec<String>,
 }
@@ -755,6 +761,7 @@ pub async fn chromium_startup_environment(
         options.http_only,
         &extensions,
         options.keep_browser_extensions,
+        options.identity_mode,
     );
     Ok(ChromiumStartupEnvironment {
         binary: options.binary,
@@ -762,6 +769,7 @@ pub async fn chromium_startup_environment(
         port,
         headless: options.headless,
         http_only: options.http_only,
+        identity_mode: options.identity_mode,
         extensions,
         args,
     })
@@ -782,10 +790,24 @@ async fn populate_browser_provenance(
     let launch_policy = BrowserLaunchPolicy {
         headless: opts.common.headless,
         http_only: opts.common.http_only,
-        stealth: opts.stealth,
-        user_agent: opts.user_agent.clone(),
-        locale: opts.common.locale.clone(),
-        timezone_id: opts.common.timezone_id.clone(),
+        identity_mode: opts.common.identity_mode,
+        stealth: opts.common.identity_mode == crate::BrowserIdentityMode::Emulated
+            && opts.stealth,
+        user_agent: if opts.common.identity_mode == crate::BrowserIdentityMode::Emulated {
+            opts.user_agent.clone()
+        } else {
+            String::new()
+        },
+        locale: if opts.common.identity_mode == crate::BrowserIdentityMode::Emulated {
+            opts.common.locale.clone()
+        } else {
+            String::new()
+        },
+        timezone_id: if opts.common.identity_mode == crate::BrowserIdentityMode::Emulated {
+            opts.common.timezone_id.clone()
+        } else {
+            String::new()
+        },
         load_deferred_before_frames: opts.common.load_deferred_before_frames,
         collect_assets: opts.common.collect_assets,
         viewport_width: CAPTURE_VIEWPORT_WIDTH,
@@ -853,6 +875,7 @@ pub(crate) async fn browser_provenance_for_connection(
         user_agent,
         js_version,
         headless: launch_policy.headless,
+        identity_mode: launch_policy.identity_mode,
         viewport_width: launch_policy.viewport_width,
         viewport_height: launch_policy.viewport_height,
         locale: (!launch_policy.locale.is_empty()).then(|| launch_policy.locale.clone()),
@@ -896,7 +919,7 @@ fn capture_component_provenance(opts: &Options) -> Vec<CaptureComponentProvenanc
         ),
         CaptureComponentProvenance::from_bytes("auto-scroll", auto_scroll_js().as_bytes()),
     ];
-    if opts.stealth {
+    if opts.common.identity_mode == crate::BrowserIdentityMode::Emulated && opts.stealth {
         components.push(CaptureComponentProvenance::from_bytes(
             "chromium-stealth",
             chromium_stealth_js().as_bytes(),
@@ -989,6 +1012,15 @@ struct BrowserState {
 
 impl Pool {
     pub async fn new(mut opts: Options) -> Result<Self, String> {
+        if let Some(environment) = &opts.startup_environment
+            && environment.identity_mode != opts.common.identity_mode
+        {
+            return Err(format!(
+                "Chromium startup identity mode ({}) does not match pool identity mode ({})",
+                environment.identity_mode.as_str(),
+                opts.common.identity_mode.as_str(),
+            ));
+        }
         let cdp_metrics = Arc::new(CdpMetricsRegistry::default());
         let mut state = if let Some(control_url) = &opts.control_url {
             let browser_ws_url = resolve_browser_ws_url(control_url).await?;
@@ -1595,28 +1627,37 @@ impl Pool {
         let metrics =
             emulation::methods::SetDeviceMetricsOverride::new(1920, viewport_height, 1.0, false)
                 .send(&session);
-        let ua_override =
-            network::methods::SetUserAgentOverride::new(self.opts.user_agent.as_str())
-                .with_accept_language(self.opts.common.locale.as_str())
-                .with_platform("MacIntel")
+        let identity_overrides = async {
+            if self.opts.common.identity_mode == crate::BrowserIdentityMode::Emulated {
+                let ua_override =
+                    network::methods::SetUserAgentOverride::new(self.opts.user_agent.as_str())
+                        .with_accept_language(self.opts.common.locale.as_str())
+                        .with_platform("MacIntel")
+                        .send(&session);
+                let tz_override = emulation::methods::SetTimezoneOverride::new(
+                    self.opts.common.timezone_id.as_str(),
+                )
                 .send(&session);
-        let tz_override =
-            emulation::methods::SetTimezoneOverride::new(self.opts.common.timezone_id.as_str())
-                .send(&session);
-        let locale_override = emulation::methods::SetLocaleOverride::default()
-            .with_locale(self.opts.common.locale.as_str())
-            .send(&session);
+                let locale_override = emulation::methods::SetLocaleOverride::default()
+                    .with_locale(self.opts.common.locale.as_str())
+                    .send(&session);
+                rt::try_join3(ua_override, tz_override, locale_override)
+                    .await?;
+            }
+            Ok::<(), CdpError>(())
+        };
         let document_start_setup =
             page::methods::AddScriptToEvaluateOnNewDocument::new(crate::document_start_js())
                 .send(&session);
-        let stealth_setup = self.opts.stealth.then(|| {
+        let stealth_setup = (self.opts.common.identity_mode == crate::BrowserIdentityMode::Emulated
+            && self.opts.stealth)
+        .then(|| {
             page::methods::AddScriptToEvaluateOnNewDocument::new(chromium_stealth_js())
                 .send(&session)
         });
-        let (_, _, _, _) = rt::try_join4(auto_attach, metrics, ua_override, tz_override)
+        let (_, _, _) = rt::try_join3(auto_attach, metrics, identity_overrides)
             .await
             .map_err(chromium_protocol_error)?;
-        locale_override.await.map_err(chromium_protocol_error)?;
         document_start_setup
             .await
             .map_err(chromium_protocol_error)?;
@@ -1789,6 +1830,7 @@ impl Pool {
             let handler_conn = conn.transport().clone();
             let sessions = Arc::clone(&sessions);
             let trace = trace.clone();
+            let identity_mode = self.opts.common.identity_mode;
             let stealth = self.opts.stealth;
             let user_agent = self.opts.user_agent.clone();
             let locale = self.opts.common.locale.clone();
@@ -1820,6 +1862,7 @@ impl Pool {
                     );
                     let conn = handler_conn.clone();
                     let setup = ChildSessionSetup {
+                        identity_mode,
                         user_agent: user_agent.clone(),
                         locale: locale.clone(),
                         timezone_id: timezone_id.clone(),
@@ -3916,6 +3959,7 @@ async fn launch_managed_browser(
         let extensions = opts.extensions.clone();
         let headless = opts.common.headless;
         let http_only = opts.common.http_only;
+        let identity_mode = opts.common.identity_mode;
         let child = rt::spawn_blocking(move || {
             let child = match environment {
             Some(environment) => launch_chromium_with_args(
@@ -3930,6 +3974,7 @@ async fn launch_managed_browser(
                 headless,
                 http_only,
                 &extensions,
+                identity_mode,
             ),
             }?;
             let pid = child.id();
@@ -3999,12 +4044,21 @@ pub(crate) fn launch_chromium(
     headless: bool,
     http_only: bool,
     extensions: &[PathBuf],
+    identity_mode: crate::BrowserIdentityMode,
 ) -> Result<Child, String> {
     std::fs::create_dir_all(profile_dir).map_err(|e| format!("create profile dir: {e}"))?;
     if !extensions.is_empty() {
         set_developer_mode_pref(profile_dir);
     }
-    let args = chromium_args(profile_dir, port, headless, http_only, extensions, false);
+    let args = chromium_args(
+        profile_dir,
+        port,
+        headless,
+        http_only,
+        extensions,
+        false,
+        identity_mode,
+    );
     launch_chromium_with_args(binary, profile_dir, &args)
 }
 
@@ -4044,11 +4098,38 @@ fn chromium_args(
     http_only: bool,
     extensions: &[PathBuf],
     keep_browser_extensions: bool,
+    identity_mode: crate::BrowserIdentityMode,
 ) -> Vec<String> {
+    chromium_args_for_platform(
+        profile_dir,
+        port,
+        headless,
+        http_only,
+        extensions,
+        keep_browser_extensions,
+        identity_mode,
+        cfg!(target_os = "macos"),
+    )
+}
+
+fn chromium_args_for_platform(
+    profile_dir: &Path,
+    port: u16,
+    headless: bool,
+    http_only: bool,
+    extensions: &[PathBuf],
+    keep_browser_extensions: bool,
+    identity_mode: crate::BrowserIdentityMode,
+    is_macos: bool,
+) -> Vec<String> {
+    let browser_native_macos =
+        is_macos && identity_mode == crate::BrowserIdentityMode::BrowserNative;
     let mut args = Vec::new();
     if headless {
         args.push("--headless=new".to_string());
-        args.push("--disable-gpu".to_string());
+        if !browser_native_macos {
+            args.push("--disable-gpu".to_string());
+        }
         args.push("--window-size=1680,1050".to_string());
     } else {
         args.push("--start-maximized".to_string());
@@ -4071,12 +4152,22 @@ fn chromium_args(
     args.extend([
         format!("--remote-debugging-port={port}"),
         format!("--user-data-dir={}", profile_dir.display()),
-        "--disable-blink-features=AutomationControlled".to_string(),
+    ]);
+    if !browser_native_macos {
+        args.push("--disable-blink-features=AutomationControlled".to_string());
+    }
+    args.extend([
         "--no-first-run".to_string(),
         "--no-default-browser-check".to_string(),
-        "--use-mock-keychain".to_string(),
-        format!("--disable-features={disable_features}{extension_disable_features}"),
-        "--allow-running-insecure-content".to_string(),
+    ]);
+    if !browser_native_macos {
+        args.push("--use-mock-keychain".to_string());
+    }
+    args.push(format!("--disable-features={disable_features}{extension_disable_features}"));
+    if !browser_native_macos {
+        args.push("--allow-running-insecure-content".to_string());
+    }
+    args.extend([
         "--disable-hang-monitor".to_string(),
         "--disable-prompt-on-repost".to_string(),
         "--disable-background-timer-throttling".to_string(),
@@ -5400,12 +5491,72 @@ impl Drop for ActiveRenderGuard<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cdp::testkit::{FakePeer, Handshake};
+
+    fn child_setup_commands(identity_mode: crate::BrowserIdentityMode) -> Vec<serde_json::Value> {
+        let peer = FakePeer::start(Handshake::Valid);
+        let conn = async_io::block_on(async {
+            let connection = CdpConnection::connect(peer.url())
+                .await
+                .expect("connect to fake CDP peer");
+            assert_eq!(
+                peer.handshake().await,
+                "GET /devtools/browser/fake HTTP/1.1"
+            );
+            connection
+        });
+        let transport = conn.transport().clone();
+        let setup = ChildSessionSetup {
+            identity_mode,
+            user_agent: "legacy-agent".to_owned(),
+            locale: "fr-FR".to_owned(),
+            timezone_id: "Europe/Paris".to_owned(),
+            stealth: true,
+            has_network_request_policy: false,
+            load_deferred_before_frames: false,
+        };
+        let hooks = vec![ScriptHook {
+            id: "caller-hook".to_owned(),
+            phase: HookPhase::DocumentStart,
+            source: "() => { window.callerHook = true; }".to_owned(),
+            failure_policy: crate::HookFailurePolicy::Continue,
+        }];
+        let operation = rt::spawn(async move {
+            prepare_child_session(conn.transport(), "session-child", &setup, &hooks).await;
+        });
+        let count = if identity_mode == crate::BrowserIdentityMode::Emulated {
+            11
+        } else {
+            7
+        };
+        let commands = async_io::block_on(async {
+            let mut commands = Vec::with_capacity(count);
+            for _ in 0..count {
+                let request = peer.read_text().await;
+                let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+                let response = if command["method"] == "Page.addScriptToEvaluateOnNewDocument" {
+                    serde_json::json!({"identifier": "script"})
+                } else {
+                    serde_json::json!({})
+                };
+                let id = command["id"].as_u64().expect("command id");
+                peer.reply(id, response).await;
+                commands.push(command);
+            }
+            operation.await.expect("child setup task");
+            commands
+        });
+        transport.close();
+        async_io::block_on(transport.closed());
+        commands
+    }
 
     fn ownership_test_pool(profile: PathBuf, child: process::BrowserChild) -> Pool {
         let pid = child.id();
         Pool {
             opts: Options {
                 common: BrowserCommonOptions {
+                    identity_mode: crate::BrowserIdentityMode::Emulated,
                     headless: true,
                     workers: 1,
                     settle: Duration::from_secs(1),
@@ -5588,13 +5739,196 @@ mod tests {
 
     #[test]
     fn test_chromium_args_keep_sandbox() {
-        let args = chromium_args(Path::new("/tmp/profile"), 9222, true, false, &[], false);
+        let args = chromium_args(
+            Path::new("/tmp/profile"),
+            9222,
+            true,
+            false,
+            &[],
+            false,
+            crate::BrowserIdentityMode::Emulated,
+        );
         assert!(args.contains(&"--headless=new".to_string()));
         assert!(args.contains(&"--remote-debugging-port=9222".to_string()));
         assert!(args.contains(&"--user-data-dir=/tmp/profile".to_string()));
         assert!(args.contains(&"--use-mock-keychain".to_string()));
         assert!(args.contains(&"--disable-extensions".to_string()));
         assert!(!args.iter().any(|arg| arg == "--no-sandbox"));
+    }
+
+    #[test]
+    fn browser_native_macos_args_preserve_browser_owned_capabilities() {
+        let args = chromium_args_for_platform(
+            Path::new("/tmp/profile"),
+            9222,
+            true,
+            false,
+            &[],
+            false,
+            crate::BrowserIdentityMode::BrowserNative,
+            true,
+        );
+        for forbidden in [
+            "--disable-gpu",
+            "--disable-blink-features=AutomationControlled",
+            "--use-mock-keychain",
+            "--allow-running-insecure-content",
+        ] {
+            assert!(!args.iter().any(|arg| arg == forbidden), "{forbidden}");
+        }
+        assert!(args.iter().any(|arg| arg == "--window-size=1680,1050"));
+
+        let emulated = chromium_args_for_platform(
+            Path::new("/tmp/profile"),
+            9222,
+            true,
+            false,
+            &[],
+            false,
+            crate::BrowserIdentityMode::Emulated,
+            true,
+        );
+        for preserved in [
+            "--disable-gpu",
+            "--disable-blink-features=AutomationControlled",
+            "--use-mock-keychain",
+            "--allow-running-insecure-content",
+        ] {
+            assert!(emulated.iter().any(|arg| arg == preserved), "{preserved}");
+        }
+
+        let linux_native = chromium_args_for_platform(
+            Path::new("/tmp/profile"),
+            9222,
+            true,
+            false,
+            &[],
+            false,
+            crate::BrowserIdentityMode::BrowserNative,
+            false,
+        );
+        for preserved in [
+            "--disable-gpu",
+            "--disable-blink-features=AutomationControlled",
+            "--use-mock-keychain",
+            "--allow-running-insecure-content",
+        ] {
+            assert!(linux_native.iter().any(|arg| arg == preserved), "{preserved}");
+        }
+    }
+
+    #[test]
+    fn browser_identity_mode_controls_child_overrides_and_keeps_capture_scripts() {
+        let native = child_setup_commands(crate::BrowserIdentityMode::BrowserNative);
+        let native_methods = native
+            .iter()
+            .filter_map(|command| command["method"].as_str())
+            .collect::<Vec<_>>();
+        for command in [
+            "Network.setUserAgentOverride",
+            "Emulation.setTimezoneOverride",
+            "Emulation.setLocaleOverride",
+        ] {
+            assert!(!native_methods.contains(&command), "{command}");
+        }
+        assert_eq!(
+            native_methods
+                .iter()
+                .filter(|method| **method == "Page.addScriptToEvaluateOnNewDocument")
+                .count(),
+            2
+        );
+        let native_sources = native
+            .iter()
+            .filter(|command| command["method"] == "Page.addScriptToEvaluateOnNewDocument")
+            .map(|command| command["params"]["source"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(native_sources[0], crate::document_start_js());
+        assert_eq!(native_sources[1], "() => { window.callerHook = true; }");
+        assert!(native_methods.contains(&"Target.setAutoAttach"));
+        assert!(native_methods.contains(&"Runtime.runIfWaitingForDebugger"));
+
+        let emulated = child_setup_commands(crate::BrowserIdentityMode::Emulated);
+        let emulated_methods = emulated
+            .iter()
+            .filter_map(|command| command["method"].as_str())
+            .collect::<Vec<_>>();
+        for command in [
+            "Network.setUserAgentOverride",
+            "Emulation.setTimezoneOverride",
+            "Emulation.setLocaleOverride",
+        ] {
+            assert!(emulated_methods.contains(&command), "{command}");
+        }
+        assert!(emulated.iter().any(|command| {
+            command["method"] == "Page.addScriptToEvaluateOnNewDocument"
+                && command["params"]["source"] == chromium_stealth_js()
+        }));
+    }
+
+    #[test]
+    fn browser_native_provenance_reports_only_effective_identity_settings() {
+        let peer = FakePeer::start(Handshake::Valid);
+        let conn = async_io::block_on(async {
+            let connection = CdpConnection::connect(peer.url())
+                .await
+                .expect("connect to fake CDP peer");
+            assert_eq!(
+                peer.handshake().await,
+                "GET /devtools/browser/fake HTTP/1.1"
+            );
+            connection
+        });
+        let transport = conn.transport().clone();
+        let policy = BrowserLaunchPolicy {
+            headless: true,
+            http_only: false,
+            identity_mode: crate::BrowserIdentityMode::BrowserNative,
+            stealth: false,
+            user_agent: String::new(),
+            locale: String::new(),
+            timezone_id: String::new(),
+            load_deferred_before_frames: true,
+            collect_assets: true,
+            viewport_width: CAPTURE_VIEWPORT_WIDTH,
+            viewport_height: 947,
+        };
+        let operation = rt::spawn(async move {
+            browser_provenance_for_connection(&conn, 1, &policy, Vec::new(), Vec::new()).await
+        });
+        let result = async_io::block_on(async {
+            let version = peer.read_text().await;
+            let command: serde_json::Value = serde_json::from_str(&version).unwrap();
+            assert_eq!(command["method"], "Browser.getVersion");
+            peer.reply(
+                command["id"].as_u64().expect("command id"),
+                serde_json::json!({
+                    "product": "Chromium/test",
+                    "revision": "revision-test",
+                    "protocolVersion": "1.3",
+                    "userAgent": "Chromium native agent",
+                    "jsVersion": "test-js"
+                }),
+            )
+            .await;
+
+            let targets = peer.read_text().await;
+            let command: serde_json::Value = serde_json::from_str(&targets).unwrap();
+            assert_eq!(command["method"], "Target.getTargets");
+            peer.reply(
+                command["id"].as_u64().expect("command id"),
+                serde_json::json!({"targetInfos": []}),
+            )
+            .await;
+            operation.await.expect("provenance task")
+        });
+        transport.close();
+        async_io::block_on(transport.closed());
+        let provenance = result.expect("native provenance");
+        assert_eq!(provenance.identity_mode, crate::BrowserIdentityMode::BrowserNative);
+        assert_eq!(provenance.user_agent, "Chromium native agent");
+        assert_eq!(provenance.locale, None);
+        assert_eq!(provenance.timezone, None);
     }
 
     #[test]
@@ -5607,6 +5941,7 @@ mod tests {
             false,
             &extensions,
             false,
+            crate::BrowserIdentityMode::Emulated,
         );
         assert!(!args.iter().any(|arg| arg == "--disable-extensions"));
         assert!(
@@ -5634,7 +5969,15 @@ mod tests {
 
     #[test]
     fn test_chromium_args_preserve_browser_extensions() {
-        let args = chromium_args(Path::new("/tmp/profile"), 9222, true, false, &[], true);
+        let args = chromium_args(
+            Path::new("/tmp/profile"),
+            9222,
+            true,
+            false,
+            &[],
+            true,
+            crate::BrowserIdentityMode::Emulated,
+        );
 
         assert!(args.contains(&"--headless=new".to_string()));
         assert!(args.contains(&"--remote-debugging-port=9222".to_string()));
@@ -6001,6 +6344,7 @@ mod tests {
     fn test_user_agent_is_threaded_through_options() {
         let opts = Options {
             common: BrowserCommonOptions {
+                identity_mode: crate::BrowserIdentityMode::Emulated,
                 headless: true,
                 workers: 1,
                 settle: Duration::from_secs(1),

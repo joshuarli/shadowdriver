@@ -62,4 +62,6 @@ Chromium processes.
 Run `make pnpm-bootstrap` from the repository root first. From `ts/` or `grab/`,
 run `../.work/pnpm/bin/pnpm run test:browser`. Both suites require local
 Chromium, disposable profiles, and local HTTP servers. Set
-`SHADOWDRIVER_CHROMIUM_BINARY` when Chromium is outside discovery paths.
+`SHADOWDRIVER_CHROMIUM_BINARY` to select the exact executable; the Rust and
+TypeScript browser harnesses honor it. Their disposable profiles live under
+`.work/tmp/`.

@@ -1,10 +1,114 @@
-import { BackendError, Browser, BrowserCrashedError, BrowserError, ChromiumStartupEnvironment, ProtocolError, browser_session, chromium_startup_environment, ensure_browser } from "../mod.ts";
+import { BackendError, Browser, BrowserCrashedError, BrowserError, BrowserIdentityMode, ChromiumStartupEnvironment, ProtocolError, browser_session, chromium_startup_environment, ensure_browser } from "../mod.ts";
+import { POOL_STEALTH } from "../src/browser_scripts.generated.ts";
 import { wait_browser_window_exit_with_processes } from "../src/browser.ts";
 import { browser_recovery_state } from "../src/browser.ts";
 import { CdpPeer, assert, equal, rejects } from "./support.ts";
 import * as publicApi from "../mod.ts";
 
 const scratchDir = new URL("../../.work/tmp/", import.meta.url).pathname;
+
+async function identityTargetCommands(identity_mode: BrowserIdentityMode) {
+  const peer = new CdpPeer((command, peer, socket) => {
+    if (command.method === "Target.setAutoAttach" && command.sessionId === "session-target-1") {
+      peer.event(socket, "Target.attachedToTarget", {
+        sessionId: "child-session",
+        targetInfo: { targetId: "child-target", type: "iframe", title: "", url: "https://child.example/", attached: true, canAccessOpener: false },
+        waitingForDebugger: false,
+      }, command.sessionId);
+    }
+    peer.respond(command, socket);
+  });
+  const browser = await Browser.connect({
+    control_url: peer.endpoint,
+    identity_mode,
+    stealth: true,
+    user_agent: "legacy-agent",
+    locale: "fr-FR",
+    timezone_id: "Europe/Paris",
+  });
+  try {
+    const tab = await browser.new_tab("window.callerPreload = true;", true);
+    await tab._trackChildren({ pauseOnStart: false, configure: async () => {} });
+    await tab._childrenReady();
+    return { commands: [...peer.commands], provenance: await browser.provenance() };
+  } finally { await browser.close(); await peer.close(); }
+}
+
+Deno.test("BrowserNative skips identity and stealth overrides on page and attached child targets", async () => {
+  const { commands, provenance } = await identityTargetCommands(BrowserIdentityMode.BROWSER_NATIVE);
+  const identityMethods = new Set([
+    "Network.setUserAgentOverride",
+    "Emulation.setLocaleOverride",
+    "Emulation.setTimezoneOverride",
+  ]);
+  assert(!commands.some((command) => identityMethods.has(command.method)), "browser-native identity was overridden");
+  assert(!commands.some((command) => command.method === "Page.addScriptToEvaluateOnNewDocument" && command.params["source"] === POOL_STEALTH), "stealth script was installed");
+  assert(commands.some((command) => command.method === "Emulation.setDeviceMetricsOverride"), "capture viewport was removed");
+  assert(commands.some((command) => command.method === "Page.addScriptToEvaluateOnNewDocument" && command.params["source"] !== POOL_STEALTH), "document-start capture script was removed");
+  assert(commands.some((command) => command.sessionId === "child-session" && command.method === "Network.enable"), "attached child was not prepared");
+  equal(provenance.identity_mode, BrowserIdentityMode.BROWSER_NATIVE);
+  equal(provenance.locale, undefined);
+  equal(provenance.timezone, undefined);
+});
+
+Deno.test("Emulated keeps identity and stealth overrides on page and attached child targets", async () => {
+  const { commands, provenance } = await identityTargetCommands(BrowserIdentityMode.EMULATED);
+  for (const method of [
+    "Network.setUserAgentOverride",
+    "Emulation.setLocaleOverride",
+    "Emulation.setTimezoneOverride",
+  ]) {
+    assert(commands.some((command) => command.method === method), `${method} was removed from Emulated mode`);
+    assert(commands.some((command) => command.sessionId === "child-session" && command.method === method), `${method} was removed from attached targets`);
+  }
+  assert(commands.some((command) => command.method === "Page.addScriptToEvaluateOnNewDocument" && command.params["source"] === POOL_STEALTH), "stealth script was removed from Emulated mode");
+  equal(provenance.identity_mode, BrowserIdentityMode.EMULATED);
+  equal(provenance.locale, "fr-FR");
+  equal(provenance.timezone, "Europe/Paris");
+});
+
+Deno.test("BrowserNative launch arguments omit macOS identity and capability overrides", async () => {
+  const root = `${scratchDir}browser-native-launch-${crypto.randomUUID()}`;
+  await Deno.mkdir(scratchDir, { recursive: true });
+  try {
+    const native = await chromium_startup_environment({
+      profile_root: root,
+      identity_mode: BrowserIdentityMode.BROWSER_NATIVE,
+      ublock: false,
+    });
+    const emulated = await chromium_startup_environment({
+      profile_root: `${root}-emulated`,
+      identity_mode: BrowserIdentityMode.EMULATED,
+      ublock: false,
+    });
+    const flags = [
+      "--disable-gpu",
+      "--disable-blink-features=AutomationControlled",
+      "--use-mock-keychain",
+      "--allow-running-insecure-content",
+    ];
+    equal(flags.map((flag) => native.args.includes(flag)), flags.map(() => Deno.build.os !== "darwin"));
+    equal(flags.map((flag) => emulated.args.includes(flag)), flags.map(() => true));
+    assert(native.args.includes("--window-size=1680,1050"));
+  } finally { await Deno.remove(root, { recursive: true }); await Deno.remove(`${root}-emulated`, { recursive: true }); }
+});
+
+Deno.test("Browser rejects a startup environment with a different identity mode", async () => {
+  const environment = new ChromiumStartupEnvironment({
+    binary: "unused",
+    profile_dir: `${scratchDir}identity-mismatch`,
+    port: 9222,
+    headless: true,
+    http_only: false,
+    identity_mode: BrowserIdentityMode.BROWSER_NATIVE,
+  });
+  const error = await rejects(
+    () => Browser.connect({ startup_environment: environment }),
+    (value) => value instanceof BackendError,
+  );
+  assert(error instanceof BackendError);
+  assert(error.message.includes("does not match connection identity mode"));
+});
 
 async function writeExtensionManifest(root: string, name: string, manifest: unknown): Promise<string> {
   const extensionPath = `${root}/${name}`;
