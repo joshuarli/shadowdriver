@@ -1,33 +1,29 @@
-.PHONY: lint test build install install-deps install-shims pnpm-bootstrap js-check js-build js-deps ts-deps grab-deps ig-deps \
+.PHONY: lint test build install install-deps install-shims js-check js-build js-deps ts-deps grab-deps ig-deps \
 	js-generated-check rust-check rust-test ci ts-check grab-check ig-check ig-site
 
 .NOTPARALLEL: ci test
 
-PNPM := .work/pnpm/bin/pnpm
+PNPM ?= pnpm
 PREFIX ?= $(HOME)/.local
 BIN_DIR ?= $(PREFIX)/bin
-
-pnpm-bootstrap:
-	mkdir -p .work/tmp
-	TMPDIR="$(CURDIR)/.work/tmp" deno install --global --root "$(CURDIR)/.work/pnpm" --force --allow-all --unsafe-proto --name pnpm npm:pnpm@11.0.2
 
 lint: js-deps
 	cargo clippy --all-targets --all-features -- --deny warnings
 	$(PNPM) --dir js run lint
 
-js-deps: pnpm-bootstrap
+js-deps:
 	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir js install --frozen-lockfile
 
-ts-deps: pnpm-bootstrap
+ts-deps:
 	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir ts install --frozen-lockfile
 
-grab-deps: pnpm-bootstrap
+grab-deps:
 	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir grab install --frozen-lockfile
 
-ig-deps: pnpm-bootstrap
+ig-deps:
 	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir ig install --frozen-lockfile
 
-install-deps: pnpm-bootstrap
+install-deps:
 	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir js install --frozen-lockfile
 	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir ts install --frozen-lockfile
 	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir grab install --frozen-lockfile
@@ -35,9 +31,9 @@ install-deps: pnpm-bootstrap
 
 install-shims:
 	mkdir -p "$(BIN_DIR)"
-	printf '%s\n' '#!/bin/sh' 'case "$$1" in' '  serve) shift; exec "$(CURDIR)/.work/pnpm/bin/pnpm" --dir "$(CURDIR)/ig" run serve "$$@" ;;' '  *) exec "$(CURDIR)/.work/pnpm/bin/pnpm" --dir "$(CURDIR)/ig" run start "$$@" ;;' 'esac' > "$(BIN_DIR)/ig"
+	printf '%s\n' '#!/bin/sh' 'case "$$1" in' '  serve) shift; exec $(PNPM) --dir "$(CURDIR)/ig" run serve "$$@" ;;' '  *) exec $(PNPM) --dir "$(CURDIR)/ig" run start "$$@" ;;' 'esac' > "$(BIN_DIR)/ig"
 	chmod +x "$(BIN_DIR)/ig"
-	printf '%s\n' '#!/bin/sh' 'exec "$(CURDIR)/.work/pnpm/bin/pnpm" --dir "$(CURDIR)/grab" run start "$$@"' > "$(BIN_DIR)/grab"
+	printf '%s\n' '#!/bin/sh' 'exec $(PNPM) --dir "$(CURDIR)/grab" run start "$$@"' > "$(BIN_DIR)/grab"
 	chmod +x "$(BIN_DIR)/grab"
 	@printf 'Installed ig and grab in %s\n' "$(BIN_DIR)"
 

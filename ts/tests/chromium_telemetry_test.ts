@@ -5,10 +5,11 @@ import { assert, equal, rejects } from "./support.ts";
 import type { Command } from "./support.ts";
 import type { JSONValue } from "../src/types.ts";
 import { CdpPeer } from "./support.ts";
+import type { WebSocket } from "ws";
 
-Deno.test("CDP stats count messages, response bodies, logical tab sessions, timeouts, and late replies", async () => {
+test("CDP stats count messages, response bodies, logical tab sessions, timeouts, and late replies", async () => {
   const delayed: Array<{ command: Command; socket: WebSocket }> = [];
-  const peer = new CdpPeer((command, _peer, socket) => {
+  const peer = await CdpPeer.start((command, _peer, socket) => {
     if (command.method === "Network.getResponseBody") delayed.push({ command, socket });
     else peer.respond(command, socket);
   });
@@ -62,9 +63,9 @@ Deno.test("CDP stats count messages, response bodies, logical tab sessions, time
   }
 });
 
-Deno.test("CDP response-body high-water tracks the busiest tab session", async () => {
+test("CDP response-body high-water tracks the busiest tab session", async () => {
   const delayed: Array<{ command: Command; socket: WebSocket }> = [];
-  const peer = new CdpPeer((command, _peer, socket) => {
+  const peer = await CdpPeer.start((command, _peer, socket) => {
     if (command.method === "Network.getResponseBody") delayed.push({ command, socket });
     else peer.respond(command, socket);
   });
@@ -101,7 +102,7 @@ Deno.test("CDP response-body high-water tracks the busiest tab session", async (
   }
 });
 
-Deno.test("process snapshots parse macOS ps rows and include every descendant once", () => {
+test("process snapshots parse macOS ps rows and include every descendant once", () => {
   const processes = parse_process_table([
     "  10     1  1-02:03:04.50  1024",
     "  11    10  00:00.25       2",
@@ -117,8 +118,8 @@ Deno.test("process snapshots parse macOS ps rows and include every descendant on
   equal(tree.get(12)?.parent_pid, 11);
 });
 
-Deno.test("pool stats collect CDP targets, process CPU, active-tab memory, and live snapshots", async () => {
-  const peer = new CdpPeer((command, peer, socket) => {
+test("pool stats collect CDP targets, process CPU, active-tab memory, and live snapshots", async () => {
+  const peer = await CdpPeer.start((command, peer, socket) => {
     if (command.method === "Target.getTargets") {
       const targetId = "target-1";
       peer.reply(command, socket, { targetInfos: [
@@ -178,8 +179,8 @@ Deno.test("pool stats collect CDP targets, process CPU, active-tab memory, and l
   }
 });
 
-Deno.test("browser snapshot includes active tabs and optional memory metrics", async () => {
-  const peer = new CdpPeer((command, peer, socket) => {
+test("browser snapshot includes active tabs and optional memory metrics", async () => {
+  const peer = await CdpPeer.start((command, peer, socket) => {
     if (command.method === "Target.getTargets") {
       peer.reply(command, socket, { targetInfos: [] });
       return;

@@ -1,12 +1,13 @@
+import { node_serve } from "./support.ts";
 import { resolveEndpointWithRetry } from "../src/browser_discovery.ts";
 import { BackendError } from "../src/types.ts";
 import { assert, rejects } from "./support.ts";
 
 for (const stage of ["headers", "body"] as const) {
-  Deno.test(`DevTools discovery deadline interrupts stalled ${stage}`, async () => {
+  test(`DevTools discovery deadline interrupts stalled ${stage}`, async () => {
     let release!: () => void;
     const stalled = new Promise<void>((resolve) => { release = resolve; });
-    const server = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, async () => {
+    const server = await node_serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, async () => {
       if (stage === "headers") {
         await stalled;
         return new Response("{}");
@@ -14,13 +15,11 @@ for (const stage of ["headers", "body"] as const) {
       return new Response(new ReadableStream<Uint8Array>({
         start(controller) {
           controller.enqueue(new TextEncoder().encode("{"));
-          stalled.then(() => { try { controller.close(); } catch { /* The client has aborted. */ } });
+          void stalled.then(() => { if (controller.desiredSize !== null) controller.close(); });
         },
       }), { headers: { "content-type": "application/json" } });
     });
-    const address = server.addr;
-    assert(address.transport === "tcp");
-    const operation = resolveEndpointWithRetry(`http://127.0.0.1:${address.port}`, 50);
+    const operation = resolveEndpointWithRetry(`http://127.0.0.1:${server.port}`, 50);
     const watchdog = setTimeout(release, 500);
     try {
       const start = performance.now();
@@ -31,7 +30,7 @@ for (const stage of ["headers", "body"] as const) {
     } finally {
       clearTimeout(watchdog);
       release();
-      await server.shutdown();
+      await server.close();
     }
   });
 }

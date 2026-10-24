@@ -53,11 +53,12 @@ function __shadowdriverCrawlerStealth() {
             const originalQuery = navigator.permissions.query.bind(navigator.permissions);
             navigator.permissions.query = (parameters) => {
                 if (parameters?.name === "notifications") {
-                    return Promise.resolve({
+                    const state = Notification.permission === "default" ? "prompt" : Notification.permission;
+                    return Promise.resolve(Object.assign(new EventTarget(), {
+                        name: "notifications",
                         onchange: null,
-                        state: Notification.permission,
-                        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- stub PermissionStatus; DOM lib cannot express the minimal notifications shape
-                    });
+                        state,
+                    }));
                 }
                 if (parameters === null || parameters === undefined) {
                     throw new TypeError("PermissionDescriptor is required");

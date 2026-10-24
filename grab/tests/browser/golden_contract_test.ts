@@ -1,3 +1,4 @@
+import { NodeCommand, node_make_temp_dir, node_read_directory, node_read_file, node_read_file_info, node_remove } from "../support.ts";
 import { DatabaseSync } from "node:sqlite";
 import { join, resolve } from "node:path";
 import Vips from "wasm-vips";
@@ -25,9 +26,9 @@ interface FixtureServer {
   close(): Promise<void>;
 }
 
-function fixture_server(originRoot: string, templates: Readonly<Record<string, string>> = {}): FixtureServer {
+async function fixture_server(originRoot: string, templates: Readonly<Record<string, string>> = {}): Promise<FixtureServer> {
   const requests: string[] = [];
-  const server = serve(async (request) => await serve_fixture(originRoot, templates, requests, request));
+  const server = await serve(async (request) => await serve_fixture(originRoot, templates, requests, request));
   return { origin: server.origin, port: new URL(server.origin).port as unknown as number, requests, close: server.close };
 }
 
@@ -53,11 +54,11 @@ async function serve_fixture(
   let file = resolve(hostRoot, relative);
   if (!relative.split("/").at(-1)?.includes(".")) {
     const directoryIndex = resolve(file, "index.html");
-    if (await Deno.stat(directoryIndex).then((info) => info.isFile).catch(() => false)) file = directoryIndex;
+    if (await node_read_file_info(directoryIndex).then((info) => info.isFile()).catch(() => false)) file = directoryIndex;
   }
   if (!file.startsWith(`${hostRoot}/`)) return response(404, "text/plain; charset=utf-8", new TextEncoder().encode("not found\n"), request.method === "HEAD");
   let bytes: Uint8Array;
-  try { bytes = await Deno.readFile(file); }
+  try { bytes = await node_read_file(file); }
   catch { return response(404, "text/plain; charset=utf-8", new TextEncoder().encode("not found\n"), request.method === "HEAD"); }
   const extension = file.slice(file.lastIndexOf(".") + 1).toLowerCase();
   const contentType = contentTypes[extension] ?? "application/octet-stream";
@@ -82,12 +83,12 @@ function response(status: number, contentType: string, bytes: Uint8Array, head: 
 async function snapshot_user_files(root: string): Promise<Snapshot> {
   const files: Snapshot = [];
   async function collect(directory: string): Promise<void> {
-    for await (const entry of Deno.readDir(directory)) {
+    for await (const entry of node_read_directory(directory)) {
       const path = join(directory, entry.name);
       const relative = path.slice(root.length + 1).replaceAll("\\", "/");
       if (operational.has(relative) || relative.startsWith("_grab/diagnostics/") || relative.endsWith(".tmp")) continue;
-      if (entry.isDirectory) await collect(path);
-      else if (entry.isFile) files.push([relative, await Deno.readFile(path)]);
+      if (entry.isDirectory()) await collect(path);
+      else if (entry.isFile()) files.push([relative, await node_read_file(path)]);
     }
   }
   await collect(root);
@@ -159,9 +160,9 @@ function manifest_counts(root: string): { pages: number; assets: number; sitemap
 async function capture(server: FixtureServer, root: string, host: string, fixture: string, label: string, binary: string): Promise<string> {
   const output = `${root}/${label}`;
   const profile = `${root}/${label}-profile`;
-  const result = await new Deno.Command(Deno.execPath(), {
+  const result = await new NodeCommand(process.execPath, {
     cwd: new URL("../../", import.meta.url),
-    args: ["run", "--allow-read", "--allow-write", "--allow-net", "--allow-env", "--allow-run", "--allow-sys", "src/main.ts",
+    args: ["dist/main.js",
       "--out", output, "--profile-root", profile, "--binary", binary, "--workers", "1", "--asset-workers", "1",
       "--browser-pages", "1", "--traversal", "bfs", "--http-only", "--no-ublock", "--user-agent", "grab-golden/1.0",
       "--locale", "en-US", "--timezone", "UTC", "--robots", `http://${host}:${server.port}`],
@@ -184,8 +185,8 @@ async function golden_case(
   const fixtureRoot = new URL(`../fixtures/golden/${name}/`, import.meta.url);
   const originRoot = decodeURIComponent(new URL("origin/", fixtureRoot).pathname);
   const expectedRoot = decodeURIComponent(new URL("expected/", fixtureRoot).pathname);
-  const root = await Deno.makeTempDir({ dir: repository_work_dir(), prefix: `grab-golden-${name}-` });
-  const server = fixture_server(originRoot, templates);
+  const root = await node_make_temp_dir({ dir: repository_work_dir(), prefix: `grab-golden-${name}-` });
+  const server = await fixture_server(originRoot, templates);
   try {
     const binary = await default_chromium_binary();
     const first = await capture(server, root, host, name, "a", binary);
@@ -195,10 +196,10 @@ async function golden_case(
     await compare_snapshots(`${name} repeated capture`, firstSnapshot, secondSnapshot);
     const expected: Snapshot = [];
     async function collect(directory: string): Promise<void> {
-      for await (const entry of Deno.readDir(directory)) {
+      for await (const entry of node_read_directory(directory)) {
         const path = join(directory, entry.name);
-        if (entry.isDirectory) await collect(path);
-        else if (entry.isFile) expected.push([path.slice(expectedRoot.length).replaceAll("\\", "/"), await Deno.readFile(path)]);
+        if (entry.isDirectory()) await collect(path);
+        else if (entry.isFile()) expected.push([path.slice(expectedRoot.length).replaceAll("\\", "/"), await node_read_file(path)]);
       }
     }
     await collect(expectedRoot);
@@ -214,43 +215,43 @@ async function golden_case(
       try {
         const rows = db.prepare("SELECT local_path FROM capture_manifest WHERE kind='asset' AND status='done' AND content_type='image/webp'").all() as { local_path: string }[];
         assert(rows.length >= finalization.minWebp, `${name}: only ${rows.length} WebP manifest entries`);
-        for (const row of rows) assert(await Deno.stat(`${first}/${row.local_path}`).then((info) => info.isFile), `missing ${row.local_path}`);
+        for (const row of rows) assert(await node_read_file_info(`${first}/${row.local_path}`).then((info) => info.isFile()), `missing ${row.local_path}`);
       } finally { db.close(); }
-      assert((await Deno.stat(`${first}/${finalization.retained}`).then((info) => info.isFile)), `${name}: unsafe source was removed`);
+      assert((await node_read_file_info(`${first}/${finalization.retained}`).then((info) => info.isFile())), `${name}: unsafe source was removed`);
     }
     await extra(first, firstSnapshot);
     assert(server.requests.every((request) => request.includes(".golden.localhost ")), `${name}: fixture received a non-fixture host request`);
   } finally {
     await server.close();
-    await Deno.remove(root, { recursive: true });
+    await node_remove(root, { recursive: true });
   }
 }
 
-Deno.test({ name: "golden example captures match committed bytes twice", timeout: 300_000, fn: async () => {
+test("golden example captures match committed bytes twice", async () => {
   await golden_case("example", "example.golden.localhost", { pages: 1, assets: 0, sitemap: 0, links: 0 }, {}, undefined, async (_root, snapshot) => {
     const index = new TextDecoder().decode(snapshot.find(([path]) => path === "index.html")?.[1]);
     assert(index.includes("https://iana.org/domains/example"));
   });
-} });
+}, 300_000);
 
-Deno.test({ name: "golden sitemap capture matches committed bytes twice", timeout: 300_000, fn: async () => {
+test("golden sitemap capture matches committed bytes twice", async () => {
   await golden_case("sitemap-small", "sitemap.golden.localhost", { pages: 4, assets: 6, sitemap: 1, links: 2 }, {}, undefined, async (_root, snapshot) => {
     const index = new TextDecoder().decode(snapshot.find(([path]) => path === "index.html")?.[1]);
     assert(index.includes("Rendered by fixture JavaScript at 2026-01-01T00:00:00.000Z"));
     assert(!index.includes("<script") && !index.includes("fixture.js"));
   });
-} });
+}, 300_000);
 
-Deno.test({ name: "golden Substack capture matches committed bytes and policy evidence", timeout: 300_000, fn: async () => {
+test("golden Substack capture matches committed bytes and policy evidence", async () => {
   await golden_case("semianalysis", "semianalysis.golden.localhost", { pages: 8, assets: 8, sitemap: 7, links: 0 }, { CDN_ORIGIN: "cdn.semianalysis.golden.localhost" }, undefined, async (root, snapshot) => {
     assert(snapshot.some(([path]) => path === "archive/index.html"));
     const db = new DatabaseSync(`${root}/_grab/state.db`, { readOnly: true });
     try { assert(Number((db.prepare("SELECT COUNT(*) AS count FROM platform_detections WHERE platform='substack'").get() as { count: number }).count) > 0); }
     finally { db.close(); }
   });
-} });
+}, 300_000);
 
-Deno.test({ name: "golden Shopify capture matches committed bytes and policy evidence", timeout: 300_000, fn: async () => {
+test("golden Shopify capture matches committed bytes and policy evidence", async () => {
   await golden_case("storied-objects", "storied.golden.localhost", { pages: 15, assets: 13, sitemap: 14, links: 0 }, { CDN_ORIGIN: "cdn.storied.golden.localhost" }, undefined, async (root, snapshot) => {
     assert(snapshot.some(([path]) => path === "products/lilith-rockett-egg-tea-cup/index.html"));
     assert(snapshot.some(([path]) => path === "blogs/journal/index.html"));
@@ -258,12 +259,12 @@ Deno.test({ name: "golden Shopify capture matches committed bytes and policy evi
     try { assert(Number((db.prepare("SELECT COUNT(*) AS count FROM platform_detections WHERE platform='shopify'").get() as { count: number }).count) > 0); }
     finally { db.close(); }
   });
-} });
+}, 300_000);
 
-Deno.test({ name: "golden finalization capture matches committed bytes and retained-source evidence", timeout: 300_000, fn: async () => {
+test("golden finalization capture matches committed bytes and retained-source evidence", async () => {
   await golden_case("finalization", "finalization.golden.localhost", { pages: 2, assets: 5, sitemap: 0, links: 1 }, {}, { minWebp: 2, retained: "_grab/finalization.golden.localhost/unconvertible.jpg" }, async (_root, snapshot) => {
     const index = new TextDecoder().decode(snapshot.find(([path]) => path === "index.html")?.[1]);
     assert(index.includes(".webp") && index.includes("unconvertible.jpg"));
   });
-} });
+}, 300_000);
 

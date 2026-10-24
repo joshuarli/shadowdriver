@@ -1,3 +1,4 @@
+import { lstat, readFile, readdir } from "node:fs/promises";
 import { sha256Hex, sha256HexSync } from "./hash.ts";
 import { BackendError } from "./types.ts";
 import type { BrowserIdentityMode, CaptureComponentProvenance, ExtensionProvenance } from "./types.ts";
@@ -20,11 +21,11 @@ export interface BrowserLaunchPolicy {
 
 export async function extensionProvenance(path: string): Promise<ExtensionProvenance> {
   try {
-    const root = await Deno.lstat(path);
-    if (root.isSymlink) throw new Error(`extension tree contains a symlink: ${path}`);
-    if (!root.isDirectory) throw new Error(`extension root is not a directory: ${path}`);
+    const root = await lstat(path);
+    if (root.isSymbolicLink()) throw new Error(`extension tree contains a symlink: ${path}`);
+    if (!root.isDirectory()) throw new Error(`extension root is not a directory: ${path}`);
     const manifestPath = `${path}/manifest.json`;
-    const parsed: unknown = JSON.parse(await Deno.readTextFile(manifestPath));
+    const parsed: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
     if (!isRecord(parsed)) throw new Error("invalid extension manifest: root must be an object");
     const manifestVersion = parsed.manifest_version;
     const name = parsed.name;
@@ -47,17 +48,17 @@ export async function extensionProvenance(path: string): Promise<ExtensionProven
 
 export async function extensionTreeHash(root: string): Promise<string> {
   const entries: Array<{ path: string; bytes: Uint8Array }> = [];
-  const rootInfo = await Deno.lstat(root);
-  if (rootInfo.isSymlink) throw new Error(`extension tree contains a symlink: ${root}`);
-  if (!rootInfo.isDirectory) throw new Error(`extension root is not a directory: ${root}`);
+  const rootInfo = await lstat(root);
+  if (rootInfo.isSymbolicLink()) throw new Error(`extension tree contains a symlink: ${root}`);
+  if (!rootInfo.isDirectory()) throw new Error(`extension root is not a directory: ${root}`);
   const walk = async (directory: string, relativeDirectory: string): Promise<void> => {
-    for await (const entry of Deno.readDir(directory)) {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
       const entryPath = `${directory}/${entry.name}`;
       const relativePath = relativeDirectory === "" ? entry.name : `${relativeDirectory}/${entry.name}`;
-      const info = await Deno.lstat(entryPath);
-      if (info.isSymlink) throw new Error(`extension tree contains a symlink: ${entryPath}`);
-      if (info.isDirectory) await walk(entryPath, relativePath);
-      else if (info.isFile) entries.push({ path: relativePath, bytes: await Deno.readFile(entryPath) });
+      const info = await lstat(entryPath);
+      if (info.isSymbolicLink()) throw new Error(`extension tree contains a symlink: ${entryPath}`);
+      if (info.isDirectory()) await walk(entryPath, relativePath);
+      else if (info.isFile()) entries.push({ path: relativePath, bytes: await readFile(entryPath) });
       else throw new Error(`extension tree contains a non-file entry: ${entryPath}`);
     }
   };

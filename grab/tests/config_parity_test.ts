@@ -30,7 +30,7 @@ import {
 } from "../src/config.ts";
 import { equal } from "./support.ts";
 
-Deno.test("configuration defaults match the Python reference model", () => {
+test("configuration defaults match the Python reference model", () => {
   const config = new Config({ out_dir: "/test/output" });
   equal([
     config.reserved,
@@ -129,7 +129,7 @@ Deno.test("configuration defaults match the Python reference model", () => {
   ]);
 });
 
-Deno.test("asset extension sets preserve defaults and media opt-in", () => {
+test("asset extension sets preserve defaults and media opt-in", () => {
   const accepted = default_accept_exts();
   const media = media_exts();
   equal([accepted.has(".png"), accepted.has(".CSS"), accepted.has(".mp4")], [true, true, false]);
@@ -137,7 +137,7 @@ Deno.test("asset extension sets preserve defaults and media opt-in", () => {
   equal(new Config().asset_same_domain, false);
 });
 
-Deno.test("configuration helpers preserve tuning constants and millisecond truncation", () => {
+test("configuration helpers preserve tuning constants and millisecond truncation", () => {
   equal([
     DEFAULT_WORKERS,
     DEFAULT_ASSET_WORKERS,
@@ -167,7 +167,7 @@ Deno.test("configuration helpers preserve tuning constants and millisecond trunc
   equal([duration_ms(0), duration_ms(7_500), duration_ms(250), duration_ms(1.999)], [0, 7_500, 250, 1]);
 });
 
-Deno.test("configuration scope copies exclusions and hashes output-affecting options", () => {
+test("configuration scope copies exclusions and hashes output-affecting options", () => {
   const config = new Config({
     out_dir: "/out",
     scope_prefix: "/docs",
@@ -188,7 +188,7 @@ Deno.test("configuration scope copies exclusions and hashes output-affecting opt
   ], [true, true, true, true, true]);
 });
 
-Deno.test("configuration snapshots redact cookies and escape newline and backslash values", () => {
+test("configuration snapshots redact cookies and escape newline and backslash values", () => {
   const config = new Config({
     out_dir: "/out",
     cookies: "/private/token-bearing-cookies.txt",

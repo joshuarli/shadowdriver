@@ -2,25 +2,46 @@
   "name": "shadowdriver",
   "version": "0.1.0",
   "type": "module",
-  "packageManager": "pnpm@11.0.2",
-  "exports": "./mod.ts",
+  "packageManager": "pnpm@12.15.0",
+  "exports": {
+    ".": {
+      "types": "./dist/mod.d.ts",
+      "import": "./dist/mod.js"
+    },
+    "./protocol": {
+      "types": "./dist/src/protocol.generated.d.ts",
+      "import": "./dist/src/protocol.generated.js"
+    }
+  },
   "scripts": {
+    "build": "tsc --project tsconfig.build.json",
     "check": "pnpm run typecheck && pnpm run lint && pnpm run test",
-    "lint": "oxlint --deny-warnings src",
-    "test": "deno test --allow-net --allow-env --allow-read --allow-write --allow-run=unzip,ps --ignore=tests/browser tests",
-    "typecheck": "pnpm run protocol:check && pnpm run scripts:check && deno check mod.ts tests/*_test.ts tests/browser/*_test.ts && deno types > .deno.types.d.ts && tsrs --project tsconfig.json",
-    "protocol:generate": "deno run --allow-read --allow-write tools/generate_protocol.ts",
-    "protocol:check": "deno run --allow-read tools/generate_protocol.ts --check",
-    "scripts:generate": "deno run --allow-read --allow-write tools/generate_scripts.ts",
-    "scripts:check": "deno run --allow-read tools/generate_scripts.ts --check",
-    "test:browser": "deno test --allow-net --allow-env --allow-read --allow-write --allow-run --allow-sys tests/browser"
+    "lint": "oxlint --deny-warnings src tests tools",
+    "typecheck": "pnpm run protocol:check && pnpm run scripts:check && tsc --noEmit --project tsconfig.json",
+    "test": "pnpm run build && vitest run --config vitest.config.ts",
+    "test:browser": "vitest run --config vitest.browser.config.ts",
+    "protocol:generate": "node tools/generate_protocol.ts",
+    "protocol:check": "node tools/generate_protocol.ts --check",
+    "scripts:generate": "node tools/generate_scripts.ts",
+    "scripts:check": "node tools/generate_scripts.ts --check"
   },
   "dependencies": {
     "effect": "4.0.0"
   },
   "devDependencies": {
-    "oxlint": "1.83.0",
-    "oxlint-tsgolint": "7.0.2002",
-    "tsrs": "0.18.0-ts7.1.0-dev.20260929"
-  }
+    "@types/node": "26.6.5",
+    "@types/ws": "8.18.1",
+    "oxlint": "1.89.0",
+    "oxlint-tsgolint": "7.0.2005",
+    "typescript": "7.0.2",
+    "vitest": "5.0.5",
+    "ws": "8.22.0"
+  },
+  "engines": {
+    "node": ">=26.12.0"
+  },
+  "types": "./dist/mod.d.ts",
+  "files": [
+    "dist"
+  ]
 }

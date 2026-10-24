@@ -1,3 +1,4 @@
+import { node_make_temp_dir, node_remove } from "./support.ts";
 import { cli_error_message, dispatch_database_command, dispatch_follow_command, main, run_cli, scan_scopes } from "../src/main.ts";
 import type { CommandEffects } from "../src/main.ts";
 import { parse_args } from "../src/cli.ts";
@@ -9,13 +10,13 @@ function assert(value: unknown, message = "assertion failed"): asserts value {
   if (!value) throw new Error(message);
 }
 
-Deno.test("CLI reports rate-limit target and clamped retry delay", () => {
+test("CLI reports rate-limit target and clamped retry delay", () => {
   assert(cli_error_message(new RateLimitError("Db706nYIUZk", 120)) === "rate-limited fetching Db706nYIUZk (retry after 2.0 minutes)");
   assert(cli_error_message(new RateLimitError("", null)) === "rate-limited by Instagram (retry after 15.0 minutes)");
   assert(cli_error_message(new Error("ordinary failure")) === "ordinary failure");
 });
 
-Deno.test("CLI exits nonzero for rate limits and reserves 130 for cancellation", async () => {
+test("CLI exits nonzero for rate limits and reserves 130 for cancellation", async () => {
   const reports: string[] = [];
   const status = await run_cli(async () => { throw new RateLimitError("POST1", 120); }, new AbortController().signal, (message) => reports.push(message));
   assert(status === 1 && reports[0] === "rate-limited fetching POST1 (retry after 2.0 minutes)");
@@ -26,7 +27,7 @@ Deno.test("CLI exits nonzero for rate limits and reserves 130 for cancellation",
   assert(cancelled === 130 && cancelled_reports.length === 0);
 });
 
-Deno.test("CLI reports a busy browser to stderr without a traceback and exits nonzero", async () => {
+test("CLI reports a busy browser to stderr without a traceback and exits nonzero", async () => {
   const reports: string[] = [];
   const original_error = console.error;
   console.error = (...values: unknown[]) => { reports.push(values.join(" ")); };
@@ -41,14 +42,14 @@ Deno.test("CLI reports a busy browser to stderr without a traceback and exits no
   assert(JSON.stringify(reports) === JSON.stringify(["isolated browser is already controlled by another ig command"]));
 });
 
-Deno.test("update handles an empty database without opening a browser", async () => {
-  const directory = await Deno.makeTempDir();
-  const original_directory = Deno.cwd();
+test("update handles an empty database without opening a browser", async () => {
+  const directory = await node_make_temp_dir();
+  const original_directory = process.cwd();
   const logs: string[] = [];
   const original_log = console.log;
   console.log = (...values: unknown[]) => { logs.push(values.join(" ")); };
   try {
-    Deno.chdir(directory);
+    process.chdir(directory);
     await main(["update"]);
     assert(logs.length === 3);
     assert(logs[0]?.includes("no profiles scanned yet"));
@@ -56,13 +57,13 @@ Deno.test("update handles an empty database without opening a browser", async ()
     assert(logs[2]?.includes("all posts are complete"));
   } finally {
     console.log = original_log;
-    Deno.chdir(original_directory);
-    await Deno.remove(directory, { recursive: true });
+    process.chdir(original_directory);
+    await node_remove(directory, { recursive: true });
   }
 });
 
-Deno.test("get-following prints cached current usernames without opening a browser", async () => {
-  const directory = await Deno.makeTempDir();
+test("get-following prints cached current usernames without opening a browser", async () => {
+  const directory = await node_make_temp_dir();
   const db = init_db(`${directory}/instagram.db`);
   save_following(db, "source", [
     { username: "alice", user_id: "1", full_name: "", is_private: false, profile_pic_url: "" },
@@ -72,12 +73,12 @@ Deno.test("get-following prints cached current usernames without opening a brows
     { username: "bob", user_id: "2", full_name: "", is_private: false, profile_pic_url: "" },
   ]);
   db.close();
-  const original_directory = Deno.cwd();
+  const original_directory = process.cwd();
   const logs: string[] = [];
   const original_log = console.log;
   console.log = (...values: unknown[]) => { logs.push(values.join(" ")); };
   try {
-    Deno.chdir(directory);
+    process.chdir(directory);
     await main(["get-following", "@source"]);
     assert(JSON.stringify(logs) === JSON.stringify(["bob"]));
     logs.length = 0;
@@ -85,23 +86,23 @@ Deno.test("get-following prints cached current usernames without opening a brows
     assert(JSON.stringify(logs) === JSON.stringify(["bob"]));
   } finally {
     console.log = original_log;
-    Deno.chdir(original_directory);
-    await Deno.remove(directory, { recursive: true });
+    process.chdir(original_directory);
+    await node_remove(directory, { recursive: true });
   }
 });
 
-Deno.test("import-db command imports the named source into the current database", async () => {
-  const directory = await Deno.makeTempDir();
+test("import-db command imports the named source into the current database", async () => {
+  const directory = await node_make_temp_dir();
   const source = init_db(`${directory}/source.db`);
   source.exec(`INSERT INTO post(shortid,username,post_type,scraped_at) VALUES('POST1','alice','image',1);
     INSERT INTO profile_post(username,saved,shortid,seen_at,seq) VALUES('alice',0,'POST1',1,0);`);
   source.close();
-  const original_directory = Deno.cwd();
+  const original_directory = process.cwd();
   const logs: string[] = [];
   const original_log = console.log;
   console.log = (...values: unknown[]) => { logs.push(values.join(" ")); };
   try {
-    Deno.chdir(directory);
+    process.chdir(directory);
     await main(["import-db", `${directory}/source.db`]);
     const imported = init_db(`${directory}/instagram.db`);
     try { assert(imported.prepare("SELECT username FROM profile_post WHERE shortid='POST1'").get()?.username === "alice"); }
@@ -109,12 +110,12 @@ Deno.test("import-db command imports the named source into the current database"
     assert(JSON.parse(logs[0] ?? "{}").profile_post === 1);
   } finally {
     console.log = original_log;
-    Deno.chdir(original_directory);
-    await Deno.remove(directory, { recursive: true });
+    process.chdir(original_directory);
+    await node_remove(directory, { recursive: true });
   }
 });
 
-Deno.test("CLI routes scan, get, get-post, follow, and build to their command handlers", async () => {
+test("CLI routes scan, get, get-post, follow, and build to their command handlers", async () => {
   const db = init_db(":memory:");
   const calls: string[] = [];
   const effects: CommandEffects = {
@@ -138,7 +139,7 @@ Deno.test("CLI routes scan, get, get-post, follow, and build to their command ha
   } finally { db.close(); }
 });
 
-Deno.test("scan selects the Python reference profile, saved, and update-rescan scopes", () => {
+test("scan selects the Python reference profile, saved, and update-rescan scopes", () => {
   const db = init_db(":memory:");
   try {
     save_profile_shortids(db, { username: "alice", saved: "profile" }, ["POST1"]);

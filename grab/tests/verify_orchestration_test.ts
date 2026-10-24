@@ -1,3 +1,4 @@
+import { node_mkdir, node_read_file_info, node_remove, node_write_text_file } from "./support.ts";
 import { DatabaseSync } from "node:sqlite";
 import { BrowserError, HookFailurePolicy, HookPhase, Pool, RenderError, RenderPolicy, ScriptHook, VisualStabilityMode } from "shadowdriver";
 import type { NetworkObservation, PageFingerprint } from "shadowdriver";
@@ -24,7 +25,7 @@ const fingerprint: PageFingerprint = {
   text_truncated: false,
 };
 
-Deno.test("verification fingerprint parsing preserves u64 simhash and rejects incomplete or out-of-range values", () => {
+test("verification fingerprint parsing preserves u64 simhash and rejects incomplete or out-of-range values", () => {
   const encoded = fingerprint_json({ ...fingerprint, visible_text_simhash: 18_446_744_073_709_551_615n });
   const parsed = verify.fingerprint_from_json(encoded);
   assert(parsed !== null);
@@ -38,7 +39,7 @@ Deno.test("verification fingerprint parsing preserves u64 simhash and rejects in
   equal(verify.fingerprint_from_json(encoded.replace('"link_count":1', '"link_count":18446744073709551616')), null);
 });
 
-Deno.test("verification classification ranks external requests and local rendering failures", () => {
+test("verification classification ranks external requests and local rendering failures", () => {
   equal(verify.classify_replay(fingerprint, { ...fingerprint, visible_text_bytes: 800 }, [], []), {
     failure_kind: null, failure_reason: "",
   });
@@ -52,7 +53,7 @@ Deno.test("verification classification ranks external requests and local renderi
   equal(verify.gross_visible_content_loss({ ...fingerprint, visible_text_bytes: 200 }, { ...fingerprint, visible_text_bytes: 120 }), false);
 });
 
-Deno.test("verification egress and local-resource evidence is sorted, deduplicated, and bounded", () => {
+test("verification egress and local-resource evidence is sorted, deduplicated, and bounded", () => {
   const observations = [
     network("https://b.example.test/", "Image", null, true, "network_access_policy"),
     network("https://a.example.test/", "Image", null, true, "network_access_policy"),
@@ -72,7 +73,7 @@ Deno.test("verification egress and local-resource evidence is sorted, deduplicat
   equal(verify.unique_limited(["b", "a", "b"]), ["a", "b"]);
 });
 
-Deno.test("verification mirror paths decode once and reject traversal", async () => {
+test("verification mirror paths decode once and reject traversal", async () => {
   equal(verify.safe_mirror_relative("folder/a%20b.html"), "folder/a b.html");
   equal(verify.safe_mirror_relative("folder/a%252Fb.html"), "folder/a%2Fb.html");
   equal(verify.safe_mirror_relative("/index.html"), "index.html");
@@ -84,7 +85,7 @@ Deno.test("verification mirror paths decode once and reject traversal", async ()
   equal(verify.content_type_for("photo.bin"), "application/octet-stream");
 });
 
-Deno.test("verification replay URLs, simhash, diagnostics JSON, and printed report match the CLI contract", () => {
+test("verification replay URLs, simhash, diagnostics JSON, and printed report match the CLI contract", () => {
   const origin = "http://127.0.0.1:9";
   equal(verify.replay_url(origin, ""), `${origin}/index.html`);
   equal(verify.replay_url(origin, "nested/page.html"), `${origin}/nested/page.html`);
@@ -110,7 +111,7 @@ Deno.test("verification replay URLs, simhash, diagnostics JSON, and printed repo
   assert(lines.at(-1) === "Verification: 1 checked, 0 passed, 1 failed");
 });
 
-Deno.test("verify replays captured pages, stores browser evidence, and reports blocked requests", async () => {
+test("verify replays captured pages, stores browser evidence, and reports blocked requests", async () => {
   const root = await make_root("grab-verify-parity");
   const originalCreate = Pool.create;
   const defaultHook = new ScriptHook("pool-default", HookPhase.DOCUMENT_START, "1;", HookFailurePolicy.CONTINUE);
@@ -142,7 +143,7 @@ Deno.test("verify replays captured pages, stores browser evidence, and reports b
     equal(options[0]?.common.visual_stability, VisualStabilityMode.LAYOUT_ONLY);
     equal(options[0]?.backend.stealth, true);
     assert(options[0]?.backend.profile_dir !== root);
-    assert(!(await Deno.stat(String(options[0]?.backend.profile_dir)).then(() => true).catch(() => false)));
+    assert(!(await node_read_file_info(String(options[0]?.backend.profile_dir)).then(() => true).catch(() => false)));
     const db = new DatabaseSync(`${root}/_grab/state.db`, { readOnly: true });
     try {
       equal(db.prepare("SELECT status,pages_checked,pages_passed,pages_failed FROM verification_runs").get(), {
@@ -154,10 +155,10 @@ Deno.test("verify replays captured pages, stores browser evidence, and reports b
       assert(String(row?.diagnostics_json).includes('"text_exact":true'));
       equal(db.prepare("SELECT generation,verification_run_id FROM browser_sessions").get(), { generation: 1, verification_run_id: 1 });
     } finally { db.close(); }
-  } finally { Pool.create = originalCreate; await Deno.remove(root, { recursive: true }); }
+  } finally { Pool.create = originalCreate; await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("verify records pages without fingerprints without replaying them", async () => {
+test("verify records pages without fingerprints without replaying them", async () => {
   const root = await make_root("grab-verify-no-fingerprint");
   const originalCreate = Pool.create;
   const pool = new FakePool(fingerprint, []);
@@ -176,10 +177,10 @@ Deno.test("verify records pages without fingerprints without replaying them", as
       });
     }
     finally { db.close(); }
-  } finally { Pool.create = originalCreate; await Deno.remove(root, { recursive: true }); }
+  } finally { Pool.create = originalCreate; await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("verify closes a failed run when Chromium cannot start", async () => {
+test("verify closes a failed run when Chromium cannot start", async () => {
   const root = await make_root("grab-verify-startup-failure");
   const originalCreate = Pool.create;
   try {
@@ -195,10 +196,10 @@ Deno.test("verify closes a failed run when Chromium cannot start", async () => {
         status: "failed", pages_checked: 0, pages_passed: 0, pages_failed: 1,
       });
     } finally { db.close(); }
-  } finally { Pool.create = originalCreate; await Deno.remove(root, { recursive: true }); }
+  } finally { Pool.create = originalCreate; await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("verify keeps diagnostics from a failed render and closes the run", async () => {
+test("verify keeps diagnostics from a failed render and closes the run", async () => {
   const root = await make_root("grab-verify-render-error");
   const originalCreate = Pool.create;
   const blockedUrl = "https://outside.test/pixel.png";
@@ -221,14 +222,14 @@ Deno.test("verify keeps diagnostics from a failed render and closes the run", as
     const db = new DatabaseSync(`${root}/_grab/state.db`, { readOnly: true });
     try { equal(db.prepare("SELECT status,pages_failed FROM verification_runs").get(), { status: "failed", pages_failed: 1 }); }
     finally { db.close(); }
-  } finally { Pool.create = originalCreate; await Deno.remove(root, { recursive: true }); }
+  } finally { Pool.create = originalCreate; await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("verify errors on missing captured pages without creating state", async () => {
+test("verify errors on missing captured pages without creating state", async () => {
   const root = await make_root("grab-verify-empty");
   try {
     await rejects(() => verify.verify(root, null), (error) => error instanceof verify.VerifyError && error.message.includes("no state.db found"));
-    await Deno.mkdir(`${root}/_grab`, { recursive: true });
+    await node_mkdir(`${root}/_grab`, { recursive: true });
     const state = new Seen(0);
     state.open(`${root}/_grab/state.db`);
     state.close();
@@ -236,10 +237,10 @@ Deno.test("verify errors on missing captured pages without creating state", asyn
     const db = new DatabaseSync(`${root}/_grab/state.db`, { readOnly: true });
     try { equal(db.prepare("SELECT COUNT(*) AS count FROM verification_runs").get(), { count: 0 }); }
     finally { db.close(); }
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("verify selects captured pages by canonical URL, mirror path, and bare host URL", async () => {
+test("verify selects captured pages by canonical URL, mirror path, and bare host URL", async () => {
   const root = await make_root("grab-verify-selection");
   const originalCreate = Pool.create;
   const requested: string[] = [];
@@ -260,17 +261,17 @@ Deno.test("verify selects captured pages by canonical URL, mirror path, and bare
     }
     equal(requested, ["about/index.html", "about/index.html", "about/index.html"]);
     equal(pool.rendered.length, 3);
-  } finally { Pool.create = originalCreate; await Deno.remove(root, { recursive: true }); }
+  } finally { Pool.create = originalCreate; await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("verify replay server is loopback only, serves mirror files, and stops cleanly", async () => {
+test("verify replay server is loopback only, serves mirror files, and stops cleanly", async () => {
   const root = await make_root("grab-verify-server");
   try {
-    await Deno.writeTextFile(`${root}/index.html`, "<html>root</html>");
-    await Deno.mkdir(`${root}/nested`);
-    await Deno.writeTextFile(`${root}/nested/index.html`, "<html>nested</html>");
-    await Deno.writeTextFile(`${root}/app.css`, "body{}");
-    const server = verify.MirrorServer.start(root);
+    await node_write_text_file(`${root}/index.html`, "<html>root</html>");
+    await node_mkdir(`${root}/nested`);
+    await node_write_text_file(`${root}/nested/index.html`, "<html>nested</html>");
+    await node_write_text_file(`${root}/app.css`, "body{}");
+    const server = await verify.MirrorServer.start(root);
     assert(server.origin.startsWith("http://127.0.0.1:"));
     try {
       equal(await (await fetch(`${server.origin}/`)).text(), "<html>root</html>");
@@ -284,7 +285,7 @@ Deno.test("verify replay server is loopback only, serves mirror files, and stops
       const head = await fetch(`${server.origin}/app.css`, { method: "HEAD" });
       equal(await head.text(), "");
     } finally { await server.stop(); await server.stop(); }
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
 class FakePool {
@@ -340,10 +341,10 @@ function fingerprint_json(value: PageFingerprint): string {
 }
 
 async function make_root(prefix: string): Promise<string> {
-  const parent = `${Deno.cwd()}/../.work/tmp`;
-  await Deno.mkdir(parent, { recursive: true });
+  const parent = `${process.cwd()}/../.work/tmp`;
+  await node_mkdir(parent, { recursive: true });
   const root = `${parent}/${prefix}-${crypto.randomUUID()}`;
-  await Deno.mkdir(root, { recursive: false });
+  await node_mkdir(root, { recursive: false });
   return root;
 }
 

@@ -1,3 +1,4 @@
+import { node_make_temp_dir, node_mkdir, node_read_directory, node_read_file, node_read_file_info, node_remove, node_write_file, node_write_text_file } from "./support.ts";
 import { init_db } from "../src/db.ts";
 import { atomic_write, download_bytes, save_post } from "../src/save_post.ts";
 import { InstagramHttpError, RateLimitError } from "../src/errors.ts";
@@ -19,10 +20,10 @@ const post = {
   caption: "caption",
 };
 
-Deno.test("AV mux writes an MP4 temporary output and atomically promotes it", async () => {
-  const directory = await Deno.makeTempDir();
+test("AV mux writes an MP4 temporary output and atomically promotes it", async () => {
+  const directory = await node_make_temp_dir();
   const destination = `${directory}/out.mp4`;
-  await Deno.writeTextFile(destination, "old output");
+  await node_write_text_file(destination, "old output");
   let output_path = "";
   let input_paths: string[] = [];
   try {
@@ -32,25 +33,25 @@ Deno.test("AV mux writes an MP4 temporary output and atomically promotes it", as
       output_path = args.at(-1)!;
       assert(output_path.endsWith("/output.mp4"));
       assert(output_path.includes("/.out.mp4.mux."));
-      await Deno.writeFile(output_path, mp4);
+      await node_write_file(output_path, mp4);
     });
 
     assert(input_paths.every((path) => path.endsWith(".mp4")));
-    assert((await Deno.readFile(destination)).join(",") === mp4.join(","));
-    const entries = await Array.fromAsync(Deno.readDir(directory));
+    assert((await node_read_file(destination)).join(",") === mp4.join(","));
+    const entries = await Array.fromAsync(node_read_directory(directory));
     assert(JSON.stringify(entries.map((entry) => entry.name).sort()) === JSON.stringify(["out.mp4"]));
-  } finally { await Deno.remove(directory, { recursive: true }); }
+  } finally { await node_remove(directory, { recursive: true }); }
 });
 
-Deno.test("atomic file writes remove their staging file after a failed replacement", async () => {
-  const directory = await Deno.makeTempDir();
+test("atomic file writes remove their staging file after a failed replacement", async () => {
+  const directory = await node_make_temp_dir();
   const destination = `${directory}/target`;
-  await Deno.mkdir(destination);
+  await node_mkdir(destination);
   let rejected = false;
   try { await atomic_write(destination, new Uint8Array([1])); }
   catch { rejected = true; }
   assert(rejected);
-  const entries = await Array.fromAsync(Deno.readDir(directory));
+  const entries = await Array.fromAsync(node_read_directory(directory));
   assert(JSON.stringify(entries.map((entry) => entry.name)) === JSON.stringify(["target"]));
 });
 
@@ -61,7 +62,7 @@ async function with_fetch<A>(implementation: typeof fetch, operation: () => Prom
   finally { globalThis.fetch = original; }
 }
 
-Deno.test("direct CDN downloads retry transient transport errors", async () => {
+test("direct CDN downloads retry transient transport errors", async () => {
   let attempts = 0;
   await with_fetch(async () => {
     attempts++;
@@ -74,13 +75,13 @@ Deno.test("direct CDN downloads retry transient transport errors", async () => {
   assert(attempts === 2);
 });
 
-Deno.test("failed media validation preserves an existing destination", async () => {
+test("failed media validation preserves an existing destination", async () => {
   const db = init_db(":memory:");
-  const directory = await Deno.makeTempDir();
+  const directory = await node_make_temp_dir();
   const destination = `${directory}/by-profile/alice/POST1.jpg`;
   try {
-    await Deno.mkdir(`${directory}/by-profile/alice`, { recursive: true });
-    await Deno.writeFile(destination, image);
+    await node_mkdir(`${directory}/by-profile/alice`, { recursive: true });
+    await node_write_file(destination, image);
     let rejected = false;
     try {
       await save_post(db, post, {
@@ -91,9 +92,9 @@ Deno.test("failed media validation preserves an existing destination", async () 
       });
     } catch { rejected = true; }
     assert(rejected);
-    assert((await Deno.readFile(destination)).join(",") === image.join(","));
-    assert(JSON.stringify((await Array.fromAsync(Deno.readDir(`${directory}/by-profile/alice`))).map((entry) => entry.name)) === JSON.stringify(["POST1.jpg"]));
-  } finally { db.close(); await Deno.remove(directory, { recursive: true }); }
+    assert((await node_read_file(destination)).join(",") === image.join(","));
+    assert(JSON.stringify((await Array.fromAsync(node_read_directory(`${directory}/by-profile/alice`))).map((entry) => entry.name)) === JSON.stringify(["POST1.jpg"]));
+  } finally { db.close(); await node_remove(directory, { recursive: true }); }
 });
 
 function video_url(tag: string): string {
@@ -101,9 +102,9 @@ function video_url(tag: string): string {
   return `https://cdninstagram.com/video.mp4?efg=${metadata.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "")}`;
 }
 
-Deno.test("post save stages media, commits metadata, and promotes to the scoped path", async () => {
+test("post save stages media, commits metadata, and promotes to the scoped path", async () => {
   const db = init_db(":memory:");
-  const directory = await Deno.makeTempDir();
+  const directory = await node_make_temp_dir();
   try {
     await save_post(db, post, {
       media_dir: directory,
@@ -111,30 +112,30 @@ Deno.test("post save stages media, commits metadata, and promotes to the scoped 
       captured_bodies: new Map([[post.media_urls[0]!, image]]),
     });
     const destination = `${directory}/by-profile/alice/POST1.jpg`;
-    assert((await Deno.readFile(destination)).join(",") === image.join(","));
+    assert((await node_read_file(destination)).join(",") === image.join(","));
     assert(db.prepare("SELECT caption FROM post WHERE shortid='POST1'").get()?.caption === "caption");
     assert(db.prepare("SELECT username FROM profile_post WHERE shortid='POST1'").get()?.username === "alice");
-    assert((await Array.fromAsync(Deno.readDir(directory + "/by-profile/alice"))).length === 1);
+    assert((await Array.fromAsync(node_read_directory(directory + "/by-profile/alice"))).length === 1);
   } finally { db.close(); }
 });
 
-Deno.test("invalid downloaded media leaves the database and staged directory unchanged", async () => {
+test("invalid downloaded media leaves the database and staged directory unchanged", async () => {
   const db = init_db(":memory:");
-  const directory = await Deno.makeTempDir();
+  const directory = await node_make_temp_dir();
   try {
     let rejected = false;
     try { await save_post(db, post, { media_dir: directory, captured_bodies: new Map([[post.media_urls[0]!, new Uint8Array([1, 2, 3])]]) }); }
     catch { rejected = true; }
     assert(rejected);
     assert(db.prepare("SELECT 1 FROM post WHERE shortid='POST1'").get() === undefined);
-    assert(await Deno.stat(`${directory}/by-profile/alice/POST1.jpg`).then(() => false, () => true));
-    assert(await Deno.stat(`${directory}/by-profile/alice`).then(() => false, () => true));
+    assert(await node_read_file_info(`${directory}/by-profile/alice/POST1.jpg`).then(() => false, () => true));
+    assert(await node_read_file_info(`${directory}/by-profile/alice`).then(() => false, () => true));
   } finally { db.close(); }
 });
 
-Deno.test("one failed carousel download prevents promotion of successful sibling media", async () => {
+test("one failed carousel download prevents promotion of successful sibling media", async () => {
   const db = init_db(":memory:");
-  const directory = await Deno.makeTempDir();
+  const directory = await node_make_temp_dir();
   const carousel = { ...post, post_type: "carousel" as const, media_urls: [post.media_urls[0]!, post.media_urls[0]!.replace("image.jpg", "second.jpg")] };
   try {
     let rejected = false;
@@ -146,14 +147,14 @@ Deno.test("one failed carousel download prevents promotion of successful sibling
     } catch (error) { rejected = error instanceof AggregateError; }
     assert(rejected);
     assert(db.prepare("SELECT 1 FROM post WHERE shortid='POST1'").get() === undefined);
-    assert(await Deno.stat(`${directory}/by-profile/alice/POST1_1.jpg`).then(() => false, () => true));
-    assert(await Deno.stat(`${directory}/by-profile/alice/POST1_2.jpg`).then(() => false, () => true));
+    assert(await node_read_file_info(`${directory}/by-profile/alice/POST1_1.jpg`).then(() => false, () => true));
+    assert(await node_read_file_info(`${directory}/by-profile/alice/POST1_2.jpg`).then(() => false, () => true));
   } finally { db.close(); }
 });
 
-Deno.test("failed browser media fetch falls back to the CDN with the Instagram referer", async () => {
+test("failed browser media fetch falls back to the CDN with the Instagram referer", async () => {
   const db = init_db(":memory:");
-  const directory = await Deno.makeTempDir();
+  const directory = await node_make_temp_dir();
   let requested = "";
   await with_fetch(async (input, init) => {
     requested = String(input);
@@ -168,10 +169,10 @@ Deno.test("failed browser media fetch falls back to the CDN with the Instagram r
     } finally { db.close(); }
   });
   assert(requested === post.media_urls[0]);
-  assert((await Deno.readFile(`${directory}/by-profile/alice/POST1.jpg`)).join(",") === image.join(","));
+  assert((await node_read_file(`${directory}/by-profile/alice/POST1.jpg`)).join(",") === image.join(","));
 });
 
-Deno.test("browser fetch HTTP 429 does not retry through the CDN", async () => {
+test("browser fetch HTTP 429 does not retry through the CDN", async () => {
   const db = init_db(":memory:");
   let requests = 0;
   let reported: unknown;
@@ -189,9 +190,9 @@ Deno.test("browser fetch HTTP 429 does not retry through the CDN", async () => {
   db.close();
 });
 
-Deno.test("selected complete captured video saves without ffmpeg or a CDN request", async () => {
+test("selected complete captured video saves without ffmpeg or a CDN request", async () => {
   const db = init_db(":memory:");
-  const directory = await Deno.makeTempDir();
+  const directory = await node_make_temp_dir();
   const selected = video_url("clips.720p");
   const old = video_url("clips.1080p").replace("video.mp4", "old.mp4");
   const capture = new SegmentCapture();
@@ -202,12 +203,12 @@ Deno.test("selected complete captured video saves without ffmpeg or a CDN reques
     await save_video_post_media({ evaluate: async () => [] } as never, db, post, {
       media_dir: directory, hq_video: false, capture, bases_before: new Set([old]),
     });
-    assert((await Deno.readFile(`${directory}/by-profile/alice/VID1.mp4`)).join(",") === mp4.join(","));
+    assert((await node_read_file(`${directory}/by-profile/alice/VID1.mp4`)).join(",") === mp4.join(","));
     assert(db.prepare("SELECT post_type FROM post WHERE shortid='VID1'").get()?.post_type === "video");
   } finally { db.close(); }
 });
 
-Deno.test("HQ 429 stops video saving without falling back to the selected CDN URL", async () => {
+test("HQ 429 stops video saving without falling back to the selected CDN URL", async () => {
   const db = init_db(":memory:");
   const selected = video_url("clips.720p");
   const post = { shortid: "VID1", username: "alice", caption: null, post_type: "video" as const, media_urls: [selected] };
@@ -226,9 +227,9 @@ Deno.test("HQ 429 stops video saving without falling back to the selected CDN UR
   db.close();
 });
 
-Deno.test("HQ mux saves the selected video track and persists its URL", async () => {
+test("HQ mux saves the selected video track and persists its URL", async () => {
   const db = init_db(":memory:");
-  const directory = await Deno.makeTempDir();
+  const directory = await node_make_temp_dir();
   const selected = video_url("clips.720p");
   const video_track = "https://cdn.example/hq-video.mp4";
   const audio_track = "https://cdn.example/hq-audio.mp4";
@@ -241,7 +242,7 @@ Deno.test("HQ mux saves the selected video track and persists its URL", async ()
     ],
   };
   const video_post = { shortid: "VID1", username: "alice", caption: "caption", post_type: "video" as const, media_urls: [selected] };
-  const execute = async (_binary: string, args: readonly string[]) => { await Deno.writeFile(args.at(-1)!, mp4); };
+  const execute = async (_binary: string, args: readonly string[]) => { await node_write_file(args.at(-1)!, mp4); };
   try {
     await with_fetch(async (input) => {
       const url = String(input);
@@ -251,13 +252,13 @@ Deno.test("HQ mux saves the selected video track and persists its URL", async ()
     }, async () => await save_video_post_media(tab as never, db, video_post, { media_dir: directory, mux_download: { execute } }));
     assert(requests.length === 3 && requests.includes(video_track) && requests.includes(audio_track));
     assert(db.prepare("SELECT url FROM media WHERE shortid='VID1' AND idx=0").get()?.url === video_track);
-    assert((await Deno.readFile(`${directory}/by-profile/alice/VID1.mp4`)).join(",") === mp4.join(","));
+    assert((await node_read_file(`${directory}/by-profile/alice/VID1.mp4`)).join(",") === mp4.join(","));
   } finally { db.close(); }
 });
 
-Deno.test("HQ mux process failure falls back to the original selected MP4", async () => {
+test("HQ mux process failure falls back to the original selected MP4", async () => {
   const db = init_db(":memory:");
-  const directory = await Deno.makeTempDir();
+  const directory = await node_make_temp_dir();
   const selected = video_url("clips.720p");
   const video_track = "https://cdn.example/hq-video.mp4";
   const audio_track = "https://cdn.example/hq-audio.mp4";
@@ -282,13 +283,13 @@ Deno.test("HQ mux process failure falls back to the original selected MP4", asyn
     }));
     assert(requested.length === 4 && requested.includes(video_track) && requested.includes(audio_track) && requested.includes(selected));
     assert(db.prepare("SELECT url FROM media WHERE shortid='VID1' AND idx=0").get()?.url === selected);
-    assert((await Deno.readFile(`${directory}/by-profile/alice/VID1.mp4`)).join(",") === mp4.join(","));
+    assert((await node_read_file(`${directory}/by-profile/alice/VID1.mp4`)).join(",") === mp4.join(","));
   } finally { db.close(); }
 });
 
-Deno.test("non-rate-limit HQ lookup failure falls back to the selected MP4", async () => {
+test("non-rate-limit HQ lookup failure falls back to the selected MP4", async () => {
   const db = init_db(":memory:");
-  const directory = await Deno.makeTempDir();
+  const directory = await node_make_temp_dir();
   const selected = video_url("clips.720p");
   const post = { shortid: "VID1", username: "alice", caption: null, post_type: "video" as const, media_urls: [selected] };
   let requests = 0;
@@ -305,13 +306,13 @@ Deno.test("non-rate-limit HQ lookup failure falls back to the selected MP4", asy
       return String(input).includes("/api/v1/media/") ? new Response("{}", { status: 404 }) : new Response(mp4);
     }, async () => await save_video_post_media(tab as never, db, post, { media_dir: directory }));
     assert(requests === 2);
-    assert((await Deno.readFile(`${directory}/by-profile/alice/VID1.mp4`)).join(",") === mp4.join(","));
+    assert((await node_read_file(`${directory}/by-profile/alice/VID1.mp4`)).join(",") === mp4.join(","));
   } finally { db.close(); }
 });
 
-Deno.test("captured segment mux failure falls back to the selected CDN video", async () => {
+test("captured segment mux failure falls back to the selected CDN video", async () => {
   const db = init_db(":memory:");
-  const directory = await Deno.makeTempDir();
+  const directory = await node_make_temp_dir();
   const selected = video_url("clips.720p");
   const audio = video_url("dash.audio").replace("video.mp4", "audio.mp4");
   const capture = new SegmentCapture();
@@ -330,11 +331,11 @@ Deno.test("captured segment mux failure falls back to the selected CDN video", a
     });
     });
     assert(requested.length === 1 && requested[0] === selected, requested.join(", "));
-    assert((await Deno.readFile(`${directory}/by-profile/alice/VID1.mp4`)).join(",") === mp4.join(","));
+    assert((await node_read_file(`${directory}/by-profile/alice/VID1.mp4`)).join(",") === mp4.join(","));
   } finally { db.close(); }
 });
 
-Deno.test("CDN mux 429 propagates without retrying the video as a plain download", async () => {
+test("CDN mux 429 propagates without retrying the video as a plain download", async () => {
   const db = init_db(":memory:");
   const selected = video_url("clips.720p");
   const audio = video_url("dash.audio").replace("video.mp4", "audio.mp4");
@@ -356,9 +357,9 @@ Deno.test("CDN mux 429 propagates without retrying the video as a plain download
   } finally { db.close(); }
 });
 
-Deno.test("CDN mux process failure falls back to a plain selected-video download", async () => {
+test("CDN mux process failure falls back to a plain selected-video download", async () => {
   const db = init_db(":memory:");
-  const directory = await Deno.makeTempDir();
+  const directory = await node_make_temp_dir();
   const selected = video_url("clips.720p");
   const audio = video_url("dash.audio").replace("video.mp4", "audio.mp4");
   const video_post = { shortid: "VID1", username: "alice", caption: null, post_type: "video" as const, media_urls: [selected] };
@@ -374,11 +375,11 @@ Deno.test("CDN mux process failure falls back to a plain selected-video download
     });
     assert(requested.length === 3 && requested[0] === selected && requested[1] === audio && requested[2] === selected, requested.join(", "));
     assert(db.prepare("SELECT url FROM media WHERE shortid='VID1' AND idx=0").get()?.url === selected);
-    assert((await Deno.readFile(`${directory}/by-profile/alice/VID1.mp4`)).join(",") === mp4.join(","));
+    assert((await node_read_file(`${directory}/by-profile/alice/VID1.mp4`)).join(",") === mp4.join(","));
   } finally { db.close(); }
 });
 
-Deno.test("mux waits for the already-started sibling download after a 429", async () => {
+test("mux waits for the already-started sibling download after a 429", async () => {
   let start_audio: (() => void) | undefined;
   let release_audio: (() => void) | undefined;
   const audio_started = new Promise<void>((resolve) => { start_audio = resolve; });
@@ -402,7 +403,7 @@ Deno.test("mux waits for the already-started sibling download after a 429", asyn
   });
 });
 
-Deno.test("mux leaves a queued sibling unstarted after a 429", async () => {
+test("mux leaves a queued sibling unstarted after a 429", async () => {
   const requested: string[] = [];
   await with_fetch(async (input) => {
     requested.push(String(input));

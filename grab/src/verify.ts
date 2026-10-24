@@ -1,3 +1,8 @@
+import * as fsSync from "node:fs";
+import { is_system_error } from "./system_error.ts";
+import * as fs from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import { once } from "node:events";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import {
   BrowserCommonOptions,
@@ -160,12 +165,12 @@ export async function mirror_response(root: string, method: string, target: stri
   for (const local of candidates) {
     try {
       const path = await mirrorPath(root, local);
-      const info = await Deno.lstat(path);
-      if (!info.isFile || info.isSymlink) continue;
-      const body = await Deno.readFile(path);
+      const info = await fs.lstat(path);
+      if (!info.isFile() || info.isSymbolicLink()) continue;
+      const body = await fs.readFile(path);
       return { content_type: content_type_for(local), body };
     } catch (error) {
-      if (error instanceof VerifyError || error instanceof Deno.errors.NotFound || error instanceof Deno.errors.IsADirectory) continue;
+      if (error instanceof VerifyError || is_system_error(error, "ENOENT") || is_system_error(error, "EISDIR")) continue;
       if (error instanceof Error && error.name === "UnsafeMirrorPathError") continue;
       throw error;
     }
@@ -188,25 +193,35 @@ export function is_loopback_address(host: string): boolean {
 
 export class MirrorServer {
   readonly origin: string;
-  readonly #server: Deno.HttpServer;
+  readonly #server: Server;
+  #stopPromise: Promise<void> | undefined;
 
-  private constructor(server: Deno.HttpServer) {
+  private constructor(server: Server) {
     this.#server = server;
-    if (server.addr.transport !== "tcp") throw new VerifyError("replay server did not bind TCP");
-    this.origin = `http://127.0.0.1:${server.addr.port}`;
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new VerifyError("replay server did not bind TCP");
+    this.origin = `http://127.0.0.1:${address.port}`;
   }
 
-  static start(root: string): MirrorServer {
-    const server = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, async (request) => {
+  static async start(root: string): Promise<MirrorServer> {
+    const server = createServer((incoming, outgoing) => { void (async () => {
+      const request = new Request(`http://${incoming.headers.host ?? "127.0.0.1"}${incoming.url ?? "/"}`, { method: incoming.method ?? "GET" });
       const served = await mirror_response(root, request.method, new URL(request.url).pathname);
-      if (served === null) return new Response("not found\n", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
+      if (served === null) { outgoing.writeHead(404, { "content-type": "text/plain; charset=utf-8" }); outgoing.end("not found\n"); return; }
       const body = request.method === "HEAD" ? null : new Uint8Array(served.body);
-      return new Response(body, { headers: { "content-type": served.content_type } });
-    });
+      outgoing.writeHead(200, { "content-type": served.content_type, "content-length": String(served.body.byteLength) });
+      if (body === null) { outgoing.end(); return; }
+      outgoing.end(body);
+    })().catch((error) => { outgoing.statusCode = 500; outgoing.end(error instanceof Error ? error.message : String(error)); }); });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
     return new MirrorServer(server);
   }
 
-  async stop(): Promise<void> { await this.#server.shutdown(); }
+  stop(): Promise<void> {
+    this.#stopPromise ??= new Promise<void>((resolve, reject) => this.#server.close((error) => error === undefined ? resolve() : reject(error)));
+    return this.#stopPromise;
+  }
 }
 
 export function classify_replay(
@@ -365,7 +380,7 @@ export async function verify(root: string, target: string | null): Promise<Verif
   let report: VerificationReport;
   try {
     try {
-      server = MirrorServer.start(root);
+      server = await MirrorServer.start(root);
       profile = await verification_profile_dir();
       try {
         pool = await Pool.create(verification_browser_options(profile));
@@ -377,8 +392,8 @@ export async function verify(root: string, target: string | null): Promise<Verif
       report = await verify_pages(pool, server.origin, pages, runId, audit);
     } finally {
       if (pool !== null) await pool.terminate().catch(() => {});
-      if (profile !== null) await Deno.remove(profile, { recursive: true }).catch((error) => {
-        if (!(error instanceof Deno.errors.NotFound)) return;
+      if (profile !== null) await fs.rm(profile, { recursive: true }).catch((error) => {
+        if (!(is_system_error(error, "ENOENT"))) return;
       });
       if (server !== null) await server.stop();
     }
@@ -402,13 +417,13 @@ export function verification_browser_options(profile_dir: string): BrowserOption
 }
 
 export async function verification_profile_dir(): Promise<string> {
-  const tempRoot = Deno.env.get("TMPDIR") ?? `${Deno.cwd()}/.work/tmp`;
-  await Deno.mkdir(tempRoot, { recursive: true });
-  return `${tempRoot}/grab-verify-profile-${Deno.pid}-${crypto.randomUUID()}`;
+  const tempRoot = process.env.TMPDIR ?? `${process.cwd()}/.work/tmp`;
+  await fs.mkdir(tempRoot, { recursive: true });
+  return `${tempRoot}/grab-verify-profile-${process.pid}-${crypto.randomUUID()}`;
 }
 
 export function load_source_pages(statePath: string, target: string | null): SourcePage[] {
-  try { if (!Deno.statSync(statePath).isFile) throw new Error(); }
+  try { if (!fsSync.statSync(statePath).isFile()) throw new Error(); }
   catch { throw new VerifyError(`no state.db found at '${statePath}'`); }
   let database: DatabaseSync;
   try { database = new DatabaseSync(statePath, { readOnly: true }); }

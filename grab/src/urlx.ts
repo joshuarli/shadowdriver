@@ -1,5 +1,6 @@
 /** URL canonicalization, crawl scope, and URL-to-mirror path contracts. */
 import { sha256HexSync } from "shadowdriver";
+import { domainToUnicode } from "node:url";
 
 export class UrlxError extends Error {
   override name = "UrlxError";
@@ -25,6 +26,9 @@ export class Url {
       parsed = new URL(text);
     } catch (error) {
       throw new UrlxError(`invalid URL ${JSON.stringify(text)}: ${String(error)}`);
+    }
+    if (parsed.hostname.split(".").some((label) => label.startsWith("xn--") && domainToUnicode(label) === label)) {
+      throw new UrlxError(`invalid IDNA hostname: ${JSON.stringify(parsed.hostname)}`);
     }
     const scheme = parsed.protocol.slice(0, -1).toLowerCase();
     const host = parsed.hostname === "" ? null : parsed.hostname.toLowerCase();

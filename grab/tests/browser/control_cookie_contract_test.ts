@@ -1,12 +1,13 @@
+import { NodeChildProcess, NodeCommand, node_make_temp_dir, node_read_directory, node_read_file_info, node_read_text_file, node_remove, node_write_text_file } from "../support.ts";
 import { chromium_startup_environment, default_chromium_binary } from "shadowdriver";
 import { assert, repository_work_dir, serve } from "../support.ts";
 
 const decoder = new TextDecoder();
 
 async function run_grab(args: readonly string[]): Promise<{ code: number; output: string }> {
-  const result = await new Deno.Command(Deno.execPath(), {
+  const result = await new NodeCommand(process.execPath, {
     cwd: new URL("../../", import.meta.url),
-    args: ["run", "--allow-read", "--allow-write", "--allow-net", "--allow-env", "--allow-run", "--allow-sys", "src/main.ts", ...args],
+    args: ["dist/main.js", ...args],
     stdout: "piped",
     stderr: "piped",
     signal: AbortSignal.timeout(300_000),
@@ -14,7 +15,7 @@ async function run_grab(args: readonly string[]): Promise<{ code: number; output
   return { code: result.code, output: `${decoder.decode(result.stdout)}\n${decoder.decode(result.stderr)}` };
 }
 
-async function stop_browser(child: Deno.ChildProcess): Promise<void> {
+async function stop_browser(child: NodeChildProcess): Promise<void> {
   child.kill("SIGTERM");
   const exited = await Promise.race([
     child.status.then(() => true),
@@ -26,9 +27,9 @@ async function stop_browser(child: Deno.ChildProcess): Promise<void> {
   }
 }
 
-async function start_external_browser(profile: string): Promise<{ child: Deno.ChildProcess; control_url: string }> {
+async function start_external_browser(profile: string): Promise<{ child: NodeChildProcess; control_url: string }> {
   const environment = await chromium_startup_environment({ profile_root: profile, headless: true, ublock: false });
-  const child = new Deno.Command(environment.binary, {
+  const child = new NodeCommand(environment.binary, {
     args: environment.args,
     stdin: "null",
     stdout: "null",
@@ -55,9 +56,9 @@ async function start_external_browser(profile: string): Promise<{ child: Deno.Ch
   }
 }
 
-Deno.test({ name: "control URL crawl leaves the externally owned browser running", timeout: 360_000, fn: async () => {
-  const root = await Deno.makeTempDir({ dir: repository_work_dir(), prefix: "grab-control-lifecycle-" });
-  const server = serve((request) => {
+test("control URL crawl leaves the externally owned browser running", async () => {
+  const root = await node_make_temp_dir({ dir: repository_work_dir(), prefix: "grab-control-lifecycle-" });
+  const server = await serve((request) => {
     const path = new URL(request.url).pathname;
     if (path === "/robots.txt") return new Response("User-agent: *\n");
     return new Response(`<html><head><title>${path}</title></head><body><main>${"Externally controlled browser capture fixture. ".repeat(24)}</main></body></html>`, {
@@ -73,21 +74,21 @@ Deno.test({ name: "control URL crawl leaves the externally owned browser running
       "--out", `${root}/mirrors`, "--workers", "1", "--control-url", browser.control_url, ...seeds,
     ]);
     assert(result.code === 0, result.output);
-    assert(await Deno.stat(`${root}/mirrors/127.0.0.1/index.html`).then((info) => info.isFile).catch(() => false), result.output);
-    assert(await Deno.stat(`${root}/mirrors/localhost/index.html`).then((info) => info.isFile).catch(() => false), result.output);
+    assert(await node_read_file_info(`${root}/mirrors/127.0.0.1/index.html`).then((info) => info.isFile()).catch(() => false), result.output);
+    assert(await node_read_file_info(`${root}/mirrors/localhost/index.html`).then((info) => info.isFile()).catch(() => false), result.output);
     await new Promise((resolve) => setTimeout(resolve, 2_000));
     assert((await fetch(`${browser.control_url}/json/version`, { signal: AbortSignal.timeout(2_000) })).ok, "grab terminated its externally owned browser");
   } finally {
     if (browser !== undefined) await stop_browser(browser.child);
     await server.close();
-    await Deno.remove(root, { recursive: true });
+    await node_remove(root, { recursive: true });
   }
-} });
+}, 360_000);
 
-Deno.test({ name: "cookies file installs a browser cookie before page navigation", timeout: 240_000, fn: async () => {
-  const root = await Deno.makeTempDir({ dir: repository_work_dir(), prefix: "grab-cookie-file-" });
+test("cookies file installs a browser cookie before page navigation", async () => {
+  const root = await node_make_temp_dir({ dir: repository_work_dir(), prefix: "grab-cookie-file-" });
   const requestCookies: Array<string | null> = [];
-  const server = serve((request) => {
+  const server = await serve((request) => {
     requestCookies.push(request.headers.get("cookie"));
     if (new URL(request.url).pathname === "/robots.txt") return new Response("User-agent: *\n");
     return new Response(`<!doctype html><title>unset</title><body><h1>Cookie fixture</h1><main>${"Cookie installation fixture content. ".repeat(24)}</main><script>document.title=document.cookie||"none"</script></body>`, {
@@ -96,7 +97,7 @@ Deno.test({ name: "cookies file installs a browser cookie before page navigation
   });
   try {
     const cookie = { name: "pool-probe", value: "1", url: `${server.origin}/`, path: "/" };
-    await Deno.writeTextFile(`${root}/cookies.json`, JSON.stringify({ cookies: [cookie] }));
+    await node_write_text_file(`${root}/cookies.json`, JSON.stringify({ cookies: [cookie] }));
     const binary = await default_chromium_binary();
     const result = await run_grab([
       "--out", `${root}/mirrors`, "--profile-root", `${root}/profile`, "--binary", binary,
@@ -105,18 +106,18 @@ Deno.test({ name: "cookies file installs a browser cookie before page navigation
     assert(result.code === 0, result.output);
     assert(requestCookies.includes("pool-probe=1"), JSON.stringify(requestCookies));
     const mirrorDirectories: string[] = [];
-    for await (const entry of Deno.readDir(`${root}/mirrors`)) mirrorDirectories.push(entry.name);
+    for await (const entry of node_read_directory(`${root}/mirrors`)) mirrorDirectories.push(entry.name);
     const mirror = `${root}/mirrors/127.0.0.1`;
     const files: string[] = [];
-    if (await Deno.stat(mirror).then(() => true).catch(() => false)) {
-      for await (const entry of Deno.readDir(mirror)) files.push(entry.name);
+    if (await node_read_file_info(mirror).then(() => true).catch(() => false)) {
+      for await (const entry of node_read_directory(mirror)) files.push(entry.name);
     }
     const page = `${mirror}/index.html`;
-    assert(await Deno.stat(page).then((info) => info.isFile).catch(() => false), `missing ${page}; roots=${JSON.stringify(mirrorDirectories)} files=${JSON.stringify(files)} ${result.output}`);
-    const html = await Deno.readTextFile(page);
+    assert(await node_read_file_info(page).then((info) => info.isFile()).catch(() => false), `missing ${page}; roots=${JSON.stringify(mirrorDirectories)} files=${JSON.stringify(files)} ${result.output}`);
+    const html = await node_read_text_file(page);
     assert(html.includes("<title>pool-probe=1</title>"), html);
   } finally {
     await server.close();
-    await Deno.remove(root, { recursive: true });
+    await node_remove(root, { recursive: true });
   }
-} });
+}, 240_000);

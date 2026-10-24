@@ -1,3 +1,4 @@
+import * as fs from "node:fs/promises";
 import { arch, cpus, platform, release, version } from "node:os";
 import { join } from "node:path";
 import { browser_log_tail, default_chromium_binary, kill, launch_browser_window, profile_process_commands, wait_browser_window_exit } from "shadowdriver";
@@ -32,8 +33,8 @@ export async function login(options: BrowserOptions, signal?: AbortSignal): Prom
 export async function doctor(): Promise<void> {
   const binary = await default_chromium_binary();
   const profile = profile_dir();
-  const read = async (name: string): Promise<string> => await Deno.readTextFile(join(profile, name)).then((value) => value.trim()).catch(() => "(missing)");
-  const exists = async (path: string): Promise<boolean> => await Deno.lstat(path).then(() => true).catch(() => false);
+  const read = async (name: string): Promise<string> => await fs.readFile(join(profile, name), "utf8").then((value) => value.trim()).catch(() => "(missing)");
+  const exists = async (path: string): Promise<boolean> => await fs.lstat(path).then(() => true).catch(() => false);
   console.log(`browser: chromium\nexecutable: ${binary}\nexists: ${await exists(binary)}\nprofile: ${profile}`);
   console.log(`port file: ${await read("devtools-port")}`);
   for (const name of ["SingletonLock", "SingletonSocket"]) console.log(`${name}: ${await exists(join(profile, name)) ? "present" : "missing"}`);

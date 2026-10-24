@@ -1,3 +1,4 @@
+import * as fsSync from "node:fs";
 import { Effect } from "effect";
 import { Browser, Tab, UblockError, ensure_ublock_origin } from "shadowdriver";
 import { Network } from "shadowdriver/protocol";
@@ -17,7 +18,7 @@ export const DEFAULT_BROWSER: BrowserOptions = { live: false, extensions: [], ub
 
 /** Instagram uses its own persistent profile, separate from the crawler and personal Chromium windows. */
 export function profile_dir(): string {
-  const home = Deno.env.get("HOME");
+  const home = process.env.HOME;
   if (!home) throw new Error("HOME is required to locate the isolated Instagram profile");
   return join(home, ".cache", "ig", "chromium", "profile");
 }
@@ -162,7 +163,7 @@ const scriptCache = new Map<ScriptName, string>();
 export function read_script(name: ScriptName): string {
   let source = scriptCache.get(name);
   if (source === undefined) {
-    source = Deno.readTextFileSync(new URL(`./browser_scripts/${name}.js`, import.meta.url));
+    source = fsSync.readFileSync(new URL(`./browser_scripts/${name}.js`, import.meta.url), "utf8");
     scriptCache.set(name, source);
   }
   return source;

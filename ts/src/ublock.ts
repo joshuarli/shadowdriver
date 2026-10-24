@@ -1,3 +1,6 @@
+import { mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { command_output } from "./node_process.ts";
 import { UBLOCK_ORIGIN_VERSION, UblockError } from "./types.ts";
 import { sha256Hex } from "./hash.ts";
 
@@ -17,10 +20,10 @@ export async function ensureUblockOrigin(options: UblockDownloadOptions): Promis
   if (await isFile(`${extensionDir}/manifest.json`)) return extensionDir;
 
   const parent = `${options.root}/extensions/ublock-origin/${UBLOCK_ORIGIN_VERSION}`;
-  const tempDir = `${parent}/.chromium.tmp-${Deno.pid}-${crypto.randomUUID()}`;
-  await Deno.mkdir(parent, { recursive: true });
-  await Deno.remove(extensionDir, { recursive: true }).catch(() => undefined);
-  await Deno.mkdir(tempDir, { recursive: true });
+  const tempDir = join(parent, `.chromium.tmp-${process.pid}-${crypto.randomUUID()}`);
+  await mkdir(parent, { recursive: true });
+  await rm(extensionDir, { recursive: true, force: true });
+  await mkdir(tempDir, { recursive: true });
   try {
     const response = await options.fetchArchive(options.url);
     if (!response.ok) throw new UblockError(`uBlock Origin download returned HTTP ${response.status}`);
@@ -30,30 +33,26 @@ export async function ensureUblockOrigin(options: UblockDownloadOptions): Promis
       throw new UblockError(`uBlock Origin checksum mismatch: expected ${options.expectedSha256}, got ${digest}`);
     }
     const zipPath = `${tempDir}/ublock-origin.zip`;
-    await Deno.writeFile(zipPath, archive);
-    const unzip = await new Deno.Command("unzip", {
-      args: ["-q", zipPath, "-d", tempDir],
-      stdout: "null",
-      stderr: "piped",
-    }).output();
+    await writeFile(zipPath, archive);
+    const unzip = await command_output("unzip", ["-q", zipPath, "-d", tempDir]);
     if (!unzip.success) throw new UblockError(`unzip failed: ${new TextDecoder().decode(unzip.stderr).trim()}`);
     let manifestDir: string | undefined;
-    for await (const entry of Deno.readDir(tempDir)) {
+    for (const entry of await readdir(tempDir, { withFileTypes: true })) {
       const child = `${tempDir}/${entry.name}`;
-      if (entry.isFile && entry.name === "manifest.json") manifestDir = tempDir;
-      if (entry.isDirectory && await isFile(`${child}/manifest.json`)) manifestDir = child;
+      if (entry.isFile() && entry.name === "manifest.json") manifestDir = tempDir;
+      if (entry.isDirectory() && await isFile(`${child}/manifest.json`)) manifestDir = child;
     }
     if (manifestDir === undefined) throw new UblockError("uBlock Origin archive did not contain manifest.json");
-    await Deno.remove(extensionDir, { recursive: true }).catch(() => undefined);
-    await Deno.rename(manifestDir, extensionDir);
+    await rm(extensionDir, { recursive: true, force: true });
+    await rename(manifestDir, extensionDir);
     return extensionDir;
   } finally {
-    await Deno.remove(tempDir, { recursive: true }).catch(() => undefined);
+    await rm(tempDir, { recursive: true, force: true });
   }
 }
 
 async function isFile(path: string): Promise<boolean> {
-  try { return (await Deno.stat(path)).isFile; }
+  try { return (await stat(path)).isFile(); }
   catch { return false; }
 }
 

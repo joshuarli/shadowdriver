@@ -1,10 +1,8 @@
+import { NodeCommand, node_make_temp_dir, node_read_file_info, node_read_text_file, node_remove } from "../support.ts";
 import { default_chromium_binary } from "shadowdriver";
 import { assert, equal, repository_work_dir, serve } from "../support.ts";
 
-Deno.test({
-  name: "shared browser admission preserves two active documents per site",
-  timeout: 180_000,
-  fn: async () => {
+test("shared browser admission preserves two active documents per site", async () => {
     let active = 0;
     let arrivals = 0;
     let releaseDocuments: (() => void) | undefined;
@@ -14,7 +12,7 @@ Deno.test({
     const activeByHost = new Map<string, number>();
     const peakByHost = new Map<string, number>();
     const arrivalLog: string[] = [];
-    const server = serve(async (request) => {
+    const server = await serve(async (request) => {
       const url = new URL(request.url);
       const path = url.pathname;
       if (path === "/") {
@@ -39,16 +37,15 @@ Deno.test({
       }
       return new Response("missing", { status: 404 });
     });
-    const root = await Deno.makeTempDir({ dir: repository_work_dir(), prefix: "grab-multisite-fairness-" });
+    const root = await node_make_temp_dir({ dir: repository_work_dir(), prefix: "grab-multisite-fairness-" });
     try {
       const port = new URL(server.origin).port;
       const seeds = [`http://a.localhost:${port}`, `http://b.localhost:${port}`];
       const binary = await default_chromium_binary();
-      const crawl = new Deno.Command(Deno.execPath(), {
+      const crawl = new NodeCommand(process.execPath, {
         cwd: new URL("../../", import.meta.url),
         args: [
-          "run", "--allow-read", "--allow-write", "--allow-net", "--allow-env", "--allow-run", "--allow-sys",
-          "src/main.ts", "--out", `${root}/mirrors`, "--profile-root", `${root}/browser`, "--binary", binary,
+          "dist/main.js", "--out", `${root}/mirrors`, "--profile-root", `${root}/browser`, "--binary", binary,
           "--http-only", "--no-sitemap", "-j2", ...seeds,
         ],
         stdout: "piped",
@@ -81,11 +78,11 @@ Deno.test({
       }
       for (const seed of seeds) {
         const mirror = `${root}/mirrors/${new URL(seed).hostname}`;
-        for (const page of ["child-one", "child-two"]) assert((await Deno.stat(`${mirror}/${page}/index.html`)).isFile);
+        for (const page of ["child-one", "child-two"]) assert((await node_read_file_info(`${mirror}/${page}/index.html`)).isFile);
       }
       const telemetryEvidence = await Promise.all(expectedHosts.map(async (host) => {
         const path = `${root}/mirrors/${new URL(`http://${host}`).hostname}/_grab/chromium.log`;
-        return [host, await Deno.readTextFile(path)] as const;
+        return [host, await node_read_text_file(path)] as const;
       }));
       const sharedTargetsObserved = telemetryEvidence.every(([, contents]) => {
         const lines = contents.trim().split("\n");
@@ -100,7 +97,6 @@ Deno.test({
     } finally {
       releaseDocuments?.();
       await server.close();
-      await Deno.remove(root, { recursive: true });
+      await node_remove(root, { recursive: true });
     }
-  },
-});
+  }, 180_000);

@@ -31,7 +31,7 @@ export class ConfigError extends Error { override name = "ConfigError"; }
 export enum Traversal { BFS = "bfs", DFS = "dfs" }
 
 function env(name: string): string | undefined {
-  try { return Deno.env.get(name); } catch { return undefined; }
+  try { return process.env[name]; } catch { return undefined; }
 }
 export function default_out_dir(): string {
   const grabHome = env("GRAB_HOME");

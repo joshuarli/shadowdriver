@@ -1,17 +1,19 @@
+import { is_system_error } from "./system_error.ts";
+import * as fsSync from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 function resolve_existing(path: string, seen: Set<string>): string {
   const absolute = resolve(path);
   if (seen.has(absolute)) throw new Error(`cyclic symlink in output path: ${absolute}`);
-  try { return Deno.realPathSync(absolute); }
-  catch (error) { if (!(error instanceof Deno.errors.NotFound)) throw error; }
+  try { return fsSync.realpathSync(absolute); }
+  catch (error) { if (!(is_system_error(error, "ENOENT"))) throw error; }
   seen.add(absolute);
   try {
     try {
-      if (Deno.lstatSync(absolute).isSymlink) {
-        return resolve_existing(resolve(dirname(absolute), Deno.readLinkSync(absolute)), seen);
+      if (fsSync.lstatSync(absolute).isSymbolicLink()) {
+        return resolve_existing(resolve(dirname(absolute), fsSync.readlinkSync(absolute)), seen);
       }
-    } catch (error) { if (!(error instanceof Deno.errors.NotFound)) throw error; }
+    } catch (error) { if (!(is_system_error(error, "ENOENT"))) throw error; }
     const parent = dirname(absolute);
     if (parent === absolute) return absolute;
     return join(resolve_existing(parent, seen), basename(absolute));

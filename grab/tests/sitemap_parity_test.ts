@@ -1,3 +1,4 @@
+import { node_listen } from "./support.ts";
 import {
   COMMON_SITEMAP_PATHS, MAX_SITEMAP_BYTES, MAX_SITEMAP_FETCHES, SITEMAP_FETCH_ATTEMPTS,
   SITEMAP_FETCH_CHUNK, collectSitemaps, fetchSitemap,
@@ -71,7 +72,7 @@ function serveMap(fetcher: FakeFetcher, url: string, ...locations: string[]): vo
   fetcher.gets.set(url, { status: 200, body: encoder.encode(urlset(...locations)) });
 }
 
-Deno.test("sitemap index and page XML preserve reference locations", () => {
+test("sitemap index and page XML preserve reference locations", () => {
   const [urls, children] = parseXml(WP_INDEX);
   equal(urls, []);
   equal(children.length, 9);
@@ -83,7 +84,7 @@ Deno.test("sitemap index and page XML preserve reference locations", () => {
   for (const page of ["cart", "checkout", "shop"]) assert(pages.includes("https://islandblacksmith.ca/" + page + "/"));
 });
 
-Deno.test("sitemap parser handles ampersands, empty documents, truncation and trailing garbage", () => {
+test("sitemap parser handles ampersands, empty documents, truncation and trailing garbage", () => {
   equal(parseXml("<sitemapindex><sitemap><loc>https://example.com/a.xml?from=1&amp;to=2</loc></sitemap></sitemapindex>")[1], ["https://example.com/a.xml?from=1&to=2"]);
   equal(parseSitemapXml(""), null);
   equal(parseSitemapXml("<urlset></urlset>"), null);
@@ -92,13 +93,13 @@ Deno.test("sitemap parser handles ampersands, empty documents, truncation and tr
   equal(parseSitemapXml("<urlset><url><loc>https://example.com/a/</loc></url></urlset>trailing"), [["https://example.com/a/"], []]);
 });
 
-Deno.test("sitemap parser ignores namespace identity and preserves duplicate locations", () => {
+test("sitemap parser ignores namespace identity and preserves duplicate locations", () => {
   equal(parseSitemapXml('<sm:urlset xmlns:sm="urn:other"><sm:url><sm:loc>https://example.com/a/</sm:loc></sm:url></sm:urlset>'), [["https://example.com/a/"], []]);
   equal(parseSitemapXml('<urlset xmlns="urn:not-the-sitemap"><url><loc>https://example.com/a/</loc></url></urlset>'), [["https://example.com/a/"], []]);
   equal(parseSitemapXml("<urlset><url><loc>https://example.com/a/</loc></url><url><loc>https://example.com/a/</loc></url></urlset>"), [["https://example.com/a/", "https://example.com/a/"], []]);
 });
 
-Deno.test("sitemap parser trims locations and ignores unrelated elements", () => {
+test("sitemap parser trims locations and ignores unrelated elements", () => {
   equal(parseSitemapXml("<urlset><url><loc>\n   https://example.com/a/ \n</loc></url><url><loc>   </loc></url><url><loc></loc></url></urlset>"), [["https://example.com/a/"], []]);
   equal(parseSitemapXml("<root><loc>https://example.com/a/</loc></root>"), null);
   equal(parseSitemapXml("<urlset><url><loc>https://example.com/a/</loc><lastmod>2024-12-15</lastmod><priority>0.8</priority></url></urlset>"), [["https://example.com/a/"], []]);
@@ -106,12 +107,12 @@ Deno.test("sitemap parser trims locations and ignores unrelated elements", () =>
   equal(parseSitemapXml("<root><sitemap><loc>https://example.com/index.xml</loc></sitemap><url><loc>/relative</loc></url></root>"), [["/relative"], ["https://example.com/index.xml"]]);
 });
 
-Deno.test("sitemap parser reads CDATA and refuses external entities", () => {
+test("sitemap parser reads CDATA and refuses external entities", () => {
   equal(parseSitemapXml("<urlset><url><loc><![CDATA[https://example.com/a/]]></loc></url></urlset>"), [["https://example.com/a/"], []]);
   equal(parseSitemapXml('<?xml version="1.0"?><!DOCTYPE r [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><urlset><url><loc>&xxe;</loc></url></urlset>'), null);
 });
 
-Deno.test("sitemap constants and host variants match the reference", () => {
+test("sitemap constants and host variants match the reference", () => {
   equal([SITEMAP_FETCH_ATTEMPTS, SITEMAP_FETCH_CHUNK, MAX_SITEMAP_FETCHES, COMMON_SITEMAP_PATHS[0], COMMON_SITEMAP_PATHS.includes("/sitemap.xml.gz")], [3, 8, 100, "/sitemap.xml", true]);
   const cases: Array<[string, string[]]> = [
     ["example.com", ["example.com", "www.example.com"]],
@@ -128,7 +129,7 @@ Deno.test("sitemap constants and host variants match the reference", () => {
   equal(sitemapHosts("::1", false), ["::1"]);
 });
 
-Deno.test("fetch_sitemap accepts only status 200 and strict UTF-8 sitemap XML", async () => {
+test("fetch_sitemap accepts only status 200 and strict UTF-8 sitemap XML", async () => {
   const fetcher = new FakeFetcher();
   fetcher.gets.set(INDEX, { status: 200, body: encoder.encode(sitemapIndex(CHILD_A)) });
   equal(await fetchSitemap(fetcher, INDEX, 5), [[], [CHILD_A]]);
@@ -145,13 +146,13 @@ Deno.test("fetch_sitemap accepts only status 200 and strict UTF-8 sitemap XML", 
   equal(await fetchSitemap(fetcher, INDEX, 5), null);
 });
 
-Deno.test("fetch_sitemap returns null for transport errors and timeouts", async () => {
+test("fetch_sitemap returns null for transport errors and timeouts", async () => {
   equal(await fetchSitemap(new FakeFetcher(), INDEX, 5), null);
   equal(await fetchSitemap(new RaisingFetcher(), INDEX, 5), null);
   equal(await fetchSitemap(new SlowFetcher(), INDEX, 0.01), null);
 });
 
-Deno.test("probe_sitemaps preserves host-major order, GET fallbacks and port syntax", async () => {
+test("probe_sitemaps preserves host-major order, GET fallbacks and port syntax", async () => {
   const fetcher = new FakeFetcher();
   for (const host of ["example.com", "www.example.com"]) {
     fetcher.heads.set("https://" + host + "/sitemap.xml", 200);
@@ -186,7 +187,7 @@ Deno.test("probe_sitemaps preserves host-major order, GET fallbacks and port syn
   equal(www.fetched("HEAD"), COMMON_SITEMAP_PATHS.map((path) => "https://www.example.com" + path));
 });
 
-Deno.test("collect_sitemaps canonicalizes, traverses indexes, retries and deduplicates", async () => {
+test("collect_sitemaps canonicalizes, traverses indexes, retries and deduplicates", async () => {
   const fetcher = new FakeFetcher();
   fetcher.gets.set(INDEX, { status: 200, body: encoder.encode(sitemapIndex(CHILD_A, CHILD_B)) });
   serveMap(fetcher, CHILD_A, "https://example.com/a/", "https://example.com/b/");
@@ -219,7 +220,7 @@ Deno.test("collect_sitemaps canonicalizes, traverses indexes, retries and dedupl
   equal(exhausted.fetched("GET").filter((url) => url === INDEX).length, SITEMAP_FETCH_ATTEMPTS);
 });
 
-Deno.test("collect_sitemaps enforces its total fetch cap and leaves scope filtering to callers", async () => {
+test("collect_sitemaps enforces its total fetch cap and leaves scope filtering to callers", async () => {
   const children = Array.from({ length: MAX_SITEMAP_FETCHES + 1 }, (_, index) => "https://example.com/child-" + index + ".xml");
   const fetcher = new FakeFetcher();
   fetcher.gets.set(INDEX, { status: 200, body: encoder.encode(sitemapIndex(...children)) });
@@ -236,7 +237,7 @@ Deno.test("collect_sitemaps enforces its total fetch cap and leaves scope filter
   equal(policy.resolveCalls, []);
 });
 
-Deno.test("stream_sitemaps resolves pages and preserves verbatim robots seeds", async () => {
+test("stream_sitemaps resolves pages and preserves verbatim robots seeds", async () => {
   const fetcher = new FakeFetcher();
   serveMap(fetcher, INDEX, "https://example.com/a/", "https://elsewhere.example/b/", "https://example.com/c.pdf");
   const enqueued: URL[] = [];
@@ -251,7 +252,7 @@ Deno.test("stream_sitemaps resolves pages and preserves verbatim robots seeds", 
   equal(robotsPages.map((url) => url.toString()), ["https://example.com/a/"]);
 });
 
-Deno.test("stream_sitemaps does not canonicalize and probes www and seed ports", async () => {
+test("stream_sitemaps does not canonicalize and probes www and seed ports", async () => {
   const policy = new FakePolicy();
   const rawChild = "HTTPS://Example.com/Child.xml";
   const fetcher = new FakeFetcher();
@@ -278,7 +279,7 @@ Deno.test("stream_sitemaps does not canonicalize and probes www and seed ports",
   }
 });
 
-Deno.test("stream_sitemaps continues after a failed sitemap and enforces the fetch cap", async () => {
+test("stream_sitemaps continues after a failed sitemap and enforces the fetch cap", async () => {
   const continues = new FakeFetcher();
   serveMap(continues, CHILD_A, "https://example.com/a/");
   const pages: URL[] = [];
@@ -295,7 +296,7 @@ Deno.test("stream_sitemaps continues after a failed sitemap and enforces the fet
   assert(!capped.fetched("GET").includes(children[MAX_SITEMAP_FETCHES - 1]!));
 });
 
-Deno.test("seed_from_sitemaps filters pages and keeps their source sitemap", async () => {
+test("seed_from_sitemaps filters pages and keeps their source sitemap", async () => {
   const fetcher = new FakeFetcher();
   fetcher.gets.set(INDEX, { status: 200, body: encoder.encode(sitemapIndex(CHILD_A, CHILD_B)) });
   serveMap(fetcher, CHILD_A, "https://example.com/a/");
@@ -306,7 +307,7 @@ Deno.test("seed_from_sitemaps filters pages and keeps their source sitemap", asy
   ]);
 });
 
-Deno.test("seed_from_sitemaps canonicalizes robots seeds and honors host variants", async () => {
+test("seed_from_sitemaps canonicalizes robots seeds and honors host variants", async () => {
   const policy = new FakePolicy();
   const rawSeed = "HTTPS://Example.COM/Index.xml#frag";
   const fetcher = new FakeFetcher();
@@ -322,15 +323,15 @@ Deno.test("seed_from_sitemaps canonicalizes robots seeds and honors host variant
   }
 });
 
-Deno.test("seed_from_sitemaps returns no entries without in-scope pages", async () => {
+test("seed_from_sitemaps returns no entries without in-scope pages", async () => {
   const fetcher = new FakeFetcher();
   serveMap(fetcher, INDEX, "https://elsewhere.example/a/");
   equal(await seedFromSitemaps(fetcher, new URL("https://example.com/"), [INDEX], 5, new FakePolicy(), true), []);
 });
 
-Deno.test("native sitemap fetch does not follow redirects and maps transport errors to null", async () => {
+test("native sitemap fetch does not follow redirects and maps transport errors to null", async () => {
   let targetRequests = 0;
-  const server = serve((request) => {
+  const server = await serve((request) => {
     if (new URL(request.url).pathname === "/target") targetRequests++;
     return new Response("redirect body", { status: 302, headers: { location: "/target" } });
   });
@@ -339,14 +340,14 @@ Deno.test("native sitemap fetch does not follow redirects and maps transport err
     equal(response?.status, 302);
     equal(targetRequests, 0);
   } finally { await server.close(); }
-  const listener = Deno.listen({ hostname: "127.0.0.1", port: 0 });
+  const listener = await node_listen({ hostname: "127.0.0.1", port: 0 });
   const port = listener.addr.transport === "tcp" ? listener.addr.port : 0;
   listener.close();
   equal(await nativeSitemapFetcher.fetch("http://127.0.0.1:" + port + "/sitemap.xml"), null);
 });
 
-Deno.test("native sitemap fetch rejects declared oversized response bodies", async () => {
-  const server = serve(() => new Response(new ReadableStream<Uint8Array>({}), {
+test("native sitemap fetch rejects declared oversized response bodies", async () => {
+  const server = await serve(() => new Response(new ReadableStream<Uint8Array>({}), {
     headers: { "content-length": String(MAX_SITEMAP_BYTES + 1) },
   }));
   try { equal(await nativeSitemapFetcher.fetch(server.origin + "/sitemap.xml"), null); }

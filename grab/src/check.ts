@@ -1,3 +1,5 @@
+import * as fs from "node:fs/promises";
+import type { Dirent } from "node:fs";
 /** Offline reference audit for saved HTML and CSS files.
  *
  * Parsing and serialization are supplied by the caller so this filesystem and
@@ -229,7 +231,7 @@ async function record_reference(
   let exists = false;
   if (target !== null) {
     try {
-      exists = (await Deno.stat(await mirror_file(root, target))).isFile;
+      exists = (await fs.stat(await mirror_file(root, target))).isFile();
     } catch {
       exists = false;
     }
@@ -276,18 +278,17 @@ async function walk_files(root: string): Promise<Set<string>> {
 async function walk_paths(root: string): Promise<string[]> {
   const files: string[] = [];
   const visit = async (directory: string): Promise<void> => {
-    let entries: Deno.DirEntry[];
+    let entries: Dirent[];
     try {
-      entries = [];
-      for await (const entry of Deno.readDir(directory)) entries.push(entry);
+      entries = await fs.readdir(directory, { withFileTypes: true });
     } catch (error) {
       throw new CheckError(`read ${directory}: ${error_message(error)}`);
     }
     for (const entry of entries) {
       const path = `${directory.replace(/\/$/, "")}/${entry.name}`;
-      if (entry.isSymlink) continue;
-      if (entry.isDirectory) await visit(path);
-      else if (entry.isFile) files.push(path);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) await visit(path);
+      else if (entry.isFile()) files.push(path);
     }
   };
   await visit(root);
@@ -296,14 +297,14 @@ async function walk_paths(root: string): Promise<string[]> {
 
 async function read_utf8(path: string, message: string): Promise<string> {
   try {
-    return await Deno.readTextFile(path);
+    return await fs.readFile(path, "utf8");
   } catch (error) {
     throw new CheckError(`${message}: ${error_message(error)}`);
   }
 }
 
 async function is_directory(path: string): Promise<boolean> {
-  try { return (await Deno.stat(path)).isDirectory; } catch { return false; }
+  try { return (await fs.stat(path)).isDirectory(); } catch { return false; }
 }
 
 function relative_path(root: string, path: string): string {
