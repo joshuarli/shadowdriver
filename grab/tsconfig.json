@@ -2,35 +2,22 @@
   "compilerOptions": {
     "allowImportingTsExtensions": true,
     "exactOptionalPropertyTypes": true,
-    "lib": [
-      "ESNext",
-      "DOM",
-      "DOM.Iterable"
-    ],
-    "module": "Preserve",
-    "moduleResolution": "Bundler",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
     "noEmit": true,
     "noFallthroughCasesInSwitch": true,
     "noImplicitOverride": true,
     "noUncheckedIndexedAccess": true,
     "noUncheckedSideEffectImports": true,
     "paths": {
-      "shadowdriver": [
-        "../ts/mod.ts"
-      ]
+      "shadowdriver": ["../ts/mod.ts"]
     },
     "skipLibCheck": true,
     "strict": true,
-    "types": [
-      "./.deno.types.d.ts",
-      "./node-compat.d.ts"
-    ],
+    "types": ["node", "vitest/globals"],
     "verbatimModuleSyntax": true,
     "resolveJsonModule": true
   },
-  "include": [
-    ".deno.types.d.ts",
-    "src/**/*.ts",
-    "tests/**/*.ts"
-  ]
+  "include": ["src/**/*.ts", "tests/**/*.ts"]
 }

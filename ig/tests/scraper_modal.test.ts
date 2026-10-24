@@ -46,19 +46,19 @@ function modal_tab(carousel: boolean, modal_urls = images, click_failure: "out o
   } as unknown as Tab;
 }
 
-Deno.test("direct scraping collects a visible single image from the modal", async () => {
+test("direct scraping collects a visible single image from the modal", async () => {
   const post = await scrape_direct(modal_tab(false), "POST1", { pace });
   assert(post.post_type === "image" && post.username === "alice" && post.caption === "caption");
   assert(JSON.stringify(post.media_urls) === JSON.stringify([images[0]]));
 });
 
-Deno.test("direct scraping advances the article carousel and deduplicates slide media", async () => {
+test("direct scraping advances the article carousel and deduplicates slide media", async () => {
   const post = await scrape_direct(modal_tab(true), "POST1", { pace });
   assert(post.post_type === "carousel");
   assert(JSON.stringify(post.media_urls) === JSON.stringify(images));
 });
 
-Deno.test("direct scraping keeps video and image URLs in a mixed carousel", async () => {
+test("direct scraping keeps video and image URLs in a mixed carousel", async () => {
   const video = video_url("carousel_item.dash_baseline_1");
   const slides = [
     "https://scontent.cdninstagram.com/v/t51.75761-15/one.jpg?stp=dst-jpg_e35_p1080x1080_tt6",
@@ -82,7 +82,7 @@ Deno.test("direct scraping keeps video and image URLs in a mixed carousel", asyn
   assert(JSON.stringify(post.media_urls) === JSON.stringify([video, ...slides]));
 });
 
-Deno.test("direct scraping collects three carousel slides while deduplicating prior slide URLs", async () => {
+test("direct scraping collects three carousel slides while deduplicating prior slide URLs", async () => {
   const third = "https://scontent.cdninstagram.com/v/t51.82787-15/img3.jpg?stp=dst-jpg_p1080x1080";
   const all_images = [...images, third];
   let slide = 1;
@@ -111,30 +111,30 @@ Deno.test("direct scraping collects three carousel slides while deduplicating pr
   assert(JSON.stringify(post.media_urls) === JSON.stringify(all_images));
 });
 
-Deno.test("carousel scraping returns initial media when no next slide is available", async () => {
+test("carousel scraping returns initial media when no next slide is available", async () => {
   const post = await scrape_direct(modal_tab(true, images, null, false), "POST1", { pace });
   assert(JSON.stringify(post.media_urls) === JSON.stringify([images[0]]));
 });
 
-Deno.test("carousel scraping stops when the article next button has no visible position", async () => {
+test("carousel scraping stops when the article next button has no visible position", async () => {
   const post = await scrape_direct(modal_tab(true, images, null, true, false), "POST1", { pace });
   assert(JSON.stringify(post.media_urls) === JSON.stringify([images[0]]));
 });
 
-Deno.test("modal scraping replaces duplicate low-resolution placeholders with captured originals", async () => {
+test("modal scraping replaces duplicate low-resolution placeholders with captured originals", async () => {
   const low = "https://scontent.cdninstagram.com/v/t51.82787-15/img1.jpg?stp=dst-jpg_s150x150";
   const post = await scrape_direct(modal_tab(false, [low, low]), "POST1", { pace, captured_images: [images[0]!] });
   assert(JSON.stringify(post.media_urls) === JSON.stringify([images[0]]));
 });
 
-Deno.test("modal scraping prefers an unconstrained captured image variant", async () => {
+test("modal scraping prefers an unconstrained captured image variant", async () => {
   const low = "https://scontent.cdninstagram.com/v/t51.82787-15/img1.jpg?stp=dst-jpg_e35_p640x640_tt6";
   const high = "https://scontent.cdninstagram.com/v/t51.82787-15/img1.jpg?stp=dst-jpg_e35_tt6";
   const post = await scrape_direct(modal_tab(false, [low, low]), "POST1", { pace, captured_images: [high] });
   assert(JSON.stringify(post.media_urls) === JSON.stringify([high]));
 });
 
-Deno.test("carousel modal clicks fall back to DOM click only for out-of-bounds protocol errors", async () => {
+test("carousel modal clicks fall back to DOM click only for out-of-bounds protocol errors", async () => {
   const post = await scrape_direct(modal_tab(true, images, "out of bounds"), "POST1", { pace });
   assert(post.media_urls.length === 2);
   let rejected = false;
@@ -143,7 +143,7 @@ Deno.test("carousel modal clicks fall back to DOM click only for out-of-bounds p
   assert(rejected);
 });
 
-Deno.test("modal carousel stops after two clicks produce no new images or index movement", async () => {
+test("modal carousel stops after two clicks produce no new images or index movement", async () => {
   let clicks = 0;
   const tab = {
     evaluate: async <A>(expression: string): Promise<A> => {
@@ -164,7 +164,7 @@ Deno.test("modal carousel stops after two clicks produce no new images or index 
   assert(clicks === 2, `expected two stagnant clicks, observed ${clicks}`);
 });
 
-Deno.test("modal carousel follows newly rendered slides when img_index is stale", async () => {
+test("modal carousel follows newly rendered slides when img_index is stale", async () => {
   const third = "https://scontent.cdninstagram.com/v/t51.82787-15/img3.jpg?stp=dst-jpg_p1080x1080";
   const all_images = [...images, third];
   let clicks = 0;

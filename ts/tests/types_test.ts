@@ -39,7 +39,7 @@ import type {
 } from "../mod.ts";
 import { equal, rejects } from "./support.ts";
 
-Deno.test("BrowserError classifies infrastructure separately from transient HTTP failures", () => {
+test("BrowserError classifies infrastructure separately from transient HTTP failures", () => {
   for (const [kind, status, infrastructure, transient] of [
     ["pool_closed", undefined, true, true], ["timeout", undefined, false, true],
     ["backend", undefined, true, true], ["protocol", undefined, false, true],
@@ -51,13 +51,13 @@ Deno.test("BrowserError classifies infrastructure separately from transient HTTP
   }
 });
 
-Deno.test("ReadinessReason.parse returns known reasons and falls back to unknown", () => {
+test("ReadinessReason.parse returns known reasons and falls back to unknown", () => {
   equal(ReadinessReason.parse("deadline"), ReadinessReason.DEADLINE);
   equal(ReadinessReason.parse("network"), ReadinessReason.NETWORK);
   equal(ReadinessReason.parse("not-a-reason"), ReadinessReason.UNKNOWN);
 });
 
-Deno.test("NetworkAccessPolicy rejects URLs that are not HTTP origins", async () => {
+test("NetworkAccessPolicy rejects URLs that are not HTTP origins", async () => {
   for (const origin of [
     "https://example.com/private", "https://example.com/private/..", "https://example.com//",
     "https://example.com?key=value", "https://example.com?", "https://example.com/#fragment", "https://example.com#",
@@ -73,7 +73,7 @@ Deno.test("NetworkAccessPolicy rejects URLs that are not HTTP origins", async ()
   }
 });
 
-Deno.test("NetworkAccessPolicy accepts HTTP origins with ports and an optional root slash", () => {
+test("NetworkAccessPolicy accepts HTTP origins with ports and an optional root slash", () => {
   const origins = ["https://example.com", "http://localhost:8080/", "HTTPS://EXAMPLE.COM:443", "http://[::1]:8080"];
   const policy = new NetworkAccessPolicy(true, origins);
   equal(policy.allowed_http_origins, origins);
@@ -81,7 +81,7 @@ Deno.test("NetworkAccessPolicy accepts HTTP origins with ports and an optional r
   equal(policy.allowed_http_origins, ["https://replacement.example/"]);
 });
 
-Deno.test("option list reads are defensive copies and assignments replace values", () => {
+test("option list reads are defensive copies and assignments replace values", () => {
   const hook = new ScriptHook("hook", HookPhase.BEFORE_CAPTURE, "", HookFailurePolicy.CONTINUE);
   const access = new NetworkAccessPolicy(false, ["https://allowed.example"], ["/blocked"]);
   const policy = new RenderPolicy({ ignored_target_url_prefixes: ["/ignored"], network_access: access, hooks: [hook] });
@@ -113,7 +113,7 @@ Deno.test("option list reads are defensive copies and assignments replace values
   equal(policy.ignored_target_url_prefixes, ["/replacement"]);
 });
 
-Deno.test("public module exports a versioned typed SDK surface", () => {
+test("public module exports a versioned typed SDK surface", () => {
   const required = [
     "BackendError", "Browser", "BrowserCommonOptions", "BrowserCrashedError", "BrowserError", "BrowserIdentityMode", "BrowserInUseError",
     "BrowserOptions", "BrowserSessionContext", "ChromiumBackendOptions", "ChromiumStartupEnvironment",
@@ -179,7 +179,7 @@ Deno.test("public module exports a versioned typed SDK surface", () => {
   equal(typed.length, 23);
 });
 
-Deno.test("public duration helpers reject negative and non-finite values", async () => {
+test("public duration helpers reject negative and non-finite values", async () => {
   for (const value of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
     await rejects(() => publicApi.sleep(value), (error) => error instanceof RangeError && error.message.includes("ms"));
     await rejects(() => publicApi.think(value), (error) => error instanceof RangeError && error.message.includes("min_s"));
@@ -189,7 +189,7 @@ Deno.test("public duration helpers reject negative and non-finite values", async
   }
 });
 
-Deno.test("sleep and think stop when their abort signals fire", async () => {
+test("sleep and think stop when their abort signals fire", async () => {
   const sleepController = new AbortController();
   const sleeping = publicApi.sleep(60_000, sleepController.signal);
   sleepController.abort();
@@ -201,7 +201,7 @@ Deno.test("sleep and think stop when their abort signals fire", async () => {
   await rejects(() => thinking, (error) => error instanceof Error && error.name === "AbortError");
 });
 
-Deno.test("public render and uBlock errors retain their distinct error roles", () => {
+test("public render and uBlock errors retain their distinct error roles", () => {
   const diagnostics = {
     render_policy_hash: "policy",
     stage_timings: [],
@@ -217,25 +217,25 @@ Deno.test("public render and uBlock errors retain their distinct error roles", (
   equal([ublock instanceof Error, ublock.message], [true, "download failed"]);
 });
 
-Deno.test("browser_session retains configured extension paths", () => {
+test("browser_session retains configured extension paths", () => {
   const session = publicApi.browser_session({ extensions: ["/tmp/mock-extension"] });
   equal(session.options.extensions, ["/tmp/mock-extension"]);
   equal(publicApi.browser_session().options.extensions, undefined);
 });
 
-Deno.test("default Chromium lookup honors its environment override", async () => {
-  const original = Deno.env.get("SHADOWDRIVER_CHROMIUM_BINARY");
+test("default Chromium lookup honors its environment override", async () => {
+  const original = process.env.SHADOWDRIVER_CHROMIUM_BINARY;
   const override = "/custom/chromium";
   try {
-    Deno.env.set("SHADOWDRIVER_CHROMIUM_BINARY", override);
+    process.env.SHADOWDRIVER_CHROMIUM_BINARY = override;
     equal(await publicApi.default_chromium_binary(), override);
   } finally {
-    if (original === undefined) Deno.env.delete("SHADOWDRIVER_CHROMIUM_BINARY");
-    else Deno.env.set("SHADOWDRIVER_CHROMIUM_BINARY", original);
+    if (original === undefined) delete process.env.SHADOWDRIVER_CHROMIUM_BINARY;
+    else process.env.SHADOWDRIVER_CHROMIUM_BINARY = original;
   }
 });
 
-Deno.test("RenderPolicy stable_hash follows the shared schema and ignores prefix and origin ordering", () => {
+test("RenderPolicy stable_hash follows the shared schema and ignores prefix and origin ordering", () => {
   const policy = new RenderPolicy({
     settle: 0.1, render_timeout: 30, scroll: false, load_deferred_before_frames: true, collect_assets: true,
     ignored_target_url_prefixes: ["/z", "/a"],
@@ -251,7 +251,7 @@ Deno.test("RenderPolicy stable_hash follows the shared schema and ignores prefix
   equal(policy.stable_hash(), hash);
 });
 
-Deno.test("RenderPolicy stable_hash changes when capture behavior or hook identity changes", () => {
+test("RenderPolicy stable_hash changes when capture behavior or hook identity changes", () => {
   const baseline = new RenderPolicy();
   const hash = baseline.stable_hash();
   const variants = [

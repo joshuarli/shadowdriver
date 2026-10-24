@@ -1,3 +1,4 @@
+import { node_is_error, node_read_file_info, node_remove, node_serve } from "../support.ts";
 import { Browser, BrowserCommonOptions, BrowserIdentityMode, BrowserOptions, ChromiumBackendOptions, NetworkAccessPolicy, Pool, RenderError, VisualStabilityMode, default_chromium_binary } from "../../mod.ts";
 import { assert, equal, rejects, tempProfileDirectory } from "../support.ts";
 
@@ -8,24 +9,22 @@ async function withPool(run: (pool: Pool) => Promise<void>): Promise<void> {
     new ChromiumBackendOptions({ binary: await default_chromium_binary(), profile_dir: root, fresh_browser: true, stealth: false }),
   ));
   try { await run(pool); }
-  finally { await pool.terminate(); await Deno.remove(root, { recursive: true }); }
+  finally { await pool.terminate(); await node_remove(root, { recursive: true }); }
 }
 
-function serve(handler: (request: Request) => Response): { origin: string; close(): Promise<void> } {
-  const server = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, handler);
-  assert(server.addr.transport === "tcp");
-  return { origin: `http://127.0.0.1:${server.addr.port}`, close: () => server.shutdown() };
+async function serve(handler: (request: Request) => Response): Promise<{ origin: string; close(): Promise<void> }> {
+  return await node_serve(handler);
 }
 
-Deno.test("BrowserNative keeps Chromium identity and capture setup on the staged candidate", async () => {
-  const override = Deno.env.get("SHADOWDRIVER_CHROMIUM_BINARY");
+test("BrowserNative keeps Chromium identity and capture setup on the staged candidate", async () => {
+  const override = process.env.SHADOWDRIVER_CHROMIUM_BINARY;
   assert(override !== undefined && override !== "", "SHADOWDRIVER_CHROMIUM_BINARY must point to the staged candidate");
   assert(override.includes("/.work/") && !override.startsWith("/Applications/"), "browser smoke must use the local staged candidate");
   const binary = await default_chromium_binary();
   equal(binary, override);
   const profile = await tempProfileDirectory("shadowdriver-ts-browser-native-");
   let requestUserAgent: string | null = null;
-  const server = serve((request) => {
+  const server = await serve((request) => {
     requestUserAgent = request.headers.get("user-agent");
     return new Response(`<html><head><script>document.title = JSON.stringify({ userAgent: navigator.userAgent, webdriver: navigator.webdriver, documentStart: window.__shadowdriverHook });</script></head><body>native identity</body></html>`, { headers: { "content-type": "text/html" } });
   });
@@ -67,12 +66,12 @@ Deno.test("BrowserNative keeps Chromium identity and capture setup on the staged
   } finally {
     await pool?.terminate();
     await server.close();
-    await Deno.remove(profile, { recursive: true });
+    await node_remove(profile, { recursive: true });
   }
 });
 
-Deno.test("capture preserves form values, shadow DOM and canvas artifacts with measured readiness", async () => {
-  const server = serve(() => new Response(`<html><head><title>capture</title></head><body>
+test("capture preserves form values, shadow DOM and canvas artifacts with measured readiness", async () => {
+  const server = await serve(() => new Response(`<html><head><title>capture</title></head><body>
     <div id="shadow"></div><input id="value"><canvas width="4" height="4"></canvas>
     <script>
       const child = document.createElement('span'); child.dataset.fromShadow = ''; child.textContent = 'shadow content';
@@ -94,8 +93,8 @@ Deno.test("capture preserves form values, shadow DOM and canvas artifacts with m
   } finally { await server.close(); }
 });
 
-Deno.test("capture strict visual stability records two screenshots and their measured dimensions", async () => {
-  const server = serve(() => new Response("<html><head><title>stable</title></head><body>Stable visual content.</body></html>", { headers: { "content-type": "text/html" } }));
+test("capture strict visual stability records two screenshots and their measured dimensions", async () => {
+  const server = await serve(() => new Response("<html><head><title>stable</title></head><body>Stable visual content.</body></html>", { headers: { "content-type": "text/html" } }));
   try {
     await withPool(async (pool) => {
       const policy = pool.default_render_policy();
@@ -109,8 +108,8 @@ Deno.test("capture strict visual stability records two screenshots and their mea
   } finally { await server.close(); }
 });
 
-Deno.test("capture takes redirect status and headers from the final main document", async () => {
-  const server = serve((request) => new URL(request.url).pathname === "/start"
+test("capture takes redirect status and headers from the final main document", async () => {
+  const server = await serve((request) => new URL(request.url).pathname === "/start"
     ? new Response(null, { status: 302, headers: { location: "/gone" } })
     : new Response("<html><head><title>gone</title></head><body>gone</body></html>", { status: 404, headers: { "content-type": "text/html", "x-final-document": "yes" } }));
   try {
@@ -122,12 +121,12 @@ Deno.test("capture takes redirect status and headers from the final main documen
   } finally { await server.close(); }
 });
 
-Deno.test("capture enforces HTTP network policy in the page, workers and cross-site iframe", async () => {
+test("capture enforces HTTP network policy in the page, workers and cross-site iframe", async () => {
   let blockedRequests = 0;
-  const blocked = serve(() => { blockedRequests++; return new Response("blocked"); });
+  const blocked = await serve(() => { blockedRequests++; return new Response("blocked"); });
   let privateRequests = 0;
   let rootOrigin = "";
-  const server = serve((request) => {
+  const server = await serve((request) => {
     const path = new URL(request.url).pathname;
     if (path === "/worker.js") return new Response(`fetch('${blocked.origin}/worker').catch(() => null).then(() => postMessage('done'));`, { headers: { "content-type": "application/javascript" } });
     if (path === "/service-worker.js") return new Response(`oninstall=()=>self.skipWaiting();onactivate=e=>e.waitUntil(clients.claim());onmessage=e=>e.waitUntil(fetch('${blocked.origin}/service-worker').catch(()=>null).then(()=>e.ports[0].postMessage('done')));`,{headers:{"content-type":"application/javascript"}});
@@ -154,8 +153,8 @@ Deno.test("capture enforces HTTP network policy in the page, workers and cross-s
   } finally { await server.close(); await blocked.close(); }
 });
 
-Deno.test("Browser removes its temporary profile after termination and fetch_bytes rejects HTTP failures", async () => {
-  const server = serve((request) => new Response("missing", { status: new URL(request.url).pathname === "/gone" ? 404 : 200 }));
+test("Browser removes its temporary profile after termination and fetch_bytes rejects HTTP failures", async () => {
+  const server = await serve((request) => new Response("missing", { status: new URL(request.url).pathname === "/gone" ? 404 : 200 }));
   const browser = await Browser.connect({ binary: await default_chromium_binary(), persistent: false, stealth: false });
   try {
     const tab = await browser.new_tab();
@@ -163,6 +162,6 @@ Deno.test("Browser removes its temporary profile after termination and fetch_byt
     equal(new TextDecoder().decode(await tab.fetch_bytes(server.origin)), "missing");
     await rejects(() => tab.fetch_bytes(`${server.origin}/gone`), (error) => error instanceof Error && error.message.includes("404"));
     await browser.close(true);
-    await rejects(() => Deno.stat(browser.profile_dir), (error) => error instanceof Deno.errors.NotFound);
+    await rejects(() => node_read_file_info(browser.profile_dir), (error) => node_is_error(error, "ENOENT"));
   } finally { await browser.close(true); await server.close(); }
 });

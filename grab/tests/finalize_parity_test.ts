@@ -1,3 +1,4 @@
+import { node_mkdir, node_read_file, node_read_file_info, node_read_text_file, node_remove, node_write_file, node_write_text_file } from "./support.ts";
 import { auditCodec } from "../src/audit_codec.ts";
 import type { CapturedResource } from "../src/check.ts";
 import {
@@ -55,23 +56,23 @@ function resources(...imageRows: CapturedResource[]): CapturedResource[] {
 
 async function withRoot(action: (root: string) => Promise<void>): Promise<void> {
   const root = `${repository_work_dir()}/finalize-${crypto.randomUUID()}`;
-  await Deno.mkdir(root, { recursive: true });
+  await node_mkdir(root, { recursive: true });
   try {
     await action(root);
   } finally {
-    await Deno.remove(root, { recursive: true });
+    await node_remove(root, { recursive: true });
   }
 }
 
 async function write(root: string, path: string, bytes: Uint8Array | string): Promise<void> {
   const fullPath = `${root}/${path}`;
   const slash = fullPath.lastIndexOf("/");
-  await Deno.mkdir(fullPath.slice(0, slash), { recursive: true });
-  if (typeof bytes === "string") await Deno.writeTextFile(fullPath, bytes);
-  else await Deno.writeFile(fullPath, bytes);
+  await node_mkdir(fullPath.slice(0, slash), { recursive: true });
+  if (typeof bytes === "string") await node_write_text_file(fullPath, bytes);
+  else await node_write_file(fullPath, bytes);
 }
 
-Deno.test("finalization summaries expose failure and byte-saving calculations", () => {
+test("finalization summaries expose failure and byte-saving calculations", () => {
   const empty = new_summary();
   const failedSummary = failed("failed to publish");
   const saved = { ...new_summary(), bytes_before: 4, bytes_saved: 1 };
@@ -84,7 +85,7 @@ Deno.test("finalization summaries expose failure and byte-saving calculations", 
   ], [0, 25, "failed to publish", false, ""]);
 });
 
-Deno.test("integrity reports serialize stable compact fields and violations", () => {
+test("integrity reports serialize stable compact fields and violations", () => {
   const report = integrity_json({ ...new_summary(), integrity_clean: true }, [{
     containing_file: "index.html",
     reference_class: "navigation",
@@ -101,7 +102,7 @@ Deno.test("integrity reports serialize stable compact fields and violations", ()
   equal(JSON.parse(report).violations.length, 1);
 });
 
-Deno.test("finalization selects referenced uppercase and content-type image candidates", async () => {
+test("finalization selects referenced uppercase and content-type image candidates", async () => {
   await withRoot(async (root) => {
     const uppercase = { kind: "asset", key: "upper", local_path: "PHOTO.JPG", content_type: "image/jpeg" };
     const extensionless = { kind: "asset", key: "plain", local_path: "content-addressed-image", content_type: "image/jpeg" };
@@ -112,7 +113,7 @@ Deno.test("finalization selects referenced uppercase and content-type image cand
   });
 });
 
-Deno.test("finalization disambiguates extension collisions and preserves query-derived names", async () => {
+test("finalization disambiguates extension collisions and preserves query-derived names", async () => {
   await withRoot(async (root) => {
     const rows: CapturedResource[] = [
       { kind: "asset", key: "a", local_path: "images/foo.jpg", content_type: "image/jpeg" },
@@ -140,7 +141,7 @@ Deno.test("finalization disambiguates extension collisions and preserves query-d
   });
 });
 
-Deno.test("HTML finalization rewrites local image forms while leaving unmapped references alone", () => {
+test("HTML finalization rewrites local image forms while leaving unmapped references alone", () => {
   const input =
     '<html><head><link rel="icon" href="../_grab/cdn.test/photo.jpg?icon=1">' +
     '<style>.x{background:url(../_grab/cdn.test/photo.jpg#style)}</style></head><body>' +
@@ -170,7 +171,7 @@ Deno.test("HTML finalization rewrites local image forms while leaving unmapped r
   equal(output.includes("</video>"), true);
 });
 
-Deno.test("HTML finalization maps a bare ampersand from the source spelling", () => {
+test("HTML finalization maps a bare ampersand from the source spelling", () => {
   const path = "_grab/cdn.test/x&copy";
   const input = `<img src="${path}" alt="&copy; 2026"><a href='${path}?q=1&copy'>x</a><IMG SRC=${path}>`;
   const output = auditCodec.rewrite_html_references(input, "index.html", (reference) => {
@@ -184,7 +185,7 @@ Deno.test("HTML finalization maps a bare ampersand from the source spelling", ()
   ], [true, true, true]);
 });
 
-Deno.test("HTML finalization decodes quote entities in inline CSS references", () => {
+test("HTML finalization decodes quote entities in inline CSS references", () => {
   const input = '<div style="background-image: url(&quot;_grab/site/photo.jpg#inline&quot;)"></div>';
   const output = auditCodec.rewrite_html_references(input, "index.html", (reference) =>
     reference === "_grab/site/photo.jpg#inline" ? "_grab/site/photo.webp#inline" : null
@@ -192,7 +193,7 @@ Deno.test("HTML finalization decodes quote entities in inline CSS references", (
   equal(output, '<div style="background-image: url(&quot;_grab/site/photo.webp#inline&quot;)"></div>');
 });
 
-Deno.test("HTML audit decodes quote entities only in inline CSS references", () => {
+test("HTML audit decodes quote entities only in inline CSS references", () => {
   const input = '<a href="&quot;_grab/site/page&amp;part&quot;">page</a><div style="background:url(&quot;_grab/site/image&amp;part&quot;)"></div>';
   const references = auditCodec.collect_html_references(input);
   equal(references.map(({ reference_class, raw }) => [reference_class, raw]), [
@@ -201,12 +202,12 @@ Deno.test("HTML audit decodes quote entities only in inline CSS references", () 
   ]);
 });
 
-Deno.test("HTML finalization preserves documents when every reference stays mapped to itself", () => {
+test("HTML finalization preserves documents when every reference stays mapped to itself", () => {
   const source = '<!doctype html><img src="image.webp"><style>.hero{background:url("image.webp")}</style>';
   equal(auditCodec.rewrite_html_references(source, "index.html", () => null), source);
 });
 
-Deno.test("finalization rewrites mapped references after publishing and converges on rerun", async () => {
+test("finalization rewrites mapped references after publishing and converges on rerun", async () => {
   await withRoot(async (root) => {
     const source = new Uint8Array(64).fill(5);
     source.set([0xff, 0xd8, 0xff], 0);
@@ -216,8 +217,8 @@ Deno.test("finalization rewrites mapped references after publishing and converge
     let durableAtCommit = false;
     let rewrittenAtCommit = false;
     state.on_finalize = async (_key, meta) => {
-      durableAtCommit = (await Deno.readFile(`${root}/${meta.local_path}`)).length > 12;
-      rewrittenAtCommit = (await Deno.readTextFile(`${root}/index.html`)).includes("photo.webp?size=small");
+      durableAtCommit = (await node_read_file(`${root}/${meta.local_path}`)).length > 12;
+      rewrittenAtCommit = (await node_read_text_file(`${root}/index.html`)).includes("photo.webp?size=small");
     };
     const webp = encodedWebp(16);
     const summary = await run(root, state, codec(() => ({ kind: "encoded", bytes: webp })));
@@ -228,16 +229,16 @@ Deno.test("finalization rewrites mapped references after publishing and converge
       summary.integrity_clean,
       durableAtCommit,
       rewrittenAtCommit,
-      await Deno.stat(`${root}/photo.jpg`).then(() => true, () => false),
+      await node_read_file_info(`${root}/photo.jpg`).then(() => true, () => false),
       state.finalized[0]?.meta.local_path,
     ], [1, 0, true, true, true, true, false, "photo.webp"]);
-    const before = await Deno.readFile(`${root}/index.html`);
+    const before = await node_read_file(`${root}/index.html`);
     const second = await run(root, state, codec(() => ({ kind: "skipped", reason: "unused" })));
-    equal([second.images_converted, second.integrity_clean, await Deno.readFile(`${root}/index.html`)], [0, true, before]);
+    equal([second.images_converted, second.integrity_clean, await node_read_file(`${root}/index.html`)], [0, true, before]);
   });
 });
 
-Deno.test("finalization keeps a non-beneficial conversion and its references", async () => {
+test("finalization keeps a non-beneficial conversion and its references", async () => {
   await withRoot(async (root) => {
     const state = new State(imageResources);
     await write(root, "index.html", '<img src="photo.jpg">');
@@ -250,14 +251,14 @@ Deno.test("finalization keeps a non-beneficial conversion and its references", a
       summary.images_converted,
       summary.images_skipped,
       summary.images_kept_original,
-      await Deno.readFile(`${root}/photo.jpg`),
-      await Deno.readTextFile(`${root}/index.html`),
-      await Deno.stat(`${root}/photo.webp`).then(() => true, () => false),
+      await node_read_file(`${root}/photo.jpg`),
+      await node_read_text_file(`${root}/index.html`),
+      await node_read_file_info(`${root}/photo.webp`).then(() => true, () => false),
     ], [0, 0, 1, original, '<img src="photo.jpg">', false]);
   });
 });
 
-Deno.test("finalization skips unsupported images without moving their references", async () => {
+test("finalization skips unsupported images without moving their references", async () => {
   await withRoot(async (root) => {
     const state = new State(imageResources);
     const image = new Uint8Array(32).fill(2);
@@ -269,14 +270,14 @@ Deno.test("finalization skips unsupported images without moving their references
       summary.images_converted,
       summary.images_skipped,
       summary.images_kept_original,
-      await Deno.readFile(`${root}/photo.jpg`),
-      await Deno.readTextFile(`${root}/index.html`),
-      await Deno.stat(`${root}/photo.webp`).then(() => true, () => false),
+      await node_read_file(`${root}/photo.jpg`),
+      await node_read_text_file(`${root}/index.html`),
+      await node_read_file_info(`${root}/photo.webp`).then(() => true, () => false),
     ], [0, 1, 1, image, '<img src="photo.jpg">', false]);
   });
 });
 
-Deno.test("mislabelled WebP is renamed without encoding or savings", async () => {
+test("mislabelled WebP is renamed without encoding or savings", async () => {
   await withRoot(async (root) => {
     const state = new State(imageResources);
     const original = encodedWebp(24);
@@ -292,13 +293,13 @@ Deno.test("mislabelled WebP is renamed without encoding or savings", async () =>
       summary.images_converted,
       summary.bytes_saved,
       encodeCalls,
-      await Deno.readFile(`${root}/photo.webp`),
-      await Deno.stat(`${root}/photo.jpg`).then(() => true, () => false),
+      await node_read_file(`${root}/photo.webp`),
+      await node_read_file_info(`${root}/photo.jpg`).then(() => true, () => false),
     ], [1, 0, 0, original, false]);
   });
 });
 
-Deno.test("interrupted reference rewrites recover the already-published WebP", async () => {
+test("interrupted reference rewrites recover the already-published WebP", async () => {
   await withRoot(async (root) => {
     const state = new State(imageResources);
     const original = new Uint8Array(32).fill(1);
@@ -312,12 +313,12 @@ Deno.test("interrupted reference rewrites recover the already-published WebP", a
       summary.images_converted,
       summary.integrity_clean,
       state.finalized[0]?.meta.local_path,
-      await Deno.stat(`${root}/photo.jpg`).then(() => true, () => false),
+      await node_read_file_info(`${root}/photo.jpg`).then(() => true, () => false),
     ], [1, true, "photo.webp", false]);
   });
 });
 
-Deno.test("finalization leaves the source manifest intact if the rewrite leaves a reference", async () => {
+test("finalization leaves the source manifest intact if the rewrite leaves a reference", async () => {
   await withRoot(async (root) => {
     const state = new State(imageResources);
     await write(root, "index.html", '<img src="photo.jpg">');
@@ -333,13 +334,13 @@ Deno.test("finalization leaves the source manifest intact if the rewrite leaves 
       summary.images_converted,
       summary.images_kept_original,
       state.finalized.length,
-      await Deno.stat(`${root}/photo.jpg`).then(() => true, () => false),
-      await Deno.readTextFile(`${root}/index.html`),
+      await node_read_file_info(`${root}/photo.jpg`).then(() => true, () => false),
+      await node_read_text_file(`${root}/index.html`),
     ], [0, 1, 0, true, '<img src="photo.jpg">']);
   });
 });
 
-Deno.test("finalization does not rewrite references when publishing the replacement fails", async () => {
+test("finalization does not rewrite references when publishing the replacement fails", async () => {
   await withRoot(async (root) => {
     const state = new State(imageResources);
     const html = '<img src="photo.jpg">';
@@ -347,20 +348,20 @@ Deno.test("finalization does not rewrite references when publishing the replacem
     const source = new Uint8Array(32).fill(1);
     source.set([0xff, 0xd8, 0xff], 0);
     await write(root, "photo.jpg", source);
-    await Deno.mkdir(`${root}/photo.webp`);
+    await node_mkdir(`${root}/photo.webp`);
     await rejects(
       () => run(root, state, codec(() => ({ kind: "encoded", bytes: encodedWebp(12) }))),
       (error) => String(error).includes("publish photo.webp"),
     );
     equal([
-      await Deno.readTextFile(`${root}/index.html`),
-      await Deno.readFile(`${root}/photo.jpg`),
+      await node_read_text_file(`${root}/index.html`),
+      await node_read_file(`${root}/photo.jpg`),
       state.finalized.length,
     ], [html, source, 0]);
   });
 });
 
-Deno.test("finalization writes an audit report for broken local references", async () => {
+test("finalization writes an audit report for broken local references", async () => {
   await withRoot(async (root) => {
     const state = new State(imageResources);
     const source = new Uint8Array(32).fill(1);
@@ -368,7 +369,7 @@ Deno.test("finalization writes an audit report for broken local references", asy
     await write(root, "index.html", '<img src="photo.jpg"><a href="missing%22quoted.html">x</a>');
     await write(root, "photo.jpg", source);
     const summary = await run(root, state, codec(() => ({ kind: "encoded", bytes: encodedWebp(12) })));
-    const report = JSON.parse(await Deno.readTextFile(`${root}/${summary.report_path}`));
+    const report = JSON.parse(await node_read_text_file(`${root}/${summary.report_path}`));
     equal([
       summary.images_converted,
       summary.broken_local_references,

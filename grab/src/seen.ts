@@ -1,9 +1,11 @@
-/** Durable crawl queue and capture manifest backed by Deno's node:sqlite API. */
+import * as fsSync from "node:fs";
+import { is_system_error } from "./system_error.ts";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { BrowserIdentityMode, type BrowserProvenance } from "shadowdriver";
 import type { Progress } from "./stats.ts";
 
 export const SCHEMA_VERSION = 2;
+export const seen_file_system = { removeSync: fsSync.rmSync };
 export const MAX_DISCOVERY_EVIDENCE_BYTES = 2048;
 export const MAX_ATTEMPT_DIAGNOSTIC_BYTES = 256 * 1024;
 
@@ -285,7 +287,6 @@ export function boundedEvidenceText(value: string, limit: number): string {
   return new TextDecoder().decode(bytes.subarray(0, end)) + "…[truncated]";
 }
 
-/** Synchronous state handle; Deno's SQLite connection is not shared across workers. */
 export class Seen {
   #db: DatabaseSync;
   #maxAttempts: number;
@@ -371,7 +372,7 @@ export class Seen {
       }
       if (version !== SCHEMA_VERSION) {
         db.close();
-        Deno.removeSync(path);
+        seen_file_system.removeSync(path);
         removeIfPresent(`${path}-wal`);
         removeIfPresent(`${path}-shm`);
         db = new DatabaseSync(path);
@@ -985,13 +986,13 @@ function userVersion(db: DatabaseSync): number {
   catch { return 0; }
 }
 function exists(path: string): boolean {
-  try { Deno.statSync(path); return true; } catch { return false; }
+  try { fsSync.statSync(path); return true; } catch { return false; }
 }
 function ensureParent(path: string): void {
   const parent = path.replace(/[\\/][^\\/]*$/, "") || ".";
-  Deno.mkdirSync(parent, { recursive: true });
+  fsSync.mkdirSync(parent, { recursive: true });
 }
 function removeIfPresent(path: string): void {
-  try { Deno.removeSync(path); }
-  catch (error) { if (!(error instanceof Deno.errors.NotFound)) throw error; }
+  try { seen_file_system.removeSync(path); }
+  catch (error) { if (!(is_system_error(error, "ENOENT"))) throw error; }
 }

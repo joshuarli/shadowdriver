@@ -1,3 +1,4 @@
+import { node_mkdir, node_read_file_info, node_remove } from "./support.ts";
 import { DatabaseSync } from "node:sqlite";
 import {
   canonical_key_for,
@@ -15,10 +16,7 @@ import { assert, equal, repository_work_dir } from "./support.ts";
 const work = repository_work_dir();
 const key = "https://example.test/about";
 
-Deno.test({
-  name: "explain parity: joins manifest, attempts, browser generations, and discovery rollups",
-  permissions: { read: true, write: true },
-  fn: async () => withRoot(async (root) => {
+test("explain parity: joins manifest, attempts, browser generations, and discovery rollups", async () => withRoot(async (root) => {
     await createExplainDatabase(root);
     const report = explain(root, key);
     equal(report.canonical_key, key);
@@ -28,13 +26,9 @@ Deno.test({
     equal([report.discoveries.length, report.discoveries[0]?.reason], [1, "duplicate"]);
     const byLocalPath = explain(root, "about/index.html");
     equal([byLocalPath.canonical_key, byLocalPath.attempts.length], [key, 1]);
-  }),
-});
+  }));
 
-Deno.test({
-  name: "explain parity: printed joined evidence includes failures and detections",
-  permissions: { read: true, write: true },
-  fn: async () => withRoot(async (root) => {
+test("explain parity: printed joined evidence includes failures and detections", async () => withRoot(async (root) => {
     await createExplainDatabase(root);
     const report = explain(root, key);
     const output = render_explain(report);
@@ -49,61 +43,42 @@ Deno.test({
     assert(output.includes("page rejected (duplicate, 1 occurrence)"));
     assert(output.includes("shopify via meta-generator (substack.com)"));
     assert(output.includes("woocommerce via script-src (cdn.example); seed recaptured"));
-  }),
-});
+  }));
 
-Deno.test({
-  name: "explain parity: unknown targets report an empty explanation and prefer matched row keys",
-  permissions: { read: true, write: true },
-  fn: async () => withRoot(async (root) => {
+test("explain parity: unknown targets report an empty explanation and prefer matched row keys", async () => withRoot(async (root) => {
     await createExplainDatabase(root);
     const unknown = explain(root, "https://example.test/never-crawled");
     equal([unknown.manifest, unknown.attempts, unknown.discoveries, unknown.platform_detections], [null, [], [], []]);
     assert(render_explain(unknown).includes("Current state: no manifest row\nAttempts: none\nDiscovery decisions: none recorded"));
     equal(explain(root, "about/index.html").canonical_key, key);
-  }),
-});
+  }));
 
-Deno.test({
-  name: "explain parity: missing state databases are reported without being created",
-  permissions: { read: true, write: true },
-  fn: async () => withRoot(async (root) => {
+test("explain parity: missing state databases are reported without being created", async () => withRoot(async (root) => {
     let failure: unknown;
     try { explain(root, key); } catch (error) { failure = error; }
     assert(failure instanceof ExplainError && failure.message.includes("no state.db found at"));
     let exists = true;
-    try { await Deno.stat(`${root}/_grab/state.db`); } catch { exists = false; }
+    try { await node_read_file_info(`${root}/_grab/state.db`); } catch { exists = false; }
     assert(!exists);
-  }),
-});
+  }));
 
-Deno.test({
-  name: "explain parity: attempts fail clearly when a database has no evidence tables",
-  permissions: { read: true, write: true },
-  fn: () => {
+test("explain parity: attempts fail clearly when a database has no evidence tables", () => {
     const database = new DatabaseSync(":memory:");
     database.exec("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)");
     let failure: unknown;
     try { load_attempts(database, key); } catch (error) { failure = error; }
     assert(failure instanceof ExplainError && failure.message.includes("query attempts"));
     database.close();
-  },
-});
+  });
 
-Deno.test({
-  name: "explain parity: rejected discovery decisions sort before accepted decisions",
-  permissions: { read: true, write: true },
-  fn: async () => withRoot(async (root) => {
+test("explain parity: rejected discovery decisions sort before accepted decisions", async () => withRoot(async (root) => {
     await createExplainDatabase(root, true);
     const discoveries = explain(root, key).discoveries;
     equal(discoveries.map(({ accepted, reason }) => [accepted, reason]), [[false, "duplicate"], [true, "linked"]]);
     equal(discoveries[1]?.occurrences, 3);
-  }),
-});
+  }));
 
-Deno.test({
-  name: "explain parity: URL canonical keys fall back to raw targets and formatting helpers match",
-  fn: () => {
+test("explain parity: URL canonical keys fall back to raw targets and formatting helpers match", () => {
     equal(canonical_key_for(key), key);
     equal(canonical_key_for("not a url"), "not a url");
     equal(nonempty_suffix(""), "");
@@ -115,11 +90,10 @@ Deno.test({
       failure_kind: "", failure_reason: "",
     };
     equal([manifest.failure_kind, manifest.latest_attempt_id], ["", null]);
-  },
-});
+  });
 
 async function createExplainDatabase(root: string, includeAccepted = false): Promise<void> {
-  await Deno.mkdir(`${root}/_grab`, { recursive: true });
+  await node_mkdir(`${root}/_grab`, { recursive: true });
   const database = new DatabaseSync(`${root}/_grab/state.db`);
   try {
     database.exec(`
@@ -170,9 +144,9 @@ async function createExplainDatabase(root: string, includeAccepted = false): Pro
 }
 
 async function withRoot(run: (root: string) => Promise<void>): Promise<void> {
-  await Deno.mkdir(work, { recursive: true });
+  await node_mkdir(work, { recursive: true });
   const root = `${work}/explain-${crypto.randomUUID()}`;
-  await Deno.mkdir(root, { recursive: true });
+  await node_mkdir(root, { recursive: true });
   try { await run(root); }
-  finally { await Deno.remove(root, { recursive: true }); }
+  finally { await node_remove(root, { recursive: true }); }
 }

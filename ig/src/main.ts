@@ -120,7 +120,7 @@ export async function dispatch_database_command(db: DatabaseSync, config: CliOpt
   else if (config.command === "get-post") await commands.get_post(db, config, signal);
 }
 
-export async function main(args: readonly string[] = Deno.args, signal = new AbortController().signal): Promise<void> {
+export async function main(args: readonly string[] = process.argv.slice(2), signal = new AbortController().signal): Promise<void> {
   const config = parse_args(args);
   if (config === null) { console.log(HELP); return; }
   check_abort(signal);
@@ -179,8 +179,8 @@ export async function run_cli(operation: () => Promise<void>, signal: AbortSigna
 if (import.meta.main) {
   const controller = new AbortController();
   const interrupt = () => controller.abort(new Error("interrupted"));
-  Deno.addSignalListener("SIGINT", interrupt);
-  Deno.addSignalListener("SIGTERM", interrupt);
-  try { Deno.exitCode = await run_cli(() => main(Deno.args, controller.signal), controller.signal); }
-  finally { Deno.removeSignalListener("SIGINT", interrupt); Deno.removeSignalListener("SIGTERM", interrupt); }
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", interrupt);
+  try { process.exitCode = await run_cli(() => main(process.argv.slice(2), controller.signal), controller.signal); }
+  finally { process.off("SIGINT", interrupt); process.off("SIGTERM", interrupt); }
 }

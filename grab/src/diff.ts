@@ -1,3 +1,5 @@
+import * as fsSync from "node:fs";
+import * as fs from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { join, relative } from "node:path";
@@ -75,7 +77,7 @@ export function is_success(kind: string, status: string): boolean {
 export function open_db(root: string): DatabaseSync {
   const statePath = join(root, "_grab", "state.db");
   try {
-    if (!Deno.statSync(statePath).isFile) throw new Error();
+    if (!fsSync.statSync(statePath).isFile()) throw new Error();
   } catch {
     throw new DiffError(`${root}: no state.db found at '${statePath}'`);
   }
@@ -109,9 +111,9 @@ export function load_manifest(database: DatabaseSync): ManifestEntry[] {
 }
 
 export async function hash_file(path: string): Promise<string> {
-  let file: Deno.FsFile;
+  let file: Awaited<ReturnType<typeof fs.open>>;
   try {
-    file = await Deno.open(path, { read: true });
+    file = await fs.open(path, "r");
   } catch (error) {
     throw new DiffError(`${path}: failed to open file: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -119,14 +121,14 @@ export async function hash_file(path: string): Promise<string> {
   const buffer = new Uint8Array(HASH_CHUNK_BYTES);
   try {
     for (;;) {
-      const count = await file.read(buffer);
-      if (count === null) break;
-      hash.update(buffer.subarray(0, count));
+      const { bytesRead } = await file.read(buffer, 0, buffer.byteLength, null);
+      if (bytesRead === 0) break;
+      hash.update(buffer.subarray(0, bytesRead));
     }
   } catch (error) {
     throw new DiffError(`${path}: failed to hash file: ${error instanceof Error ? error.message : String(error)}`);
   } finally {
-    file.close();
+    await file.close();
   }
   return hash.digest("hex");
 }
@@ -138,9 +140,9 @@ export async function load_files(root: string): Promise<Map<string, FileEntry>> 
 }
 
 async function collect_files(root: string, directory: string, files: Map<string, FileEntry>): Promise<void> {
-  const entries: Deno.DirEntry[] = [];
+  let entries: import("node:fs").Dirent[];
   try {
-    for await (const entry of Deno.readDir(directory)) entries.push(entry);
+    entries = await fs.readdir(directory, { withFileTypes: true });
   } catch (error) {
     throw new DiffError(`${directory}: failed to read directory: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -148,13 +150,13 @@ async function collect_files(root: string, directory: string, files: Map<string,
     const path = join(directory, entry.name);
     const pathFromRoot = relative(root, path).split("\\").join("/");
     if (pathFromRoot === "_grab") continue;
-    if (entry.isDirectory) {
+    if (entry.isDirectory()) {
       await collect_files(root, path, files);
       continue;
     }
     let size: number;
     try {
-      size = (await Deno.stat(path)).size;
+      size = (await fs.stat(path)).size;
     } catch (error) {
       throw new DiffError(`${path}: failed to stat file: ${error instanceof Error ? error.message : String(error)}`);
     }

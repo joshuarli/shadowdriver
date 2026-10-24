@@ -280,15 +280,14 @@ class ArgParser {
   }
 }
 
-/** Parse Deno's command-line arguments against the current environment. */
 export function parse_config(): ParseResult {
-  return parse_config_from(Deno.args);
+  return parse_config_from(process.argv.slice(2));
 }
 
 export function parse_config_from(args: readonly string[]): ParseResult {
   const env: ParseEnvironment = {
-    ...(Deno.env.get("GRAB_HOME") === undefined ? {} : { grab_home: Deno.env.get("GRAB_HOME")! }),
-    ...(Deno.env.get("HOME") === undefined ? {} : { home: Deno.env.get("HOME")! }),
+    ...(process.env.GRAB_HOME === undefined ? {} : { grab_home: process.env.GRAB_HOME! }),
+    ...(process.env.HOME === undefined ? {} : { home: process.env.HOME! }),
   };
   return parse_config_from_with_env(args, env);
 }

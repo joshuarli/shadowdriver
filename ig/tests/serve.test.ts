@@ -1,18 +1,19 @@
+import { type NodeNetAddress, node_listen, node_make_temp_dir, node_symlink, node_write_file, node_write_text_file } from "./support.ts";
 import { serve_archive } from "../src/serve.ts";
 
 function assert(value: unknown, message = "assertion failed"): asserts value {
   if (!value) throw new Error(message);
 }
 
-Deno.test("archive server streams requested video ranges and rejects missing paths", async () => {
-  const root = await Deno.makeTempDir();
-  const outside = await Deno.makeTempDir();
-  await Deno.writeTextFile(`${root}/index.html`, "archive");
-  await Deno.writeFile(`${root}/clip.mp4`, new TextEncoder().encode("0123456789"));
-  await Deno.writeTextFile(`${outside}/secret.txt`, "secret");
-  await Deno.symlink(outside, `${root}/escape`);
-  const reservation = Deno.listen({ hostname: "127.0.0.1", port: 0 });
-  const port = (reservation.addr as Deno.NetAddr).port;
+test("archive server streams requested video ranges and rejects missing paths", async () => {
+  const root = await node_make_temp_dir();
+  const outside = await node_make_temp_dir();
+  await node_write_text_file(`${root}/index.html`, "archive");
+  await node_write_file(`${root}/clip.mp4`, new TextEncoder().encode("0123456789"));
+  await node_write_text_file(`${outside}/secret.txt`, "secret");
+  await node_symlink(outside, `${root}/escape`);
+  const reservation = await node_listen({ hostname: "127.0.0.1", port: 0 });
+  const port = (reservation.addr as NodeNetAddress).port;
   reservation.close();
   const abort = new AbortController();
   const server = serve_archive(root, port, abort.signal);

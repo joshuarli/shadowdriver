@@ -6,15 +6,15 @@ source checkout, not a published package.
 
 ## Requirements
 
-- Deno and pnpm. Run `deno task bootstrap` to install the pinned pnpm CLI.
+- Node.js 26 and pnpm 12.15.0.
 - A Chromium based browser. Set `SHADOWDRIVER_CHROMIUM_BINARY` or use
   `--binary` if it is not in a standard location.
 - The local `ts/` SDK package linked as `shadowdriver`.
 
 ## Install and run
 
-Install Deno 2, then run `make install` from the repository root. The target
-installs package dependencies and places the `grab` shim under `~/.local/bin`.
+Run `make install` from the repository root. The target installs package
+dependencies and places the `grab` shim under `~/.local/bin`.
 Set `PREFIX` to change the install prefix, or `BIN_DIR` to choose another
 command directory. Add that directory to `PATH` if needed.
 
@@ -23,9 +23,8 @@ make install
 grab https://example.com
 ```
 
-For CLI help, run `grab --help`. The runner needs filesystem, network,
-environment, process, and system access. When it starts a managed browser, the
-first run may download uBlock Origin unless `--no-ublock` is set.
+For CLI help, run `grab --help`. When it starts a managed browser, the first
+run may download uBlock Origin unless `--no-ublock` is set.
 
 ## Output and state
 

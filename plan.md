@@ -138,8 +138,8 @@ Do not broaden into global stealth cleanup or change consumer defaults.
     TMPDIR="$(pwd -P)/.work/tmp" cargo test -p shadowdriver browser_native -- --nocapture
     TMPDIR="$(pwd -P)/.work/tmp" cargo test -p shadowdriver launch_policy_hash_includes_identity_mode
     TMPDIR="$(pwd -P)/.work/tmp" cargo test -p shadowdriver component_and_capture_hashes_are_order_independent
-    TMPDIR="$(pwd -P)/.work/tmp" ./.work/pnpm/bin/pnpm --dir ts run typecheck
-    (cd ts && TMPDIR=../.work/tmp ../.work/pnpm/bin/pnpm exec deno test --allow-net --allow-env --allow-read --allow-write --allow-run=unzip tests/browser_test.ts tests/provenance_test.ts tests/types_test.ts)
+    TMPDIR="$(pwd -P)/.work/tmp" pnpm --dir ts run typecheck
+    (cd ts && TMPDIR=../.work/tmp pnpm exec vitest run --config vitest.config.ts tests/browser_test.ts tests/provenance_test.ts tests/types_test.ts)
 
 Candidate-backed proof follows the bounded build and cache review. Set the override to the executable inside chromium-build's staged candidate app before either browser suite. The Rust test helper resolves this environment variable and stores profiles under `shadowdriver/.work/`.
 
@@ -147,7 +147,7 @@ Candidate-backed proof follows the bounded build and cache review. Set the overr
     candidate_app=$(jaq -r '.app' "$workroot/stage/candidate.json")
     export SHADOWDRIVER_CHROMIUM_BINARY="$candidate_app/Contents/MacOS/Chromium"
     TMPDIR="$(pwd -P)/.work/tmp" cargo test -p shadowdriver --test chromium_tabs browser_native_identity -- --ignored --exact --nocapture
-    TMPDIR="$(pwd -P)/.work/tmp" ./.work/pnpm/bin/pnpm --dir ts run test:browser
+    TMPDIR="$(pwd -P)/.work/tmp" pnpm --dir ts run test:browser
 
 Never use `/Applications/Chromium.app` for this final smoke. The staged executable path is the acceptance input.
 

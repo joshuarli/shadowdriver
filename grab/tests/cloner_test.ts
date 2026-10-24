@@ -1,3 +1,4 @@
+import { node_make_temp_dir, node_mkdir, node_read_file, node_read_file_info, node_read_text_file, node_remove, node_symlink, node_write_text_file } from "./support.ts";
 import { BrowserError, RenderError, RenderPolicy, RenderStage } from "shadowdriver";
 import { DatabaseSync } from "node:sqlite";
 import { BrowserCircuit } from "../src/admission.ts";
@@ -18,16 +19,16 @@ function capture(url: string, html: string): CrawlPageCapture {
   };
 }
 
-Deno.test("Cloner downloads and rewrites nested CSS dependencies", async () => {
+test("Cloner downloads and rewrites nested CSS dependencies", async () => {
   const requests: string[] = [];
-  const server = serve((request) => {
+  const server = await serve((request) => {
     const path = new URL(request.url).pathname;
     requests.push(path);
     if (path === "/styles/main.css") return new Response('@import "nested.css";body{background:url(../image.svg#icon)}', { headers: { "content-type": "text/css" } });
     if (path === "/styles/nested.css") return new Response(".x{color:red}", { headers: { "content-type": "text/css" } });
     return new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } });
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-css-" });
+  const root = await node_make_temp_dir({ prefix: "grab-css-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, '<html><head><link rel="stylesheet" href="/styles/main.css"></head><body>page</body></html>')) };
   try {
     const result = await new Cloner(`${server.origin}/`, { out_dir: root, persist: false, follow_sitemap: false }, browser).run();
@@ -35,15 +36,15 @@ Deno.test("Cloner downloads and rewrites nested CSS dependencies", async () => {
     equal(result.assets, 3);
     assert(requests.includes("/styles/nested.css") && requests.includes("/image.svg"));
     const sheet = local_path("127.0.0.1", Url.parse(`${server.origin}/styles/main.css`), Kind.ASSET, "_grab");
-    const css = await Deno.readTextFile(`${root}/${sheet}`);
+    const css = await node_read_text_file(`${root}/${sheet}`);
     assert(css.includes('url("../image.svg#icon")'), css);
     assert(result.finalization.integrity_clean);
-  } finally { await server.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { await server.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner deduplicates repeated page links while workers race", async () => {
+test("Cloner deduplicates repeated page links while workers race", async () => {
   const rendered: string[] = [];
-  const root = await Deno.makeTempDir({ prefix: "grab-page-dedup-" });
+  const root = await node_make_temp_dir({ prefix: "grab-page-dedup-" });
   const browser: CrawlBrowser = { render: async (url) => {
     rendered.push(new URL(url).pathname);
     const html = new URL(url).pathname === "/"
@@ -62,16 +63,16 @@ Deno.test("Cloner deduplicates repeated page links while workers race", async ()
         { reason: "queued", accepted: 1 }, { reason: "duplicate", accepted: 0 },
       ]);
     } finally { db.close(); }
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner localizes shared asset references after the asset is already queued", async () => {
+test("Cloner localizes shared asset references after the asset is already queued", async () => {
   const requests: string[] = [];
-  const server = serve((request) => {
+  const server = await serve((request) => {
     requests.push(new URL(request.url).pathname);
     return new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } });
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-shared-asset-" });
+  const root = await node_make_temp_dir({ prefix: "grab-shared-asset-" });
   const browser: CrawlBrowser = { render: (url) => {
     const html = new URL(url).pathname === "/"
       ? '<html><body><a href="/child">child</a><img src="/shared.svg"></body></html>'
@@ -82,18 +83,18 @@ Deno.test("Cloner localizes shared asset references after the asset is already q
     const result = await new Cloner(`${server.origin}/`, { out_dir: root, http_only: true, follow_sitemap: false }, browser).run();
     const pagePath = local_path("127.0.0.1", Url.parse(`${server.origin}/child`), Kind.PAGE, "_grab");
     const assetPath = local_path("127.0.0.1", Url.parse(`${server.origin}/shared.svg`), Kind.ASSET, "_grab");
-    const childHtml = await Deno.readTextFile(`${root}/${pagePath}`);
+    const childHtml = await node_read_text_file(`${root}/${pagePath}`);
     equal(result.pages, 2);
     equal(result.assets, 1);
     equal(requests, ["/shared.svg"]);
     assert(childHtml.includes(`src="${rel("child", assetPath)}"`), childHtml);
     assert(!childHtml.includes(`${server.origin}/shared.svg`), childHtml);
-  } finally { await server.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { await server.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner checks the page limit before offering discovered links", async () => {
+test("Cloner checks the page limit before offering discovered links", async () => {
   const rendered: string[] = [];
-  const root = await Deno.makeTempDir({ prefix: "grab-page-limit-" });
+  const root = await node_make_temp_dir({ prefix: "grab-page-limit-" });
   const browser: CrawlBrowser = { render: (url) => {
     const path = new URL(url).pathname;
     rendered.push(path);
@@ -103,11 +104,11 @@ Deno.test("Cloner checks the page limit before offering discovered links", async
     const result = await new Cloner("https://example.com/", { out_dir: root, max_pages: 2, follow_sitemap: false }, browser).run();
     equal(result.pages, 2);
     equal(rendered, ["/", "/first"]);
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner persists queued and out-of-scope HTML discovery decisions for explain", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-discovery-explain-" });
+test("Cloner persists queued and out-of-scope HTML discovery decisions for explain", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-discovery-explain-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, new URL(url).pathname === "/"
     ? '<html><body><a href="/allowed/child">allowed</a><a href="/outside">outside</a></body></html>'
     : "<html><body>child</body></html>")) };
@@ -118,12 +119,12 @@ Deno.test("Cloner persists queued and out-of-scope HTML discovery decisions for 
     equal(queued.discoveries.map(({ accepted, reason }) => [accepted, reason]), [[true, "queued"]]);
     equal(excluded.discoveries.map(({ accepted, reason }) => [accepted, reason]), [[false, "out-of-scope"]]);
     assert(render_explain(excluded).includes("page rejected (out-of-scope, 1 occurrence)"));
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner persists page and asset run-error counters", async () => {
-  const server = serve(() => new Response("missing", { status: 404 }));
-  const root = await Deno.makeTempDir({ prefix: "grab-run-counters-" });
+test("Cloner persists page and asset run-error counters", async () => {
+  const server = await serve(() => new Response("missing", { status: 404 }));
+  const root = await node_make_temp_dir({ prefix: "grab-run-counters-" });
   const browser: CrawlBrowser = { render: (url) => {
     const path = new URL(url).pathname;
     const html = path === "/"
@@ -142,13 +143,13 @@ Deno.test("Cloner persists page and asset run-error counters", async () => {
         pages: 1, assets: 0, page_errors: 1, asset_errors: 1, skipped: 0,
       });
     } finally { db.close(); }
-  } finally { await server.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { await server.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner records sitemap path-scope rejections and queues in-scope entries", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-sitemap-scope-" });
+test("Cloner records sitemap path-scope rejections and queues in-scope entries", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-sitemap-scope-" });
   let origin = "";
-  const server = serve((request) => {
+  const server = await serve((request) => {
     const url = new URL(request.url);
     if (url.pathname === "/robots.txt") return new Response(`User-agent: *\nSitemap: ${origin}/sitemap.xml\n`);
     if (url.pathname === "/sitemap.xml") return new Response(`<urlset><url><loc>${origin}/about</loc></url><url><loc>${origin}/docs/public</loc></url><url><loc>${origin}/docs/private/x</loc></url></urlset>`, { headers: { "content-type": "application/xml" } });
@@ -170,12 +171,12 @@ Deno.test("Cloner records sitemap path-scope rejections and queues in-scope entr
         { canonical_key: `${origin}/docs/private/x`, accepted: 0, reason: "out-of-scope" },
       ]);
     } finally { decisions.close(); }
-  } finally { await server.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { await server.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner persists successful asset capture evidence and links the manifest", async () => {
-  const server = serve(() => new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } }));
-  const root = await Deno.makeTempDir({ prefix: "grab-asset-attempt-" });
+test("Cloner persists successful asset capture evidence and links the manifest", async () => {
+  const server = await serve(() => new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } }));
+  const root = await node_make_temp_dir({ prefix: "grab-asset-attempt-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, `<html><body><img src="${server.origin}/asset.svg"></body></html>`)) };
   try {
     await new Cloner(`${server.origin}/`, { out_dir: root, follow_sitemap: false }, browser).run();
@@ -189,19 +190,19 @@ Deno.test("Cloner persists successful asset capture evidence and links the manif
       equal(attempt.http_status, 200);
       equal(db.prepare("SELECT latest_attempt_id FROM capture_manifest WHERE kind='asset'").get()?.latest_attempt_id, attempt.id);
     } finally { db.close(); }
-  } finally { await server.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { await server.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner uses the browser-selected image source when a width variant is unavailable", async () => {
+test("Cloner uses the browser-selected image source when a width variant is unavailable", async () => {
   const requests: string[] = [];
-  const server = serve((request) => {
+  const server = await serve((request) => {
     const url = new URL(request.url);
     requests.push(`${url.pathname}${url.search}`);
     return url.searchParams.has("width")
       ? new Response("missing variant", { status: 404 })
       : new Response("source image", { headers: { "content-type": "image/jpeg" } });
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-image-fallback-" });
+  const root = await node_make_temp_dir({ prefix: "grab-image-fallback-" });
   const sourceUrl = `${server.origin}/image.jpg`;
   const sourceBytes = new TextEncoder().encode("browser source image");
   const browser: CrawlBrowser = { render: (url) => Promise.resolve({
@@ -214,14 +215,14 @@ Deno.test("Cloner uses the browser-selected image source when a width variant is
     const path = local_path("127.0.0.1", selected, Kind.ASSET, "_grab");
     equal(result.failures, []);
     equal(requests, ["/image.jpg?width=100"]);
-    equal(Array.from(await Deno.readFile(`${root}/${path}`)), Array.from(sourceBytes));
-  } finally { await server.close(); await Deno.remove(root, { recursive: true }); }
+    equal(Array.from(await node_read_file(`${root}/${path}`)), Array.from(sourceBytes));
+  } finally { await server.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner skips oversized browser-collected asset bodies", async () => {
+test("Cloner skips oversized browser-collected asset bodies", async () => {
   let networkRequests = 0;
-  const server = serve(() => { networkRequests++; return new Response("missing", { status: 404 }); });
-  const root = await Deno.makeTempDir({ prefix: "grab-collected-oversize-" });
+  const server = await serve(() => { networkRequests++; return new Response("missing", { status: 404 }); });
+  const root = await node_make_temp_dir({ prefix: "grab-collected-oversize-" });
   const url = `${server.origin}/image.jpg`;
   const browser: CrawlBrowser = { render: (pageUrl) => Promise.resolve({
     ...capture(pageUrl, '<html><body><img src="/image.jpg"></body></html>'),
@@ -234,19 +235,19 @@ Deno.test("Cloner skips oversized browser-collected asset bodies", async () => {
     const db = new DatabaseSync(`${root}/_grab/state.db`, { readOnly: true });
     try { equal(db.prepare("SELECT outcome FROM capture_attempts WHERE kind='asset'").get()?.outcome, "failed"); }
     finally { db.close(); }
-  } finally { await server.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { await server.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner skips an oversized srcset source fallback", async () => {
+test("Cloner skips an oversized srcset source fallback", async () => {
   const requests: string[] = [];
-  const server = serve((request) => {
+  const server = await serve((request) => {
     const url = new URL(request.url);
     requests.push(`${url.pathname}${url.search}`);
     return url.searchParams.has("width")
       ? new Response("missing variant", { status: 404 })
       : new Response("1234", { headers: { "content-type": "image/jpeg" } });
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-srcset-oversize-" });
+  const root = await node_make_temp_dir({ prefix: "grab-srcset-oversize-" });
   const sourceUrl = `${server.origin}/image.jpg`;
   const browser: CrawlBrowser = { render: (url) => Promise.resolve({
     ...capture(url, '<html><body><img src="/image.jpg?width=100"></body></html>'),
@@ -260,11 +261,11 @@ Deno.test("Cloner skips an oversized srcset source fallback", async () => {
     const db = new DatabaseSync(`${root}/_grab/state.db`, { readOnly: true });
     try { equal(db.prepare("SELECT outcome FROM capture_attempts WHERE kind='asset'").get()?.outcome, "skipped"); }
     finally { db.close(); }
-  } finally { await server.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { await server.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner persists rendered readiness, diagnostics, and browser generation evidence", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-capture-evidence-" });
+test("Cloner persists rendered readiness, diagnostics, and browser generation evidence", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-capture-evidence-" });
   const provenance = {
     generation: 1,
     product: "Chrome/152.0.0.0",
@@ -339,13 +340,13 @@ Deno.test("Cloner persists rendered readiness, diagnostics, and browser generati
       assert(String(attempt.fingerprint_json).includes('"visible_text_sha256":"visible-hash"'));
       equal(JSON.parse(String(attempt.fingerprint_json)).visible_text_simhash, 5);
     } finally { db.close(); }
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner reuses captured assets through the crawler's query and transport canonicalization", async () => {
+test("Cloner reuses captured assets through the crawler's query and transport canonicalization", async () => {
   let requests = 0;
-  const server = serve(() => { requests++; return new Response("network body"); });
-  const root = await Deno.makeTempDir({ prefix: "grab-response-" });
+  const server = await serve(() => { requests++; return new Response("network body"); });
+  const root = await node_make_temp_dir({ prefix: "grab-response-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve({
     ...capture(url, '<html><body><img src="/image.svg?z=1&a=2"></body></html>'),
     collected_responses: [{ url: `${server.origin}/image.svg?z=1&a=2`, body: new TextEncoder().encode("<svg/>"), content_type: "image/svg+xml", source: "cdp", metadata: { status: 200, headers: [], header: () => undefined } }],
@@ -356,12 +357,12 @@ Deno.test("Cloner reuses captured assets through the crawler's query and transpo
     equal(result.failures, []);
     equal(result.assets, 1);
     equal(requests, 0);
-  } finally { await server.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { await server.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Downloader consumes a collected response once and drops responses outside the needed set", async () => {
+test("Downloader consumes a collected response once and drops responses outside the needed set", async () => {
   const requests: string[] = [];
-  const server = serve((request) => {
+  const server = await serve((request) => {
     const path = new URL(request.url).pathname;
     requests.push(path);
     return new Response(`network ${path}`);
@@ -385,14 +386,14 @@ Deno.test("Downloader consumes a collected response once and drops responses out
   } finally { downloader.close(); await server.close(); }
 });
 
-Deno.test("Cloner keeps collected responses only when the current page rewrite references them", async () => {
+test("Cloner keeps collected responses only when the current page rewrite references them", async () => {
   const requests: string[] = [];
-  const server = serve((request) => {
+  const server = await serve((request) => {
     const path = new URL(request.url).pathname;
     requests.push(path);
     return new Response("network asset", { headers: { "content-type": "image/svg+xml" } });
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-collected-reference-filter-" });
+  const root = await node_make_temp_dir({ prefix: "grab-collected-reference-filter-" });
   const laterUrl = `${server.origin}/later.svg`;
   const browser: CrawlBrowser = { render: (url) => {
     const page = new URL(url).pathname;
@@ -411,11 +412,11 @@ Deno.test("Cloner keeps collected responses only when the current page rewrite r
     equal(result.failures, []);
     equal(result.pages, 2);
     equal(requests, ["/later.svg"]);
-  } finally { await server.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { await server.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner does not request provenance for a render without a browser generation", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-no-generation-" });
+test("Cloner does not request provenance for a render without a browser generation", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-no-generation-" });
   let provenanceCalls = 0;
   const browser: CrawlBrowser = {
     render: (url) => Promise.resolve(capture(url, "<html><body>page without generation</body></html>")),
@@ -430,11 +431,11 @@ Deno.test("Cloner does not request provenance for a render without a browser gen
       equal(db.prepare("SELECT COUNT(*) AS count FROM browser_sessions").get()?.count, 0);
       equal(db.prepare("SELECT browser_session_id FROM capture_attempts WHERE kind='page'").get()?.browser_session_id, null);
     } finally { db.close(); }
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner skips rendering and provenance when the site is already cancelled", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-cancelled-site-" });
+test("Cloner skips rendering and provenance when the site is already cancelled", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-cancelled-site-" });
   const cancellation = new AbortController();
   cancellation.abort("interrupted");
   let renderCalls = 0;
@@ -454,11 +455,11 @@ Deno.test("Cloner skips rendering and provenance when the site is already cancel
       equal(db.prepare("SELECT status FROM crawl_runs ORDER BY id DESC LIMIT 1").get()?.status, "interrupted");
       equal(db.prepare("SELECT COUNT(*) AS count FROM pages WHERE status='seen'").get()?.count, 0);
     } finally { db.close(); }
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner does not retry a render error after cancellation", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-cancelled-render-" });
+test("Cloner does not retry a render error after cancellation", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-cancelled-render-" });
   const cancellation = new AbortController();
   let started!: () => void;
   const renderStarted = new Promise<void>((resolve) => { started = resolve; });
@@ -480,12 +481,12 @@ Deno.test("Cloner does not retry a render error after cancellation", async () =>
     equal(warnings, []);
   } finally {
     console.warn = originalWarn;
-    await Deno.remove(root, { recursive: true });
+    await node_remove(root, { recursive: true });
   }
 });
 
-Deno.test("Cloner preserves hidden states only when offline reveal is disabled and retains browser defaults", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-reveal-" });
+test("Cloner preserves hidden states only when offline reveal is disabled and retains browser defaults", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-reveal-" });
   const base = new RenderPolicy({ settle: 0.25, scroll: false });
   try {
     for (const reveal of [true, false]) {
@@ -499,14 +500,14 @@ Deno.test("Cloner preserves hidden states only when offline reveal is disabled a
       };
       const output = `${root}/${reveal}`;
       await new Cloner("https://example.com/", { out_dir: output, persist: false, follow_sitemap: false, offline_reveal: reveal }, browser).run();
-      equal((await Deno.readTextFile(`${output}/index.html`)).includes("Hidden state"), !reveal);
+      equal((await node_read_text_file(`${output}/index.html`)).includes("Hidden state"), !reveal);
       equal(base.hooks, []);
     }
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner recaptures a Shopify seed with the platform request policy", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-shopify-policy-" });
+test("Cloner recaptures a Shopify seed with the platform request policy", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-shopify-policy-" });
   const policies: RenderPolicy[] = [];
   const browser: CrawlBrowser = {
     render: (url, policy) => {
@@ -529,11 +530,11 @@ Deno.test("Cloner recaptures a Shopify seed with the platform request policy", a
       equal(db.prepare("SELECT seed_recaptured FROM platform_detections WHERE platform='shopify'").get()?.seed_recaptured, 1);
       assert(db.prepare("SELECT latest_attempt_id FROM capture_manifest WHERE kind='page'").get()?.latest_attempt_id !== null);
     } finally { db.close(); }
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner preserves a resumable partial mirror when its runtime budget expires", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-runtime-budget-" });
+test("Cloner preserves a resumable partial mirror when its runtime budget expires", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-runtime-budget-" });
   let entered = false;
   const browser: CrawlBrowser = {
     render: async (url) => {
@@ -551,7 +552,7 @@ Deno.test("Cloner preserves a resumable partial mirror when its runtime budget e
     assert(entered);
     equal(result.runtime_expired, true);
     equal(result.finalization.infrastructure_error, "skipped: max-runtime");
-    assert(!(await Deno.stat(`${root}/_grab/diagnostics/integrity.json`).catch(() => null)));
+    assert(!(await node_read_file_info(`${root}/_grab/diagnostics/integrity.json`).catch(() => null)));
     const db = new DatabaseSync(`${root}/_grab/state.db`, { readOnly: true });
     try {
       equal(db.prepare("SELECT status,termination_reason FROM crawl_runs ORDER BY id DESC LIMIT 1").get(), {
@@ -559,11 +560,11 @@ Deno.test("Cloner preserves a resumable partial mirror when its runtime budget e
       });
     }
     finally { db.close(); }
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner treats a shared runtime-budget signal as a bounded partial run", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-shared-runtime-budget-" });
+test("Cloner treats a shared runtime-budget signal as a bounded partial run", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-shared-runtime-budget-" });
   const budget = new AbortController();
   const browser: CrawlBrowser = {
     render: async (url) => {
@@ -576,15 +577,15 @@ Deno.test("Cloner treats a shared runtime-budget signal as a bounded partial run
     const result = await new Cloner("https://example.com/", { out_dir: root, follow_sitemap: false }, browser, { cancellation: budget.signal }).run();
     equal(result.runtime_expired, true);
     equal(result.finalization.infrastructure_error, "skipped: max-runtime");
-    assert(!(await Deno.stat(`${root}/index.html`).catch(() => null)));
+    assert(!(await node_read_file_info(`${root}/index.html`).catch(() => null)));
     const db = new DatabaseSync(`${root}/_grab/state.db`, { readOnly: true });
     try { equal(db.prepare("SELECT status FROM crawl_runs ORDER BY id DESC LIMIT 1").get()?.status, "interrupted"); }
     finally { db.close(); }
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner preserves explicit interruption separately from a runtime deadline", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-shared-interrupt-" });
+test("Cloner preserves explicit interruption separately from a runtime deadline", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-shared-interrupt-" });
   const cancellation = new AbortController();
   const browser: CrawlBrowser = {
     render: async (url) => {
@@ -601,25 +602,25 @@ Deno.test("Cloner preserves explicit interruption separately from a runtime dead
     const db = new DatabaseSync(`${root}/_grab/state.db`, { readOnly: true });
     try { equal(db.prepare("SELECT status FROM crawl_runs ORDER BY id DESC LIMIT 1").get()?.status, "interrupted"); }
     finally { db.close(); }
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner keeps the requested page path after a redirect and resolves assets against the final URL", async () => {
+test("Cloner keeps the requested page path after a redirect and resolves assets against the final URL", async () => {
   const requests: string[] = [];
-  const server = serve((request) => { requests.push(new URL(request.url).pathname); return new Response("<svg/>"); });
-  const root = await Deno.makeTempDir({ prefix: "grab-redirect-" });
+  const server = await serve((request) => { requests.push(new URL(request.url).pathname); return new Response("<svg/>"); });
+  const root = await node_make_temp_dir({ prefix: "grab-redirect-" });
   const browser: CrawlBrowser = { render: () => Promise.resolve(capture(`${server.origin}/nested/final`, '<html><head></head><body><img src="asset.svg"></body></html>')) };
   try {
     const result = await new Cloner(`${server.origin}/`, { out_dir: root, persist: false, follow_sitemap: false }, browser).run();
     equal(result.failures, []);
-    const html = await Deno.readTextFile(`${root}/index.html`);
+    const html = await node_read_text_file(`${root}/index.html`);
     assert(html.includes("nested/asset.svg"), html);
     equal(requests, ["/nested/asset.svg"]);
-  } finally { await server.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { await server.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner unwraps RenderError HTTP 404 into terminal not_found state", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-http-error-" });
+test("Cloner unwraps RenderError HTTP 404 into terminal not_found state", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-http-error-" });
   const browser: CrawlBrowser = { render: () => Promise.reject(new RenderError(new BrowserError("http_status", "HTTP 404", "https://example.com/", 404), 1, {
     render_policy_hash: "test", stage_timings: [], hook_results: [], network_observations: [], network_observations_truncated: false,
     total_network_observation_count: 0, fingerprint: undefined,
@@ -630,27 +631,27 @@ Deno.test("Cloner unwraps RenderError HTTP 404 into terminal not_found state", a
     const db = new DatabaseSync(`${root}/_grab/state.db`, { readOnly: true });
     try { equal(db.prepare("SELECT status FROM pages").get()?.status, "not_found"); }
     finally { db.close(); }
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner update reuses completed assets while keeping their HTML references local", async () => {
+test("Cloner update reuses completed assets while keeping their HTML references local", async () => {
   let requests = 0;
-  const server = serve(() => { requests++; return new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } }); });
-  const root = await Deno.makeTempDir({ prefix: "grab-update-" });
+  const server = await serve(() => { requests++; return new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } }); });
+  const root = await node_make_temp_dir({ prefix: "grab-update-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, '<html><head></head><body><img src="/image.svg"></body></html>')) };
   try {
     await new Cloner(`${server.origin}/`, { out_dir: root, follow_sitemap: false }, browser).run();
     const result = await new Cloner(`${server.origin}/`, { out_dir: root, follow_sitemap: false, update: true }, browser).run();
     equal(result.failures, []);
     equal(requests, 1);
-    const html = await Deno.readTextFile(`${root}/index.html`);
+    const html = await node_read_text_file(`${root}/index.html`);
     assert(html.includes(`src="_grab/${new URL(server.origin).hostname}/image.svg"`), html);
     assert(!html.includes(`src="${server.origin}/image.svg"`), html);
     assert(result.finalization.integrity_clean);
-  } finally { await server.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { await server.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner rejects unsafe reserved namespaces at construction", () => {
+test("Cloner rejects unsafe reserved namespaces at construction", () => {
   const browser: CrawlBrowser = { render: () => Promise.reject(new Error("browser must not run")) };
   for (const reserved of ["../escape", "/absolute", "nested/path", "..", ".", "bad\\name"]) {
     let rejected = false;
@@ -660,16 +661,16 @@ Deno.test("Cloner rejects unsafe reserved namespaces at construction", () => {
   }
 });
 
-Deno.test("Cloner keeps a failed page write retryable after reopening state", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-page-link-" });
+test("Cloner keeps a failed page write retryable after reopening state", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-page-link-" });
   const victim = `${root}-victim`;
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, "<html><body>replacement</body></html>")) };
   try {
-    await Deno.writeTextFile(victim, "keep this file");
-    await Deno.symlink(victim, `${root}/index.html`);
+    await node_write_text_file(victim, "keep this file");
+    await node_symlink(victim, `${root}/index.html`);
     const result = await new Cloner("https://example.com/", { out_dir: root, follow_sitemap: false }, browser).run();
     assert(result.failures.some((failure) => failure.includes("unsafe mirror-local path")), JSON.stringify(result.failures));
-    equal(await Deno.readTextFile(victim), "keep this file");
+    equal(await node_read_text_file(victim), "keep this file");
     const db = new DatabaseSync(`${root}/_grab/state.db`, { readOnly: true });
     try {
       equal(db.prepare("SELECT failure_kind FROM capture_manifest WHERE kind='page'").get()?.failure_kind, "page-write");
@@ -682,35 +683,35 @@ Deno.test("Cloner keeps a failed page write retryable after reopening state", as
       equal(loaded.unseen, []);
       equal(resumed.failedEntries(), [["https://example.com/", "https://example.com/"]]);
     } finally { resumed.close(); }
-  } finally { await Deno.remove(root, { recursive: true }); await Deno.remove(victim); }
+  } finally { await node_remove(root, { recursive: true }); await node_remove(victim); }
 });
 
-Deno.test("Cloner refuses to publish an asset through an existing symlink", async () => {
-  const server = serve(() => new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } }));
-  const root = await Deno.makeTempDir({ prefix: "grab-asset-link-" });
+test("Cloner refuses to publish an asset through an existing symlink", async () => {
+  const server = await serve(() => new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } }));
+  const root = await node_make_temp_dir({ prefix: "grab-asset-link-" });
   const victim = `${root}-victim`;
   const assetPath = local_path("127.0.0.1", Url.parse(`${server.origin}/image.svg`), Kind.ASSET, "_grab");
   try {
-    await Deno.writeTextFile(victim, "keep this asset");
+    await node_write_text_file(victim, "keep this asset");
     const slash = assetPath.lastIndexOf("/");
-    await Deno.mkdir(`${root}/${assetPath.slice(0, slash)}`, { recursive: true });
-    await Deno.symlink(victim, `${root}/${assetPath}`);
+    await node_mkdir(`${root}/${assetPath.slice(0, slash)}`, { recursive: true });
+    await node_symlink(victim, `${root}/${assetPath}`);
     const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, '<html><body><img src="/image.svg"></body></html>')) };
     const result = await new Cloner(`${server.origin}/`, { out_dir: root, persist: false, follow_sitemap: false }, browser).run();
     assert(result.failures.some((failure) => failure.includes("unsafe mirror-local path")), JSON.stringify(result.failures));
-    equal(await Deno.readTextFile(victim), "keep this asset");
-  } finally { await server.close(); await Deno.remove(root, { recursive: true }); await Deno.remove(victim); }
+    equal(await node_read_text_file(victim), "keep this asset");
+  } finally { await server.close(); await node_remove(root, { recursive: true }); await node_remove(victim); }
 });
 
-Deno.test("Cloner applies robots rules to pages while preserving asset crawling", async () => {
+test("Cloner applies robots rules to pages while preserving asset crawling", async () => {
   const requests: string[] = [];
-  const server = serve((request) => {
+  const server = await serve((request) => {
     const path = new URL(request.url).pathname;
     requests.push(path);
     if (path === "/robots.txt") return new Response("User-agent: *\nDisallow: /private/\n");
     return new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } });
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-robots-assets-" });
+  const root = await node_make_temp_dir({ prefix: "grab-robots-assets-" });
   const rendered: string[] = [];
   const browser: CrawlBrowser = { render: (url) => {
     rendered.push(new URL(url).pathname);
@@ -727,31 +728,31 @@ Deno.test("Cloner applies robots rules to pages while preserving asset crawling"
       equal(db.prepare("SELECT status FROM pages WHERE url LIKE '%/private/page'").get()?.status, "skipped");
       equal(db.prepare("SELECT skipped FROM crawl_runs ORDER BY id DESC LIMIT 1").get()?.skipped, 1);
     } finally { db.close(); }
-  } finally { await server.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { await server.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner does not follow robots redirects", async () => {
+test("Cloner does not follow robots redirects", async () => {
   const requests: string[] = [];
-  const server = serve((request) => {
+  const server = await serve((request) => {
     const path = new URL(request.url).pathname;
     requests.push(path);
     if (path === "/robots.txt") return new Response(null, { status: 302, headers: { location: "/robots-target.txt" } });
     if (path === "/robots-target.txt") return new Response("User-agent: *\nDisallow: /private/\n");
     return new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } });
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-robots-redirect-" });
+  const root = await node_make_temp_dir({ prefix: "grab-robots-redirect-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, '<html><body><img src="/private/no.svg"></body></html>')) };
   try {
     const result = await new Cloner(`${server.origin}/`, { out_dir: root, persist: false, follow_sitemap: false, respect_robots: true }, browser).run();
     equal(result.failures, []);
     assert(!requests.includes("/robots-target.txt"), JSON.stringify(requests));
     assert(requests.includes("/private/no.svg"), JSON.stringify(requests));
-  } finally { await server.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { await server.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner rejects an oversized robots response instead of allowing crawling", async () => {
+test("Cloner rejects an oversized robots response instead of allowing crawling", async () => {
   const requested: string[] = [];
-  const server = serve((request) => {
+  const server = await serve((request) => {
     const path = new URL(request.url).pathname;
     requested.push(path);
     if (path === "/robots.txt") return new Response(new ReadableStream<Uint8Array>({}), {
@@ -759,7 +760,7 @@ Deno.test("Cloner rejects an oversized robots response instead of allowing crawl
     });
     return new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } });
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-robots-size-" });
+  const root = await node_make_temp_dir({ prefix: "grab-robots-size-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, '<html><body><img src="/image.svg"></body></html>')) };
   try {
     await rejects(
@@ -769,11 +770,11 @@ Deno.test("Cloner rejects an oversized robots response instead of allowing crawl
         error.received === MAX_ROBOTS_BYTES + 1,
     );
     assert(!requested.includes("/image.svg"), JSON.stringify(requested));
-  } finally { await server.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { await server.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner rejects an HTTP 200 CloudFront challenge before publishing a page", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-page-classify-" });
+test("Cloner rejects an HTTP 200 CloudFront challenge before publishing a page", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-page-classify-" });
   let renders = 0;
   const challenge = '<html><body><h1>403 ERROR</h1><p>The request could not be satisfied.</p><p>Request blocked.</p><footer>Generated by CloudFront (CloudFront)</footer></body></html>';
   const browser: CrawlBrowser = { render: (url) => { renders++; return Promise.resolve(capture(url, challenge)); } };
@@ -782,13 +783,13 @@ Deno.test("Cloner rejects an HTTP 200 CloudFront challenge before publishing a p
     equal(renders, 1);
     assert(result.failures.some((failure) => failure.includes("blocked")), JSON.stringify(result.failures));
     let pagePublished = true;
-    try { await Deno.stat(`${root}/index.html`); } catch { pagePublished = false; }
+    try { await node_read_file_info(`${root}/index.html`); } catch { pagePublished = false; }
     assert(!pagePublished, "challenge HTML was published as a completed page");
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner retries HTTP 200 rate-limit HTML through the origin backoff path", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-page-throttle-" });
+test("Cloner retries HTTP 200 rate-limit HTML through the origin backoff path", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-page-throttle-" });
   let renders = 0;
   const browser: CrawlBrowser = { render: (url) => {
     renders++;
@@ -803,14 +804,14 @@ Deno.test("Cloner retries HTTP 200 rate-limit HTML through the origin backoff pa
     equal(renders, 4);
     assert(result.failures.some((failure) => failure.includes("rate_limited")), JSON.stringify(result.failures));
     let pagePublished = true;
-    try { await Deno.stat(`${root}/index.html`); } catch { pagePublished = false; }
+    try { await node_read_file_info(`${root}/index.html`); } catch { pagePublished = false; }
     assert(!pagePublished, "rate-limit HTML was published as a completed page");
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner retries a transient browser render error before failing the page", async () => {
+test("Cloner retries a transient browser render error before failing the page", async () => {
   let calls = 0;
-  const root = await Deno.makeTempDir({ prefix: "grab-render-retry-" });
+  const root = await node_make_temp_dir({ prefix: "grab-render-retry-" });
   const browser: CrawlBrowser = { render: (url) => {
     calls++;
     return calls === 1 ? Promise.reject(new BrowserError("timeout", "transient timeout")) : Promise.resolve(capture(url, "<html><body>recovered</body></html>"));
@@ -820,23 +821,23 @@ Deno.test("Cloner retries a transient browser render error before failing the pa
     equal(calls, 2);
     equal(result.pages, 1);
     equal(result.failures, []);
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner does not retry a permanent browser protocol error", async () => {
+test("Cloner does not retry a permanent browser protocol error", async () => {
   let calls = 0;
-  const root = await Deno.makeTempDir({ prefix: "grab-render-permanent-" });
+  const root = await node_make_temp_dir({ prefix: "grab-render-permanent-" });
   const browser: CrawlBrowser = { render: () => { calls++; return Promise.reject(new BrowserError("protocol", "bad protocol")); } };
   try {
     const result = await new Cloner("https://example.com/", { out_dir: root, follow_sitemap: false }, browser).run();
     equal(calls, 1);
     equal(result.pages, 0);
     equal(result.failures.length, 1);
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner opens the browser circuit after repeated infrastructure RenderErrors", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-render-error-circuit-" });
+test("Cloner opens the browser circuit after repeated infrastructure RenderErrors", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-render-error-circuit-" });
   const circuitStates: boolean[] = [];
   const observe = BrowserCircuit.prototype.observe;
   BrowserCircuit.prototype.observe = function (infrastructureFailure, now) {
@@ -859,13 +860,13 @@ Deno.test("Cloner opens the browser circuit after repeated infrastructure Render
     equal(result.failures, []);
   } finally {
     BrowserCircuit.prototype.observe = observe;
-    await Deno.remove(root, { recursive: true });
+    await node_remove(root, { recursive: true });
   }
 });
 
-Deno.test("Cloner gives browser infrastructure failures their own requeue budget", async () => {
+test("Cloner gives browser infrastructure failures their own requeue budget", async () => {
   let calls = 0;
-  const root = await Deno.makeTempDir({ prefix: "grab-browser-infra-requeue-" });
+  const root = await node_make_temp_dir({ prefix: "grab-browser-infra-requeue-" });
   const browser: CrawlBrowser = { render: (url) => {
     calls++;
     return calls <= 4 ? Promise.reject(new BrowserError("browser_crashed", "browser crashed")) : Promise.resolve(capture(url, "<html><body>recovered</body></html>"));
@@ -875,36 +876,36 @@ Deno.test("Cloner gives browser infrastructure failures their own requeue budget
     equal(calls, 5);
     equal(result.pages, 1);
     equal(result.failures, []);
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner publishes the final integrity report atomically", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-integrity-report-" });
+test("Cloner publishes the final integrity report atomically", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-integrity-report-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, "<html><body>page</body></html>")) };
   try {
     const result = await new Cloner("https://example.com/", { out_dir: root, persist: false, follow_sitemap: false }, browser).run();
     equal(result.finalization.report_path, "_grab/diagnostics/integrity.json");
-    const report = await Deno.readTextFile(`${root}/${result.finalization.report_path}`);
+    const report = await node_read_text_file(`${root}/${result.finalization.report_path}`);
     assert(report.includes('"integrity_clean":true'), report);
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner refuses a symlinked finalizer directory without touching its target", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-integrity-link-" });
-  const outside = await Deno.makeTempDir({ prefix: "grab-integrity-outside-" });
+test("Cloner refuses a symlinked finalizer directory without touching its target", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-integrity-link-" });
+  const outside = await node_make_temp_dir({ prefix: "grab-integrity-outside-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, "<html><body>page</body></html>")) };
   try {
-    await Deno.writeTextFile(`${outside}/integrity.json`, "preserve this report");
-    await Deno.mkdir(`${root}/_grab`);
-    await Deno.symlink(outside, `${root}/_grab/diagnostics`);
+    await node_write_text_file(`${outside}/integrity.json`, "preserve this report");
+    await node_mkdir(`${root}/_grab`);
+    await node_symlink(outside, `${root}/_grab/diagnostics`);
     const result = await new Cloner("https://example.com/", { out_dir: root, persist: false, follow_sitemap: false }, browser).run();
     assert(result.finalization.infrastructure_error?.includes("unsafe mirror-local path"), String(result.finalization.infrastructure_error));
-    equal(await Deno.readTextFile(`${outside}/integrity.json`), "preserve this report");
-  } finally { await Deno.remove(root, { recursive: true }); await Deno.remove(outside, { recursive: true }); }
+    equal(await node_read_text_file(`${outside}/integrity.json`), "preserve this report");
+  } finally { await node_remove(root, { recursive: true }); await node_remove(outside, { recursive: true }); }
 });
 
-Deno.test("Cloner keeps scoped update candidates completed until admitted", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-scoped-update-" });
+test("Cloner keeps scoped update candidates completed until admitted", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-scoped-update-" });
   const rendered: string[] = [];
   const browser: CrawlBrowser = { render: (url) => {
     const path = new URL(url).pathname;
@@ -916,26 +917,26 @@ Deno.test("Cloner keeps scoped update candidates completed until admitted", asyn
     await new Cloner("https://example.com/", { out_dir: root, follow_sitemap: false, update: true, exclude_paths: ["other"] }, browser).run();
     await new Cloner("https://example.com/", { out_dir: root, follow_sitemap: false, update: true }, browser).run();
     equal(rendered.filter((path) => path === "/other").length, 2);
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner reprocesses full-update assets independently of discovery filters", async () => {
+test("Cloner reprocesses full-update assets independently of discovery filters", async () => {
   let requests = 0;
-  const server = serve(() => { requests++; return new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } }); });
-  const root = await Deno.makeTempDir({ prefix: "grab-scoped-asset-update-" });
+  const server = await serve(() => { requests++; return new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } }); });
+  const root = await node_make_temp_dir({ prefix: "grab-scoped-asset-update-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, '<html><body><img src="/image.svg"></body></html>')) };
   try {
     await new Cloner(`${server.origin}/`, { out_dir: root, follow_sitemap: false }, browser).run();
     await new Cloner(`${server.origin}/`, { out_dir: root, follow_sitemap: false, update: true, full_update: true, accept_asset_exts: new Set(["png"]) }, browser).run();
     await new Cloner(`${server.origin}/`, { out_dir: root, follow_sitemap: false, update: true, full_update: true }, browser).run();
     equal(requests, 3);
-  } finally { await server.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { await server.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner releases asset workers and retries transient failures as a host batch", async () => {
+test("Cloner releases asset workers and retries transient failures as a host batch", async () => {
   const requests: string[] = [];
   const attempts = new Map<string, number>();
-  const server = serve((request) => {
+  const server = await serve((request) => {
     const path = new URL(request.url).pathname;
     requests.push(path);
     const attempt = (attempts.get(path) ?? 0) + 1;
@@ -944,7 +945,7 @@ Deno.test("Cloner releases asset workers and retries transient failures as a hos
       ? new Response("retry", { status: 500 })
       : new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } });
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-asset-retry-batch-" });
+  const root = await node_make_temp_dir({ prefix: "grab-asset-retry-batch-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, '<html><body><img src="/a.svg"><img src="/b.svg"></body></html>')) };
   try {
     const result = await new Cloner(`${server.origin}/`, { out_dir: root, asset_workers: 1, http_only: true, follow_sitemap: false }, browser).run();
@@ -957,16 +958,16 @@ Deno.test("Cloner releases asset workers and retries transient failures as a hos
         { outcome: "retry" }, { outcome: "retry" }, { outcome: "success" }, { outcome: "success" },
       ]);
     } finally { db.close(); }
-  } finally { await server.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { await server.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner releases pending host retry claims when interrupted", async () => {
+test("Cloner releases pending host retry claims when interrupted", async () => {
   const cancellation = new AbortController();
-  const server = serve(() => {
+  const server = await serve(() => {
     cancellation.abort("interrupted");
     return new Response("retry", { status: 503 });
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-asset-retry-cancel-" });
+  const root = await node_make_temp_dir({ prefix: "grab-asset-retry-cancel-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, '<html><body><img src="/a.svg"></body></html>')) };
   try {
     const result = await new Cloner(`${server.origin}/`, { out_dir: root, http_only: true, follow_sitemap: false }, browser, { cancellation: cancellation.signal }).run();
@@ -977,20 +978,20 @@ Deno.test("Cloner releases pending host retry claims when interrupted", async ()
       equal(db.prepare("SELECT outcome FROM capture_attempts WHERE kind='asset'").get()?.outcome, "retry");
       equal(db.prepare("SELECT status FROM assets").get()?.status, "failed");
     } finally { db.close(); }
-  } finally { await server.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { await server.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner requeues exhausted assets only when retry_failed is enabled", async () => {
+test("Cloner requeues exhausted assets only when retry_failed is enabled", async () => {
   let assetStatus = 404;
   let assetRequests = 0;
-  const server = serve((request) => {
+  const server = await serve((request) => {
     if (new URL(request.url).pathname === "/image.svg") {
       assetRequests++;
       return new Response(assetStatus === 200 ? "<svg/>" : "missing", { status: assetStatus, headers: { "content-type": "image/svg+xml" } });
     }
     return new Response("<html></html>");
   });
-  const root = await Deno.makeTempDir({ prefix: "grab-retry-failed-" });
+  const root = await node_make_temp_dir({ prefix: "grab-retry-failed-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, '<html><body><img src="/image.svg"></body></html>')) };
   try {
     await new Cloner(`${server.origin}/`, { out_dir: root, follow_sitemap: false, max_attempts: 1 }, browser).run();
@@ -1002,11 +1003,11 @@ Deno.test("Cloner requeues exhausted assets only when retry_failed is enabled", 
     equal(assetRequests, 2);
     equal(result.assets, 1);
     equal(result.failures, []);
-  } finally { await server.close(); await Deno.remove(root, { recursive: true }); }
+  } finally { await server.close(); await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner reports malformed durable queue URLs after draining pending rows", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-invalid-queue-url-" });
+test("Cloner reports malformed durable queue URLs after draining pending rows", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-invalid-queue-url-" });
   const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, "<html><body>seed</body></html>")) };
   try {
     await new Cloner("https://example.com/", { out_dir: root, follow_sitemap: false }, browser).run();
@@ -1024,10 +1025,10 @@ Deno.test("Cloner reports malformed durable queue URLs after draining pending ro
       equal(check.prepare("SELECT status FROM pages WHERE key='bad-page-key'").get(), undefined);
       equal(check.prepare("SELECT status FROM assets WHERE key='bad-asset-key'").get(), undefined);
     } finally { check.close(); }
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });
 
-Deno.test("Cloner rejects invalid direct concurrency counts before running the browser", () => {
+test("Cloner rejects invalid direct concurrency counts before running the browser", () => {
   const browser: CrawlBrowser = { render: () => Promise.reject(new Error("browser must not run")) };
   const invalid = [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1];
   for (const field of ["workers", "assetWorkers", "browserPages"] as const) {
@@ -1040,8 +1041,8 @@ Deno.test("Cloner rejects invalid direct concurrency counts before running the b
   }
 });
 
-Deno.test("Cloner waits for every active worker before closing state after one escapes", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-worker-failure-" });
+test("Cloner waits for every active worker before closing state after one escapes", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-worker-failure-" });
   const statePath = `${root}/_grab/state.db`;
   const initialized = new Cloner("https://example.com/", { out_dir: root, follow_sitemap: false }, { render: (url) => Promise.resolve(capture(url, "<html></html>")) });
   await initialized.run();
@@ -1078,12 +1079,12 @@ Deno.test("Cloner waits for every active worker before closing state after one e
   } finally {
     releaseSlow();
     await run.catch(() => undefined);
-    await Deno.remove(root, { recursive: true });
+    await node_remove(root, { recursive: true });
   }
 });
 
-Deno.test("Cloner closes capture attempts and checkpoints an interrupted run after terminal state failure", async () => {
-  const root = await Deno.makeTempDir({ prefix: "grab-terminal-state-failure-" });
+test("Cloner closes capture attempts and checkpoints an interrupted run after terminal state failure", async () => {
+  const root = await node_make_temp_dir({ prefix: "grab-terminal-state-failure-" });
   let failChild = false;
   const browser: CrawlBrowser = { render: (url) => {
     if (new URL(url).pathname === "/child" && failChild) return Promise.reject(new BrowserError("protocol", "child failed"));
@@ -1114,5 +1115,5 @@ Deno.test("Cloner closes capture attempts and checkpoints an interrupted run aft
       assert(typeof attempt?.finished_at === "string" && attempt.finished_at.length > 0);
       equal(saved.prepare("SELECT status FROM pages WHERE url LIKE '%/child'").get()?.status, "seen");
     } finally { saved.close(); }
-  } finally { await Deno.remove(root, { recursive: true }); }
+  } finally { await node_remove(root, { recursive: true }); }
 });

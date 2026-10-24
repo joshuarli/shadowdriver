@@ -1,3 +1,4 @@
+import { node_make_temp_dir, node_read_file, node_read_file_info, node_read_text_file, node_remove, node_write_text_file } from "./support.ts";
 import {
   EnvFilter,
   GrabFormatter,
@@ -16,7 +17,7 @@ const WARNING = 30;
 const ERROR = 40;
 const DEBUG = 10;
 
-Deno.test("registration_touches_log_even_when_no_event_is_written", async () => {
+test("registration_touches_log_even_when_no_event_is_written", async () => {
   const directory = await temporary_directory();
   try {
     const path = `${directory}/_grab/grab.log`;
@@ -24,14 +25,14 @@ Deno.test("registration_touches_log_even_when_no_event_is_written", async () => 
     await mux.register_site(path);
     await mux.close_site(path);
     await mux.shutdown();
-    assert((await Deno.stat(path)).isFile);
-    assert((await Deno.readFile(path)).length === 0);
+    assert((await node_read_file_info(path)).isFile);
+    assert((await node_read_file(path)).length === 0);
   } finally {
-    await Deno.remove(directory, { recursive: true });
+    await node_remove(directory, { recursive: true });
   }
 });
 
-Deno.test("closing_one_site_keeps_another_site_active_and_late_writes_are_benign", async () => {
+test("closing_one_site_keeps_another_site_active_and_late_writes_are_benign", async () => {
   const directory = await temporary_directory();
   try {
     const first = `${directory}/first.log`;
@@ -45,14 +46,14 @@ Deno.test("closing_one_site_keeps_another_site_active_and_late_writes_are_benign
     mux.write({ path: second, text: "second\n" });
     await mux.close_site(second);
     await mux.shutdown();
-    assert(await Deno.readTextFile(first) === "first\n");
-    assert(await Deno.readTextFile(second) === "second\n");
+    assert(await node_read_text_file(first) === "first\n");
+    assert(await node_read_text_file(second) === "second\n");
   } finally {
-    await Deno.remove(directory, { recursive: true });
+    await node_remove(directory, { recursive: true });
   }
 });
 
-Deno.test("writer_cache_never_exceeds_its_bound", async () => {
+test("writer_cache_never_exceeds_its_bound", async () => {
   const directory = await temporary_directory();
   try {
     const mux = new LogMultiplexer();
@@ -65,14 +66,14 @@ Deno.test("writer_cache_never_exceeds_its_bound", async () => {
     }
     await mux.shutdown();
     for (let index = 0; index < count; index++) {
-      assert(await Deno.readTextFile(`${directory}/${index}.log`) === "record\n");
+      assert(await node_read_text_file(`${directory}/${index}.log`) === "record\n");
     }
   } finally {
-    await Deno.remove(directory, { recursive: true });
+    await node_remove(directory, { recursive: true });
   }
 });
 
-Deno.test("site_dispatches_isolate_interleaved_and_nested_records", async () => {
+test("site_dispatches_isolate_interleaved_and_nested_records", async () => {
   const directory = await temporary_directory();
   try {
     const first = `${directory}/first.log`;
@@ -96,18 +97,18 @@ Deno.test("site_dispatches_isolate_interleaved_and_nested_records", async () => 
     await mux.close_site(first);
     await mux.close_site(second);
     await mux.shutdown();
-    const firstLog = await Deno.readTextFile(first);
-    const secondLog = await Deno.readTextFile(second);
+    const firstLog = await node_read_text_file(first);
+    const secondLog = await node_read_text_file(second);
     assert(firstLog.includes("first direct record") && firstLog.includes("first nested record"));
     assert(!firstLog.includes("second direct record") && !firstLog.includes("second nested record"));
     assert(secondLog.includes("second direct record") && secondLog.includes("second nested record"));
     assert(!secondLog.includes("first direct record") && !secondLog.includes("first nested record"));
   } finally {
-    await Deno.remove(directory, { recursive: true });
+    await node_remove(directory, { recursive: true });
   }
 });
 
-Deno.test("site_log_line_keeps_the_grammar_grab_status_parses", async () => {
+test("site_log_line_keeps_the_grammar_grab_status_parses", async () => {
   const directory = await temporary_directory();
   try {
     const path = `${directory}/site.log`;
@@ -119,14 +120,14 @@ Deno.test("site_log_line_keeps_the_grammar_grab_status_parses", async () => {
     });
     await mux.close_site(path);
     await mux.shutdown();
-    const line = (await Deno.readTextFile(path)).trimEnd();
+    const line = (await node_read_text_file(path)).trimEnd();
     assert(/^\+\d+\.\d{3}s  INFO cloner::conn: server does not support HTTP\/2; requests will serialise per-host$/.test(line));
     assert(line.includes("INFO cloner::conn:"));
     const timestamp = line.match(/^\+(\d+\.\d{3})s/);
     const timestampValue = timestamp?.[1];
     assert(timestampValue !== undefined && Number.parseFloat(timestampValue) >= 0);
   } finally {
-    await Deno.remove(directory, { recursive: true });
+    await node_remove(directory, { recursive: true });
   }
 });
 
@@ -138,13 +139,13 @@ for (const [level, expected] of [
   [ERROR, "ERROR"],
   [50, "ERROR"],
 ] as const) {
-  Deno.test(`level_word_uses_tracing_spelling_${expected}_${level}`, () => {
+  test(`level_word_uses_tracing_spelling_${expected}_${level}`, () => {
     const formatted = new GrabFormatter().format(level, "cloner.progress", "hello");
     assert(formatted.endsWith(`${expected.padStart(5, " ")} cloner::progress: hello`));
   });
 }
 
-Deno.test("filter_directives_select_what_tracing_selects", () => {
+test("filter_directives_select_what_tracing_selects", () => {
   const cases: readonly [string, number | null, Readonly<Record<string, number>>][] = [
     ["info", INFO, {}],
     ["cloner=debug", null, { cloner: DEBUG }],
@@ -169,20 +170,20 @@ Deno.test("filter_directives_select_what_tracing_selects", () => {
   }
 });
 
-Deno.test("a_named_target_does_not_enable_the_rest_of_the_program", () => {
+test("a_named_target_does_not_enable_the_rest_of_the_program", () => {
   const parsed = EnvFilter.parse_lossy("cloner=debug");
   assert(parsed.allows(DEBUG, "cloner.progress"));
   assert(!parsed.allows(INFO, "grab.coordinator"));
 });
 
-Deno.test("monotonic_timer_renders_millis_with_three_digits", () => {
+test("monotonic_timer_renders_millis_with_three_digits", () => {
   let now = 0;
   const timer = new MonotonicTimer({ now: () => now });
   now = 19;
   assert(timer.format() === "+0.019s");
 });
 
-Deno.test("formatter_keeps_multiline_messages_and_appends_the_traceback", () => {
+test("formatter_keeps_multiline_messages_and_appends_the_traceback", () => {
   const formatter = new GrabFormatter();
   assert(formatter.format(INFO, "grab.runtime", "spawned\nsecond line").endsWith("grab::runtime: spawned\nsecond line"));
   const rendered = formatter.format(ERROR, "grab.runtime", "background task failed", new Error("boom"));
@@ -190,7 +191,7 @@ Deno.test("formatter_keeps_multiline_messages_and_appends_the_traceback", () => 
   assert(rendered.includes("Error: boom"));
 });
 
-Deno.test("rust_log_overrides_the_configured_level", async () => {
+test("rust_log_overrides_the_configured_level", async () => {
   const directory = await temporary_directory();
   try {
     const path = `${directory}/site.log`;
@@ -203,14 +204,14 @@ Deno.test("rust_log_overrides_the_configured_level", async () => {
     });
     await mux.close_site(path);
     await mux.shutdown();
-    const text = await Deno.readTextFile(path);
+    const text = await node_read_text_file(path);
     assert(text.includes("kept") && !text.includes("too quiet to keep"));
   } finally {
-    await Deno.remove(directory, { recursive: true });
+    await node_remove(directory, { recursive: true });
   }
 });
 
-Deno.test("quiet_keeps_the_site_file_and_silences_stderr", async () => {
+test("quiet_keeps_the_site_file_and_silences_stderr", async () => {
   const directory = await temporary_directory();
   try {
     const path = `${directory}/site.log`;
@@ -224,21 +225,21 @@ Deno.test("quiet_keeps_the_site_file_and_silences_stderr", async () => {
     });
     await mux.close_site(path);
     await mux.shutdown();
-    const text = await Deno.readTextFile(path);
+    const text = await node_read_text_file(path);
     assert(text.includes("progress detail") && text.includes("degraded"));
     assert(!stderr.join("").includes("progress detail"));
     assert(stderr.join("").includes("[example.com] ") && stderr.join("").includes("degraded"));
   } finally {
-    await Deno.remove(directory, { recursive: true });
+    await node_remove(directory, { recursive: true });
   }
 });
 
-Deno.test("current_site_is_none_outside_a_dispatch", async () => {
+test("current_site_is_none_outside_a_dispatch", async () => {
   const { current_site } = await import("../src/logging.ts");
   assert(current_site() === null);
 });
 
-Deno.test("dispatch_is_inherited_by_a_nested_task_but_not_by_its_siblings", async () => {
+test("dispatch_is_inherited_by_a_nested_task_but_not_by_its_siblings", async () => {
   const { current_site } = await import("../src/logging.ts");
   const directory = await temporary_directory();
   try {
@@ -256,11 +257,11 @@ Deno.test("dispatch_is_inherited_by_a_nested_task_but_not_by_its_siblings", asyn
     await mux.close_site(path);
     await mux.shutdown();
   } finally {
-    await Deno.remove(directory, { recursive: true });
+    await node_remove(directory, { recursive: true });
   }
 });
 
-Deno.test("shutdown_is_idempotent_and_late_writes_are_benign", async () => {
+test("shutdown_is_idempotent_and_late_writes_are_benign", async () => {
   const directory = await temporary_directory();
   try {
     const path = `${directory}/site.log`;
@@ -270,13 +271,13 @@ Deno.test("shutdown_is_idempotent_and_late_writes_are_benign", async () => {
     await mux.shutdown();
     await mux.shutdown();
     mux.write({ path, text: "after\n" });
-    assert(await Deno.readTextFile(path) === "before\n");
+    assert(await node_read_text_file(path) === "before\n");
   } finally {
-    await Deno.remove(directory, { recursive: true });
+    await node_remove(directory, { recursive: true });
   }
 });
 
-Deno.test("shutdown_reports_a_deferred_write_failure", async () => {
+test("shutdown_reports_a_deferred_write_failure", async () => {
   const directory = await temporary_directory();
   try {
     const path = `${directory}/site.log`;
@@ -286,45 +287,45 @@ Deno.test("shutdown_reports_a_deferred_write_failure", async () => {
     await mux.close_site(path);
     mux.write({ path, text: "late\n" });
     await mux.shutdown();
-    assert(await Deno.readTextFile(path) === "ok\n");
+    assert(await node_read_text_file(path) === "ok\n");
   } finally {
-    await Deno.remove(directory, { recursive: true });
+    await node_remove(directory, { recursive: true });
   }
 });
 
-Deno.test("registering_a_site_creates_its_directory", async () => {
+test("registering_a_site_creates_its_directory", async () => {
   const directory = await temporary_directory();
   try {
     const path = `${directory}/nested/deeper/grab.log`;
     const mux = new LogMultiplexer();
     await mux.register_site(path);
     await mux.shutdown();
-    assert((await Deno.stat(path)).isFile);
+    assert((await node_read_file_info(path)).isFile);
   } finally {
-    await Deno.remove(directory, { recursive: true });
+    await node_remove(directory, { recursive: true });
   }
 });
 
-Deno.test("failed_registration_reports_the_rust_message", async () => {
+test("failed_registration_reports_the_rust_message", async () => {
   const directory = await temporary_directory();
   try {
     const blocked = `${directory}/blocked`;
-    await Deno.writeTextFile(blocked, "not a directory");
+    await node_write_text_file(blocked, "not a directory");
     const mux = new LogMultiplexer();
     await rejects(() => mux.register_site(`${blocked}/grab.log`), (error) =>
       error instanceof LogMultiplexerError && error.message.startsWith(`could not create site log directory ${blocked}:`)
     );
     await mux.shutdown();
   } finally {
-    await Deno.remove(directory, { recursive: true });
+    await node_remove(directory, { recursive: true });
   }
 });
 
-Deno.test("constructing_the_multiplexer_does_not_require_a_running_event_loop", () => {
+test("constructing_the_multiplexer_does_not_require_a_running_event_loop", () => {
   assert(new LogMultiplexer() instanceof LogMultiplexer);
 });
 
-Deno.test("a_closed_site_reopens_lazily_and_still_writes", async () => {
+test("a_closed_site_reopens_lazily_and_still_writes", async () => {
   const directory = await temporary_directory();
   try {
     const path = `${directory}/site.log`;
@@ -336,13 +337,13 @@ Deno.test("a_closed_site_reopens_lazily_and_still_writes", async () => {
     mux.write({ path, text: "two\n" });
     await mux.close_site(path);
     await mux.shutdown();
-    assert(await Deno.readTextFile(path) === "one\ntwo\n");
+    assert(await node_read_text_file(path) === "one\ntwo\n");
   } finally {
-    await Deno.remove(directory, { recursive: true });
+    await node_remove(directory, { recursive: true });
   }
 });
 
-Deno.test("shutdown_reaps_writer_and_refuses_later_registrations", async () => {
+test("shutdown_reaps_writer_and_refuses_later_registrations", async () => {
   const directory = await temporary_directory();
   try {
     const mux = new LogMultiplexer();
@@ -351,13 +352,13 @@ Deno.test("shutdown_reaps_writer_and_refuses_later_registrations", async () => {
       error instanceof LogMultiplexerError && error.message.includes("site log multiplexer is shut down")
     );
   } finally {
-    await Deno.remove(directory, { recursive: true });
+    await node_remove(directory, { recursive: true });
   }
 });
 
 function temporary_directory(): Promise<string> {
-  const directory = Deno.env.get("TMPDIR");
+  const directory = process.env.TMPDIR;
   if (directory === undefined) throw new Error("TMPDIR must point to the worktree scratch directory");
-  return Deno.makeTempDir({ dir: directory });
+  return node_make_temp_dir({ dir: directory });
 }
 

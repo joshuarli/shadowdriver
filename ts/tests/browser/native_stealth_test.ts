@@ -1,34 +1,37 @@
+import { fileURLToPath } from "node:url";
+import { release as osRelease } from "node:os";
+import { NodeCommand, node_listen, node_make_temp_dir, node_mkdir, node_read_text_file, node_realpath, node_remove, node_serve, node_write_text_file } from "../support.ts";
 import { Browser, BrowserIdentityMode, BrowserInstrumentation, NativeCompatibilityMode } from "../../mod.ts";
 import { CdpConnection, delay, isRecord } from "../../src/cdp.ts";
 import type { JSONValue } from "../../src/types.ts";
 import { Browser as BrowserProtocol, Emulation, Page, Runtime, Target } from "../../src/protocol.generated.ts";
 
-const enabled = Deno.env.get("NATIVE_STEALTH_EXECUTABLE") !== undefined;
+const enabled = process.env.NATIVE_STEALTH_EXECUTABLE !== undefined;
 const snapshot = `async function snapshot(){const d=navigator.userAgentData;const descriptor=Object.getOwnPropertyDescriptor(Navigator.prototype,"webdriver");const canvas=document.createElement("canvas");const gl=canvas.getContext("webgl2");const debug=gl?.getExtension("WEBGL_debug_renderer_info");return {navigationId:window.fixtureNavigationId,userAgent:navigator.userAgent,platform:navigator.platform,webdriver:navigator.webdriver,webdriverOwn:Object.hasOwn(navigator,"webdriver"),webdriverDescriptor:descriptor?{enumerable:descriptor.enumerable,configurable:descriptor.configurable,set:typeof descriptor.set,get:String(descriptor.get)}:null,globals:Object.getOwnPropertyNames(window).filter(k=>/^__(grab|shadowdriver)/.test(k)),attachShadow:String(Element.prototype.attachShadow),attachShadowDescriptor:(()=>{const d=Object.getOwnPropertyDescriptor(Element.prototype,"attachShadow");return {enumerable:d.enumerable,configurable:d.configurable,writable:d.writable}})(),uaCH:d?{brands:d.brands,mobile:d.mobile,platform:d.platform,high:await d.getHighEntropyValues(["architecture","bitness","model","platformVersion","uaFullVersion","fullVersionList"])}:null,geometry:{innerWidth,innerHeight,outerWidth,outerHeight,screenWidth:screen.width,screenHeight:screen.height,availWidth:screen.availWidth,availHeight:screen.availHeight,dpr:devicePixelRatio,resolution:matchMedia("(resolution: 1dppx)").matches,pointerFine:matchMedia("(pointer:fine)").matches,hover:matchMedia("(hover:hover)").matches},notification:Notification.permission,permission:(await navigator.permissions.query({name:"notifications"})).state,pdf:navigator.pdfViewerEnabled,plugins:Array.from(navigator.plugins,p=>p.name),graphics:{webgl:!!gl,renderer:debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):null,webgpu:!!navigator.gpu,adapter:navigator.gpu?!!(await navigator.gpu.requestAdapter()):false}}}`;
 const workerSnapshot = `async function identity(){const d=navigator.userAgentData;await fetch("/worker-request");return {userAgent:navigator.userAgent,hasWebdriver:"webdriver" in navigator,uaCH:d?{brands:d.brands,mobile:d.mobile,platform:d.platform,high:await d.getHighEntropyValues(["architecture","bitness","platformVersion","fullVersionList"])}:null}}`;
 
-Deno.test({ name: "native macOS automation signal differential acceptance", ignore: !enabled, fn: async () => {
-  if (Deno.build.os !== "darwin" || Deno.build.arch !== "aarch64") throw new Error("native stealth acceptance requires macOS arm64");
-  const executable = Deno.env.get("NATIVE_STEALTH_EXECUTABLE")!;
-  const expectCompatible=Deno.env.get("NATIVE_STEALTH_EXPECT_COMPATIBILITY")!=="0";
-  const repository=await Deno.realPath(new URL("../../../",import.meta.url));
-  const browserWork=await Deno.realPath(new URL("../../../../chromium-build/.work/",import.meta.url));
-  if (!(await Deno.realPath(executable)).startsWith(`${browserWork}/`)) throw new Error("acceptance requires the staged chromium-build executable");
-  const reportPath = Deno.env.get("NATIVE_STEALTH_REPORT");
+test.skipIf(!enabled)("native macOS automation signal differential acceptance", async () => {
+  if (process.platform !== "darwin" || process.arch !== "arm64") throw new Error("native stealth acceptance requires macOS arm64");
+  const executable = process.env.NATIVE_STEALTH_EXECUTABLE!;
+  const expectCompatible=process.env.NATIVE_STEALTH_EXPECT_COMPATIBILITY!=="0";
+  const repository=await node_realpath(fileURLToPath(new URL("../../../",import.meta.url)));
+  const browserWork=await node_realpath(fileURLToPath(new URL("../../../../chromium-build/.work/",import.meta.url)));
+  if (!(await node_realpath(executable)).startsWith(`${browserWork}/`)) throw new Error("acceptance requires the staged chromium-build executable");
+  const reportPath = process.env.NATIVE_STEALTH_REPORT;
   if (reportPath === undefined || !reportPath.startsWith(`${repository}/.work/`)) throw new Error("report must be under Shadowdriver .work");
-  const referencePath = Deno.env.get("NATIVE_STEALTH_HEADED_REFERENCE");
-  const reference = referencePath === undefined ? undefined : JSON.parse(await Deno.readTextFile(referencePath)) as {status:string;executable:string;host:unknown;fixture:unknown;observations:Array<Record<string,unknown>>};
+  const referencePath = process.env.NATIVE_STEALTH_HEADED_REFERENCE;
+  const reference = referencePath === undefined ? undefined : JSON.parse(await node_read_text_file(referencePath)) as {status:string;executable:string;host:unknown;fixture:unknown;observations:Array<Record<string,unknown>>};
   if (reference !== undefined && !["baseline-observed","passed"].includes(reference.status)) throw new Error("headed reference must contain completed observations");
   const headedReference = reference?.observations.find(observation => observation.mode === "headed-base");
   if (reference !== undefined && (headedReference === undefined || headedReference.error !== undefined)) throw new Error("headed reference omitted a completed headed control");
   const requests: Array<{ origin: string; path: string; headers: Record<string,string> }> = [];
   const headers = { "content-type": "text/html", "Accept-CH": "Sec-CH-UA-Full-Version-List, Sec-CH-UA-Arch, Sec-CH-UA-Bitness, Sec-CH-UA-Platform-Version", "Permissions-Policy": 'ch-ua=*, ch-ua-full-version-list=*, ch-ua-arch=*, ch-ua-bitness=*, ch-ua-platform-version=*' };
-  const frame = Deno.serve({ hostname: "::1", port: 0, onListen() {} }, request => {
+  const frame = await node_serve({ hostname: "::1", port: 0, onListen() {} }, request => {
     requests.push({origin:"frame",path:new URL(request.url).pathname,headers:Object.fromEntries(request.headers)});
     return new Response(`<script>${snapshot};const first=snapshot();first.then(value=>parent.postMessage({kind:"network-frame",value},"*"))</script>`, {headers});
   });
-  const frameUrl = `http://localhost:${(frame.addr as Deno.NetAddr).port}/frame`;
-  const main = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, request => {
+  const frameUrl = `http://localhost:${frame.port}/frame`;
+  const main = await node_serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, request => {
     const url = new URL(request.url);
     requests.push({origin:"main",path:url.pathname,headers:Object.fromEntries(request.headers)});
     if (url.pathname === "/dedicated.js") return new Response(`${workerSnapshot};onmessage=async()=>postMessage(await identity())`, {headers:{"content-type":"application/javascript"}});
@@ -46,24 +49,25 @@ const service=(async()=>{const r=await navigator.serviceWorker.register("/servic
 window.fixtureProgress={};const observe=(name,promise)=>promise.then(value=>(fixtureProgress[name]="complete",value),error=>(fixtureProgress[name]=String(error),Promise.reject(error)));window.fixtureResult=Promise.all([observe("main",first),observe("frame",frameResult),observe("opaque",opaqueResult),observe("dedicated",dedicated),observe("shared",shared),observe("service",service)]).then(async ([first,frame,opaque,dedicated,shared,service])=>{await fetch("/negotiated");return {first,frame,opaque,dedicated,shared,service,stackReads}});
 </script><style>body{margin:0;background:#123456}#content{width:240px;height:100px;background:#abcdef;color:#123456}</style><div id="content">native fixture content</div><iframe src="${frameUrl}"></iframe><iframe src="data:text/html,${encodeURIComponent('<script>parent.postMessage({kind:"opaque-frame",value:{userAgent:navigator.userAgent,webdriver:navigator.webdriver,uaCH:!!navigator.userAgentData,globals:Object.getOwnPropertyNames(window).filter(k=>/^__(grab|shadowdriver)/.test(k)),attachShadow:String(Element.prototype.attachShadow),attachShadowDescriptor:(()=>{const d=Object.getOwnPropertyDescriptor(Element.prototype,"attachShadow");return {enumerable:d.enumerable,configurable:d.configurable,writable:d.writable}})()}},"*")</script>')}"></iframe>`, {headers});
   });
-  const url = `http://127.0.0.1:${(main.addr as Deno.NetAddr).port}/fixture`;
+  const url = `http://127.0.0.1:${main.port}/fixture`;
   const observations: Array<Record<string,unknown>> = [];
   if (headedReference !== undefined) observations.push({...headedReference,reused:true,sourceExecutable:reference!.executable});
   try {
     for (const mode of ["headed-base", "headless-base", "automation-control", "native-automation-control", "native-direct", "native-passive", "native-instrumented"]) {
       if (mode === "headed-base" && reference !== undefined) continue;
-      const root = await Deno.makeTempDir({dir: `${repository}/.work/tmp`,prefix:"native-probe-"});
-      const listener = Deno.listen({hostname:"127.0.0.1",port:0});const port=(listener.addr as Deno.NetAddr).port;listener.close();
-      await Deno.mkdir(`${root}/Default`);
-      await Deno.writeTextFile(`${root}/Default/Preferences`,JSON.stringify({proxy:{mode:"fixed_servers",server:`http://127.0.0.1:${(main.addr as Deno.NetAddr).port}`,bypass_list:"localhost;127.0.0.1;[::1]"}}));
+      const root = await node_make_temp_dir({dir: `${repository}/.work/tmp`,prefix:"native-probe-"});
+      const listener = await node_listen({hostname:"127.0.0.1",port:0});const port=listener.addr.port;listener.close();
+      await node_mkdir(`${root}/Default`);
+      await node_write_text_file(`${root}/Default/Preferences`,JSON.stringify({proxy:{mode:"fixed_servers",server:`http://127.0.0.1:${main.port}`,bypass_list:"localhost;127.0.0.1;[::1]"}}));
       const args=[`--user-data-dir=${root}`,`--remote-debugging-port=${port}`,"--no-first-run","--no-default-browser-check","--force-color-profile=srgb","--window-size=1200,800","about:blank"];
       if(mode!=="headed-base")args.unshift("--headless=new");
       if(mode==="native-automation-control"||mode==="automation-control")args.unshift("--enable-automation");
       if(mode.startsWith("native-"))args.unshift("--native-automation-compatibility");
       for (const generation of mode === "native-passive" ? [0,1] : [0]) {
       requests.length=0;
-      const child=new Deno.Command(executable,{args,stdout:"null",stderr:"piped"}).spawn();
-      const browserLog=new Response(child.stderr).text();
+      const child=new NodeCommand(executable,{args,stdout:"null",stderr:"piped"}).spawn();
+      const stderrChunks:Buffer[]=[];
+      child.child.stderr?.on("data",(chunk:Buffer)=>stderrChunks.push(chunk));
       let conn:CdpConnection|undefined;let browser:Browser|undefined;let debugEvaluate:((source:string)=>Promise<JSONValue>)|undefined;
       const attached:JSONValue[]=[];
       const childCommands:Array<{method:string;session:string|undefined;state:string}>=[];
@@ -79,7 +83,7 @@ window.fixtureProgress={};const observe=(name,promise)=>promise.then(value=>(fix
         let subscribeLoad!:(handler:()=>void)=>()=>void;
         const openTarget=async()=>{
         if(mode==="native-passive"||mode==="native-instrumented"){
-          browser=await Browser.connect({control_url:endpoint,identity_mode:BrowserIdentityMode.BROWSER_NATIVE,instrumentation:mode==="native-passive"?BrowserInstrumentation.PASSIVE:BrowserInstrumentation.INSTRUMENTED_CAPTURE,native_compatibility:Deno.env.get("NATIVE_STEALTH_EXPECT_COMPATIBILITY")==="0"?NativeCompatibilityMode.DISABLED:NativeCompatibilityMode.ENABLED});
+          browser=await Browser.connect({control_url:endpoint,identity_mode:BrowserIdentityMode.BROWSER_NATIVE,instrumentation:mode==="native-passive"?BrowserInstrumentation.PASSIVE:BrowserInstrumentation.INSTRUMENTED_CAPTURE,native_compatibility:process.env.NATIVE_STEALTH_EXPECT_COMPATIBILITY==="0"?NativeCompatibilityMode.DISABLED:NativeCompatibilityMode.ENABLED});
           const tab=await browser.new_tab();sessionId=tab.context;
           const transport=tab._connection(),command=transport.command.bind(transport);
           transport.command=(...args:Parameters<CdpConnection["command"]>)=>{
@@ -153,16 +157,16 @@ window.fixtureProgress={};const observe=(name,promise)=>promise.then(value=>(fix
       }finally{await browser?.close();conn?.close();try{child.kill("SIGTERM")}catch{}
         const killDeadline=setTimeout(()=>{try{child.kill("SIGKILL")}catch{}},3000);
         await child.status;clearTimeout(killDeadline);
-        const diagnosticLog=await browserLog;
+        const diagnosticLog=Buffer.concat(stderrChunks).toString("utf8");
         const observation=observations.at(-1);
         if(observation?.error)observation.browserLog=diagnosticLog;
       }
       }
-      await Deno.remove(root,{recursive:true});
+      await node_remove(root,{recursive:true});
     }
-  }finally{await main.shutdown();await frame.shutdown();}
-  const report={schema:1,status:"observed",compatibility_required:expectCompatible,executable,headedReference:referencePath??null,host:{os:Deno.build.os,arch:Deno.build.arch,release:Deno.osRelease()},fixture:{viewport:{width:1200,height:667,dpr:1},window:{width:1200,height:800},colorProfile:"srgb"},dispositions:{} as Record<string,unknown>,observations};
-  await Deno.writeTextFile(reportPath,JSON.stringify(report,null,2));
+  }finally{await main.close();await frame.close();}
+  const report={schema:1,status:"observed",compatibility_required:expectCompatible,executable,headedReference:referencePath??null,host:{os:process.platform,arch:process.arch,release:osRelease()},fixture:{viewport:{width:1200,height:667,dpr:1},window:{width:1200,height:800},colorProfile:"srgb"},dispositions:{} as Record<string,unknown>,observations};
+  await node_write_text_file(reportPath,JSON.stringify(report,null,2));
   if(reference!==undefined){
     if(JSON.stringify(reference.fixture)!==JSON.stringify(report.fixture))throw new Error("headed reference fixture policy differs");
     if(JSON.stringify(reference.host)!==JSON.stringify(report.host))throw new Error("headed reference host differs");
@@ -266,8 +270,8 @@ window.fixtureProgress={};const observe=(name,promise)=>promise.then(value=>(fix
   report.status=expectCompatible?"passed":"baseline-observed";
   report.dispositions={userAgent:expectCompatible?"normalized by native desktop overlay":"baseline retains headless token",webdriver:expectCompatible?"native false getter under explicit automation; ordinary headless already false":"baseline explicit automation marker is true",display:expectCompatible?"native NSScreen snapshot under controlled viewport policy":"baseline virtual headless display differs from headed",permissions:"matches headed control without permission overrides",pdfPlugins:"matches headed control",graphics:"native Metal renderer and WebGPU adapter match headed control",inspector:"tested Error.stack console probe matches headed control; no V8 patch",instrumentation:"passive documents retain native attachShadow and omit capture globals; instrumented capture reported separately",limitations:["display hot-plug is not covered","caller main-world scripts remain observable","no universal detection resistance claim"]};
   report.dispositions.windowInitialization = "unresolved: an earlier base reload exposed zero outerWidth/outerHeight in its first script; no causal window-initialization fix is established";
-  await Deno.writeTextFile(reportPath,JSON.stringify(report,null,2));
-}});
+  await node_write_text_file(reportPath,JSON.stringify(report,null,2));
+});
 
 function parseBrands(header: string): Array<{brand:string;version:string}> {
   const entry=/"((?:[^"\\]|\\.)*)"\s*;\s*v="((?:[^"\\]|\\.)*)"/g;

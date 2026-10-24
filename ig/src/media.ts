@@ -1,3 +1,5 @@
+import * as fsSync from "node:fs";
+import { is_system_error } from "./system_error.ts";
 import { join } from "node:path";
 import type { PostType, SavedScope } from "./types.ts";
 import { validate_shortid } from "./types.ts";
@@ -30,6 +32,6 @@ export function media_path(shortid: string, type: PostType | null, idx: number, 
 }
 
 export function nonempty_file(path: string): boolean {
-  try { const info = Deno.statSync(path); return info.isFile && info.size > 0; }
-  catch (error) { if (error instanceof Deno.errors.NotFound) return false; throw error; }
+  try { const info = fsSync.statSync(path); return info.isFile() && info.size > 0; }
+  catch (error) { if (is_system_error(error, "ENOENT")) return false; throw error; }
 }

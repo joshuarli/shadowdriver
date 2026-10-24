@@ -12,7 +12,7 @@ function video_url(tag: string, bitrate = 1000): string {
   return `https://cdninstagram.com/video.mp4?efg=${metadata.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "")}`;
 }
 
-Deno.test("CLI parser accepts every command and rejects invalid flags, jobs, targets, and scope arguments", () => {
+test("CLI parser accepts every command and rejects invalid flags, jobs, targets, and scope arguments", () => {
   const commands = ["login", "kill", "doctor", "fingerprint", "scan", "get", "get-post", "get-following", "follow", "update", "info", "import-db", "remove", "build"];
   for (const command of commands) {
     const args = command === "get-post" ? [command, "POST1"]
@@ -47,7 +47,7 @@ Deno.test("CLI parser accepts every command and rejects invalid flags, jobs, tar
   }
 });
 
-Deno.test("shortcode parsing extracts post and reel paths from any host and rejects profile paths", () => {
+test("shortcode parsing extracts post and reel paths from any host and rejects profile paths", () => {
   assert(extract_shortid("POST1") === "POST1");
   assert(extract_shortid("https://www.instagram.com/p/POST1/?x=1") === "POST1");
   assert(extract_shortid("https://instagram.com/reel/POST1/") === "POST1");
@@ -59,13 +59,13 @@ Deno.test("shortcode parsing extracts post and reel paths from any host and reje
   }
 });
 
-Deno.test("fast pace keeps every active delay valid", () => {
+test("fast pace keeps every active delay valid", () => {
   assert(FAST.inter_post[0] <= FAST.inter_post[1]);
   assert(FAST.modal_think[0] <= FAST.modal_think[1]);
   assert(FAST.slide_render >= 0);
 });
 
-Deno.test("media selection prefers high quality image and video candidates and rejects weak URLs", () => {
+test("media selection prefers high quality image and video candidates and rejects weak URLs", () => {
   assert(strip_byte_range("https://cdn/video.mp4?bytestart=0&byteend=5&x=y").includes("x=y"));
   assert(!strip_byte_range("https://cdn/video.mp4?bytestart=0&byteend=5").includes("bytestart"));
   const low = "https://scontent.cdninstagram.com/t51.2885-15/low.jpg?stp= p320x320".replace(" ", "");
@@ -85,7 +85,7 @@ Deno.test("media selection prefers high quality image and video candidates and r
   assert(multiple_video_rejected);
 });
 
-Deno.test("media ranking keeps image quality, codec, duration, and audio bitrate rules", () => {
+test("media ranking keeps image quality, codec, duration, and audio bitrate rules", () => {
   const vp9 = video_url("clips.vp9.720p", 800);
   const h264 = video_url("clips.h264.720p", 1500);
   const higher_resolution = video_url("clips.vp9.1080p", 900);
@@ -116,7 +116,7 @@ Deno.test("media ranking keeps image quality, codec, duration, and audio bitrate
   assert(image_quality_score(high) > image_quality_score(constrained));
 });
 
-Deno.test("captured media ranges assemble only complete, consistent tracks", () => {
+test("captured media ranges assemble only complete, consistent tracks", () => {
   const url = video_url("clips.c2-C3.dash_baseline_720p");
   const capture = new SegmentCapture();
   capture.add(url, 3, new TextEncoder().encode("def"), 6);
@@ -143,7 +143,7 @@ Deno.test("captured media ranges assemble only complete, consistent tracks", () 
   assert(gap.assemble(url) === null);
 });
 
-Deno.test("captured tracks that exceed the memory limit remain ineligible", () => {
+test("captured tracks that exceed the memory limit remain ineligible", () => {
   const url = video_url("clips.c2-C3.dash_baseline_720p");
   const capture = new SegmentCapture();
   const body = new Uint8Array(1024 * 1024);

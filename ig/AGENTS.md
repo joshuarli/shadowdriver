@@ -1,7 +1,6 @@
 # ig
 
-- Deno bootstraps the pinned pnpm CLI and owns runtime permissions.
-- pnpm owns dependencies, scripts, and the lockfile.
+- Node.js owns TypeScript execution; pnpm owns dependencies, scripts, and lockfiles.
 - Use strict TypeScript and Effect 4 for browser lifetime and fallible asynchronous boundaries.
 - Shadowdriver is the generic browser SDK; Instagram selectors and policy belong here.
 - Never use personal browser profiles. The default profile is isolated for ig.

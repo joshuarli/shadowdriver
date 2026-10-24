@@ -1,7 +1,7 @@
 import { HELP, parse_config_from_with_env, resolve_keep_browser_extensions, UsageError } from "../src/cli.ts";
 import { assert, equal, rejects } from "./support.ts";
 
-Deno.test("CLI carries the run controls into crawl and browser configuration", () => {
+test("CLI carries the run controls into crawl and browser configuration", () => {
   const parsed = parse_config_from_with_env([
     "--out", "/mirror", "--no-resume", "--refresh", "--max-runtime", "7.5",
     "--debug-trace", "/trace", "--log-level", "error", "-q", "example.test",
@@ -16,7 +16,7 @@ Deno.test("CLI carries the run controls into crawl and browser configuration", (
   equal(parsed.seeds.map((seed) => seed.toString()), ["https://example.test/"]);
 });
 
-Deno.test("CLI selects the Python-compatible GRAB_HOME mirror parent", async () => {
+test("CLI selects the Python-compatible GRAB_HOME mirror parent", async () => {
   const selected = parse_config_from_with_env(["example.test"], { grab_home: "/operator/data", home: "/ignored" });
   assert(selected.kind === "run");
   equal(selected.cfg.out_dir, "/operator/data/.grab");
@@ -31,7 +31,7 @@ Deno.test("CLI selects the Python-compatible GRAB_HOME mirror parent", async () 
   );
 });
 
-Deno.test("CLI validates the log levels and update combinations", async () => {
+test("CLI validates the log levels and update combinations", async () => {
   for (const level of ["trace", "debug", "info", "warn", "error"]) {
     const parsed = parse_config_from_with_env(["--log-level", level, "example.test"], { home: "/home/test" });
     assert(parsed.kind === "run");
@@ -53,7 +53,7 @@ Deno.test("CLI validates the log levels and update combinations", async () => {
   }
 });
 
-Deno.test("status CPU and verify page options accept either documented position", () => {
+test("status CPU and verify page options accept either documented position", () => {
   equal(parse_config_from_with_env(["status", "/mirror", "--cpu"], { home: "/home/test" }), {
     kind: "status", root: "/mirror", cpu: true,
   });
@@ -70,7 +70,7 @@ Deno.test("status CPU and verify page options accept either documented position"
   }
 });
 
-Deno.test("CLI keeps batch seed order while applying interspersed options", () => {
+test("CLI keeps batch seed order while applying interspersed options", () => {
   const parsed = parse_config_from_with_env([
     "-j4", "https://a.example", "--max-pages", "50", "https://b.example", "--max-depth", "3", "https://c.example",
   ], { home: "/home/test" });
@@ -87,7 +87,7 @@ Deno.test("CLI keeps batch seed order while applying interspersed options", () =
   equal(after.seeds.map((seed) => seed.toString()), before.seeds.map((seed) => seed.toString()));
 });
 
-Deno.test("CLI accepts attached values and clustered short flags", () => {
+test("CLI accepts attached values and clustered short flags", () => {
   for (const args of [["-j4"], ["-j=4"]]) {
     const parsed = parse_config_from_with_env([...args, "example.test"], { home: "/home/test" });
     assert(parsed.kind === "run");
@@ -105,7 +105,7 @@ Deno.test("CLI accepts attached values and clustered short flags", () => {
   }
 });
 
-Deno.test("CLI consumes option values that look like flags and honors --", () => {
+test("CLI consumes option values that look like flags and honors --", () => {
   const value = parse_config_from_with_env(["--user-agent", "--force", "example.test"], { home: "/home/test" });
   assert(value.kind === "run");
   equal([value.cfg.user_agent, value.cfg.force], ["--force", false]);
@@ -116,7 +116,7 @@ Deno.test("CLI consumes option values that look like flags and honors --", () =>
   equal(terminated.seeds.length, 2);
 });
 
-Deno.test("CLI seconds options follow Rust float parsing and validation", async () => {
+test("CLI seconds options follow Rust float parsing and validation", async () => {
   for (const [value, milliseconds] of [["+1.5", 1500], ["1e3", 1_000_000], ["1.", 1000], [".5", 500]] as const) {
     const parsed = parse_config_from_with_env(["--timeout", value, "example.test"], { home: "/home/test" });
     assert(parsed.kind === "run");
@@ -138,7 +138,7 @@ Deno.test("CLI seconds options follow Rust float parsing and validation", async 
   }
 });
 
-Deno.test("browser-owned extensions are preserved for Helium only when uBlock is enabled", () => {
+test("browser-owned extensions are preserved for Helium only when uBlock is enabled", () => {
   const flags = {
     binary: null,
     profile_root: null,

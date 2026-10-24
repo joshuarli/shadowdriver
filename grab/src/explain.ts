@@ -1,3 +1,4 @@
+import * as fsSync from "node:fs";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { join } from "node:path";
 import { key, parse_seed, UrlxError } from "./urlx.ts";
@@ -93,7 +94,7 @@ export function canonical_key_for(target: string): string {
 export function explain(root: string, target: string): ExplainReport {
   const statePath = join(root, "_grab", "state.db");
   try {
-    if (!Deno.statSync(statePath).isFile) throw new Error();
+    if (!fsSync.statSync(statePath).isFile()) throw new Error();
   } catch {
     throw new ExplainError(`${root}: no state.db found at '${statePath}'`);
   }

@@ -1,3 +1,5 @@
+import * as fsSync from "node:fs";
+import * as fs from "node:fs/promises";
 /** One site's crawl queues, origin gates, browser renders, and output tree. */
 import type { BrowserProvenance, RenderResult } from "shadowdriver";
 import { BrowserError, HookFailurePolicy, HookPhase, NetworkAccessPolicy, RenderError, RenderPolicy, ScriptHook } from "shadowdriver";
@@ -149,7 +151,6 @@ interface NormalizedCrawlConfig {
 interface PageJob { url: URL; depth: number; retries: number; browserRetries: number; rateLimitRetries: number }
 interface AssetJob { url: URL; referer: string; retries: number; fallback?: URL }
 
-/** Site-local crawl engine; all queue mutation stays on Deno's event loop. */
 export class Cloner {
   readonly #seed: URL;
   readonly #seedUrl: Url;
@@ -304,7 +305,7 @@ export class Cloner {
   }
 
   async #runInner(): Promise<CrawlResult> {
-    await Deno.mkdir(this.#cfg.outDir, { recursive: true });
+    await fs.mkdir(this.#cfg.outDir, { recursive: true });
     if (this.#cfg.respectRobots) await this.#loadRobots();
     if (this.#cfg.persist) {
       const resumeStarted = performance.now();
@@ -1091,7 +1092,9 @@ export class Cloner {
       const robotsUrl = new URL("/robots.txt", this.#transportUrl(this.#seed));
       response = await fetch(robotsUrl, { headers: { "user-agent": this.#cfg.userAgent }, signal: controller.signal, redirect: "manual" });
       if (!response.ok) return;
-      const bytes = await readBoundedResponseBody(response, MAX_ROBOTS_BYTES, { resource: "robots.txt", url: robotsUrl.href });
+      const bytes = await readBoundedResponseBody(response, MAX_ROBOTS_BYTES, {
+        resource: "robots.txt", url: robotsUrl.href, abort: () => controller.abort(),
+      });
       this.#robots = parseRobots(new TextDecoder().decode(bytes), "grab");
     } catch (error) {
       if (error instanceof ResponseTooLargeError) throw error;
@@ -1202,8 +1205,8 @@ export class Cloner {
     if (this.#cfg.debugTraceDir === null) return;
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(url)));
     const name = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
-    await Deno.mkdir(this.#cfg.debugTraceDir, { recursive: true });
-    await Deno.writeTextFile(`${this.#cfg.debugTraceDir}/${name}.json`, JSON.stringify({
+    await fs.mkdir(this.#cfg.debugTraceDir, { recursive: true });
+    await fs.writeFile(`${this.#cfg.debugTraceDir}/${name}.json`, JSON.stringify({
       url,
       browser_generation: result?.browser_generation ?? null,
       readiness: result?.readiness ?? null,
@@ -1314,7 +1317,7 @@ function format_size(bytes: number): string {
   if (bytes < 1_048_576) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1_048_576).toFixed(1)} MB`;
 }
-function isFile(path: string): boolean { try { return Deno.statSync(path).isFile; } catch { return false; } }
+function isFile(path: string): boolean { try { return fsSync.statSync(path).isFile(); } catch { return false; } }
 async function writeText(root: string, relative: string, value: string): Promise<void> { await writeBytes(root, relative, new TextEncoder().encode(value)); }
 async function writeBytes(root: string, relative: string, bytes: Uint8Array): Promise<void> { await writeMirrorFile(root, relative, bytes); }
 function delay(ms: number): Promise<void> { return new Promise((resolve) => setTimeout(resolve, ms)); }

@@ -1,8 +1,8 @@
 # ShadowDriver TypeScript SDK
 
-The Deno SDK source lives in this repository's `ts/` directory. It drives
-Chromium through CDP and does not need Node.js or Selenium at runtime. Install
-Deno 2 and Chromium separately; use pnpm 11.0.2 to install dependencies.
+The TypeScript SDK in this package drives Chromium through CDP. It requires
+Node.js 26 and Chromium at runtime; Selenium is not required. pnpm 12.15.0
+installs its dependencies.
 
 From a checkout, install the locked dependencies:
 
@@ -11,10 +11,10 @@ cd ts
 pnpm install --frozen-lockfile
 ```
 
-Save this as `example.ts` in `ts/` and run it with Deno:
+Save this as `example.mjs` in `ts/` and run it with Node:
 
 ```ts
-import { browser_session } from "./mod.ts";
+import { browser_session } from "shadowdriver";
 
 await using session = browser_session({ headless: true });
 const [browser, tab] = await session.enter();
@@ -25,7 +25,8 @@ await browser.close();
 ```
 
 ```sh
-deno run --allow-run --allow-env --allow-read --allow-write --allow-net example.ts
+pnpm run build
+node example.mjs
 ```
 
 `SHADOWDRIVER_CHROMIUM_BINARY` selects Chromium explicitly when discovery does

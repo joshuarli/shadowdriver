@@ -3,7 +3,7 @@ import { MAX_RECORDED_FAILURES, Stats } from "../src/stats.ts";
 import type { Failure } from "../src/stats.ts";
 import { assert, equal } from "./support.ts";
 
-Deno.test("page counters distinguish writes, unique paths, and deduplicated links", () => {
+test("page counters distinguish writes, unique paths, and deduplicated links", () => {
   const stats = new Stats();
   stats.record_page("a.html", false);
   stats.record_page("b.html", false);
@@ -22,7 +22,7 @@ Deno.test("page counters distinguish writes, unique paths, and deduplicated link
   equal([stats.snapshot().pages, stats.snapshot().page_paths, stats.snapshot().pages_linked], [4, 2, 1]);
 });
 
-Deno.test("counter families remain independent", () => {
+test("counter families remain independent", () => {
   const stats = new Stats();
   stats.record_asset();
   stats.record_asset();
@@ -44,7 +44,7 @@ Deno.test("counter families remain independent", () => {
   });
 });
 
-Deno.test("progress snapshots do not change after later writes", () => {
+test("progress snapshots do not change after later writes", () => {
   const stats = new Stats();
   stats.record_page("a.html", false);
   const snapshot = stats.snapshot();
@@ -53,7 +53,7 @@ Deno.test("progress snapshots do not change after later writes", () => {
   equal(stats.snapshot().pages, 2);
 });
 
-Deno.test("recorded failures stay bounded in insertion order", () => {
+test("recorded failures stay bounded in insertion order", () => {
   const stats = new Stats();
   for (let index = 0; index < MAX_RECORDED_FAILURES + 25; index += 1) {
     stats.record_failure({
@@ -68,7 +68,7 @@ Deno.test("recorded failures stay bounded in insertion order", () => {
   equal(failures[0]?.url, "https://example.com/0");
 });
 
-Deno.test("recorded failures returns a copy", () => {
+test("recorded failures returns a copy", () => {
   const stats = new Stats();
   const failure: Failure = { kind: ErrorKind.TIMEOUT, url: "u", referer: "r", reason: "x" };
   stats.record_failure(failure);

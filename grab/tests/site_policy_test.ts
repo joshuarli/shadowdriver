@@ -12,7 +12,7 @@ import {
 import type { PolicyContribution } from "../src/site/policy.ts";
 import { assert, equal } from "./support.ts";
 
-Deno.test("page policy hashes and contributors match the Python reference", () => {
+test("page policy hashes and contributors match the Python reference", () => {
   const options = { scroll: true, settle_ms: 1500 };
   equal(resolve_for_page("example.com", null, options).stable_hash(), "586a24d925dc0ab9705f2403a3307c2416544fce4640a25ccf17274f655258a4");
   equal(resolve_for_page("example.com", "substack", options).stable_hash(), "a934117c320a8039ce1ff661d4f3cd282a1a3a0265210ef668e35ce7246badfe");
@@ -23,7 +23,7 @@ Deno.test("page policy hashes and contributors match the Python reference", () =
     '{"id":"cli.capture-options","tier":"cli","hash":"3e1cee50c58a65a33b7465ba1cc0bd94ccc91a5f37af79f03632e95c1b305190"}]');
 });
 
-Deno.test("platform policy contributions preserve their Python wire identities", () => {
+test("platform policy contributions preserve their Python wire identities", () => {
   const shopify = platform_contribution("shopify");
   const substack = platform_contribution("substack");
   equal(shopify.id, "platform.shopify");
@@ -34,7 +34,7 @@ Deno.test("platform policy contributions preserve their Python wire identities",
   equal(contribution_hash(substack), "4c85cdd00ae6996bee3782ef328cf5e14dfb3337e28c17d47eb80a02a9ea8310");
 });
 
-Deno.test("policy precedence sorts generic, platform, site, and CLI tiers", () => {
+test("policy precedence sorts generic, platform, site, and CLI tiers", () => {
   const make = (id: string, tier: PolicyContribution["tier"], auto_scroll: boolean): PolicyContribution => ({
     id, tier, reason: "test", patch: { scalars: { auto_scroll } },
   });
@@ -45,7 +45,7 @@ Deno.test("policy precedence sorts generic, platform, site, and CLI tiers", () =
   equal(policy.contributors.map((item) => item.id), ["generic", "platform", "site", "cli"]);
 });
 
-Deno.test("policy composition rejects duplicate contributors and scalar conflicts", () => {
+test("policy composition rejects duplicate contributors and scalar conflicts", () => {
   const item: PolicyContribution = { id: "x", tier: "platform", reason: "test", patch: {} };
   let duplicate: unknown;
   try { resolve_capture_policy([item, item]); } catch (error) { duplicate = error; }
@@ -61,7 +61,7 @@ Deno.test("policy composition rejects duplicate contributors and scalar conflict
   equal(conflict.message, "conflicting auto_scroll values at platform tier: a and b");
 });
 
-Deno.test("policy rules deduplicate matching definitions and reject changed definitions", () => {
+test("policy rules deduplicate matching definitions and reject changed definitions", () => {
   const contribution = (id: string, definition: string): PolicyContribution => ({
     id, tier: id === "a" ? "generic" : "platform", reason: "test",
     patch: { request_blocks: [{ id: "block", pattern: definition }] },
@@ -74,7 +74,7 @@ Deno.test("policy rules deduplicate matching definitions and reject changed defi
   equal(error.message, "conflicting request block definition for block: a and b");
 });
 
-Deno.test("rich and Unicode policy digests match the Python reference", () => {
+test("rich and Unicode policy digests match the Python reference", () => {
   const rich: PolicyContribution[] = [
     {
       id: "generic.rich", tier: "generic", reason: "generic rich fixture",
@@ -110,7 +110,7 @@ Deno.test("rich and Unicode policy digests match the Python reference", () => {
   equal(resolve_capture_policy([unicode]).stable_hash(), "a2e3138c0286d82124bd27180a73956b90d68c5846a968c14aedf58d4de19ed5");
 });
 
-Deno.test("resolved policy hashes and contributor order are stable across input order", () => {
+test("resolved policy hashes and contributor order are stable across input order", () => {
   const generic: PolicyContribution = {
     id: "generic", tier: "generic", reason: "test",
     patch: { readiness_ignores: [{ id: "network.analytics", signal: "analytics" }] },
@@ -123,7 +123,7 @@ Deno.test("resolved policy hashes and contributor order are stable across input 
   equal(first.contributors.map((item) => item.id), second.contributors.map((item) => item.id));
 });
 
-Deno.test("same-tier scalar agreement is accepted and conflicting definitions fail", () => {
+test("same-tier scalar agreement is accepted and conflicting definitions fail", () => {
   const a: PolicyContribution = { id: "a", tier: "site", reason: "one", patch: { scalars: { auto_scroll: true } } };
   const b: PolicyContribution = { id: "b", tier: "site", reason: "two", patch: { scalars: { auto_scroll: true } } };
   equal(resolve_capture_policy([a, b]).auto_scroll, true);
@@ -134,7 +134,7 @@ Deno.test("same-tier scalar agreement is accepted and conflicting definitions fa
   assert(conflict instanceof ScalarConflictError);
 });
 
-Deno.test("explicit false and unset decisions hash differently", () => {
+test("explicit false and unset decisions hash differently", () => {
   const unset = resolve_capture_policy([{ id: "a", tier: "cli", reason: "r", patch: {} }]);
   const explicit = resolve_capture_policy([{ id: "a", tier: "cli", reason: "r", patch: { scalars: { auto_scroll: false } } }]);
   equal(unset.auto_scroll, undefined);
@@ -142,14 +142,14 @@ Deno.test("explicit false and unset decisions hash differently", () => {
   assert(unset.stable_hash() !== explicit.stable_hash());
 });
 
-Deno.test("contributor JSON uses the Python escaping and site override contract", () => {
+test("contributor JSON uses the Python escaping and site override contract", () => {
   const id = 'id"with\\slash\nnewline\ttab\rcr é';
   const resolved = resolve_capture_policy([{ id, tier: "cli", reason: "r", patch: {} }]);
   equal(contributors_json(resolved), '[{"id":"id\\"with\\\\slash\\nnewline\\ttab\\rcr é","tier":"cli","hash":"27e475ecb36ec7f985d600103ebb97a3766c7f082b395f6a24388db291f5bdd0"}]');
   equal(exact_site_overrides(), []);
 });
 
-Deno.test("page policy folds effective options into the hash with millisecond clamping", () => {
+test("page policy folds effective options into the hash with millisecond clamping", () => {
   const base = resolve_for_page("example.com", null, { scroll: true, settle_ms: 1500 });
   const changed = resolve_for_page("example.com", null, { scroll: false, settle_ms: 1234 });
   equal(changed.settle_timeout_ms, 1234);

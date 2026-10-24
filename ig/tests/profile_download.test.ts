@@ -1,3 +1,4 @@
+import { node_make_temp_dir, node_mkdir, node_read_file, node_remove, node_write_file } from "./support.ts";
 import { Network } from "shadowdriver/protocol";
 import { init_db, record_failure } from "../src/db.ts";
 import { RateLimitError } from "../src/errors.ts";
@@ -22,7 +23,7 @@ function seed_stored_post(db: ReturnType<typeof init_db>): void {
     INSERT INTO media(shortid,idx,url) VALUES('POST1',0,'${stored_image}');`);
 }
 
-Deno.test("profile downloads preserve scope order and stop at the first rate limit", async () => {
+test("profile downloads preserve scope order and stop at the first rate limit", async () => {
   const limited = new RateLimitError("POST1", 120);
   const calls: string[] = [];
   let failure: unknown;
@@ -47,7 +48,7 @@ function response_429(url: string): Record<string, unknown> {
   };
 }
 
-Deno.test("a stored-post 429 records the trigger and prevents later worker downloads", async () => {
+test("a stored-post 429 records the trigger and prevents later worker downloads", async () => {
   const db = init_db(":memory:");
   const scope: ProfileScope = { username: "alice", saved: "profile" };
   db.exec(`INSERT INTO post(shortid,username,caption,post_type,scraped_at) VALUES('POST1','alice','first','image',1),('POST2','alice','second','image',1);
@@ -70,7 +71,7 @@ Deno.test("a stored-post 429 records the trigger and prevents later worker downl
   };
   const browser = { new_tab: async () => tab };
   try {
-    const limited = await download_scope(browser as never, db, scope, ["POST1", "POST2"], browser_options, { jobs: 1, media_dir: await Deno.makeTempDir() });
+    const limited = await download_scope(browser as never, db, scope, ["POST1", "POST2"], browser_options, { jobs: 1, media_dir: await node_make_temp_dir() });
     assert(limited instanceof RateLimitError && limited.shortid === "POST1" && limited.retry_after === 120);
     assert(fetched.length === 1 && fetched[0]?.includes("one.jpg"));
     assert(db.prepare("SELECT reason FROM profile_failure WHERE shortid='POST1' AND resolved_at IS NULL").get()?.reason?.toString().includes("HTTP 429"));
@@ -78,7 +79,7 @@ Deno.test("a stored-post 429 records the trigger and prevents later worker downl
   } finally { db.close(); }
 });
 
-Deno.test("ordinary stored-post download failures are recorded and the worker advances", async () => {
+test("ordinary stored-post download failures are recorded and the worker advances", async () => {
   const db = init_db(":memory:");
   const scope: ProfileScope = { username: "alice", saved: "profile" };
   db.exec(`INSERT INTO post(shortid,username,caption,post_type,scraped_at) VALUES('POST1','alice','first','image',1),('POST2','alice','second','image',1);
@@ -100,7 +101,7 @@ Deno.test("ordinary stored-post download failures are recorded and the worker ad
   const original_error = console.error;
   console.error = () => undefined;
   try {
-    const limited = await download_scope(browser as never, db, scope, ["POST1", "POST2"], browser_options, { jobs: 1, media_dir: await Deno.makeTempDir(), pace: { inter_post: [0, 0], modal_think: [0, 0], slide_render: 0 } });
+    const limited = await download_scope(browser as never, db, scope, ["POST1", "POST2"], browser_options, { jobs: 1, media_dir: await node_make_temp_dir(), pace: { inter_post: [0, 0], modal_think: [0, 0], slide_render: 0 } });
     assert(limited === null && fetched.length === 2);
     assert(db.prepare("SELECT COUNT(*) AS count FROM profile_failure WHERE resolved_at IS NULL").get()?.count === 2);
   } finally {
@@ -110,11 +111,11 @@ Deno.test("ordinary stored-post download failures are recorded and the worker ad
   }
 });
 
-Deno.test("stored metadata saves without a direct post tab and resolves its prior failure", async () => {
+test("stored metadata saves without a direct post tab and resolves its prior failure", async () => {
   const db = init_db(":memory:");
   seed_stored_post(db);
   record_failure(db, profile_scope, "POST1", new Error("old failure"));
-  const directory = await Deno.makeTempDir();
+  const directory = await node_make_temp_dir();
   let tabs = 0;
   const tab = {
     block_requests: async () => undefined,
@@ -132,15 +133,15 @@ Deno.test("stored metadata saves without a direct post tab and resolves its prio
       pace: { inter_post: [0, 0], modal_think: [0, 0], slide_render: 0 },
     });
     assert(limited === null && tabs === 1, `unexpected direct post tab count: ${tabs}`);
-    assert((await Deno.readFile(media_path("POST1", "image", 0, 1, directory, stored_image, "alice"))).join(",") === image_bytes.join(","));
+    assert((await node_read_file(media_path("POST1", "image", 0, 1, directory, stored_image, "alice"))).join(",") === image_bytes.join(","));
     assert(db.prepare("SELECT resolved_at FROM profile_failure WHERE shortid='POST1'").get()?.resolved_at !== null);
-  } finally { await Deno.remove(directory, { recursive: true }); db.close(); }
+  } finally { await node_remove(directory, { recursive: true }); db.close(); }
 });
 
-Deno.test("failed stored metadata refreshes through a direct post tab", async () => {
+test("failed stored metadata refreshes through a direct post tab", async () => {
   const db = init_db(":memory:");
   seed_stored_post(db);
-  const directory = await Deno.makeTempDir();
+  const directory = await node_make_temp_dir();
   const original_fetch = globalThis.fetch;
   globalThis.fetch = async () => new Response("missing", { status: 404 });
   const tabs: string[] = [];
@@ -185,22 +186,22 @@ Deno.test("failed stored metadata refreshes through a direct post tab", async ()
     assert(limited === null && tabs.length === 2, `expected metadata and direct tabs, got ${tabs.length}`);
     assert(tabs[0] === "https://www.instagram.com/alice/" && tabs[1] === "https://www.instagram.com/p/POST1/");
     assert(db.prepare("SELECT caption FROM post WHERE shortid='POST1'").get()?.caption === "fresh");
-    assert((await Deno.readFile(media_path("POST1", "image", 0, 1, directory, stored_image, "alice"))).join(",") === image_bytes.join(","));
+    assert((await node_read_file(media_path("POST1", "image", 0, 1, directory, stored_image, "alice"))).join(",") === image_bytes.join(","));
   } finally {
     console.error = original_error;
     globalThis.fetch = original_fetch;
-    await Deno.remove(directory, { recursive: true });
+    await node_remove(directory, { recursive: true });
     db.close();
   }
 });
 
-Deno.test("completed post processing failure resolves its existing failure", async () => {
+test("completed post processing failure resolves its existing failure", async () => {
   const db = init_db(":memory:");
   seed_stored_post(db);
-  const directory = await Deno.makeTempDir();
+  const directory = await node_make_temp_dir();
   const path = media_path("POST1", "image", 0, 1, directory, stored_image, "alice");
-  await Deno.mkdir(path.slice(0, path.lastIndexOf("/")), { recursive: true });
-  await Deno.writeFile(path, image_bytes);
+  await node_mkdir(path.slice(0, path.lastIndexOf("/")), { recursive: true });
+  await node_write_file(path, image_bytes);
   record_failure(db, profile_scope, "POST1", new Error("old failure"));
   db.exec("CREATE TRIGGER reject_post_refresh BEFORE UPDATE ON post BEGIN SELECT RAISE(ABORT, 'post refresh rejected'); END");
   const tab = {
@@ -218,11 +219,11 @@ Deno.test("completed post processing failure resolves its existing failure", asy
     const limited = await download_scope({ new_tab: async () => tab } as never, db, profile_scope, ["POST1"], browser_options, { media_dir: directory });
     assert(limited === null);
     assert(db.prepare("SELECT resolved_at FROM profile_failure WHERE shortid='POST1'").get()?.resolved_at !== null);
-    assert((await Deno.readFile(path)).join(",") === image_bytes.join(","));
-  } finally { console.error = original_error; await Deno.remove(directory, { recursive: true }); db.close(); }
+    assert((await node_read_file(path)).join(",") === image_bytes.join(","));
+  } finally { console.error = original_error; await node_remove(directory, { recursive: true }); db.close(); }
 });
 
-Deno.test("a concurrent 429 closes active workers and leaves later posts unstarted", async () => {
+test("a concurrent 429 closes active workers and leaves later posts unstarted", async () => {
   const db = init_db(":memory:");
   const scope: ProfileScope = { username: "alice", saved: "profile" };
   db.exec(`INSERT INTO post(shortid,username,caption,post_type,scraped_at) VALUES('POST1','alice','first','image',1),('POST2','alice','second','image',1),('POST3','alice','third','image',1);
@@ -267,7 +268,7 @@ Deno.test("a concurrent 429 closes active workers and leaves later posts unstart
   try {
     const limited = await download_scope(browser as never, db, scope, ["POST1", "POST2", "POST3"], browser_options, {
       jobs: 2,
-      media_dir: await Deno.makeTempDir(),
+      media_dir: await node_make_temp_dir(),
       pace: { inter_post: [0, 0], modal_think: [0, 0], slide_render: 0 },
     });
     assert(limited instanceof RateLimitError && limited.shortid === "POST1");
@@ -278,10 +279,10 @@ Deno.test("a concurrent 429 closes active workers and leaves later posts unstart
   } finally { db.close(); }
 });
 
-Deno.test("direct post jobs scrape concurrently while database saves remain consistent", async () => {
+test("direct post jobs scrape concurrently while database saves remain consistent", async () => {
   const db = init_db(":memory:");
   const scope: ProfileScope = { username: "alice", saved: "profile" };
-  const directory = await Deno.makeTempDir();
+  const directory = await node_make_temp_dir();
   const image_url = "https://scontent.cdninstagram.com/v/t51.2885-15/image.jpg?stp=dst-jpg_p1080x1080";
   const image = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
   let active_scrapes = 0;
@@ -334,6 +335,6 @@ Deno.test("direct post jobs scrape concurrently while database saves remain cons
     assert(limited === null && maximum_active_scrapes === 2);
     assert(db.prepare("SELECT COUNT(*) AS count FROM profile_post WHERE username='alice' AND saved=0").get()?.count === 3);
     assert(db.prepare("SELECT COUNT(*) AS count FROM media").get()?.count === 3);
-    for (const shortid of ["POST1", "POST2", "POST3"]) assert((await Deno.readFile(`${directory}/by-profile/alice/${shortid}.jpg`)).join(",") === image.join(","));
+    for (const shortid of ["POST1", "POST2", "POST3"]) assert((await node_read_file(`${directory}/by-profile/alice/${shortid}.jpg`)).join(",") === image.join(","));
   } finally { db.close(); }
 });

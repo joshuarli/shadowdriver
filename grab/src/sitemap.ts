@@ -30,13 +30,23 @@ export interface SitemapFetcher {
 /** A dependency-free adapter over the Web Fetch API. */
 export const nativeSitemapFetcher: SitemapFetcher = {
   async fetch(url, method = "GET", signal) {
+    const controller = new AbortController();
     try {
-      const response = await fetch(url, signal === undefined ? { method, redirect: "manual" } : { method, redirect: "manual", signal });
+      const response = await fetch(url, {
+        method,
+        redirect: "manual",
+        signal: signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal]),
+      });
       if (method === "HEAD") {
         await response.body?.cancel().catch(() => undefined);
         return { status: response.status, body: new Uint8Array() };
       }
-      return { status: response.status, body: await readBoundedResponseBody(response, MAX_SITEMAP_BYTES, { resource: "sitemap", url }) };
+      return {
+        status: response.status,
+        body: await readBoundedResponseBody(response, MAX_SITEMAP_BYTES, {
+          resource: "sitemap", url, abort: () => controller.abort(),
+        }),
+      };
     } catch {
       return null;
     }
