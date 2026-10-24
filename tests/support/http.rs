@@ -1,9 +1,9 @@
 use std::fs;
 use std::io::{Read, Write};
-use std::net::{Ipv6Addr, TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -17,8 +17,6 @@ pub struct Request {
 #[derive(Clone, Debug)]
 pub struct RequestRecord {
     pub request: Request,
-    pub status: u16,
-    pub response_completed: bool,
 }
 
 pub struct Response {
@@ -26,7 +24,6 @@ pub struct Response {
     pub content_type: &'static str,
     pub body: Vec<u8>,
     pub delay: Duration,
-    pub chunk_delay: Duration,
     pub headers: Vec<(String, String)>,
     close_connection: bool,
 }
@@ -38,7 +35,6 @@ impl Response {
             content_type,
             body: body.into(),
             delay: Duration::ZERO,
-            chunk_delay: Duration::ZERO,
             headers: Vec::new(),
             close_connection: false,
         }
@@ -50,7 +46,6 @@ impl Response {
             content_type: "text/plain; charset=utf-8",
             body: b"not found\n".to_vec(),
             delay: Duration::ZERO,
-            chunk_delay: Duration::ZERO,
             headers: Vec::new(),
             close_connection: false,
         }
@@ -59,11 +54,6 @@ impl Response {
     pub fn with_delay(mut self, delay: Duration) -> Self {
         self.delay = delay;
         self.close_connection = true;
-        self
-    }
-
-    pub fn with_chunk_delay(mut self, delay: Duration) -> Self {
-        self.chunk_delay = delay;
         self
     }
 
@@ -86,7 +76,6 @@ pub struct LocalHttpServer {
     port: u16,
     host: &'static str,
     requests: Arc<Mutex<Vec<RequestRecord>>>,
-    changed: Arc<Condvar>,
 }
 
 impl LocalHttpServer {
@@ -103,22 +92,6 @@ impl LocalHttpServer {
             TcpListener::bind(("127.0.0.1", 0)).expect("bind local HTTP server"),
             "127.0.0.1",
             HTTP_SERVER_WORKERS,
-            handler,
-        )
-    }
-
-    /// Binds an IPv6 loopback fixture with an explicit worker bound. This is
-    /// used by high-tab Chromium tests whose virtual `*.localhost` hosts
-    /// resolve to `::1`; normal tests retain the inexpensive IPv4 default.
-    pub fn bind_ipv6_handler_with_workers<F>(workers: usize, handler: F) -> Self
-    where
-        F: Fn(&Request) -> Response + Send + Sync + 'static,
-    {
-        assert!(workers > 0, "HTTP fixture requires at least one worker");
-        Self::bind_handler_with_listener(
-            TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).expect("bind IPv6 local HTTP server"),
-            "[::1]",
-            workers,
             handler,
         )
     }
@@ -141,7 +114,6 @@ impl LocalHttpServer {
             .port();
         let stop = Arc::new(AtomicBool::new(false));
         let requests = Arc::new(Mutex::new(Vec::new()));
-        let changed = Arc::new(Condvar::new());
         let handler: Handler = Arc::new(handler);
         let stop_for_thread = Arc::clone(&stop);
         let (stream_tx, stream_rx) = mpsc::channel::<TcpStream>();
@@ -150,7 +122,6 @@ impl LocalHttpServer {
             .map(|_| {
                 let handler = Arc::clone(&handler);
                 let requests = Arc::clone(&requests);
-                let changed = Arc::clone(&changed);
                 let stream_rx = Arc::clone(&stream_rx);
                 thread::spawn(move || {
                     loop {
@@ -159,12 +130,7 @@ impl LocalHttpServer {
                             Ok(stream) => stream,
                             Err(_) => return,
                         };
-                        serve_connection(
-                            stream,
-                            Arc::clone(&handler),
-                            Arc::clone(&requests),
-                            Arc::clone(&changed),
-                        );
+                        serve_connection(stream, Arc::clone(&handler), Arc::clone(&requests));
                     }
                 })
             })
@@ -194,7 +160,6 @@ impl LocalHttpServer {
             port,
             host,
             requests,
-            changed,
         }
     }
 
@@ -212,33 +177,6 @@ impl LocalHttpServer {
 
     pub fn requests(&self) -> Vec<RequestRecord> {
         self.requests.lock().expect("lock HTTP requests").clone()
-    }
-
-    pub fn wait_for_target(&self, target: &str, timeout: Duration) -> bool {
-        let deadline = std::time::Instant::now() + timeout;
-        let mut requests = self.requests.lock().expect("lock HTTP requests");
-        loop {
-            if requests
-                .iter()
-                .any(|record| record.request.target == target)
-            {
-                return true;
-            }
-            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-            if remaining.is_zero() {
-                return false;
-            }
-            let (next, result) = self
-                .changed
-                .wait_timeout(requests, remaining)
-                .expect("wait for HTTP request");
-            requests = next;
-            if result.timed_out() {
-                return requests
-                    .iter()
-                    .any(|record| record.request.target == target);
-            }
-        }
     }
 
     pub fn stop(&mut self) {
@@ -259,7 +197,6 @@ fn serve_connection(
     mut stream: TcpStream,
     handler: Handler,
     requests: Arc<Mutex<Vec<RequestRecord>>>,
-    changed: Arc<Condvar>,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
@@ -270,26 +207,18 @@ fn serve_connection(
         };
         let response = handler(&request);
         let keep_alive = request_keeps_connection_alive(&request) && !response.close_connection;
-        let status = response.status;
         if !response.delay.is_zero() {
             // Delayed stress responses should not monopolize an origin worker.
             thread::spawn(move || {
                 thread::sleep(response.delay);
-                let response_completed =
-                    write_response(&mut stream, &request, response, keep_alive).is_ok();
-                record_request(requests, changed, request, status, response_completed);
+                let _ = write_response(&mut stream, &request, response, keep_alive);
+                record_request(requests, request);
             });
             return;
         }
         let response_completed =
             write_response(&mut stream, &request, response, keep_alive).is_ok();
-        record_request(
-            Arc::clone(&requests),
-            Arc::clone(&changed),
-            request,
-            status,
-            response_completed,
-        );
+        record_request(Arc::clone(&requests), request);
         if !response_completed || !keep_alive {
             return;
         }
@@ -335,22 +264,11 @@ fn request_keeps_connection_alive(request: &Request) -> bool {
     })
 }
 
-fn record_request(
-    requests: Arc<Mutex<Vec<RequestRecord>>>,
-    changed: Arc<Condvar>,
-    request: Request,
-    status: u16,
-    response_completed: bool,
-) {
+fn record_request(requests: Arc<Mutex<Vec<RequestRecord>>>, request: Request) {
     requests
         .lock()
         .expect("lock HTTP requests")
-        .push(RequestRecord {
-            request,
-            status,
-            response_completed,
-        });
-    changed.notify_all();
+        .push(RequestRecord { request });
 }
 
 fn write_response(
@@ -381,10 +299,7 @@ fn write_response(
         return Ok(());
     }
     let chunks = response.body.chunks(4096);
-    for (index, chunk) in chunks.enumerate() {
-        if index > 0 && !response.chunk_delay.is_zero() {
-            thread::sleep(response.chunk_delay);
-        }
+    for chunk in chunks {
         stream.write_all(chunk)?;
     }
     stream.flush()
