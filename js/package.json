@@ -5,7 +5,7 @@
   "scripts": {
     "build": "rm -rf generated && tsc -p tsconfig.json",
     "check": "pnpm run lint && pnpm run typecheck",
-    "lint": "oxlint --deny-warnings src",
+    "lint": "oxlint --deny-warnings --fix src",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "devDependencies": {

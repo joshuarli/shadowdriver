@@ -7,9 +7,13 @@ PNPM ?= pnpm
 PREFIX ?= $(HOME)/.local
 BIN_DIR ?= $(PREFIX)/bin
 
-lint: js-deps
+lint: js-deps ts-deps grab-deps ig-deps
+	cargo clippy --fix --allow-dirty --allow-staged --all-targets --all-features
 	cargo clippy --all-targets --all-features -- --deny warnings
 	$(PNPM) --dir js run lint
+	$(PNPM) --dir ts run lint
+	$(PNPM) --dir grab run lint
+	$(PNPM) --dir ig run lint
 
 js-deps:
 	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir js install --frozen-lockfile

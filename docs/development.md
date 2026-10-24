@@ -16,7 +16,7 @@ Run commands from the repository root unless noted otherwise.
 | Regenerate CDP bindings offline | `cargo run -p shadowdriver-cdp-codegen -- generate` |
 | Check generated CDP bindings | `cargo run -p shadowdriver-cdp-codegen -- check` |
 | Refresh the pinned CDP snapshot | `cargo run -p shadowdriver-cdp-codegen -- update <immutable-commit>` |
-`make lint` runs strict Clippy and oxlint.
+`make lint` runs strict Clippy and oxlint across the Rust workspace and the `js`, `ts`, `grab`, and `ig` packages, applying safe autofixes and failing on what remains.
 
 The TypeScript packages use Node.js 26 and pnpm 12.15.0. Install pnpm before
 running package commands. To refresh embedded browser programs, rebuild

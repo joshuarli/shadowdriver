@@ -6,7 +6,7 @@
   "scripts": {
     "build": "pnpm --dir ../ts run build && tsc --project tsconfig.build.json",
     "check": "pnpm run typecheck && pnpm run lint && pnpm run test",
-    "lint": "oxlint --deny-warnings src tests",
+    "lint": "oxlint --deny-warnings --fix src tests",
     "start": "pnpm run build && node dist/main.js",
     "serve": "pnpm run build && node dist/serve.js",
     "test": "pnpm run build && vitest run --config vitest.config.ts",

@@ -2,7 +2,7 @@ use std::env;
 use std::error::Error;
 use std::future::Future;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
@@ -15,10 +15,9 @@ use shadowdriver::{
     TabOptions,
 };
 
-#[path = "support/http.rs"]
-mod http;
+mod support;
 
-use http::{LocalHttpServer, Request, Response};
+use support::http::{LocalHttpServer, Request, RequestRecord, Response};
 
 const PAGE_ADMISSION: usize = 8;
 
@@ -40,7 +39,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let binary = PathBuf::from(env::var("CHROMIUM_TEST_EXECUTABLE")?);
     let profile = PathBuf::from(env::var("CHROMIUM_TEST_PROFILE")?);
     let ublock = PathBuf::from(env::var("CHROMIUM_TEST_EXTENSION")?);
-    let (server, frame_url) = fixture_servers();
+    let (server, _frame_url) = fixture_servers();
     let proxy_url = server.base_url();
     let mut options = ChromiumSessionOptions::new(binary.clone(), profile.clone());
     options.headless = true;
@@ -597,8 +596,8 @@ async fn run_page_wave(
 }
 
 async fn run_extension_acceptance(
-    binary: &PathBuf,
-    profile_base: &PathBuf,
+    binary: &Path,
+    profile_base: &Path,
     server: &LocalHttpServer,
     proxy_url: &str,
     manifest_version: u8,
@@ -631,7 +630,7 @@ async fn run_extension_acceptance(
     )?;
 
     let mut options = ChromiumSessionOptions::new(
-        binary.clone(),
+        binary.to_path_buf(),
         profile.clone(),
     );
     options.headless = true;
@@ -674,8 +673,8 @@ async fn run_extension_acceptance(
 }
 
 async fn run_headed_acceptance(
-    binary: &PathBuf,
-    profile_base: &PathBuf,
+    binary: &Path,
+    profile_base: &Path,
     server: &LocalHttpServer,
     proxy_url: &str,
 ) -> Result<(), Box<dyn Error>> {
@@ -683,7 +682,7 @@ async fn run_headed_acceptance(
         .parent()
         .ok_or("browser profile has no parent directory")?;
     let profile = parent.join("acceptance-headed");
-    let mut options = ChromiumSessionOptions::new(binary.clone(), profile.clone());
+    let mut options = ChromiumSessionOptions::new(binary.to_path_buf(), profile.clone());
     options.headless = false;
     options.persistent = false;
     options.identity_mode = BrowserIdentityMode::BrowserNative;
@@ -788,7 +787,7 @@ fn data_url(document: &str) -> String {
     url
 }
 
-fn isolate_profile_network(profile: &PathBuf, proxy_url: &str) -> Result<(), Box<dyn Error>> {
+fn isolate_profile_network(profile: &Path, proxy_url: &str) -> Result<(), Box<dyn Error>> {
     let preferences = profile.join("Default").join("Preferences");
     fs::create_dir_all(
         preferences
@@ -814,7 +813,7 @@ fn html_response(body: String) -> Response {
 
 fn verify_identity_surfaces(
     identity: &Value,
-    requests: &[http::RequestRecord],
+    requests: &[RequestRecord],
 ) -> Result<String, Box<dyn Error>> {
     let main = field(identity, "main").ok_or("identity result omitted the main frame")?;
     let user_agent = field_text(main, "userAgent").ok_or("main frame omitted userAgent")?;
@@ -988,7 +987,7 @@ fn object_field<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
     }
 }
 
-fn request_header<'a>(record: &'a http::RequestRecord, name: &str) -> Option<&'a str> {
+fn request_header<'a>(record: &'a RequestRecord, name: &str) -> Option<&'a str> {
     record
         .request
         .headers

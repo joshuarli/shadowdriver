@@ -387,12 +387,11 @@ async fn prepare_service_worker_session(
     setup: &ChildSessionSetup,
 ) {
     let session = conn.session(child_session);
-    if setup.has_network_request_policy {
-        if let Err(error) = enable_http_request_interception(conn, child_session).await {
+    if setup.has_network_request_policy
+        && let Err(error) = enable_http_request_interception(conn, child_session).await {
             tracing::error!(%error, "service worker interception setup failed");
             return;
         }
-    }
     let identity_setup = async {
         if setup.identity_mode == crate::BrowserIdentityMode::Emulated {
             network::methods::SetUserAgentOverride::new(setup.user_agent.as_str())

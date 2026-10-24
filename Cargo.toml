@@ -47,6 +47,7 @@ blanket_clippy_restriction_lints = { level = "allow", priority = 0 }
 wildcard_imports = { level = "deny", priority = 0 }
 disallowed_types = { level = "deny", priority = 1 }
 single_call_fn = { level = "allow", priority = 1 }
+too_many_arguments = { level = "allow", priority = 1 }
 multiple_crate_versions = { level = "allow", priority = 1 }
 result_large_err = { level = "allow", priority = 1 }
 
