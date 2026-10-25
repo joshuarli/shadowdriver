@@ -203,8 +203,8 @@ SHA-256, and caches the unpacked extension under
 | `src/rt.rs` | Local async runtime facade, task spawning, timers, channels, mutexes, and semaphores. |
 | `src/ublock.rs` | Verified uBlock Origin download, unpacking, and versioned cache reuse. |
 | `py/` | PyO3 extension and typed Python package for session and pooled-render callers. |
-| `js/src/` | Canonical browser-side TypeScript sources and ambient browser-type declarations. |
-| `js/generated/` | Compiler-emitted standalone browser programs embedded at compile time; never hand-edit. Includes lifecycle, readiness, preload, capture, stealth, and scroll helpers. |
+| `ts/browser/src/` | Canonical browser-side TypeScript sources and ambient browser-type declarations. |
+| `ts/browser/generated/` | Compiler-emitted standalone browser programs embedded at compile time; never hand-edit. Includes lifecycle, readiness, preload, capture, stealth, and scroll helpers. |
 | `ts/` | Node.js/TypeScript browser, tab, utility, and pooled-render implementation. |
 | `ts/src/protocol.generated.ts` | Generated CDP commands, events, and Effect Schema decoders from the pinned protocol snapshots. |
 | `ts/src/browser_scripts.generated.ts` | Embedded shared browser programs and their component hashes. |

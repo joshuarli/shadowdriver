@@ -15,7 +15,20 @@
     "typeAware": true,
     "typeCheck": false
   },
-  "ignorePatterns": ["**/*.generated.*", "src/**/*.js", "tests/fixtures/**"],
+  "ignorePatterns": ["**/*.generated.*", "src/**/*.js", "tests/fixtures/**", "browser/generated/**"],
+  "overrides": [
+    {
+      "files": [
+        "browser/src/dom_settle.ts",
+        "browser/src/preload.ts",
+        "browser/src/pre_capture.ts",
+        "browser/src/final_readiness.ts",
+        "browser/src/chromium/scroll.ts",
+        "browser/src/crawler/fetch_bytes.ts"
+      ],
+      "rules": { "typescript/no-floating-promises": ["error", { "ignoreIIFE": true }] }
+    }
+  ],
   "plugins": ["typescript"],
   "rules": {
     "typescript/no-floating-promises": "error",

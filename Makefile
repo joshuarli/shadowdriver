@@ -1,5 +1,5 @@
-.PHONY: lint test build install install-deps install-shims js-check js-build js-deps ts-deps grab-deps ig-deps \
-	js-generated-check rust-check rust-test ci ts-check grab-check ig-check ig-site
+.PHONY: lint test build install install-deps install-shims ts-browser-build ts-deps grab-deps ig-deps \
+	browser-generated-check rust-check rust-test ci ts-check grab-check ig-check ig-site
 
 .NOTPARALLEL: ci test
 
@@ -7,16 +7,12 @@ PNPM ?= pnpm
 PREFIX ?= $(HOME)/.local
 BIN_DIR ?= $(PREFIX)/bin
 
-lint: js-deps ts-deps grab-deps ig-deps
+lint: ts-deps grab-deps ig-deps
 	cargo clippy --fix --allow-dirty --allow-staged --all-targets --all-features
 	cargo clippy --all-targets --all-features -- --deny warnings
-	$(PNPM) --dir js run lint
 	$(PNPM) --dir ts run lint
 	$(PNPM) --dir grab run lint
 	$(PNPM) --dir ig run lint
-
-js-deps:
-	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir js install --frozen-lockfile
 
 ts-deps:
 	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir ts install --frozen-lockfile
@@ -28,7 +24,6 @@ ig-deps:
 	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir ig install --frozen-lockfile
 
 install-deps:
-	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir js install --frozen-lockfile
 	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir ts install --frozen-lockfile
 	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir grab install --frozen-lockfile
 	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir ig install --frozen-lockfile
@@ -43,16 +38,13 @@ install-shims:
 
 install: install-deps install-shims
 
-js-check: js-deps
-	$(PNPM) --dir js run check
+ts-browser-build: ts-deps
+	$(PNPM) --dir ts run browser:build
 
-js-build: js-deps
-	$(PNPM) --dir js run build
-
-js-generated-check: js-check
-	$(PNPM) --dir js run build
-	@if ! git diff --quiet -- js/generated; then \
-		echo 'generated browser JavaScript is stale; run make js-build and commit js/generated'; \
+browser-generated-check: ts-browser-build
+	$(PNPM) --dir ts run scripts:generate
+	@if ! git diff --quiet -- ts/browser/generated ts/src/browser_scripts.generated.ts; then \
+		echo 'generated browser programs are stale; run make ts-browser-build, pnpm --dir ts run scripts:generate, and commit the result'; \
 		exit 1; \
 	fi
 
@@ -79,7 +71,7 @@ ig-check: ig-deps
 ig-site:
 	$(MAKE) -C ig build-site
 
-ci: js-generated-check rust-check rust-test
+ci: browser-generated-check rust-check rust-test
 
 test: rust-test ts-check grab-check ig-check
 

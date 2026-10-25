@@ -132,7 +132,7 @@ from the pinned protocol snapshots with Effect Schema decoders. The transport
 validates integer identities and finite measurements. Dynamic `Tab.command()`
 and event handlers remain available for caller-defined operations.
 
-Browser programs come from `js/src/` and checked-in `js/generated/`; the SDK
+Browser programs come from `ts/browser/src/` and checked-in `ts/browser/generated/`; the SDK
 embed at `ts/src/browser_scripts.generated.ts` is generated from that output.
 Browser entries remain classic scripts. CDP's `Runtime.evaluate` awaits a
 top-level promise when `awaitPromise` is enabled, so wrapping such an entry
@@ -145,7 +145,7 @@ configured extension trees, and capture scripts with the Rust schema.
 After changing browser source, run from the repository root:
 
 ```sh
-make js-build
+make ts-browser-build
 pnpm --dir ts run scripts:generate
 ```
 

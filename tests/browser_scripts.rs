@@ -11,50 +11,50 @@ fn generated_sources() -> [(&'static str, &'static str); 14] {
     [
         (
             "document_start",
-            include_str!("../js/generated/document_start.js"),
+            include_str!("../ts/browser/generated/document_start.js"),
         ),
-        ("dom_settle", include_str!("../js/generated/dom_settle.js")),
+        ("dom_settle", include_str!("../ts/browser/generated/dom_settle.js")),
         (
             "final_readiness",
-            include_str!("../js/generated/final_readiness.js"),
+            include_str!("../ts/browser/generated/final_readiness.js"),
         ),
-        ("force_lazy", include_str!("../js/generated/force_lazy.js")),
+        ("force_lazy", include_str!("../ts/browser/generated/force_lazy.js")),
         (
             "pre_capture",
-            include_str!("../js/generated/pre_capture.js"),
+            include_str!("../ts/browser/generated/pre_capture.js"),
         ),
-        ("preload", include_str!("../js/generated/preload.js")),
+        ("preload", include_str!("../ts/browser/generated/preload.js")),
         (
             "chromium/scroll",
-            include_str!("../js/generated/chromium/scroll.js"),
+            include_str!("../ts/browser/generated/chromium/scroll.js"),
         ),
         (
             "chromium/stealth",
-            include_str!("../js/generated/chromium/stealth.js"),
+            include_str!("../ts/browser/generated/chromium/stealth.js"),
         ),
         (
             "chromium/page_fingerprint",
-            include_str!("../js/generated/chromium/page_fingerprint.js"),
+            include_str!("../ts/browser/generated/chromium/page_fingerprint.js"),
         ),
         (
             "chromium/serialize_page",
-            include_str!("../js/generated/chromium/serialize_page.js"),
+            include_str!("../ts/browser/generated/chromium/serialize_page.js"),
         ),
         (
             "crawler/fetch_bytes",
-            include_str!("../js/generated/crawler/fetch_bytes.js"),
+            include_str!("../ts/browser/generated/crawler/fetch_bytes.js"),
         ),
         (
             "crawler/scroll_y",
-            include_str!("../js/generated/crawler/scroll_y.js"),
+            include_str!("../ts/browser/generated/crawler/scroll_y.js"),
         ),
         (
             "crawler/stealth",
-            include_str!("../js/generated/crawler/stealth.js"),
+            include_str!("../ts/browser/generated/crawler/stealth.js"),
         ),
         (
             "crawler/tab_readiness",
-            include_str!("../js/generated/crawler/tab_readiness.js"),
+            include_str!("../ts/browser/generated/crawler/tab_readiness.js"),
         ),
     ]
 }
@@ -97,7 +97,7 @@ fn public_browser_entry_points_expose_generated_bytes() {
 fn dom_settle_expression(stability_ms: u64, max_ms: u64) -> String {
     format!(
         "(() => {{\n{}\nreturn __shadowdriverDomSettle({}, {});\n}})()",
-        include_str!("../js/generated/dom_settle.js"),
+        include_str!("../ts/browser/generated/dom_settle.js"),
         stability_ms,
         max_ms,
     )
@@ -106,7 +106,7 @@ fn dom_settle_expression(stability_ms: u64, max_ms: u64) -> String {
 fn fingerprint_expression(limit: u64) -> String {
     format!(
         "(() => {{\n{}\nreturn __shadowdriverPageFingerprint({});\n}})()",
-        include_str!("../js/generated/chromium/page_fingerprint.js"),
+        include_str!("../ts/browser/generated/chromium/page_fingerprint.js"),
         limit,
     )
 }
@@ -114,7 +114,7 @@ fn fingerprint_expression(limit: u64) -> String {
 fn fetch_bytes_expression(url: &str) -> String {
     format!(
         "(() => {{\n{}\nreturn __shadowdriverFetchBytes({});\n}})()",
-        include_str!("../js/generated/crawler/fetch_bytes.js"),
+        include_str!("../ts/browser/generated/crawler/fetch_bytes.js"),
         miniserde::json::to_string(&Value::String(url.to_owned())),
     )
 }
@@ -178,7 +178,7 @@ fn scroll_awaits_async_work_and_returns_completion_value() -> Result<(), Box<dyn
         tab.navigate(&server.url("/"), "complete", Duration::from_secs(10))
             .await?;
         let value = tab
-            .evaluate(include_str!("../js/generated/chromium/scroll.js"))
+            .evaluate(include_str!("../ts/browser/generated/chromium/scroll.js"))
             .await?;
         assert!(
             matches!(value, Value::Bool(true)),
@@ -251,7 +251,7 @@ fn preload_awaits_batched_fetches() -> Result<(), Box<dyn std::error::Error>> {
         tab.navigate(&server.url("/"), "complete", Duration::from_secs(10))
             .await?;
         let started = Instant::now();
-        tab.evaluate(include_str!("../js/generated/preload.js"))
+        tab.evaluate(include_str!("../ts/browser/generated/preload.js"))
             .await?;
         assert!(
             started.elapsed() >= Duration::from_millis(150),
@@ -286,7 +286,7 @@ fn pre_capture_fixups_run_before_return() -> Result<(), Box<dyn std::error::Erro
         let tab = new_tab_with_stealth(&session, false).await?;
         tab.navigate(&server.url("/"), "complete", Duration::from_secs(10))
             .await?;
-        tab.evaluate(include_str!("../js/generated/pre_capture.js"))
+        tab.evaluate(include_str!("../ts/browser/generated/pre_capture.js"))
             .await?;
         let saved = tab
             .evaluate("document.getElementById('x').getAttribute('value')")
@@ -322,9 +322,9 @@ fn final_readiness_sets_termination_after_await() -> Result<(), Box<dyn std::err
         install_document_start(&tab).await?;
         tab.navigate(&server.url("/"), "complete", Duration::from_secs(10))
             .await?;
-        tab.evaluate(include_str!("../js/generated/pre_capture.js"))
+        tab.evaluate(include_str!("../ts/browser/generated/pre_capture.js"))
             .await?;
-        tab.evaluate(include_str!("../js/generated/final_readiness.js"))
+        tab.evaluate(include_str!("../ts/browser/generated/final_readiness.js"))
             .await?;
         let termination = tab
             .evaluate("window.__grabReadinessSnapshot().termination")
@@ -395,7 +395,7 @@ fn stealth_hides_webdriver_flag() -> Result<(), Box<dyn std::error::Error>> {
         stealthy
             .evaluate(&format!(
                 "(() => {{\n{}\nreturn __shadowdriverCrawlerStealth();\n}})()",
-                include_str!("../js/generated/crawler/stealth.js")
+                include_str!("../ts/browser/generated/crawler/stealth.js")
             ))
             .await?;
         let webdriver = stealthy.evaluate("navigator.webdriver").await?;
@@ -471,7 +471,7 @@ fn fingerprint_and_serialization_return_json_strings() -> Result<(), Box<dyn std
         };
         assert!(fingerprint.contains("elementCount"));
         let serialized = tab
-            .evaluate(include_str!("../js/generated/chromium/serialize_page.js"))
+            .evaluate(include_str!("../ts/browser/generated/chromium/serialize_page.js"))
             .await?;
         let Value::String(serialized) = serialized else {
             return Err("serialize did not return a string".into());

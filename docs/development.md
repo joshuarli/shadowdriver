@@ -9,18 +9,18 @@ Run commands from the repository root unless noted otherwise.
 | Debug Rust build | `cargo build` |
 | Optimized Rust build | `cargo build --profile dist` |
 | Install TypeScript package dependencies | `make ts-deps` |
-| Build browser scripts | `make js-build` |
-| Check browser scripts | `make js-check` |
+| Build browser scripts | `make ts-browser-build` |
+| Check browser scripts | `pnpm --dir ts run browser:check` |
 | Build the Python extension | `cd py && uv run maturin develop` |
 | Check the Python crate | `cargo check -p shadowdriver-py` |
 | Regenerate CDP bindings offline | `cargo run -p shadowdriver-cdp-codegen -- generate` |
 | Check generated CDP bindings | `cargo run -p shadowdriver-cdp-codegen -- check` |
 | Refresh the pinned CDP snapshot | `cargo run -p shadowdriver-cdp-codegen -- update <immutable-commit>` |
-`make lint` runs strict Clippy and oxlint across the Rust workspace and the `js`, `ts`, `grab`, and `ig` packages, applying safe autofixes and failing on what remains.
+`make lint` runs strict Clippy and oxlint across the Rust workspace and the `ts`, `grab`, and `ig` packages, applying safe autofixes and failing on what remains.
 
 The TypeScript packages use Node.js 26 and pnpm 12.15.0. Install pnpm before
 running package commands. To refresh embedded browser programs, rebuild
-`js/generated/` first, then run `pnpm --dir ts run scripts:generate`. Refresh
+`ts/browser/generated/` first, then run `pnpm --dir ts run scripts:generate`. Refresh
 protocol bindings from the pinned snapshots with
 `pnpm --dir ts run protocol:generate`.
 
@@ -42,8 +42,8 @@ member; Python package commands and the public API guide are in `py/README.md`.
   Tokio or async-std.
 - Use `FxHashMap` and `FxHashSet` from `rustc-hash`; plain `HashMap` and
   `HashSet` are denied by `clippy.toml`.
-- `js/src/` is canonical browser-script TypeScript. Build before committing
-  changes to its generated `js/generated/` output. See
+- `ts/browser/src/` is canonical browser-script TypeScript. Build before committing
+  changes to its generated `ts/browser/generated/` output. See
   [TypeScript SDK](typescript.md) for the browser and generated-file
   boundaries.
 
