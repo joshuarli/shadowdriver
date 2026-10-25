@@ -298,9 +298,19 @@ impl CrawlerSession {
             1,
             &config.launch_policy,
             config.extensions.clone(),
-            if config.launch_policy.instrumentation == crate::BrowserInstrumentation::Passive { Vec::new() } else {
-                let mut components = vec![crate::CaptureComponentProvenance::from_bytes("document-start", crate::document_start_js().as_bytes())];
-                if config.launch_policy.stealth { components.push(crate::CaptureComponentProvenance::from_bytes("chromium-stealth", default_stealth_js().as_bytes())); }
+            if config.launch_policy.instrumentation == crate::BrowserInstrumentation::Passive {
+                Vec::new()
+            } else {
+                let mut components = vec![crate::CaptureComponentProvenance::from_bytes(
+                    "document-start",
+                    crate::document_start_js().as_bytes(),
+                )];
+                if config.launch_policy.stealth {
+                    components.push(crate::CaptureComponentProvenance::from_bytes(
+                        "chromium-stealth",
+                        default_stealth_js().as_bytes(),
+                    ));
+                }
                 components
             },
         )
@@ -327,13 +337,20 @@ impl CrawlerSession {
 
     pub async fn ensure_chromium(opts: ChromiumSessionOptions) -> Result<Self, CrawlerError> {
         if opts.instrumentation == crate::BrowserInstrumentation::Passive
-            && opts.identity_mode == crate::BrowserIdentityMode::Emulated && opts.stealth
+            && opts.identity_mode == crate::BrowserIdentityMode::Emulated
+            && opts.stealth
         {
-            return Err(CrawlerError::backend(BackendErrorKind::Startup,
-                "passive automation requires BrowserNative identity or stealth=false"));
+            return Err(CrawlerError::backend(
+                BackendErrorKind::Startup,
+                "passive automation requires BrowserNative identity or stealth=false",
+            ));
         }
-        crate::chromium::apply_native_compatibility(&mut Vec::new(), opts.identity_mode, opts.native_compatibility)
-            .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
+        crate::chromium::apply_native_compatibility(
+            &mut Vec::new(),
+            opts.identity_mode,
+            opts.native_compatibility,
+        )
+        .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
         process::wait_for_browser_cleanup(&opts.profile_dir).await;
         let mut provenance_config = CrawlerProvenanceConfig::from_options(&opts)?;
         if let Some(control_url) = &opts.control_url {
@@ -354,7 +371,8 @@ impl CrawlerSession {
                 .await
                 .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
             }
-            crate::chromium::verify_native_compatibility(&conn, opts.native_compatibility).await
+            crate::chromium::verify_native_compatibility(&conn, opts.native_compatibility)
+                .await
                 .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
             return Ok(connect_chromium(
                 conn,
@@ -371,10 +389,21 @@ impl CrawlerSession {
         {
             let control_url = format!("http://127.0.0.1:{port}");
             if process::browser_pid_alive(&opts.profile_dir) {
-                let mut args = crate::chromium::chromium_args(&opts.profile_dir, port, opts.headless,
-                    false, &opts.extensions, false, opts.identity_mode);
-                crate::chromium::apply_native_compatibility(&mut args, opts.identity_mode, opts.native_compatibility)
-                    .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
+                let mut args = crate::chromium::chromium_args(
+                    &opts.profile_dir,
+                    port,
+                    opts.headless,
+                    false,
+                    &opts.extensions,
+                    false,
+                    opts.identity_mode,
+                );
+                crate::chromium::apply_native_compatibility(
+                    &mut args,
+                    opts.identity_mode,
+                    opts.native_compatibility,
+                )
+                .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
                 process::validate_browser_launch(&opts.profile_dir, &opts.binary, &args)
                     .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
                 provenance_config.launch_policy_verified = true;
@@ -401,8 +430,14 @@ impl CrawlerSession {
                             process::terminate_profile_processes(&opts.profile_dir);
                             process::cleanup_chromium_profile(&opts.profile_dir);
                         } else {
-                            crate::chromium::verify_native_compatibility(&conn, opts.native_compatibility).await
-                                .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
+                            crate::chromium::verify_native_compatibility(
+                                &conn,
+                                opts.native_compatibility,
+                            )
+                            .await
+                            .map_err(|message| {
+                                CrawlerError::backend(BackendErrorKind::Startup, message)
+                            })?;
                             return Ok(connect_chromium(
                                 conn,
                                 &opts.profile_dir,
@@ -427,9 +462,13 @@ impl CrawlerSession {
             ));
         }
 
-        if !process::profile_process_commands(&opts.profile_dir).is_empty() && !process::browser_pid_alive(&opts.profile_dir) {
-            return Err(CrawlerError::backend(BackendErrorKind::Process,
-                "profile has a live browser without verified managed ownership; attach explicitly or close it first"));
+        if !process::profile_process_commands(&opts.profile_dir).is_empty()
+            && !process::browser_pid_alive(&opts.profile_dir)
+        {
+            return Err(CrawlerError::backend(
+                BackendErrorKind::Process,
+                "profile has a live browser without verified managed ownership; attach explicitly or close it first",
+            ));
         }
         if opts.persistent {
             if process::browser_pid_alive(&opts.profile_dir) {
@@ -444,7 +483,8 @@ impl CrawlerSession {
             process::cleanup_chromium_profile(&opts.profile_dir);
         } else {
             let profile = opts.profile_dir.clone();
-            let _ = rt::spawn_blocking(move || process::terminate_profile_processes(&profile)).await;
+            let _ =
+                rt::spawn_blocking(move || process::terminate_profile_processes(&profile)).await;
         }
 
         let port = process::free_port()
@@ -504,7 +544,8 @@ impl CrawlerSession {
             child.terminate().await;
             return Err(CrawlerError::backend(BackendErrorKind::Startup, message));
         }
-        crate::chromium::verify_native_compatibility(&conn, opts.native_compatibility).await
+        crate::chromium::verify_native_compatibility(&conn, opts.native_compatibility)
+            .await
             .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
         provenance_config.launch_policy_verified = true;
         crate::chromium::save_devtools_port(&opts.profile_dir, port);
@@ -564,10 +605,15 @@ impl CrawlerSession {
         if inner.control_url.is_none() && (terminate || !inner.persistent) {
             let profile = inner.profile_dir.clone();
             if let Some(child) = child {
-                process::BrowserChild::new(child, profile.clone()).terminate().await;
+                process::BrowserChild::new(child, profile.clone())
+                    .terminate()
+                    .await;
             } else {
                 let cleanup_profile = profile.clone();
-                let _ = rt::spawn_blocking(move || process::terminate_profile_processes(&cleanup_profile)).await;
+                let _ = rt::spawn_blocking(move || {
+                    process::terminate_profile_processes(&cleanup_profile)
+                })
+                .await;
             }
             if !inner.persistent {
                 let _ = rt::spawn_blocking(move || std::fs::remove_dir_all(profile)).await;
@@ -575,7 +621,9 @@ impl CrawlerSession {
         } else if let Some(mut child) = child {
             // Keep the browser warm, but retain a waiter so eventual exit is reaped.
             std::thread::spawn(move || {
-                if let Err(error) = child.wait() { tracing::error!(%error, "reap warm browser failed"); }
+                if let Err(error) = child.wait() {
+                    tracing::error!(%error, "reap warm browser failed");
+                }
             });
         }
         // For close(false) on a persistent session, leave the
@@ -619,7 +667,14 @@ impl CrawlerTab {
             ));
         }
         if wait == "complete" {
-            if self.session.inner.provenance_config.launch_policy.instrumentation == crate::BrowserInstrumentation::Passive {
+            if self
+                .session
+                .inner
+                .provenance_config
+                .launch_policy
+                .instrumentation
+                == crate::BrowserInstrumentation::Passive
+            {
                 self.document_ready(timeout).await?;
             } else {
                 self.ready(timeout).await?;
@@ -629,9 +684,18 @@ impl CrawlerTab {
     }
 
     pub async fn ready(&self, timeout: Duration) -> Result<(), CrawlerError> {
-        if self.session.inner.provenance_config.launch_policy.instrumentation == crate::BrowserInstrumentation::Passive {
-            return Err(CrawlerError::backend(BackendErrorKind::Startup,
-                "application readiness requires instrumented capture; use document_ready for passive automation"));
+        if self
+            .session
+            .inner
+            .provenance_config
+            .launch_policy
+            .instrumentation
+            == crate::BrowserInstrumentation::Passive
+        {
+            return Err(CrawlerError::backend(
+                BackendErrorKind::Startup,
+                "application readiness requires instrumented capture; use document_ready for passive automation",
+            ));
         }
         self.wait_for_readiness(timeout, false).await
     }
@@ -640,21 +704,37 @@ impl CrawlerTab {
         self.wait_for_readiness(timeout, true).await
     }
 
-    async fn wait_for_readiness(&self, timeout: Duration, document_only: bool) -> Result<(), CrawlerError> {
+    async fn wait_for_readiness(
+        &self,
+        timeout: Duration,
+        document_only: bool,
+    ) -> Result<(), CrawlerError> {
         let deadline = crate::rt::Instant::now() + timeout;
         loop {
             let remaining = deadline.saturating_duration_since(crate::rt::Instant::now());
             if remaining.is_zero() {
                 return Err(tab_readiness_timeout(timeout));
             }
-            let readiness = match rt::timeout(remaining, self.evaluate(if document_only { "document.readyState" } else { tab_readiness_js() })).await {
+            let readiness = match rt::timeout(
+                remaining,
+                self.evaluate(if document_only {
+                    "document.readyState"
+                } else {
+                    tab_readiness_js()
+                }),
+            )
+            .await
+            {
                 Ok(readiness) => readiness?,
                 Err(_) => return Err(tab_readiness_timeout(timeout)),
             };
             if crate::rt::Instant::now() >= deadline {
                 return Err(tab_readiness_timeout(timeout));
             }
-            if (document_only && matches!(&readiness, json::Value::String(state) if state == "complete")) || (!document_only && tab_readiness_ready(&readiness)) {
+            if (document_only
+                && matches!(&readiness, json::Value::String(state) if state == "complete"))
+                || (!document_only && tab_readiness_ready(&readiness))
+            {
                 return Ok(());
             }
             let remaining = deadline.saturating_duration_since(crate::rt::Instant::now());
@@ -691,12 +771,7 @@ impl CrawlerTab {
     pub fn add_handler(&self, method: &str, handler: EventHandler) -> CrawlerEventHandlerGuard {
         let conn = self.session.inner.conn.clone();
         CrawlerEventHandlerGuard {
-            _inner: add_chromium_handler_for_session(
-                &conn,
-                method,
-                Some(&self.context),
-                handler,
-            ),
+            _inner: add_chromium_handler_for_session(&conn, method, Some(&self.context), handler),
         }
     }
 
@@ -987,15 +1062,24 @@ impl CrawlerSession {
         let initialization: Result<(), CrawlerError> = async {
             let session = inner.conn.session(&tab.context);
             page::methods::Enable::default()
-                .send(&session).await.map_err(CrawlerError::from)?;
+                .send(&session)
+                .await
+                .map_err(CrawlerError::from)?;
             runtime::methods::Enable::default()
-                .send(&session).await.map_err(CrawlerError::from)?;
+                .send(&session)
+                .await
+                .map_err(CrawlerError::from)?;
             network::methods::Enable::default()
-                .send(&session).await.map_err(CrawlerError::from)?;
-            if inner.provenance_config.launch_policy.instrumentation == crate::BrowserInstrumentation::InstrumentedCapture {
+                .send(&session)
+                .await
+                .map_err(CrawlerError::from)?;
+            if inner.provenance_config.launch_policy.instrumentation
+                == crate::BrowserInstrumentation::InstrumentedCapture
+            {
                 tab.add_preload_source(crate::document_start_js()).await?;
             }
-            if inner.provenance_config.launch_policy.instrumentation == crate::BrowserInstrumentation::InstrumentedCapture
+            if inner.provenance_config.launch_policy.instrumentation
+                == crate::BrowserInstrumentation::InstrumentedCapture
                 && opts.apply_stealth
                 && inner.provenance_config.launch_policy.identity_mode
                     == crate::BrowserIdentityMode::Emulated
@@ -1005,9 +1089,11 @@ impl CrawlerSession {
             if let Some(script) = opts.preload_script {
                 tab.add_preload_script(&script).await?;
             }
-            tab.set_viewport(opts.viewport_width, opts.viewport_height).await?;
+            tab.set_viewport(opts.viewport_width, opts.viewport_height)
+                .await?;
             Ok(())
-        }.await;
+        }
+        .await;
         if let Err(error) = initialization {
             match crate::chromium::close_target(&inner.conn, &target_id).await {
                 Ok(()) => {
@@ -1194,9 +1280,7 @@ fn base64_decoded_len(encoded: &[u8]) -> Option<usize> {
     if padding > 2 {
         return None;
     }
-    (encoded.len() / 4)
-        .checked_mul(3)?
-        .checked_sub(padding)
+    (encoded.len() / 4).checked_mul(3)?.checked_sub(padding)
 }
 
 fn response_body_limit_error(max_bytes: usize) -> CrawlerError {
@@ -1522,10 +1606,12 @@ mod tests {
         );
         let session = tab.session.clone();
         let operation = crate::rt::spawn(async move {
-            session.new_tab(TabOptions {
-                preload_script: Some("() => { window.callerPreload = true; }".into()),
-                ..TabOptions::default()
-            }).await
+            session
+                .new_tab(TabOptions {
+                    preload_script: Some("() => { window.callerPreload = true; }".into()),
+                    ..TabOptions::default()
+                })
+                .await
         });
 
         async_io::block_on(async {
@@ -1544,18 +1630,21 @@ mod tests {
             } else {
                 json!([])
             };
-            peer.reply(request_id(&request), json!({"targetInfos": targets})).await;
+            peer.reply(request_id(&request), json!({"targetInfos": targets}))
+                .await;
             if !reuse_startup {
                 let request = peer.read_text().await;
                 let command: serde_json::Value = serde_json::from_str(&request).unwrap();
                 assert_eq!(command["method"], "Target.createTarget");
-                peer.reply(request_id(&request), json!({"targetId": "target-a"})).await;
+                peer.reply(request_id(&request), json!({"targetId": "target-a"}))
+                    .await;
             }
             let request = peer.read_text().await;
             let command: serde_json::Value = serde_json::from_str(&request).unwrap();
             assert_eq!(command["method"], "Target.attachToTarget");
             assert_eq!(command["params"]["targetId"], "target-a");
-            peer.reply(request_id(&request), json!({"sessionId": "session-a"})).await;
+            peer.reply(request_id(&request), json!({"sessionId": "session-a"}))
+                .await;
 
             for (index, method) in [
                 "Page.enable",
@@ -1565,13 +1654,18 @@ mod tests {
                 "Page.addScriptToEvaluateOnNewDocument",
                 "Page.addScriptToEvaluateOnNewDocument",
                 "Emulation.setDeviceMetricsOverride",
-            ].into_iter().enumerate().take(failure_index + 1) {
+            ]
+            .into_iter()
+            .enumerate()
+            .take(failure_index + 1)
+            {
                 let request = peer.read_text().await;
                 let command: serde_json::Value = serde_json::from_str(&request).unwrap();
                 assert_eq!(command["method"], method);
                 assert_eq!(command["sessionId"], "session-a");
                 if index == failure_index {
-                    peer.reply_error(request_id(&request), -32001, "initialization rejected").await;
+                    peer.reply_error(request_id(&request), -32001, "initialization rejected")
+                        .await;
                 } else {
                     let result = if index >= 3 {
                         json!({"identifier": "script-a"})
@@ -1583,13 +1677,18 @@ mod tests {
             }
             let request = peer.read_text().await;
             let command: serde_json::Value = serde_json::from_str(&request).unwrap();
-            assert_eq!(command["method"], "Target.closeTarget", "failed step {failure_index}");
+            assert_eq!(
+                command["method"], "Target.closeTarget",
+                "failed step {failure_index}"
+            );
             assert_eq!(command["params"]["targetId"], "target-a");
             assert!(command.get("sessionId").is_none());
             if close_fails {
-                peer.reply_error(request_id(&request), -32002, "cleanup rejected").await;
+                peer.reply_error(request_id(&request), -32002, "cleanup rejected")
+                    .await;
             } else {
-                peer.reply(request_id(&request), json!({"success": true})).await;
+                peer.reply(request_id(&request), json!({"success": true}))
+                    .await;
             }
         });
 
@@ -1601,7 +1700,13 @@ mod tests {
         assert_eq!(error.code, Some(-32001));
         if close_fails {
             assert_eq!(
-                tab.session.inner.targets.lock().unwrap().get("session-a").map(String::as_str),
+                tab.session
+                    .inner
+                    .targets
+                    .lock()
+                    .unwrap()
+                    .get("session-a")
+                    .map(String::as_str),
                 Some("target-a")
             );
             let session = tab.session.clone();
@@ -1611,7 +1716,8 @@ mod tests {
                 let command: serde_json::Value = serde_json::from_str(&request).unwrap();
                 assert_eq!(command["method"], "Target.closeTarget");
                 assert_eq!(command["params"]["targetId"], "target-a");
-                peer.reply(request_id(&request), json!({"success": true})).await;
+                peer.reply(request_id(&request), json!({"success": true}))
+                    .await;
                 cleanup.await.expect("session cleanup task");
             });
         }
@@ -1628,27 +1734,27 @@ mod tests {
             crate::BrowserIdentityMode::BrowserNative,
         );
         let session = session_tab.session.clone();
-        let operation = crate::rt::spawn(async move { session.new_tab(TabOptions::default()).await });
+        let operation =
+            crate::rt::spawn(async move { session.new_tab(TabOptions::default()).await });
 
         async_io::block_on(async {
             let request = peer.read_text().await;
             let command: serde_json::Value = serde_json::from_str(&request).unwrap();
             assert_eq!(command["method"], "Target.getTargets");
-            peer.reply(request_id(&request), json!({"targetInfos": []})).await;
+            peer.reply(request_id(&request), json!({"targetInfos": []}))
+                .await;
 
             let request = peer.read_text().await;
             let command: serde_json::Value = serde_json::from_str(&request).unwrap();
             assert_eq!(command["method"], "Target.createTarget");
-            peer.reply(request_id(&request), json!({"targetId": "target-native"})).await;
+            peer.reply(request_id(&request), json!({"targetId": "target-native"}))
+                .await;
 
             let request = peer.read_text().await;
             let command: serde_json::Value = serde_json::from_str(&request).unwrap();
             assert_eq!(command["method"], "Target.attachToTarget");
-            peer.reply(
-                request_id(&request),
-                json!({"sessionId": "session-native"}),
-            )
-            .await;
+            peer.reply(request_id(&request), json!({"sessionId": "session-native"}))
+                .await;
 
             for method in [
                 "Page.enable",
@@ -1696,18 +1802,29 @@ mod tests {
 
     fn assert_persistent_profile_preserves_live_owner(unreachable_port: bool) {
         use std::os::unix::process::CommandExt;
-        let root = std::env::temp_dir().join(format!("crawler-occupied-{}-{unreachable_port}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "crawler-occupied-{}-{unreachable_port}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&root).unwrap();
         let profile = root.canonicalize().unwrap().join("profile");
         std::fs::create_dir_all(&profile).unwrap();
         let binary = PathBuf::from(crate::DEFAULT_CHROMIUM_BINARY);
         let child = std::process::Command::new(&binary)
             .arg(format!("--user-data-dir={}", profile.display()))
-            .args(["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "about:blank"])
+            .args([
+                "--headless=new",
+                "--disable-gpu",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--use-mock-keychain",
+                "about:blank",
+            ])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .process_group(0)
-            .spawn().unwrap();
+            .spawn()
+            .unwrap();
         let pid = child.id();
         let child = process::BrowserChild::new(child, profile.clone());
         process::save_browser_pid(&profile, pid);
@@ -1715,7 +1832,10 @@ mod tests {
         while !process::browser_pid_alive(&profile)
             || std::fs::symlink_metadata(profile.join("SingletonLock")).is_err()
         {
-            assert!(std::time::Instant::now() < deadline, "first browser did not acquire profile");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "first browser did not acquire profile"
+            );
             std::thread::yield_now();
         }
         assert!(crate::chromium::read_devtools_port(&profile).is_none());
@@ -1732,13 +1852,19 @@ mod tests {
         let rejected = matches!(&result, Err(CrawlerError::Backend(error))
             if error.kind == BackendErrorKind::Process
                 && error.message.contains("already open without a usable DevTools port"));
-        eprintln!("original PID: {pid}; owners after ensure: {owners:?}; PID marker: {marker:?}; result: {:?}", result.as_ref().err());
+        eprintln!(
+            "original PID: {pid}; owners after ensure: {owners:?}; PID marker: {marker:?}; result: {:?}",
+            result.as_ref().err()
+        );
         if let Ok(session) = result {
             async_io::block_on(session.close(true));
         }
         async_io::block_on(child.terminate());
         std::fs::remove_dir_all(root).unwrap();
-        assert!(rejected, "occupied persistent profile must be rejected before launching a second browser");
+        assert!(
+            rejected,
+            "occupied persistent profile must be rejected before launching a second browser"
+        );
         assert_eq!(marker.as_deref(), Some(pid.to_string().as_str()));
         assert_eq!(remaining_singleton, Some(singleton));
         assert_eq!(owners.len(), 1, "one browser root must own the profile");
@@ -1759,20 +1885,31 @@ mod tests {
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
             loop {
                 if let Ok(text) = std::fs::read_to_string(observed_profile.join("browser-pid"))
-                    && let Ok(pid) = text.parse::<u32>() {
-                        let _ = started_tx.send(pid);
-                        return;
-                    }
-                assert!(std::time::Instant::now() < deadline, "browser did not spawn");
+                    && let Ok(pid) = text.parse::<u32>()
+                {
+                    let _ = started_tx.send(pid);
+                    return;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "browser did not spawn"
+                );
                 std::thread::yield_now();
             }
         });
         let pid = async_io::block_on(async {
-            let startup = CrawlerSession::ensure_chromium(ChromiumSessionOptions::new(binary, profile.clone()));
-            futures_lite::future::race(async {
-                let result = startup.await;
-                panic!("startup completed before cancellation: {:?}", result.err());
-            }, async { started_rx.await.unwrap() }).await
+            let startup = CrawlerSession::ensure_chromium(ChromiumSessionOptions::new(
+                binary,
+                profile.clone(),
+            ));
+            futures_lite::future::race(
+                async {
+                    let result = startup.await;
+                    panic!("startup completed before cancellation: {:?}", result.err());
+                },
+                async { started_rx.await.unwrap() },
+            )
+            .await
         });
         watcher.join().unwrap();
         // Cancellation can also drop the blocking launch receiver before
@@ -1781,13 +1918,19 @@ mod tests {
         async_io::block_on(async {
             while profile.join("browser-pid").exists() {
                 process::wait_for_browser_cleanup(&profile).await;
-                assert!(std::time::Instant::now() < deadline, "cancelled browser marker survived");
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "cancelled browser marker survived"
+                );
                 futures_lite::future::yield_now().await;
             }
         });
         assert!(!profile.join("browser-pid").exists());
-        assert!(rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid as i32).unwrap()).is_err(),
-            "cancelled child was not reaped");
+        assert!(
+            rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid as i32).unwrap())
+                .is_err(),
+            "cancelled child was not reaped"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -1911,9 +2054,8 @@ mod tests {
         let peer = FakePeer::start(Handshake::Valid);
         let tab = test_tab(connected_fake_peer(&peer), "session-a");
         let request_tab = tab.clone();
-        let operation = crate::rt::spawn(async move {
-            request_tab.response_body("request-a", 5).await
-        });
+        let operation =
+            crate::rt::spawn(async move { request_tab.response_body("request-a", 5).await });
 
         async_io::block_on(async {
             let command = peer.read_text().await;
@@ -1936,12 +2078,7 @@ mod tests {
             b"hello"
         );
         assert_eq!(
-            tab.session
-                .inner
-                .conn
-                .transport()
-                .metrics()
-                .evidence()["responseBodyCommands"],
+            tab.session.inner.conn.transport().metrics().evidence()["responseBodyCommands"],
             1
         );
         close_test_connection(tab);
@@ -1962,19 +2099,13 @@ mod tests {
             })
         ));
         assert_eq!(
-            tab.session
-                .inner
-                .conn
-                .transport()
-                .metrics()
-                .evidence()["responseBodyCommands"],
+            tab.session.inner.conn.transport().metrics().evidence()["responseBodyCommands"],
             0
         );
 
         let request_tab = tab.clone();
-        let operation = crate::rt::spawn(async move {
-            request_tab.response_body("request-b", 5).await
-        });
+        let operation =
+            crate::rt::spawn(async move { request_tab.response_body("request-b", 5).await });
         async_io::block_on(async {
             let command = peer.read_text().await;
             let command_json: serde_json::Value =
@@ -1998,12 +2129,7 @@ mod tests {
             })
         ));
         assert_eq!(
-            tab.session
-                .inner
-                .conn
-                .transport()
-                .metrics()
-                .evidence()["responseBodyCommands"],
+            tab.session.inner.conn.transport().metrics().evidence()["responseBodyCommands"],
             1
         );
         close_test_connection(tab);
@@ -2014,9 +2140,8 @@ mod tests {
         let peer = FakePeer::start(Handshake::Valid);
         let tab = test_tab(connected_fake_peer(&peer), "session-a");
         let request_tab = tab.clone();
-        let operation = crate::rt::spawn(async move {
-            request_tab.response_body("request-a", 32).await
-        });
+        let operation =
+            crate::rt::spawn(async move { request_tab.response_body("request-a", 32).await });
 
         async_io::block_on(async {
             let command = peer.read_text().await;
@@ -2044,12 +2169,7 @@ mod tests {
             })
         ));
         assert_eq!(
-            tab.session
-                .inner
-                .conn
-                .transport()
-                .metrics()
-                .evidence()["responseBodyCommands"],
+            tab.session.inner.conn.transport().metrics().evidence()["responseBodyCommands"],
             1,
             "one failed request must not be replayed"
         );
@@ -2129,9 +2249,7 @@ mod tests {
         let peer = FakePeer::start(Handshake::Valid);
         let tab = test_tab(connected_fake_peer(&peer), "session-a");
         let cleanup_tab = tab.clone();
-        let operation = crate::rt::spawn(async move {
-            tab.ready(Duration::from_millis(20)).await
-        });
+        let operation = crate::rt::spawn(async move { tab.ready(Duration::from_millis(20)).await });
 
         async_io::block_on(async {
             let request = peer.read_text().await;
@@ -2147,7 +2265,13 @@ mod tests {
         let error = async_io::block_on(operation)
             .expect("operation task")
             .expect_err("an unsatisfied readiness condition must time out");
-        assert!(matches!(error, CrawlerError::Protocol(ProtocolError { kind: ProtocolErrorKind::CommandTimeout, .. })));
+        assert!(matches!(
+            error,
+            CrawlerError::Protocol(ProtocolError {
+                kind: ProtocolErrorKind::CommandTimeout,
+                ..
+            })
+        ));
         close_test_connection(cleanup_tab);
     }
 
@@ -2165,7 +2289,8 @@ mod tests {
             let request = peer.read_text().await;
             let command: serde_json::Value = serde_json::from_str(&request).unwrap();
             assert_eq!(command["method"], "Page.navigate");
-            peer.reply(request_id(&request), json!({"frameId": "main"})).await;
+            peer.reply(request_id(&request), json!({"frameId": "main"}))
+                .await;
 
             let request = peer.read_text().await;
             let command: serde_json::Value = serde_json::from_str(&request).unwrap();
@@ -2180,7 +2305,13 @@ mod tests {
         let error = async_io::block_on(operation)
             .expect("operation task")
             .expect_err("navigate complete must report an unsatisfied readiness condition");
-        assert!(matches!(error, CrawlerError::Protocol(ProtocolError { kind: ProtocolErrorKind::CommandTimeout, .. })));
+        assert!(matches!(
+            error,
+            CrawlerError::Protocol(ProtocolError {
+                kind: ProtocolErrorKind::CommandTimeout,
+                ..
+            })
+        ));
         close_test_connection(cleanup_tab);
     }
 
