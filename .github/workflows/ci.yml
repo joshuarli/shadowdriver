@@ -41,6 +41,10 @@ jobs:
         with:
           node-version: "26"
           cache: pnpm
+          cache-dependency-path: |
+            ts/pnpm-lock.yaml
+            grab/pnpm-lock.yaml
+            ig/pnpm-lock.yaml
 
       - name: Check the TypeScript SDK
         run: make ts-check
