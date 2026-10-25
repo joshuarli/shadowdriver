@@ -4,9 +4,9 @@ Headless Chromium automation for Rust and Node.js TypeScript callers, driven dir
 
 ## Commands
 
-- Build: `cargo build`; browser scripts: `make js-build`.
+- Build: `cargo build`; browser scripts: `make ts-browser-build`.
 - Test: `make test` runs Rust, the TypeScript SDK, Grab, and IG suites.
-- Check browser scripts: `make js-check`; check TypeScript packages with `make test`.
+- Check browser scripts: `pnpm --dir ts run browser:check`; check TypeScript packages with `make test`.
 - Check generated CDP bindings: `cargo run -p shadowdriver-cdp-codegen -- check`.
 - Do not run formatters, linters, or pre-commit hooks.
 
@@ -14,7 +14,7 @@ Headless Chromium automation for Rust and Node.js TypeScript callers, driven dir
 
 - Chromium is the only backend; site-specific selectors, payloads, and policy belong in consuming applications. See [rendering](docs/rendering.md).
 - Known CDP commands and events use generated protocol types; dynamic calls remain on the reviewed allowlist. See [architecture](docs/architecture.md).
-- `js/src/` is the browser-script source and `js/generated/` is embedded compiler output; keep classic-script completion behavior intact. See [TypeScript](docs/typescript.md).
+- `ts/browser/src/` is the browser-script source and `ts/browser/generated/` is embedded compiler output; keep classic-script completion behavior intact. See [TypeScript](docs/typescript.md).
 - `ts/` is the TypeScript SDK; `grab/` and `ig/` are its application packages.
 
 ## Guides

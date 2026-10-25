@@ -4951,7 +4951,7 @@ async fn wait_for_dom_settled(conn: &CdpConnection, session_id: &str, settle: Du
 fn dom_settle_js(stability_ms: u64, max_ms: u64) -> String {
     format!(
         "(() => {{\n{}\nreturn __shadowdriverDomSettle({}, {});\n}})()",
-        include_str!("../js/generated/dom_settle.js"),
+        include_str!("../ts/browser/generated/dom_settle.js"),
         stability_ms,
         max_ms,
     )
@@ -5308,27 +5308,27 @@ fn is_html(content_type: &str) -> bool {
 }
 
 fn chromium_stealth_js() -> &'static str {
-    include_str!("../js/generated/chromium/stealth.js")
+    include_str!("../ts/browser/generated/chromium/stealth.js")
 }
 
 fn auto_scroll_js() -> &'static str {
-    include_str!("../js/generated/chromium/scroll.js")
+    include_str!("../ts/browser/generated/chromium/scroll.js")
 }
 
 fn preload_assets_js() -> &'static str {
-    include_str!("../js/generated/preload.js")
+    include_str!("../ts/browser/generated/preload.js")
 }
 
 fn page_fingerprint_js() -> String {
     format!(
         "(() => {{\n{}\nreturn __shadowdriverPageFingerprint({});\n}})()",
-        include_str!("../js/generated/chromium/page_fingerprint.js"),
+        include_str!("../ts/browser/generated/chromium/page_fingerprint.js"),
         MAX_FINGERPRINT_TEXT_BYTES,
     )
 }
 
 fn page_serialization_js() -> &'static str {
-    include_str!("../js/generated/chromium/serialize_page.js")
+    include_str!("../ts/browser/generated/chromium/serialize_page.js")
 }
 
 /// A protocol float that the caller needs as a non-negative whole number.

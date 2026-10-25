@@ -1347,23 +1347,23 @@ fn strv(s: &str) -> json::Value {
 }
 
 fn default_stealth_js() -> &'static str {
-    include_str!("../js/generated/crawler/stealth.js")
+    include_str!("../ts/browser/generated/crawler/stealth.js")
 }
 
 fn fetch_bytes_js(url: &str) -> String {
     format!(
         "(() => {{\n{}\nreturn __shadowdriverFetchBytes({});\n}})()",
-        include_str!("../js/generated/crawler/fetch_bytes.js"),
+        include_str!("../ts/browser/generated/crawler/fetch_bytes.js"),
         json::to_string(&strv(url)),
     )
 }
 
 fn scroll_y_js() -> &'static str {
-    include_str!("../js/generated/crawler/scroll_y.js")
+    include_str!("../ts/browser/generated/crawler/scroll_y.js")
 }
 
 fn tab_readiness_js() -> &'static str {
-    include_str!("../js/generated/crawler/tab_readiness.js")
+    include_str!("../ts/browser/generated/crawler/tab_readiness.js")
 }
 
 #[cfg(test)]

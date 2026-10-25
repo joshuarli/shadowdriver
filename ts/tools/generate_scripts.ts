@@ -20,7 +20,7 @@ const scripts = {
 const output = ["// Generated browser programs. Their TypeScript sources own their behavior."];
 const components: Array<{ name: string; content_hash: string }> = [];
 for (const [name, path] of Object.entries(scripts)) {
-  const source = await readFile(new URL(`../js/generated/${path}`, root), "utf8");
+  const source = await readFile(new URL(`./browser/generated/${path}`, root), "utf8");
   output.push(`export const ${name} = ${JSON.stringify(source)};`);
   components.push({ name: name.toLowerCase(), content_hash: await sha256Hex(source) });
 }
