@@ -122,7 +122,6 @@ function parse_process_time(value: string): number | undefined {
 }
 
 async function process_snapshot(): Promise<Map<number, ProcessSnapshot> | undefined> {
-  if (process.platform === "win32") return undefined;
   let output;
   try {
     output = await nodeProcess.command_output("ps", ["ax", "-o", "pid=,ppid=,time=,rss="]);
@@ -168,7 +167,6 @@ export function process_tree(rootPid: number, processes: ReadonlyMap<number, Pro
 }
 
 async function open_fd_count(): Promise<number | undefined> {
-  if (process.platform === "win32") return undefined;
   let count = 0;
   try {
     count = (await readdir("/dev/fd")).length;
@@ -1585,54 +1583,52 @@ export async function browser_log_tail(lines = 40, profileDir?: string): Promise
 
 export async function kill(profileDir?: string): Promise<void> {
   const profile = expandHome(profileDir ?? await default_profile_dir());
-  if (process.platform !== "win32") {
-    const rows = await process_command_rows();
-    if (rows === undefined) throw new Error("enumerate Chromium processes failed");
-    const roots = rows.filter((row) => is_profile_browser_root(row.command, profile));
-    const candidates = new Map<number, ProcessCommandRow>();
-    const rootIds = new Set(roots.map((root) => root.pid));
-    for (const root of roots) {
-      const current = await process_command_rows();
-      if (current === undefined) throw new Error("enumerate Chromium processes failed before termination");
-      const currentByPid = new Map(current.map((row) => [row.pid, row]));
-      const liveRoot = currentByPid.get(root.pid);
-      if (liveRoot === undefined || liveRoot.command !== root.command || !is_profile_browser_root(liveRoot.command, profile)) continue;
-      const tree = profile_process_tree([liveRoot], current);
-      for (const process of tree.values()) {
-        const liveProcess = currentByPid.get(process.pid);
-        if (liveProcess === undefined || liveProcess.command !== process.command) continue;
-        candidates.set(process.pid, process);
-        if (process.pid !== root.pid) signal_process(process.pid, "SIGTERM");
-      }
-      signal_process(root.pid, "SIGTERM");
+  const rows = await process_command_rows();
+  if (rows === undefined) throw new Error("enumerate Chromium processes failed");
+  const roots = rows.filter((row) => is_profile_browser_root(row.command, profile));
+  const candidates = new Map<number, ProcessCommandRow>();
+  const rootIds = new Set(roots.map((root) => root.pid));
+  for (const root of roots) {
+    const current = await process_command_rows();
+    if (current === undefined) throw new Error("enumerate Chromium processes failed before termination");
+    const currentByPid = new Map(current.map((row) => [row.pid, row]));
+    const liveRoot = currentByPid.get(root.pid);
+    if (liveRoot === undefined || liveRoot.command !== root.command || !is_profile_browser_root(liveRoot.command, profile)) continue;
+    const tree = profile_process_tree([liveRoot], current);
+    for (const process of tree.values()) {
+      const liveProcess = currentByPid.get(process.pid);
+      if (liveProcess === undefined || liveProcess.command !== process.command) continue;
+      candidates.set(process.pid, process);
+      if (process.pid !== root.pid) signal_process(process.pid, "SIGTERM");
     }
-    const deadline = performance.now() + 2_000;
-    let alive = [...candidates.values()];
-    while (alive.length > 0 && performance.now() < deadline) {
-      const current = await process_command_rows();
-      if (current === undefined) throw new Error("enumerate Chromium processes failed while waiting for termination");
-      const currentByPid = new Map(current.map((row) => [row.pid, row]));
-      alive = alive.filter((process) => currentByPid.get(process.pid)?.command === process.command);
-      if (alive.length > 0) await delay(Math.min(100, Math.max(0, deadline - performance.now())));
+    signal_process(root.pid, "SIGTERM");
+  }
+  const deadline = performance.now() + 2_000;
+  let alive = [...candidates.values()];
+  while (alive.length > 0 && performance.now() < deadline) {
+    const current = await process_command_rows();
+    if (current === undefined) throw new Error("enumerate Chromium processes failed while waiting for termination");
+    const currentByPid = new Map(current.map((row) => [row.pid, row]));
+    alive = alive.filter((process) => currentByPid.get(process.pid)?.command === process.command);
+    if (alive.length > 0) await delay(Math.min(100, Math.max(0, deadline - performance.now())));
+  }
+  if (alive.length > 0) {
+    const current = await process_command_rows();
+    if (current === undefined) throw new Error("enumerate Chromium processes failed after forced termination");
+    const currentByPid = new Map(current.map((row) => [row.pid, row]));
+    for (const process of alive) {
+      const liveProcess = currentByPid.get(process.pid);
+      if (liveProcess?.command !== process.command) continue;
+      if (rootIds.has(process.pid) && !is_profile_browser_root(liveProcess.command, profile)) continue;
+      signal_process(process.pid, "SIGKILL");
     }
-    if (alive.length > 0) {
-      const current = await process_command_rows();
-      if (current === undefined) throw new Error("enumerate Chromium processes failed after forced termination");
-      const currentByPid = new Map(current.map((row) => [row.pid, row]));
-      for (const process of alive) {
-        const liveProcess = currentByPid.get(process.pid);
-        if (liveProcess?.command !== process.command) continue;
-        if (rootIds.has(process.pid) && !is_profile_browser_root(liveProcess.command, profile)) continue;
-        signal_process(process.pid, "SIGKILL");
-      }
-      const afterKill = await process_command_rows();
-      if (afterKill === undefined) throw new Error("enumerate Chromium processes failed after forced termination");
-      const afterKillByPid = new Map(afterKill.map((row) => [row.pid, row]));
-      if (roots.some((root) => {
-        const process = afterKillByPid.get(root.pid);
-        return process !== undefined && process.command === root.command && is_profile_browser_root(process.command, profile);
-      })) return;
-    }
+    const afterKill = await process_command_rows();
+    if (afterKill === undefined) throw new Error("enumerate Chromium processes failed after forced termination");
+    const afterKillByPid = new Map(afterKill.map((row) => [row.pid, row]));
+    if (roots.some((root) => {
+      const process = afterKillByPid.get(root.pid);
+      return process !== undefined && process.command === root.command && is_profile_browser_root(process.command, profile);
+    })) return;
   }
   try {
     await rm(profileRecordPath(profile));
@@ -1653,7 +1649,6 @@ const profile_browser_names = new Set([
 ]);
 
 async function process_command_rows(): Promise<ProcessCommandRow[] | undefined> {
-  if (process.platform === "win32") return [];
   const result = await nodeProcess.command_output("ps", ["ax", "-o", "pid=,ppid=,command="]);
   if (!result.success) return undefined;
   const rows: ProcessCommandRow[] = [];

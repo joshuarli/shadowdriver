@@ -144,7 +144,6 @@ export class NodeCommand {
       env: this.options.env === undefined ? process.env : { ...process.env, ...this.options.env },
       stdio: [stdio(this.options.stdin), stdio(this.options.stdout), stdio(this.options.stderr)],
       signal: this.options.signal,
-      windowsHide: true,
     }));
   }
   async output(): Promise<NodeCommandOutput> {
@@ -153,7 +152,6 @@ export class NodeCommand {
       env: this.options.env === undefined ? process.env : { ...process.env, ...this.options.env },
       stdio: [stdio(this.options.stdin), "pipe", "pipe"],
       signal: this.options.signal,
-      windowsHide: true,
     });
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
