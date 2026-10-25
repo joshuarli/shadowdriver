@@ -10,7 +10,7 @@ export interface CommandOutput {
 }
 
 export async function command_output(binary: string, args: readonly string[]): Promise<CommandOutput> {
-  const child = spawn(binary, [...args], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  const child = spawn(binary, [...args], { stdio: ["ignore", "pipe", "pipe"] });
   const stdout = collect(child.stdout);
   const stderr = collect(child.stderr);
   const status = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
@@ -31,7 +31,7 @@ async function collect(stream: NodeJS.ReadableStream | null): Promise<Uint8Array
 export async function run_command(binary: string, args: readonly string[], signal?: AbortSignal, timeout_ms = 120_000): Promise<void> {
   check_abort(signal);
   const processSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout_ms)]) : AbortSignal.timeout(timeout_ms);
-  const child = spawn(binary, [...args], { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+  const child = spawn(binary, [...args], { stdio: ["ignore", "ignore", "pipe"] });
   const stderr = collect(child.stderr);
   const abort = () => { child.kill("SIGKILL"); };
   processSignal.addEventListener("abort", abort, { once: true });

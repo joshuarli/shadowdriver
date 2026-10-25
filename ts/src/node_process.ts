@@ -26,7 +26,7 @@ export async function spawn_process(
   args: readonly string[],
   stdio: readonly ["ignore" | "pipe", "ignore" | "pipe", "ignore" | "pipe"],
 ): Promise<ManagedProcess> {
-  const child = spawn(binary, [...args], { stdio: [...stdio], windowsHide: true });
+  const child = spawn(binary, [...args], { stdio: [...stdio] });
   let spawned = false;
   const status = new Promise<ProcessStatus>((resolve, reject) => {
     child.once("error", (error) => { if (spawned) reject(error); });

@@ -77,6 +77,10 @@ See [rendering and capture](docs/rendering.md) for identity and capture policy.
 The PyO3 package in `py/` requires Python 3.15 or newer. See the
 [Python SDK guide](py/README.md) for installation and API details.
 
+## Supported platforms
+
+macOS and Linux only. Windows is not supported.
+
 ## Help and license
 
 Open an issue on the [GitHub repository](https://github.com/joshuarli/shadowdriver/issues). shadowdriver is licensed under [MIT](LICENSE).
