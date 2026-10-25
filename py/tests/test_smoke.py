@@ -5,11 +5,13 @@ Tests exercise the full public API surface and error-conversion paths
 immediately.
 """
 
+import os
 import time
 from pathlib import Path
 from typing import ClassVar
 
 import pytest
+from conftest import requires_staged_chromium
 
 import shadowdriver
 
@@ -283,17 +285,22 @@ class TestBrowserWindowLifecycle:
         assert not (tmp_path / "browser-launched").exists()
 
     @pytest.mark.asyncio
+    @requires_staged_chromium
     async def test_quick_clean_close_is_not_a_crash(self, tmp_path: Path) -> None:
         """Chromium that appears and exits quickly without leaving
         singleton lock files behind is a clean close, not a crash."""
         import subprocess
-        import sys
 
+        binary = os.environ["SHADOWDRIVER_CHROMIUM_BINARY"]
         proc = subprocess.Popen(
             [
-                sys.executable,
-                "-c",
-                "import time; time.sleep(2)",
+                binary,
+                "--headless",
+                "--disable-gpu",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--dump-dom",
+                "about:blank",
                 f"--user-data-dir={tmp_path}",
             ],
             stdout=subprocess.DEVNULL,
@@ -304,8 +311,12 @@ class TestBrowserWindowLifecycle:
             await shadowdriver.wait_browser_window_exit(
                 profile_dir=tmp_path,
                 poll_interval=0.05,
-                startup_timeout=5,
+                startup_timeout=30,
             )
         finally:
-            proc.wait()
+            try:
+                proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
         assert not (tmp_path / "browser-launched").exists()

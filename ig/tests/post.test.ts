@@ -1,4 +1,4 @@
-import { node_make_temp_dir } from "./support.ts";
+import { mock_tab, node_make_temp_dir } from "./support.ts";
 import { init_db } from "../src/db.ts";
 import { scrape_post_in_tab } from "../src/post.ts";
 import { RateLimitTracker } from "../src/browser.ts";
@@ -14,13 +14,7 @@ const image_url = "https://scontent.cdninstagram.com/v/t51.2885-15/image.jpg?stp
 
 function post_tab(likeResult = true, likeError = false, onLikeAttempt?: () => void): { tab: never; expressions: string[] } {
   const expressions: string[] = [];
-  const tab = {
-    add_handler: () => undefined,
-    activate: async () => undefined,
-    navigate: async () => undefined,
-    ready: async () => undefined,
-    human_scroll: async () => undefined,
-    human_click: async () => undefined,
+  const tab = mock_tab({
     fetch_bytes: async () => new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
     evaluate: async <A>(expression: string): Promise<A> => {
       expressions.push(expression);
@@ -39,7 +33,7 @@ function post_tab(likeResult = true, likeError = false, onLikeAttempt?: () => vo
       }
       return null as A;
     },
-  };
+  });
   return { tab: tab as never, expressions };
 }
 
@@ -107,17 +101,16 @@ test("post navigation waits through an about:blank document before readiness che
   const navigations: string[] = [];
   const ready_calls: number[] = [];
   let href_reads = 0;
-  const tab = {
-    activate: async () => undefined,
+  const tab = mock_tab({
     navigate: async (url: string) => { navigations.push(url); },
-    ready: async (count: number) => { ready_calls.push(count); },
+    _documentReady: async (timeout: number) => { ready_calls.push(timeout); },
     evaluate: async (expression: string) => {
       if (expression === "location.href") return ++href_reads < 3 ? "about:blank" : "https://www.instagram.com/p/POST1/";
       if (expression === "window.location.href") return "https://www.instagram.com/p/POST1/";
       if (expression.includes("href: location.href")) return { href: "https://www.instagram.com/p/POST1/", text: "", statuses: [200] };
       return null;
     },
-  };
+  });
   await navigate_post(tab as never, "POST1", new RateLimitTracker());
   assert(JSON.stringify(navigations) === JSON.stringify(["https://www.instagram.com/p/POST1/"]));
   assert(href_reads === 3 && JSON.stringify(ready_calls) === JSON.stringify([20]));

@@ -3,11 +3,13 @@ from pathlib import Path
 from urllib.parse import quote
 
 import pytest
+from conftest import requires_staged_chromium
 
 import shadowdriver
 
 
 @pytest.mark.asyncio
+@requires_staged_chromium
 async def test_passive_native_policy_preserves_first_script_surfaces(tmp_path: Path) -> None:
     binary = Path(os.environ["SHADOWDRIVER_CHROMIUM_BINARY"]).resolve(strict=True)
     browser_work = Path(__file__).resolve().parents[3] / "chromium-build" / ".work"

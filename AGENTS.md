@@ -5,7 +5,7 @@ Headless Chromium automation for Rust and Node.js TypeScript callers, driven dir
 ## Commands
 
 - Build: `cargo build`; browser scripts: `make ts-browser-build`.
-- Test: `make test` runs Rust, the TypeScript SDK, Grab, and IG suites.
+- Test: `make test` runs Rust, Python, the TypeScript SDK, Grab, and IG suites.
 - Check browser scripts: `pnpm --dir ts run browser:check`; check TypeScript packages with `make test`.
 - Check generated CDP bindings: `cargo run -p shadowdriver-cdp-codegen -- check`.
 - Do not run formatters, linters, or pre-commit hooks.

@@ -201,6 +201,25 @@ export async function node_serve(
   };
 }
 
+export function mock_tab(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    activate: async () => undefined,
+    add_handler: () => undefined,
+    block_requests: async () => undefined,
+    close: async () => undefined,
+    evaluate: async () => null,
+    fetch_bytes: async () => new Uint8Array(),
+    get_cookies: async () => [],
+    human_click: async () => undefined,
+    human_scroll: async () => undefined,
+    navigate: async () => undefined,
+    ready: async () => undefined,
+    send: async () => undefined,
+    _documentReady: async () => undefined,
+    ...overrides,
+  };
+}
+
 async function respond(handler: (request: Request) => Response | Promise<Response>, incoming: IncomingMessage, outgoing: ServerResponse): Promise<void> {
   try {
     const url = `http://${incoming.headers.host ?? "127.0.0.1"}${incoming.url ?? "/"}`;

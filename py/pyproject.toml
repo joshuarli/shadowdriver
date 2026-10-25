@@ -63,7 +63,7 @@ cache-keys = [
     { file = "../Cargo.toml" },
     { file = "../Cargo.lock" },
     { file = "../src/**/*.rs" },
-    { file = "../js/**/*.js" },
+    { file = "../ts/browser/generated/**/*.js" },
 ]
 
 [dependency-groups]

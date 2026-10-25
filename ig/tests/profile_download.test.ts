@@ -1,4 +1,4 @@
-import { node_make_temp_dir, node_mkdir, node_read_file, node_remove, node_write_file } from "./support.ts";
+import { mock_tab, node_make_temp_dir, node_mkdir, node_read_file, node_remove, node_write_file } from "./support.ts";
 import { Network } from "shadowdriver/protocol";
 import { init_db, record_failure } from "../src/db.ts";
 import { RateLimitError } from "../src/errors.ts";
@@ -56,19 +56,15 @@ test("a stored-post 429 records the trigger and prevents later worker downloads"
     INSERT INTO media(shortid,idx,url) VALUES('POST1',0,'https://scontent.cdninstagram.com/t51.2885-15/one.jpg?stp=p1080x1080'),('POST2',0,'https://scontent.cdninstagram.com/t51.2885-15/two.jpg?stp=p1080x1080');`);
   const handlers = new Map<string, (event: unknown) => void>();
   const fetched: string[] = [];
-  const tab = {
-    block_requests: async () => undefined,
+  const tab = mock_tab({
     add_handler: (method: string, callback: (event: unknown) => void) => { handlers.set(method, callback); },
-    navigate: async () => undefined,
-    ready: async () => undefined,
     evaluate: async (expression: string) => expression === "window.location.href" ? "https://www.instagram.com/alice/" : null,
     fetch_bytes: async (url: string) => {
       fetched.push(url);
       handlers.get(Network.events.responseReceived.method)?.(response_429(url));
       throw new Error("browser fetch rejected");
     },
-    close: async () => undefined,
-  };
+  });
   const browser = { new_tab: async () => tab };
   try {
     const limited = await download_scope(browser as never, db, scope, ["POST1", "POST2"], browser_options, { jobs: 1, media_dir: await node_make_temp_dir() });
@@ -86,15 +82,13 @@ test("ordinary stored-post download failures are recorded and the worker advance
     INSERT INTO profile_post(username,saved,shortid,seen_at,seq) VALUES('alice',0,'POST1',1,0),('alice',0,'POST2',1,1);
     INSERT INTO media(shortid,idx,url) VALUES('POST1',0,'https://scontent.cdninstagram.com/t51.2885-15/one.jpg?stp=p1080x1080'),('POST2',0,'https://scontent.cdninstagram.com/t51.2885-15/two.jpg?stp=p1080x1080');`);
   const fetched: string[] = [];
-  const tab = {
-    block_requests: async () => undefined,
-    add_handler: () => undefined,
-    navigate: async () => undefined,
-    ready: async () => undefined,
-    evaluate: async (expression: string) => expression === "window.location.href" ? "https://www.instagram.com/alice/" : null,
+  const tab = mock_tab({
+    evaluate: async (expression: string) => {
+      if (expression === read_script("signal")) throw new Error("tab context destroyed");
+      return expression === "window.location.href" ? "https://www.instagram.com/alice/" : null;
+    },
     fetch_bytes: async (url: string) => { fetched.push(url); throw new Error("browser fetch unavailable"); },
-    close: async () => undefined,
-  };
+  });
   const browser = { new_tab: async () => tab };
   const original_fetch = globalThis.fetch;
   globalThis.fetch = async () => new Response("missing", { status: 404 });
@@ -117,15 +111,10 @@ test("stored metadata saves without a direct post tab and resolves its prior fai
   record_failure(db, profile_scope, "POST1", new Error("old failure"));
   const directory = await node_make_temp_dir();
   let tabs = 0;
-  const tab = {
-    block_requests: async () => undefined,
-    add_handler: () => undefined,
-    navigate: async () => undefined,
-    ready: async () => undefined,
+  const tab = mock_tab({
     evaluate: async (expression: string) => expression === "window.location.href" ? "https://www.instagram.com/alice/" : null,
     fetch_bytes: async () => image_bytes,
-    close: async () => undefined,
-  };
+  });
   const browser = { new_tab: async () => { tabs++; return tab; } };
   try {
     const limited = await download_scope(browser as never, db, profile_scope, ["POST1"], browser_options, {
@@ -150,12 +139,8 @@ test("failed stored metadata refreshes through a direct post tab", async () => {
       let href = "about:blank";
       const tab_index = tabs.length;
       tabs.push("");
-      return {
-        block_requests: async () => undefined,
-        add_handler: () => undefined,
-        activate: async () => undefined,
+      return mock_tab({
         navigate: async (url: string) => { href = url; tabs[tab_index] = url; },
-        ready: async () => undefined,
         evaluate: async (expression: string) => {
           if (expression === "location.href" || expression === "window.location.href") return href;
           if (expression.includes("href: location.href")) return { href, text: "", statuses: [200] };
@@ -172,8 +157,7 @@ test("failed stored metadata refreshes through a direct post tab", async () => {
           if (tab_index === 0) throw new Error("stored media unavailable");
           return image_bytes;
         },
-        close: async () => undefined,
-      };
+      });
     },
   };
   const original_error = console.error;
@@ -204,15 +188,10 @@ test("completed post processing failure resolves its existing failure", async ()
   await node_write_file(path, image_bytes);
   record_failure(db, profile_scope, "POST1", new Error("old failure"));
   db.exec("CREATE TRIGGER reject_post_refresh BEFORE UPDATE ON post BEGIN SELECT RAISE(ABORT, 'post refresh rejected'); END");
-  const tab = {
-    block_requests: async () => undefined,
-    add_handler: () => undefined,
-    navigate: async () => undefined,
-    ready: async () => undefined,
+  const tab = mock_tab({
     evaluate: async (expression: string) => expression === "window.location.href" ? "https://www.instagram.com/alice/" : null,
     fetch_bytes: async () => { throw new Error("cached media should be reused"); },
-    close: async () => undefined,
-  };
+  });
   const original_error = console.error;
   console.error = () => undefined;
   try {
@@ -241,10 +220,8 @@ test("a concurrent 429 closes active workers and leaves later posts unstarted", 
       const handlers = new Map<string, Array<(event: unknown) => void>>();
       const tab = {
         close_count: 0,
-        block_requests: async () => undefined,
+        ...mock_tab({
         add_handler(method: string, callback: (event: unknown) => void) { handlers.set(method, [...handlers.get(method) ?? [], callback]); },
-        navigate: async () => undefined,
-        ready: async () => undefined,
         evaluate: async (expression: string) => expression === "window.location.href" ? "https://www.instagram.com/alice/" : null,
         fetch_bytes: async (url: string) => {
           requested.push(url);
@@ -260,6 +237,7 @@ test("a concurrent 429 closes active workers and leaves later posts unstarted", 
           tab.close_count++;
           if (index === 1) reject_other_fetch?.(new Error("tab closed"));
         },
+        }),
       };
       tabs.push(tab);
       return tab;
@@ -294,12 +272,9 @@ test("direct post jobs scrape concurrently while database saves remain consisten
     new_tab: async () => {
       let href = "about:blank";
       const handlers = new Map<string, (event: unknown) => void>();
-      return {
-        block_requests: async () => undefined,
+      return mock_tab({
         add_handler: (method: string, handler: (event: unknown) => void) => { handlers.set(method, handler); },
-        activate: async () => undefined,
         navigate: async (url: string) => { href = url; },
-        ready: async () => undefined,
         evaluate: async (expression: string) => {
           if (expression === "location.href" || expression === "window.location.href") return href;
           if (expression.includes("href: location.href")) return { href, text: "", statuses: [200] };
@@ -322,8 +297,7 @@ test("direct post jobs scrape concurrently while database saves remain consisten
           return null;
         },
         fetch_bytes: async () => image,
-        close: async () => undefined,
-      };
+      });
     },
   };
   try {

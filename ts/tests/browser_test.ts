@@ -73,10 +73,10 @@ test("paused service worker releases startup after queuing runtime, network and 
     if(command.sessionId==="paused-worker"&&command.method==="Runtime.runIfWaitingForDebugger"){
       for(const queued of pending.splice(0))peer.respond(queued.command,queued.socket);
     }
-    peer.respond(command,socket);
     if(!attached&&command.method==="Target.setAutoAttach"&&command.sessionId==="session-target-1"){
       attached=true;peer.event(socket,"Target.attachedToTarget",{sessionId:"paused-worker",targetInfo:{targetId:"worker",type:"service_worker",title:"",url:"https://example.test/sw.js",attached:true,canAccessOpener:false},waitingForDebugger:true},command.sessionId);
     }
+    peer.respond(command,socket);
   });
   const browser=await Browser.connect({control_url:peer.endpoint,user_agent:"legacy-agent"});
   let timer:ReturnType<typeof setTimeout>|undefined;
@@ -86,7 +86,7 @@ test("paused service worker releases startup after queuing runtime, network and 
     await Promise.race([tab._childrenReady(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error("service worker startup deadlock")),1000)})]);
     const methods=peer.commands.filter(command=>command.sessionId==="paused-worker").map(command=>command.method);
     const release=methods.indexOf("Runtime.runIfWaitingForDebugger");
-    for(const method of ["Runtime.enable","Network.enable","Network.setUserAgentOverride"])assert(methods.indexOf(method)>=0&&methods.indexOf(method)<release);
+    for(const method of ["Runtime.enable","Network.enable","Network.setUserAgentOverride"])assert(methods.indexOf(method)>=0&&methods.indexOf(method)<release,`${method} was not queued before startup release: ${JSON.stringify(methods)}`);
   }finally{clearTimeout(timer);await browser.close();await peer.close();}
 });
 
