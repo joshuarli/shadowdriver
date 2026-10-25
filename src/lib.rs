@@ -72,7 +72,10 @@ pub enum NativeCompatibilityMode {
 
 impl NativeCompatibilityMode {
     pub(crate) const fn as_str(self) -> &'static str {
-        match self { Self::Disabled => "disabled", Self::Enabled => "enabled" }
+        match self {
+            Self::Disabled => "disabled",
+            Self::Enabled => "enabled",
+        }
     }
 }
 

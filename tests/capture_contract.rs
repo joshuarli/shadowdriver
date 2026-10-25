@@ -167,12 +167,23 @@ window.workerResult=(async()=>{
             })
     );
     assert!(result.html.contains("data-service-worker=\"blocked\""));
-    assert!(result.diagnostics.network_observations.iter().any(|observation| {
-        observation.url == server.url("/runtime/service-tracker")
-            && observation.failed
-            && observation.failure_reason == "blocked by render network policy"
-    }));
-    assert!(!server.requests().iter().any(|record| record.request.target.starts_with("/runtime/")));
+    assert!(
+        result
+            .diagnostics
+            .network_observations
+            .iter()
+            .any(|observation| {
+                observation.url == server.url("/runtime/service-tracker")
+                    && observation.failed
+                    && observation.failure_reason == "blocked by render network policy"
+            })
+    );
+    assert!(
+        !server
+            .requests()
+            .iter()
+            .any(|record| record.request.target.starts_with("/runtime/"))
+    );
     async_io::block_on(pool.terminate());
     Ok(())
 }

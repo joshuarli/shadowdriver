@@ -800,11 +800,14 @@ mod tests {
                 );
             }
         });
-        assert_eq!(all_methods, [
-            "Page.loadEventFired",
-            "Network.requestWillBeSent",
-            "Page.frameAttached",
-        ]);
+        assert_eq!(
+            all_methods,
+            [
+                "Page.loadEventFired",
+                "Network.requestWillBeSent",
+                "Page.frameAttached",
+            ]
+        );
     }
 
     /// Poll a raw stream once without waiting.

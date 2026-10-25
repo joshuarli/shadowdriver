@@ -23,7 +23,12 @@ pyo3::create_exception!(
     pyo3::exceptions::PyException
 );
 
-#[pyclass(name = "BrowserIdentityMode", module = "shadowdriver", eq, from_py_object)]
+#[pyclass(
+    name = "BrowserIdentityMode",
+    module = "shadowdriver",
+    eq,
+    from_py_object
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PyBrowserIdentityMode {
     #[pyo3(name = "EMULATED")]
@@ -47,7 +52,12 @@ impl PyBrowserIdentityMode {
         }
     }
 }
-#[pyclass(name = "BrowserInstrumentation", module = "shadowdriver", eq, from_py_object)]
+#[pyclass(
+    name = "BrowserInstrumentation",
+    module = "shadowdriver",
+    eq,
+    from_py_object
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PyBrowserInstrumentation {
     #[pyo3(name = "INSTRUMENTED_CAPTURE")]
@@ -58,11 +68,21 @@ pub enum PyBrowserInstrumentation {
 
 impl PyBrowserInstrumentation {
     const fn to_rust(self) -> ::shadowdriver::BrowserInstrumentation {
-        match self {Self::InstrumentedCapture => ::shadowdriver::BrowserInstrumentation::InstrumentedCapture,Self::Passive => ::shadowdriver::BrowserInstrumentation::Passive,}
+        match self {
+            Self::InstrumentedCapture => {
+                ::shadowdriver::BrowserInstrumentation::InstrumentedCapture
+            }
+            Self::Passive => ::shadowdriver::BrowserInstrumentation::Passive,
+        }
     }
 }
 
-#[pyclass(name = "NativeCompatibilityMode", module = "shadowdriver", eq, from_py_object)]
+#[pyclass(
+    name = "NativeCompatibilityMode",
+    module = "shadowdriver",
+    eq,
+    from_py_object
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PyNativeCompatibilityMode {
     #[pyo3(name = "DISABLED")]
@@ -73,10 +93,16 @@ pub enum PyNativeCompatibilityMode {
 
 impl PyNativeCompatibilityMode {
     const fn to_rust(self) -> ::shadowdriver::NativeCompatibilityMode {
-        match self {Self::Disabled => ::shadowdriver::NativeCompatibilityMode::Disabled,Self::Enabled => ::shadowdriver::NativeCompatibilityMode::Enabled,}
+        match self {
+            Self::Disabled => ::shadowdriver::NativeCompatibilityMode::Disabled,
+            Self::Enabled => ::shadowdriver::NativeCompatibilityMode::Enabled,
+        }
     }
     const fn from_rust(value: ::shadowdriver::NativeCompatibilityMode) -> Self {
-        match value {::shadowdriver::NativeCompatibilityMode::Disabled => Self::Disabled,::shadowdriver::NativeCompatibilityMode::Enabled => Self::Enabled,}
+        match value {
+            ::shadowdriver::NativeCompatibilityMode::Disabled => Self::Disabled,
+            ::shadowdriver::NativeCompatibilityMode::Enabled => Self::Enabled,
+        }
     }
 }
 
@@ -248,11 +274,7 @@ impl PyTab {
     }
 
     #[pyo3(signature = (request_id, *, max_bytes))]
-    async fn response_body(
-        &self,
-        request_id: String,
-        max_bytes: usize,
-    ) -> PyResult<Py<PyBytes>> {
+    async fn response_body(&self, request_id: String, max_bytes: usize) -> PyResult<Py<PyBytes>> {
         if max_bytes == 0 {
             return Err(PyValueError::new_err("max_bytes must be positive"));
         }
@@ -394,8 +416,8 @@ fn browser_session(
             terminate,
             extensions,
             identity_mode,
-        instrumentation,
-        native_compatibility,
+            instrumentation,
+            native_compatibility,
         )?,
         state: Arc::new(Mutex::new(None)),
     })
@@ -483,7 +505,9 @@ async fn chromium_startup_environment(
     let profile_root = profile_root.unwrap_or_else(managed_profile_dir);
     let mut options = ChromiumStartupOptions::new(profile_root);
     options.binary = binary.unwrap_or_else(default_binary);
-    options.native_compatibility = native_compatibility.unwrap_or(PyNativeCompatibilityMode::Disabled).to_rust();
+    options.native_compatibility = native_compatibility
+        .unwrap_or(PyNativeCompatibilityMode::Disabled)
+        .to_rust();
     options.headless = headless;
     options.http_only = http_only;
     options.ublock = ublock;
@@ -641,7 +665,9 @@ fn spawn_interactive(binary: &Path, profile_dir: &Path, args: &[String]) -> Resu
         .map_err(|e| format!("spawn {}: {e}", binary.display()))?;
     ::shadowdriver::process::save_browser_pid(profile_dir, child.id());
     std::thread::spawn(move || {
-        if let Err(error) = child.wait() { eprintln!("reap interactive Chromium: {error}"); }
+        if let Err(error) = child.wait() {
+            eprintln!("reap interactive Chromium: {error}");
+        }
     });
     Ok(())
 }
@@ -882,8 +908,22 @@ pub(crate) fn provenance_to_py(
         BrowserIdentityMode::BrowserNative => "browser_native",
     };
     value.set_item("identity_mode", identity_mode)?;
-    value.set_item("instrumentation", if provenance.instrumentation == ::shadowdriver::BrowserInstrumentation::Passive { "passive" } else { "instrumented_capture" })?;
-    value.set_item("native_compatibility", if provenance.native_compatibility == ::shadowdriver::NativeCompatibilityMode::Enabled { "enabled" } else { "disabled" })?;
+    value.set_item(
+        "instrumentation",
+        if provenance.instrumentation == ::shadowdriver::BrowserInstrumentation::Passive {
+            "passive"
+        } else {
+            "instrumented_capture"
+        },
+    )?;
+    value.set_item(
+        "native_compatibility",
+        if provenance.native_compatibility == ::shadowdriver::NativeCompatibilityMode::Enabled {
+            "enabled"
+        } else {
+            "disabled"
+        },
+    )?;
     value.set_item("launch_policy_verified", provenance.launch_policy_verified)?;
     value.set_item("viewport_width", provenance.viewport_width)?;
     value.set_item("viewport_height", provenance.viewport_height)?;
@@ -1020,9 +1060,13 @@ fn clip_log_line(line: &str) -> String {
         line.to_string()
     } else {
         let mut head = 700;
-        while !line.is_char_boundary(head) { head -= 1; }
+        while !line.is_char_boundary(head) {
+            head -= 1;
+        }
         let mut tail = line.len().saturating_sub(250);
-        while !line.is_char_boundary(tail) { tail += 1; }
+        while !line.is_char_boundary(tail) {
+            tail += 1;
+        }
         format!("{} ... {}", &line[..head], &line[tail..])
     }
 }
@@ -1134,13 +1178,11 @@ mod lifecycle_tests {
 
     #[test]
     fn interactive_browser_uses_mock_keychain_only_on_macos() {
-        let args = super::interactive_browser_args(
-            std::path::Path::new("/profile"),
-            &[],
-            "about:blank",
-        );
+        let args =
+            super::interactive_browser_args(std::path::Path::new("/profile"), &[], "about:blank");
         assert_eq!(
-            args.iter().any(|argument| argument == "--use-mock-keychain"),
+            args.iter()
+                .any(|argument| argument == "--use-mock-keychain"),
             cfg!(target_os = "macos")
         );
     }

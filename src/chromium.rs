@@ -388,10 +388,11 @@ async fn prepare_service_worker_session(
 ) {
     let session = conn.session(child_session);
     if setup.has_network_request_policy
-        && let Err(error) = enable_http_request_interception(conn, child_session).await {
-            tracing::error!(%error, "service worker interception setup failed");
-            return;
-        }
+        && let Err(error) = enable_http_request_interception(conn, child_session).await
+    {
+        tracing::error!(%error, "service worker interception setup failed");
+        return;
+    }
     let identity_setup = async {
         if setup.identity_mode == crate::BrowserIdentityMode::Emulated {
             network::methods::SetUserAgentOverride::new(setup.user_agent.as_str())
@@ -409,7 +410,8 @@ async fn prepare_service_worker_session(
         target::methods::SetAutoAttach::new(
             true,
             setup.load_deferred_before_frames || setup.has_network_request_policy,
-        ).send(&session),
+        )
+        .send(&session),
     );
     let release = runtime::methods::RunIfWaitingForDebugger::default().send(&session);
     let (configuration, release) = futures_lite::future::zip(configuration, release).await;
@@ -811,7 +813,11 @@ pub async fn chromium_startup_environment(
         options.keep_browser_extensions,
         options.identity_mode,
     );
-    apply_native_compatibility(&mut args, options.identity_mode, options.native_compatibility)?;
+    apply_native_compatibility(
+        &mut args,
+        options.identity_mode,
+        options.native_compatibility,
+    )?;
     Ok(ChromiumStartupEnvironment {
         native_compatibility: options.native_compatibility,
         binary: options.binary,
@@ -840,13 +846,12 @@ async fn populate_browser_provenance(
     verify_native_compatibility(conn, opts.common.native_compatibility).await?;
     let viewport_height = if opts.common.headless { 947 } else { 1080 };
     let launch_policy = BrowserLaunchPolicy {
-                instrumentation: opts.common.instrumentation,
+        instrumentation: opts.common.instrumentation,
         headless: opts.common.headless,
         http_only: opts.common.http_only,
         identity_mode: opts.common.identity_mode,
         native_compatibility: opts.common.native_compatibility,
-        stealth: opts.common.identity_mode == crate::BrowserIdentityMode::Emulated
-            && opts.stealth,
+        stealth: opts.common.identity_mode == crate::BrowserIdentityMode::Emulated && opts.stealth,
         user_agent: if opts.common.identity_mode == crate::BrowserIdentityMode::Emulated {
             opts.user_agent.clone()
         } else {
@@ -1076,7 +1081,8 @@ impl Pool {
             return Err("Pool rendering requires instrumented capture; use CrawlerSession for passive automation".into());
         }
         if let Some(environment) = &opts.startup_environment
-            && (environment.identity_mode != opts.common.identity_mode || environment.native_compatibility != opts.common.native_compatibility)
+            && (environment.identity_mode != opts.common.identity_mode
+                || environment.native_compatibility != opts.common.native_compatibility)
         {
             return Err(format!(
                 "Chromium startup identity mode ({}) does not match pool identity mode ({})",
@@ -1084,7 +1090,11 @@ impl Pool {
                 opts.common.identity_mode.as_str(),
             ));
         }
-        apply_native_compatibility(&mut Vec::new(), opts.common.identity_mode, opts.common.native_compatibility)?;
+        apply_native_compatibility(
+            &mut Vec::new(),
+            opts.common.identity_mode,
+            opts.common.native_compatibility,
+        )?;
         let cdp_metrics = Arc::new(CdpMetricsRegistry::default());
         let mut state = if let Some(control_url) = &opts.control_url {
             let browser_ws_url = resolve_browser_ws_url(control_url).await?;
@@ -1707,20 +1717,20 @@ impl Pool {
                 let locale_override = emulation::methods::SetLocaleOverride::default()
                     .with_locale(self.opts.common.locale.as_str())
                     .send(&session);
-                rt::try_join3(ua_override, tz_override, locale_override)
-                    .await?;
+                rt::try_join3(ua_override, tz_override, locale_override).await?;
             }
             Ok::<(), CdpError>(())
         };
         let document_start_setup =
             page::methods::AddScriptToEvaluateOnNewDocument::new(crate::document_start_js())
                 .send(&session);
-        let stealth_setup = (self.opts.common.identity_mode == crate::BrowserIdentityMode::Emulated
+        let stealth_setup = (self.opts.common.identity_mode
+            == crate::BrowserIdentityMode::Emulated
             && self.opts.stealth)
-        .then(|| {
-            page::methods::AddScriptToEvaluateOnNewDocument::new(chromium_stealth_js())
-                .send(&session)
-        });
+            .then(|| {
+                page::methods::AddScriptToEvaluateOnNewDocument::new(chromium_stealth_js())
+                    .send(&session)
+            });
         let (_, _, _) = rt::try_join3(auto_attach, metrics, identity_overrides)
             .await
             .map_err(chromium_protocol_error)?;
@@ -2997,7 +3007,6 @@ impl Pool {
             if let Some(child) = child {
                 child.terminate().await;
             }
-
         });
         let worker = Arc::new(crate::rt::sync::AsyncMutex::new(Some(worker)));
         *termination = Some(worker.clone());
@@ -3010,9 +3019,10 @@ impl Pool {
         let worker = self.start_termination();
         let mut pending = worker.lock().await;
         if let Some(task) = pending.as_mut()
-            && let Err(error) = task.await {
-                tracing::error!(%error, "browser teardown worker failed");
-            }
+            && let Err(error) = task.await
+        {
+            tracing::error!(%error, "browser teardown worker failed");
+        }
         *pending = None;
     }
 }
@@ -4004,7 +4014,9 @@ async fn launch_managed_browser(
     cdp_metrics: &Arc<CdpMetricsRegistry>,
 ) -> Result<BrowserState, String> {
     process::wait_for_browser_cleanup(&opts.profile_dir).await;
-    if !process::profile_process_commands(&opts.profile_dir).is_empty() && !process::browser_pid_alive(&opts.profile_dir) {
+    if !process::profile_process_commands(&opts.profile_dir).is_empty()
+        && !process::browser_pid_alive(&opts.profile_dir)
+    {
         return Err("profile has a live browser without verified managed ownership; attach explicitly or close it first".into());
     }
     // Move the blocking process termination off the async runtime so the
@@ -4033,21 +4045,21 @@ async fn launch_managed_browser(
         let native_compatibility = opts.common.native_compatibility;
         let child = rt::spawn_blocking(move || {
             let child = match environment {
-            Some(environment) => launch_chromium_with_args(
-                &environment.binary,
-                &environment.profile_dir,
-                &environment.args,
-            ),
-            None => launch_chromium(
-                &binary,
-                &profile_dir,
-                port,
-                headless,
-                http_only,
-                &extensions,
-                identity_mode,
-                native_compatibility,
-            ),
+                Some(environment) => launch_chromium_with_args(
+                    &environment.binary,
+                    &environment.profile_dir,
+                    &environment.args,
+                ),
+                None => launch_chromium(
+                    &binary,
+                    &profile_dir,
+                    port,
+                    headless,
+                    http_only,
+                    &extensions,
+                    identity_mode,
+                    native_compatibility,
+                ),
             }?;
             let pid = child.id();
             let child = process::BrowserChild::new(child, profile_dir.clone());
@@ -4165,10 +4177,19 @@ fn launch_chromium_with_args(
         .map_err(|e| format!("spawn Chromium: {e} (tried {})", binary.display()))
 }
 
-pub(crate) async fn verify_native_compatibility(conn: &CdpConnection, mode: crate::NativeCompatibilityMode) -> Result<(), String> {
-    if mode == crate::NativeCompatibilityMode::Disabled { return Ok(()); }
-    if !cfg!(target_os = "macos") { return Err("native compatibility requires macOS".into()); }
-    let target = target::methods::CreateTarget::new("about:blank").send(conn.transport()).await
+pub(crate) async fn verify_native_compatibility(
+    conn: &CdpConnection,
+    mode: crate::NativeCompatibilityMode,
+) -> Result<(), String> {
+    if mode == crate::NativeCompatibilityMode::Disabled {
+        return Ok(());
+    }
+    if !cfg!(target_os = "macos") {
+        return Err("native compatibility requires macOS".into());
+    }
+    let target = target::methods::CreateTarget::new("about:blank")
+        .send(conn.transport())
+        .await
         .map_err(|error| format!("create native compatibility probe: {error}"))?;
     let result = async {
         let attached = target::methods::AttachToTarget::new(target.target_id.clone()).send(conn.transport()).await
@@ -4185,7 +4206,9 @@ pub(crate) async fn verify_native_compatibility(conn: &CdpConnection, mode: crat
     let cleanup = close_target(conn, target.target_id.as_str()).await;
     match (result, cleanup) {
         (Err(error), cleanup) => {
-            if let Err(cleanup_error) = cleanup { tracing::error!(%cleanup_error, "close native compatibility probe failed"); }
+            if let Err(cleanup_error) = cleanup {
+                tracing::error!(%cleanup_error, "close native compatibility probe failed");
+            }
             Err(error)
         }
         (Ok(()), Err(error)) => Err(format!("close native compatibility probe: {error}")),
@@ -4200,9 +4223,20 @@ fn validate_existing_launch(opts: &Options) -> Result<(), String> {
         let args = if let Some(environment) = &opts.startup_environment {
             environment.args.clone()
         } else {
-            let mut args = chromium_args(&opts.profile_dir, port, opts.common.headless,
-                opts.common.http_only, &opts.extensions, false, opts.common.identity_mode);
-            apply_native_compatibility(&mut args, opts.common.identity_mode, opts.common.native_compatibility)?;
+            let mut args = chromium_args(
+                &opts.profile_dir,
+                port,
+                opts.common.headless,
+                opts.common.http_only,
+                &opts.extensions,
+                false,
+                opts.common.identity_mode,
+            );
+            apply_native_compatibility(
+                &mut args,
+                opts.common.identity_mode,
+                opts.common.native_compatibility,
+            )?;
             args
         };
         process::validate_browser_launch(&opts.profile_dir, &opts.binary, &args)?;
@@ -4210,7 +4244,11 @@ fn validate_existing_launch(opts: &Options) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn apply_native_compatibility(args: &mut Vec<String>, identity: crate::BrowserIdentityMode, mode: crate::NativeCompatibilityMode) -> Result<(), String> {
+pub(crate) fn apply_native_compatibility(
+    args: &mut Vec<String>,
+    identity: crate::BrowserIdentityMode,
+    mode: crate::NativeCompatibilityMode,
+) -> Result<(), String> {
     if mode == crate::NativeCompatibilityMode::Enabled {
         if !cfg!(target_os = "macos") || identity != crate::BrowserIdentityMode::BrowserNative {
             return Err("native compatibility requires macOS BrowserNative identity".into());
@@ -4259,7 +4297,14 @@ fn chromium_args_for_platform(
         if !browser_native_macos {
             args.push("--disable-gpu".to_string());
         }
-        args.push(if browser_native_macos { "--window-size=1920,1080" } else { "--window-size=1680,1050" }.to_string());
+        args.push(
+            if browser_native_macos {
+                "--window-size=1920,1080"
+            } else {
+                "--window-size=1680,1050"
+            }
+            .to_string(),
+        );
     } else {
         args.push("--start-maximized".to_string());
     }
@@ -4292,7 +4337,9 @@ fn chromium_args_for_platform(
     if is_macos {
         args.push("--use-mock-keychain".to_string());
     }
-    args.push(format!("--disable-features={disable_features}{extension_disable_features}"));
+    args.push(format!(
+        "--disable-features={disable_features}{extension_disable_features}"
+    ));
     if !browser_native_macos {
         args.push("--allow-running-insecure-content".to_string());
     }
@@ -4409,7 +4456,6 @@ fn set_developer_mode_pref(profile_dir: &Path) {
     let _ = std::fs::File::create(&prefs_path)
         .and_then(|mut file| file.write_all(json_bytes.as_bytes()));
 }
-
 
 fn managed_profile_dir(root: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(root).map_err(|e| format!("create Chromium profile root: {e}"))?;
@@ -5684,36 +5730,68 @@ mod tests {
     #[test]
     fn paused_service_worker_queues_setup_before_releasing_startup() {
         async_io::block_on(async {
-            let peer=FakePeer::start(Handshake::Valid);
-            let conn=CdpConnection::connect(peer.url()).await.unwrap();
+            let peer = FakePeer::start(Handshake::Valid);
+            let conn = CdpConnection::connect(peer.url()).await.unwrap();
             peer.handshake().await;
-            let transport=conn.transport().clone();
-            let setup=ChildSessionSetup {
-                service_worker:true,identity_mode:crate::BrowserIdentityMode::Emulated,
-                user_agent:"legacy-agent".into(),locale:"en-US".into(),timezone_id:"UTC".into(),
-                stealth:true,has_network_request_policy:false,load_deferred_before_frames:true,
+            let transport = conn.transport().clone();
+            let setup = ChildSessionSetup {
+                service_worker: true,
+                identity_mode: crate::BrowserIdentityMode::Emulated,
+                user_agent: "legacy-agent".into(),
+                locale: "en-US".into(),
+                timezone_id: "UTC".into(),
+                stealth: true,
+                has_network_request_policy: false,
+                load_deferred_before_frames: true,
             };
-            let operation=rt::spawn(async move {prepare_child_session(conn.transport(),"service-worker",&setup,&[]).await});
-            let mut pending=Vec::new();
-            let mut methods=Vec::new();
+            let operation = rt::spawn(async move {
+                prepare_child_session(conn.transport(), "service-worker", &setup, &[]).await
+            });
+            let mut pending = Vec::new();
+            let mut methods = Vec::new();
             for _ in 0..5 {
-                let text=rt::timeout(Duration::from_secs(1),peer.read_text()).await.unwrap_or_else(|_|panic!("service worker setup must not wait for a renderer reply before release"));
-                let command:serde_json::Value=serde_json::from_str(&text).unwrap();
-                let method=command["method"].as_str().unwrap();
-                let id=command["id"].as_u64().unwrap();
+                let text = rt::timeout(Duration::from_secs(1), peer.read_text())
+                    .await
+                    .unwrap_or_else(|_| {
+                        panic!(
+                            "service worker setup must not wait for a renderer reply before release"
+                        )
+                    });
+                let command: serde_json::Value = serde_json::from_str(&text).unwrap();
+                let method = command["method"].as_str().unwrap();
+                let id = command["id"].as_u64().unwrap();
                 methods.push(method.to_owned());
-                if method=="Runtime.runIfWaitingForDebugger" {
-                    for pending_id in pending.drain(..) {peer.reply(pending_id,serde_json::json!({})).await;}
-                    peer.reply(id,serde_json::json!({})).await;
-                }else if method=="Target.setAutoAttach" {peer.reply(id,serde_json::json!({})).await;}
-                else {pending.push(id);}
+                if method == "Runtime.runIfWaitingForDebugger" {
+                    for pending_id in pending.drain(..) {
+                        peer.reply(pending_id, serde_json::json!({})).await;
+                    }
+                    peer.reply(id, serde_json::json!({})).await;
+                } else if method == "Target.setAutoAttach" {
+                    peer.reply(id, serde_json::json!({})).await;
+                } else {
+                    pending.push(id);
+                }
             }
             operation.await.unwrap();
-            let release=methods.iter().position(|method|method=="Runtime.runIfWaitingForDebugger").unwrap();
-            for method in ["Runtime.enable","Network.enable","Network.setUserAgentOverride"] {
-                assert!(methods.iter().position(|candidate|candidate==method).unwrap()<release);
+            let release = methods
+                .iter()
+                .position(|method| method == "Runtime.runIfWaitingForDebugger")
+                .unwrap();
+            for method in [
+                "Runtime.enable",
+                "Network.enable",
+                "Network.setUserAgentOverride",
+            ] {
+                assert!(
+                    methods
+                        .iter()
+                        .position(|candidate| candidate == method)
+                        .unwrap()
+                        < release
+                );
             }
-            transport.close();transport.closed().await;
+            transport.close();
+            transport.closed().await;
         });
     }
 
@@ -5722,8 +5800,8 @@ mod tests {
         Pool {
             opts: Options {
                 common: BrowserCommonOptions {
-            instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,
-            native_compatibility: crate::NativeCompatibilityMode::Disabled,
+                    instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,
+                    native_compatibility: crate::NativeCompatibilityMode::Disabled,
                     identity_mode: crate::BrowserIdentityMode::Emulated,
                     headless: true,
                     workers: 1,
@@ -5743,25 +5821,40 @@ mod tests {
                     visual_stability: crate::VisualStabilityMode::LayoutOnly,
                     visual_stability_tolerance_bytes: 0,
                 },
-                binary: PathBuf::from("unused"), profile_dir: profile.clone(), control_url: None,
-                fresh_browser: true, extensions: Vec::new(), stealth: false,
-                debug_trace_dir: None, user_agent: String::new(), startup_environment: None,
+                binary: PathBuf::from("unused"),
+                profile_dir: profile.clone(),
+                control_url: None,
+                fresh_browser: true,
+                extensions: Vec::new(),
+                stealth: false,
+                debug_trace_dir: None,
+                user_agent: String::new(),
+                startup_environment: None,
             },
-            sem: Arc::new(Semaphore::new(1)), get_body_sem: Arc::new(Semaphore::new(1)),
-            tab_connect_sem: Arc::new(Semaphore::new(1)), tab_close_sem: Arc::new(Semaphore::new(1)),
+            sem: Arc::new(Semaphore::new(1)),
+            get_body_sem: Arc::new(Semaphore::new(1)),
+            tab_connect_sem: Arc::new(Semaphore::new(1)),
+            tab_close_sem: Arc::new(Semaphore::new(1)),
             tab_startup_metrics: Arc::new(TabStartupMetrics::new(1)),
             cdp_metrics: Arc::new(CdpMetricsRegistry::default()),
             active_tabs: Arc::new(rt::sync::AsyncMutex::new(Vec::new())),
             active_tab_high_water: Arc::new(AtomicUsize::new(0)),
             state: Arc::new(rt::sync::AsyncMutex::new(BrowserState {
-                conn: None, browser_ws_url: String::new(), child: Some(child),
-                control_url: String::new(), owns_browser: true, generation: 0, provenance: None,
+                conn: None,
+                browser_ws_url: String::new(),
+                child: Some(child),
+                control_url: String::new(),
+                owns_browser: true,
+                generation: 0,
+                provenance: None,
             })),
             termination: Mutex::new(None),
             provenance_by_generation: Mutex::new(FxHashMap::default()),
-            active: AtomicUsize::new(0), terminated: AtomicBool::new(false),
+            active: AtomicUsize::new(0),
+            terminated: AtomicBool::new(false),
             emergency: Arc::new(EmergencyTermination {
-                pid: AtomicU32::new(pid), owns_browser: AtomicBool::new(true),
+                pid: AtomicU32::new(pid),
+                owns_browser: AtomicBool::new(true),
                 stopping: AtomicBool::new(false),
             }),
         }
@@ -5769,16 +5862,28 @@ mod tests {
 
     #[test]
     fn cancelled_browser_state_initialization_reaps_child() {
-        let profile = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".work/tmp").join(format!("shadowdriver-state-cancel-{}", std::process::id()));
+        let profile = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(".work/tmp")
+            .join(format!("shadowdriver-state-cancel-{}", std::process::id()));
         std::fs::create_dir_all(&profile).unwrap();
         let child = process::BrowserChild::new(
-            Command::new("sleep").arg("60").process_group(0).spawn().unwrap(), profile.clone(),
+            Command::new("sleep")
+                .arg("60")
+                .process_group(0)
+                .spawn()
+                .unwrap(),
+            profile.clone(),
         );
         let pid = child.id();
         process::save_browser_pid(&profile, pid);
         let state = BrowserState {
-            conn: None, browser_ws_url: String::new(), child: Some(child),
-            control_url: String::new(), owns_browser: true, generation: 0, provenance: None,
+            conn: None,
+            browser_ws_url: String::new(),
+            child: Some(child),
+            control_url: String::new(),
+            owns_browser: true,
+            generation: 0,
+            provenance: None,
         };
         let reaped = async_io::block_on(async {
             let mut initializing = Box::pin(async move {
@@ -5786,10 +5891,16 @@ mod tests {
                 futures_lite::future::pending::<()>().await;
                 state
             });
-            assert!(futures_lite::future::poll_once(&mut initializing).await.is_none());
+            assert!(
+                futures_lite::future::poll_once(&mut initializing)
+                    .await
+                    .is_none()
+            );
             drop(initializing);
             process::wait_for_browser_cleanup(&profile).await;
-            rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid as i32).unwrap()).is_err() && !profile.join("browser-pid").exists()
+            rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid as i32).unwrap())
+                .is_err()
+                && !profile.join("browser-pid").exists()
         });
         std::fs::remove_dir_all(profile).unwrap();
         assert!(reaped, "cancelled state initialization abandoned its child");
@@ -5797,10 +5908,17 @@ mod tests {
 
     #[test]
     fn cancelled_pool_termination_can_be_awaited_again() {
-        let profile = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".work/tmp").join(format!("shadowdriver-pool-cancel-{}", std::process::id()));
+        let profile = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(".work/tmp")
+            .join(format!("shadowdriver-pool-cancel-{}", std::process::id()));
         std::fs::create_dir_all(&profile).unwrap();
         let child = process::BrowserChild::new(
-            Command::new("sleep").arg("60").process_group(0).spawn().unwrap(), profile.clone(),
+            Command::new("sleep")
+                .arg("60")
+                .process_group(0)
+                .spawn()
+                .unwrap(),
+            profile.clone(),
         );
         let pid = child.id();
         process::save_browser_pid(&profile, pid);
@@ -5808,11 +5926,17 @@ mod tests {
         let reaped = async_io::block_on(async {
             let held = pool.active_tabs.lock().await;
             let mut closing = Box::pin(pool.terminate());
-            assert!(futures_lite::future::poll_once(&mut closing).await.is_none());
+            assert!(
+                futures_lite::future::poll_once(&mut closing)
+                    .await
+                    .is_none()
+            );
             drop(closing);
             drop(held);
             pool.terminate().await;
-            rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid as i32).unwrap()).is_err() && !profile.join("browser-pid").exists()
+            rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid as i32).unwrap())
+                .is_err()
+                && !profile.join("browser-pid").exists()
         });
         drop(pool);
         std::fs::remove_dir_all(profile).unwrap();
@@ -5821,11 +5945,17 @@ mod tests {
 
     #[test]
     fn dropped_pool_keeps_teardown_until_child_is_reaped() {
-        let profile = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".work/tmp")
+        let profile = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(".work/tmp")
             .join(format!("shadowdriver-pool-drop-{}", std::process::id()));
         std::fs::create_dir_all(&profile).unwrap();
         let child = process::BrowserChild::new(
-            Command::new("sleep").arg("60").process_group(0).spawn().unwrap(), profile.clone(),
+            Command::new("sleep")
+                .arg("60")
+                .process_group(0)
+                .spawn()
+                .unwrap(),
+            profile.clone(),
         );
         let pid = child.id();
         process::save_browser_pid(&profile, pid);
@@ -5843,7 +5973,10 @@ mod tests {
             task.as_mut().unwrap().await.unwrap();
             *task = None;
         });
-        assert!(rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid as i32).unwrap()).is_err());
+        assert!(
+            rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid as i32).unwrap())
+                .is_err()
+        );
         assert!(!profile.join("browser-pid").exists());
         assert!(!profile.join("SingletonLock").exists());
         std::fs::remove_dir_all(profile).unwrap();
@@ -5851,11 +5984,17 @@ mod tests {
 
     #[test]
     fn external_browser_termination_preserves_process_and_profile() {
-        let profile = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".work/tmp")
+        let profile = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(".work/tmp")
             .join(format!("shadowdriver-pool-external-{}", std::process::id()));
         std::fs::create_dir_all(&profile).unwrap();
         let child = process::BrowserChild::new(
-            Command::new("sleep").arg("60").process_group(0).spawn().unwrap(), profile.clone(),
+            Command::new("sleep")
+                .arg("60")
+                .process_group(0)
+                .spawn()
+                .unwrap(),
+            profile.clone(),
         );
         let pid = child.id();
         process::save_browser_pid(&profile, pid);
@@ -5871,9 +6010,11 @@ mod tests {
             pool.terminate().await;
             child
         });
-        let survived = rustix::process::test_kill_process(
-            rustix::process::Pid::from_raw(pid as i32).unwrap(),
-        ).is_ok() && profile.join("browser-pid").exists() && profile.join("SingletonLock").exists();
+        let survived =
+            rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid as i32).unwrap())
+                .is_ok()
+                && profile.join("browser-pid").exists()
+                && profile.join("SingletonLock").exists();
         drop(pool);
         async_io::block_on(child.terminate());
         std::fs::remove_dir_all(profile).unwrap();
@@ -5983,7 +6124,10 @@ mod tests {
             "--disable-blink-features=AutomationControlled",
             "--allow-running-insecure-content",
         ] {
-            assert!(linux_native.iter().any(|arg| arg == preserved), "{preserved}");
+            assert!(
+                linux_native.iter().any(|arg| arg == preserved),
+                "{preserved}"
+            );
         }
         assert!(!linux_native.iter().any(|arg| arg == "--use-mock-keychain"));
     }
@@ -6052,7 +6196,7 @@ mod tests {
         });
         let transport = conn.transport().clone();
         let policy = BrowserLaunchPolicy {
-                instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,
+            instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,
             native_compatibility: crate::NativeCompatibilityMode::Disabled,
             headless: true,
             http_only: false,
@@ -6098,7 +6242,10 @@ mod tests {
         transport.close();
         async_io::block_on(transport.closed());
         let provenance = result.expect("native provenance");
-        assert_eq!(provenance.identity_mode, crate::BrowserIdentityMode::BrowserNative);
+        assert_eq!(
+            provenance.identity_mode,
+            crate::BrowserIdentityMode::BrowserNative
+        );
         assert_eq!(provenance.user_agent, "Chromium native agent");
         assert_eq!(provenance.locale, None);
         assert_eq!(provenance.timezone, None);
@@ -6518,8 +6665,8 @@ mod tests {
     fn test_user_agent_is_threaded_through_options() {
         let opts = Options {
             common: BrowserCommonOptions {
-            instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,
-            native_compatibility: crate::NativeCompatibilityMode::Disabled,
+                instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,
+                native_compatibility: crate::NativeCompatibilityMode::Disabled,
                 identity_mode: crate::BrowserIdentityMode::Emulated,
                 headless: true,
                 workers: 1,
