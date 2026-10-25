@@ -16,6 +16,11 @@ from pathlib import Path
 
 import pytest
 
+requires_staged_chromium = pytest.mark.skipif(
+    "SHADOWDRIVER_CHROMIUM_BINARY" not in os.environ,
+    reason="requires SHADOWDRIVER_CHROMIUM_BINARY pointing to a staged Chromium executable",
+)
+
 _test_cache = None
 if "SHADOWDRIVER_CACHE_DIR" not in os.environ:
     _test_cache = tempfile.TemporaryDirectory(prefix="shadowdriver-pytest-")

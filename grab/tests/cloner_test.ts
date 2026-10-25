@@ -864,7 +864,7 @@ test("Cloner opens the browser circuit after repeated infrastructure RenderError
   }
 });
 
-test("Cloner gives browser infrastructure failures their own requeue budget", async () => {
+test("Cloner gives browser infrastructure failures their own requeue budget", { timeout: 30_000 }, async () => {
   let calls = 0;
   const root = await node_make_temp_dir({ prefix: "grab-browser-infra-requeue-" });
   const browser: CrawlBrowser = { render: (url) => {

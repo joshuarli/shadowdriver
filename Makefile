@@ -1,5 +1,5 @@
-.PHONY: lint test build install install-deps install-shims ts-browser-build ts-deps grab-deps ig-deps \
-	browser-generated-check rust-check rust-test ci ts-check grab-check ig-check ig-site
+.PHONY: lint test build install install-deps install-shims ts-browser-build ts-deps grab-deps ig-deps py-deps \
+	browser-generated-check rust-check rust-test py-test ci ts-check grab-check ig-check ig-site
 
 .NOTPARALLEL: ci test
 
@@ -52,9 +52,15 @@ rust-check:
 	cargo fmt --all --check
 	cargo clippy --locked --all-targets --all-features -- --deny warnings
 
-rust-test:
-	cargo test --locked --workspace
+py-deps:
+	cd py && uv sync --locked
+
+rust-test: py-deps
+	PATH="$(CURDIR)/py/.venv/bin:$$PATH" cargo test --locked --workspace
 	cargo run --locked -p shadowdriver-cdp-codegen -- check
+
+py-test: py-deps
+	cd py && uv run --locked maturin develop && uv run --locked pytest tests
 
 ts-check: ts-deps
 	$(PNPM) --dir ts run typecheck
@@ -73,7 +79,7 @@ ig-site:
 
 ci: browser-generated-check rust-check rust-test
 
-test: rust-test ts-check grab-check ig-check
+test: rust-test py-test ts-check grab-check ig-check
 
 build:
 	cargo build
