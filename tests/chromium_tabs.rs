@@ -96,10 +96,8 @@ fn browser_native_identity() -> Result<(), Box<dyn std::error::Error>> {
         let options = chromium_options(profile_dir, BrowserIdentityMode::BrowserNative).await?;
         assert_eq!(options.backend.binary, candidate_binary);
         let pool = Pool::new(options).await?;
-        let mut options = shadowdriver::RenderRequest::new(
-            server.url("/"),
-            pool.default_render_policy(),
-        );
+        let mut options =
+            shadowdriver::RenderRequest::new(server.url("/"), pool.default_render_policy());
         options.policy.settle = Duration::ZERO;
         let result = pool.render_with(options).await?;
         let identity: serde_json::Value = serde_json::from_str(&result.title)?;
@@ -116,7 +114,10 @@ fn browser_native_identity() -> Result<(), Box<dyn std::error::Error>> {
             .map(|(_, value)| value)
             .ok_or("page request has no User-Agent header")?;
 
-        assert_eq!(identity["userAgent"].as_str(), Some(header_user_agent.as_str()));
+        assert_eq!(
+            identity["userAgent"].as_str(),
+            Some(header_user_agent.as_str())
+        );
         assert_ne!(identity["userAgent"], "shadowdriver-emulated-agent/1.0");
         assert!(identity["webdriver"].is_boolean());
         assert_eq!(identity["documentStart"], "document-start");
@@ -127,7 +128,10 @@ fn browser_native_identity() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(provenance.identity_mode, BrowserIdentityMode::BrowserNative);
         assert_eq!(provenance.locale, None);
         assert_eq!(provenance.timezone, None);
-        assert_eq!(provenance.user_agent, identity["userAgent"].as_str().unwrap());
+        assert_eq!(
+            provenance.user_agent,
+            identity["userAgent"].as_str().unwrap()
+        );
         pool.terminate().await;
         Ok(())
     })

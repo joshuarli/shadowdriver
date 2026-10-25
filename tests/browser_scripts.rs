@@ -13,17 +13,26 @@ fn generated_sources() -> [(&'static str, &'static str); 14] {
             "document_start",
             include_str!("../ts/browser/generated/document_start.js"),
         ),
-        ("dom_settle", include_str!("../ts/browser/generated/dom_settle.js")),
+        (
+            "dom_settle",
+            include_str!("../ts/browser/generated/dom_settle.js"),
+        ),
         (
             "final_readiness",
             include_str!("../ts/browser/generated/final_readiness.js"),
         ),
-        ("force_lazy", include_str!("../ts/browser/generated/force_lazy.js")),
+        (
+            "force_lazy",
+            include_str!("../ts/browser/generated/force_lazy.js"),
+        ),
         (
             "pre_capture",
             include_str!("../ts/browser/generated/pre_capture.js"),
         ),
-        ("preload", include_str!("../ts/browser/generated/preload.js")),
+        (
+            "preload",
+            include_str!("../ts/browser/generated/preload.js"),
+        ),
         (
             "chromium/scroll",
             include_str!("../ts/browser/generated/chromium/scroll.js"),
@@ -471,7 +480,9 @@ fn fingerprint_and_serialization_return_json_strings() -> Result<(), Box<dyn std
         };
         assert!(fingerprint.contains("elementCount"));
         let serialized = tab
-            .evaluate(include_str!("../ts/browser/generated/chromium/serialize_page.js"))
+            .evaluate(include_str!(
+                "../ts/browser/generated/chromium/serialize_page.js"
+            ))
             .await?;
         let Value::String(serialized) = serialized else {
             return Err("serialize did not return a string".into());

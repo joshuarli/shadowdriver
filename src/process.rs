@@ -159,11 +159,23 @@ fn descendant_pids(root_pid: u32) -> Vec<u32> {
     {
         let mut stack = vec![root_pid];
         while let Some(parent) = stack.pop() {
-            let Ok(entries) = fs::read_dir("/proc") else { break; };
+            let Ok(entries) = fs::read_dir("/proc") else {
+                break;
+            };
             for entry in entries.flatten() {
-                let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<u32>().ok()) else { continue; };
-                let Ok(stat) = fs::read_to_string(entry.path().join("stat")) else { continue; };
-                let ppid = stat.rsplit_once(')').and_then(|(_, fields)| fields.split_whitespace().nth(1))
+                let Some(pid) = entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|name| name.parse::<u32>().ok())
+                else {
+                    continue;
+                };
+                let Ok(stat) = fs::read_to_string(entry.path().join("stat")) else {
+                    continue;
+                };
+                let ppid = stat
+                    .rsplit_once(')')
+                    .and_then(|(_, fields)| fields.split_whitespace().nth(1))
                     .and_then(|value| value.parse::<u32>().ok());
                 if ppid == Some(parent) && !all.contains(&pid) {
                     all.push(pid);
@@ -190,76 +202,150 @@ pub fn process_tree_pids(root_pid: u32) -> Vec<u32> {
 fn process_identity(pid: u32) -> Option<(PathBuf, Vec<Vec<u8>>)> {
     unsafe extern "C" {
         fn proc_pidpath(pid: i32, buffer: *mut std::ffi::c_void, size: u32) -> i32;
-        fn sysctl(name: *mut i32, len: u32, old: *mut std::ffi::c_void,
-            old_len: *mut usize, new: *mut std::ffi::c_void, new_len: usize) -> i32;
+        fn sysctl(
+            name: *mut i32,
+            len: u32,
+            old: *mut std::ffi::c_void,
+            old_len: *mut usize,
+            new: *mut std::ffi::c_void,
+            new_len: usize,
+        ) -> i32;
     }
     use std::os::unix::ffi::OsStringExt;
     let pid = i32::try_from(pid).ok()?;
     let mut executable = vec![0u8; 4096];
     // Both kernel APIs write only within the supplied buffers.
     let size = unsafe { proc_pidpath(pid, executable.as_mut_ptr().cast(), 4096) };
-    if size <= 0 { return None; }
+    if size <= 0 {
+        return None;
+    }
     executable.truncate(executable.iter().position(|b| *b == 0)?);
     let mut name = [1, 49, pid]; // CTL_KERN, KERN_PROCARGS2
     let mut data = vec![0u8; 1024 * 1024];
     let mut len = data.len();
-    let status = unsafe { sysctl(name.as_mut_ptr(), 3, data.as_mut_ptr().cast(),
-        &mut len, std::ptr::null_mut(), 0) };
-    if status != 0 || len < 4 { return None; }
+    let status = unsafe {
+        sysctl(
+            name.as_mut_ptr(),
+            3,
+            data.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if status != 0 || len < 4 {
+        return None;
+    }
     data.truncate(len);
     let argc = i32::from_ne_bytes(data[..4].try_into().ok()?);
     let mut offset = 4 + data[4..].iter().position(|b| *b == 0)?;
-    while data.get(offset) == Some(&0) { offset += 1; }
-    let args = data[offset..].split(|b| *b == 0).take(usize::try_from(argc).ok()?)
-        .map(|arg| arg.to_vec()).collect();
-    Some((PathBuf::from(std::ffi::OsString::from_vec(executable)), args))
+    while data.get(offset) == Some(&0) {
+        offset += 1;
+    }
+    let args = data[offset..]
+        .split(|b| *b == 0)
+        .take(usize::try_from(argc).ok()?)
+        .map(|arg| arg.to_vec())
+        .collect();
+    Some((
+        PathBuf::from(std::ffi::OsString::from_vec(executable)),
+        args,
+    ))
 }
 
 #[cfg(target_os = "linux")]
 fn process_identity(pid: u32) -> Option<(PathBuf, Vec<Vec<u8>>)> {
     let root = PathBuf::from(format!("/proc/{pid}"));
     let executable = fs::read_link(root.join("exe")).ok()?;
-    let args = fs::read(root.join("cmdline")).ok()?.split(|b| *b == 0)
-        .filter(|arg| !arg.is_empty()).map(|arg| arg.to_vec()).collect();
+    let args = fs::read(root.join("cmdline"))
+        .ok()?
+        .split(|b| *b == 0)
+        .filter(|arg| !arg.is_empty())
+        .map(|arg| arg.to_vec())
+        .collect();
     Some((executable, args))
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn process_identity(_pid: u32) -> Option<(PathBuf, Vec<Vec<u8>>)> { None }
+fn process_identity(_pid: u32) -> Option<(PathBuf, Vec<Vec<u8>>)> {
+    None
+}
 
 fn owns_profile(executable: &Path, args: &[Vec<u8>], profile: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
-    let browser = executable.file_name().is_some_and(|name| matches!(name.as_bytes(),
-        b"Chromium" | b"Google Chrome" | b"Google Chrome for Testing" |
-        b"Google Chrome Canary" | b"Microsoft Edge" | b"Helium" |
-        b"chrome" | b"chromium" | b"chromium-browser" | b"google-chrome" |
-        b"google-chrome-stable" | b"microsoft-edge" | b"helium"));
+    let browser = executable.file_name().is_some_and(|name| {
+        matches!(
+            name.as_bytes(),
+            b"Chromium"
+                | b"Google Chrome"
+                | b"Google Chrome for Testing"
+                | b"Google Chrome Canary"
+                | b"Microsoft Edge"
+                | b"Helium"
+                | b"chrome"
+                | b"chromium"
+                | b"chromium-browser"
+                | b"google-chrome"
+                | b"google-chrome-stable"
+                | b"microsoft-edge"
+                | b"helium"
+        )
+    });
     let profile = profile.as_os_str().as_bytes();
-    let profiles: Vec<_> = args.iter().enumerate().filter_map(|(index, arg)| {
-        if let Some(value) = arg.strip_prefix(b"--user-data-dir=") { Some(value) }
-        else if arg == b"--user-data-dir" { Some(args.get(index + 1).map(Vec::as_slice).unwrap_or_default()) }
-        else { None }
-    }).collect();
-    browser && !args.iter().any(|arg| arg == b"--type" || arg.starts_with(b"--type="))
-        && profiles.len() == 1 && profiles[0] == profile
+    let profiles: Vec<_> = args
+        .iter()
+        .enumerate()
+        .filter_map(|(index, arg)| {
+            if let Some(value) = arg.strip_prefix(b"--user-data-dir=") {
+                Some(value)
+            } else if arg == b"--user-data-dir" {
+                Some(args.get(index + 1).map(Vec::as_slice).unwrap_or_default())
+            } else {
+                None
+            }
+        })
+        .collect();
+    browser
+        && !args
+            .iter()
+            .any(|arg| arg == b"--type" || arg.starts_with(b"--type="))
+        && profiles.len() == 1
+        && profiles[0] == profile
 }
 
-pub(crate) fn validate_browser_launch(profile: &Path, binary: &Path, expected_args: &[String]) -> Result<(), String> {
+pub(crate) fn validate_browser_launch(
+    profile: &Path,
+    binary: &Path,
+    expected_args: &[String],
+) -> Result<(), String> {
     let pid = read_browser_pid(profile).ok_or("managed browser PID is missing")?;
-    let (executable, args) = process_identity(pid).ok_or("managed browser process identity is unavailable")?;
+    let (executable, args) =
+        process_identity(pid).ok_or("managed browser process identity is unavailable")?;
     if !owns_profile(&executable, &args, profile) {
         return Err("managed browser PID no longer owns the profile".into());
     }
     validate_launch_identity(&executable, &args, binary, expected_args)
 }
 
-fn validate_launch_identity(executable: &Path, args: &[Vec<u8>], binary: &Path, expected_args: &[String]) -> Result<(), String> {
-    let actual = executable.canonicalize().map_err(|error| format!("resolve running Chromium executable: {error}"))?;
-    let expected = binary.canonicalize().map_err(|error| format!("resolve requested Chromium executable: {error}"))?;
+fn validate_launch_identity(
+    executable: &Path,
+    args: &[Vec<u8>],
+    binary: &Path,
+    expected_args: &[String],
+) -> Result<(), String> {
+    let actual = executable
+        .canonicalize()
+        .map_err(|error| format!("resolve running Chromium executable: {error}"))?;
+    let expected = binary
+        .canonicalize()
+        .map_err(|error| format!("resolve requested Chromium executable: {error}"))?;
     if actual != expected {
         return Err("managed browser executable differs from the requested executable".into());
     }
-    let expected: Vec<Vec<u8>> = expected_args.iter().map(|arg| arg.as_bytes().to_vec()).collect();
+    let expected: Vec<Vec<u8>> = expected_args
+        .iter()
+        .map(|arg| arg.as_bytes().to_vec())
+        .collect();
     if args.get(1..) != Some(expected.as_slice()) {
         return Err("managed browser launch policy differs from the requested policy; close the warm browser explicitly before changing policy".into());
     }
@@ -267,12 +353,17 @@ fn validate_launch_identity(executable: &Path, args: &[Vec<u8>], binary: &Path, 
 }
 
 fn profile_pid_owned(pid: u32, profile: &Path) -> bool {
-    process_identity(pid).is_some_and(|(executable, args)| owns_profile(&executable, &args, profile))
+    process_identity(pid)
+        .is_some_and(|(executable, args)| owns_profile(&executable, &args, profile))
 }
 
 fn kill_profile_group(pid: u32, profile: &Path) {
-    if !profile_pid_owned(pid, profile) { return; }
-    let Some(group) = i32::try_from(pid).ok().and_then(Pid::from_raw) else { return; };
+    if !profile_pid_owned(pid, profile) {
+        return;
+    }
+    let Some(group) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
+        return;
+    };
     let _ = rustix::process::kill_process_group(group, Signal::TERM);
     std::thread::sleep(Duration::from_secs(2));
     if profile_pid_owned(pid, profile) {
@@ -282,7 +373,10 @@ fn kill_profile_group(pid: u32, profile: &Path) {
 
 /// Enumerate only Chromium browser roots using the exact profile argument.
 pub fn profile_process_commands(profile: &Path) -> Vec<String> {
-    let output = match std::process::Command::new("ps").args(["ax", "-o", "pid="]).output() {
+    let output = match std::process::Command::new("ps")
+        .args(["ax", "-o", "pid="])
+        .output()
+    {
         Ok(output) if output.status.success() => output,
         Ok(output) => {
             tracing::error!(status = %output.status, "enumerate Chromium processes failed");
@@ -293,13 +387,23 @@ pub fn profile_process_commands(profile: &Path) -> Vec<String> {
             return Vec::new();
         }
     };
-    String::from_utf8_lossy(&output.stdout).split_whitespace().filter_map(|pid| {
-        let pid = pid.parse::<u32>().ok()?;
-        let (executable, args) = process_identity(pid)?;
-        if !owns_profile(&executable, &args, profile) { return None; }
-        Some(format!("{pid} {}", args.iter().map(|arg| String::from_utf8_lossy(arg))
-            .collect::<Vec<_>>().join(" ")))
-    }).collect()
+    String::from_utf8_lossy(&output.stdout)
+        .split_whitespace()
+        .filter_map(|pid| {
+            let pid = pid.parse::<u32>().ok()?;
+            let (executable, args) = process_identity(pid)?;
+            if !owns_profile(&executable, &args, profile) {
+                return None;
+            }
+            Some(format!(
+                "{pid} {}",
+                args.iter()
+                    .map(|arg| String::from_utf8_lossy(arg))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ))
+        })
+        .collect()
 }
 
 /// Check whether the tracked browser PID is still alive (signal-0 probe).
@@ -376,7 +480,10 @@ pub(crate) fn force_terminate_profile_processes(profile_dir: &Path, emergency_pi
     if let Some(pid) = tracked_pid.filter(|pid| profile_pid_owned(*pid, profile_dir)) {
         roots.push(pid);
     }
-    if emergency_pid != 0 && profile_pid_owned(emergency_pid, profile_dir) && !roots.contains(&emergency_pid) {
+    if emergency_pid != 0
+        && profile_pid_owned(emergency_pid, profile_dir)
+        && !roots.contains(&emergency_pid)
+    {
         roots.push(emergency_pid);
     }
 
@@ -425,27 +532,45 @@ fn clear_browser_pid(profile_dir: &Path) {
 /// confirming the tracked PID is dead, so a subsequent run can retry if
 /// termination fails.
 pub fn terminate_profile_processes(profile_dir: &Path) {
-    let mut roots: Vec<u32> = profile_process_commands(profile_dir).iter()
-        .filter_map(|command| command.split_whitespace().next()?.parse().ok()).collect();
-    if let Some(pid) = read_browser_pid(profile_dir).filter(|pid| profile_pid_owned(*pid, profile_dir))
-        && !roots.contains(&pid) { roots.push(pid); }
+    let mut roots: Vec<u32> = profile_process_commands(profile_dir)
+        .iter()
+        .filter_map(|command| command.split_whitespace().next()?.parse().ok())
+        .collect();
+    if let Some(pid) =
+        read_browser_pid(profile_dir).filter(|pid| profile_pid_owned(*pid, profile_dir))
+        && !roots.contains(&pid)
+    {
+        roots.push(pid);
+    }
     for pid in roots.iter().copied() {
-        if !profile_pid_owned(pid, profile_dir) { continue; }
+        if !profile_pid_owned(pid, profile_dir) {
+            continue;
+        }
         let descendants = descendant_pids(pid);
         // Interactive LaunchServices browsers may not lead a process group.
-        if rustix::process::getpgid(Pid::from_raw(pid as i32)).ok().map(|p| p.as_raw_pid()) == Some(pid as i32) {
+        if rustix::process::getpgid(Pid::from_raw(pid as i32))
+            .ok()
+            .map(|p| p.as_raw_pid())
+            == Some(pid as i32)
+        {
             kill_profile_group(pid, profile_dir);
         } else {
             if let Some(pid) = Pid::from_raw(pid as i32) {
                 let _ = rustix::process::kill_process(pid, Signal::TERM);
             }
             std::thread::sleep(Duration::from_secs(2));
-            if profile_pid_owned(pid, profile_dir) { kill_process(pid); }
+            if profile_pid_owned(pid, profile_dir) {
+                kill_process(pid);
+            }
         }
-        for descendant in descendants { kill_process(descendant); }
+        for descendant in descendants {
+            kill_process(descendant);
+        }
     }
 
-    if browser_pid_alive(profile_dir) || roots.iter().any(|pid| profile_pid_owned(*pid, profile_dir)) {
+    if browser_pid_alive(profile_dir)
+        || roots.iter().any(|pid| profile_pid_owned(*pid, profile_dir))
+    {
         tracing::error!(profile = %profile_dir.display(), "Chromium survived profile termination");
         return;
     }
@@ -519,20 +644,34 @@ fn walk_for_tracking_files(root: &Path, max_depth: usize, out: &mut Vec<PathBuf>
     }
 }
 
-type CleanupJob = std::sync::Arc<crate::rt::sync::AsyncMutex<Option<std::pin::Pin<Box<crate::rt::BlockingJoinHandle<()>>>>>>;
-static CLEANUP_JOBS: std::sync::Mutex<Vec<(PathBuf, std::sync::Arc<()>, CleanupJob)>> = std::sync::Mutex::new(Vec::new());
+type CleanupJob = std::sync::Arc<
+    crate::rt::sync::AsyncMutex<Option<std::pin::Pin<Box<crate::rt::BlockingJoinHandle<()>>>>>,
+>;
+static CLEANUP_JOBS: std::sync::Mutex<Vec<(PathBuf, std::sync::Arc<()>, CleanupJob)>> =
+    std::sync::Mutex::new(Vec::new());
 
 pub(crate) async fn wait_for_browser_cleanup(profile: &Path) {
-    let jobs: Vec<_> = CLEANUP_JOBS.lock().unwrap().iter()
-        .filter(|(path, _, _)| path == profile).map(|(_, _, job)| job.clone()).collect();
+    let jobs: Vec<_> = CLEANUP_JOBS
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(path, _, _)| path == profile)
+        .map(|(_, _, job)| job.clone())
+        .collect();
     for job in jobs {
         // Keep the lock through completion: concurrent acquirers of this
         // profile must all observe the same cleanup before launching again.
         let mut handle = job.lock().await;
         if let Some(pending) = handle.as_mut()
-            && let Err(error) = pending.as_mut().await { tracing::error!(%error, "browser cleanup worker failed"); }
+            && let Err(error) = pending.as_mut().await
+        {
+            tracing::error!(%error, "browser cleanup worker failed");
+        }
         *handle = None;
-        CLEANUP_JOBS.lock().unwrap().retain(|(_, _, queued)| !std::sync::Arc::ptr_eq(queued, &job));
+        CLEANUP_JOBS
+            .lock()
+            .unwrap()
+            .retain(|(_, _, queued)| !std::sync::Arc::ptr_eq(queued, &job));
     }
 }
 
@@ -543,13 +682,20 @@ pub(crate) struct BrowserChild {
 
 impl BrowserChild {
     pub(crate) fn new(child: std::process::Child, profile: PathBuf) -> Self {
-        Self { child: Some(child), profile }
+        Self {
+            child: Some(child),
+            profile,
+        }
     }
-    pub(crate) fn id(&self) -> u32 { self.child.as_ref().unwrap().id() }
+    pub(crate) fn id(&self) -> u32 {
+        self.child.as_ref().unwrap().id()
+    }
     pub(crate) fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
         self.child.as_mut().unwrap().try_wait()
     }
-    pub(crate) fn into_child(mut self) -> std::process::Child { self.child.take().unwrap() }
+    pub(crate) fn into_child(mut self) -> std::process::Child {
+        self.child.take().unwrap()
+    }
     pub(crate) async fn terminate(self) {
         let profile = self.profile.clone();
         drop(self);
@@ -576,8 +722,13 @@ fn reap_browser(mut child: std::process::Child, profile: PathBuf) {
     let pid = child.id();
     let descendants = descendant_pids(pid);
     kill_process_group(pid);
-    for descendant in descendants { kill_process(descendant); }
-    if let Err(error) = child.wait() { tracing::error!(%error, "reap Chromium child failed"); return; }
+    for descendant in descendants {
+        kill_process(descendant);
+    }
+    if let Err(error) = child.wait() {
+        tracing::error!(%error, "reap Chromium child failed");
+        return;
+    }
     if read_browser_pid(&profile) == Some(pid) {
         // Finish profile cleanup inside the registered reaper so a new
         // launch cannot race old cleanup after acquiring the same profile.
@@ -592,7 +743,10 @@ struct CleanupCompletion(std::sync::Arc<()>);
 
 impl Drop for CleanupCompletion {
     fn drop(&mut self) {
-        CLEANUP_JOBS.lock().unwrap().retain(|(_, token, _)| !std::sync::Arc::ptr_eq(token, &self.0));
+        CLEANUP_JOBS
+            .lock()
+            .unwrap()
+            .retain(|(_, token, _)| !std::sync::Arc::ptr_eq(token, &self.0));
     }
 }
 
@@ -608,8 +762,11 @@ impl Drop for BrowserChild {
                 let _completion = CleanupCompletion(completion_token);
                 reap_browser(child, cleanup_profile);
             });
-            jobs.push((profile, token, std::sync::Arc::new(
-                crate::rt::sync::AsyncMutex::new(Some(Box::pin(job))))));
+            jobs.push((
+                profile,
+                token,
+                std::sync::Arc::new(crate::rt::sync::AsyncMutex::new(Some(Box::pin(job)))),
+            ));
         }
     }
 }
@@ -630,14 +787,29 @@ mod ownership_tests {
         use super::owns_profile;
         use std::path::Path;
         let profile = Path::new("/owned profile");
-        assert!(owns_profile(Path::new("/Applications/Chromium.app/Contents/MacOS/Chromium"),
-            &[b"Chromium".to_vec(), b"--user-data-dir=/owned profile".to_vec()], profile));
-        assert!(!owns_profile(Path::new("/usr/bin/python3"),
-            &[b"--user-data-dir=/owned profile".to_vec()], profile));
-        assert!(!owns_profile(Path::new("/usr/bin/chromium"),
-            &[b"--user-data-dir=/owned profile-personal".to_vec()], profile));
-        assert!(!owns_profile(Path::new("/usr/bin/chromium"),
-            &[b"https://example.test/?profile=/owned profile".to_vec()], profile));
+        assert!(owns_profile(
+            Path::new("/Applications/Chromium.app/Contents/MacOS/Chromium"),
+            &[
+                b"Chromium".to_vec(),
+                b"--user-data-dir=/owned profile".to_vec()
+            ],
+            profile
+        ));
+        assert!(!owns_profile(
+            Path::new("/usr/bin/python3"),
+            &[b"--user-data-dir=/owned profile".to_vec()],
+            profile
+        ));
+        assert!(!owns_profile(
+            Path::new("/usr/bin/chromium"),
+            &[b"--user-data-dir=/owned profile-personal".to_vec()],
+            profile
+        ));
+        assert!(!owns_profile(
+            Path::new("/usr/bin/chromium"),
+            &[b"https://example.test/?profile=/owned profile".to_vec()],
+            profile
+        ));
     }
 
     #[test]
@@ -649,7 +821,11 @@ mod ownership_tests {
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let profile = dir.clone();
         let launch = crate::rt::spawn_blocking(move || {
-            let child = std::process::Command::new("sleep").arg("60").process_group(0).spawn().unwrap();
+            let child = std::process::Command::new("sleep")
+                .arg("60")
+                .process_group(0)
+                .spawn()
+                .unwrap();
             let child = super::BrowserChild::new(child, profile.clone());
             super::save_browser_pid(&profile, child.id());
             started_tx.send(child.id()).unwrap();
@@ -660,7 +836,12 @@ mod ownership_tests {
         drop(launch);
         release_tx.send(()).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !super::CLEANUP_JOBS.lock().unwrap().iter().any(|(profile, _, _)| profile == &dir) {
+        while !super::CLEANUP_JOBS
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(profile, _, _)| profile == &dir)
+        {
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
         }
@@ -673,28 +854,51 @@ mod ownership_tests {
     #[test]
     fn kernel_identity_matches_space_containing_profile_exactly() {
         use std::os::unix::process::CommandExt;
-        let root = std::env::temp_dir().join(format!("shadowdriver-identity-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("shadowdriver-identity-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let binary = root.join("Chromium");
         let source = root.join("browser.c");
-        std::fs::write(&source, "#include <unistd.h>\nint main(void) { char byte; return read(0, &byte, 1) < 0; }\n").unwrap();
-        assert!(std::process::Command::new("cc").arg(&source).arg("-o").arg(&binary)
-            .status().unwrap().success());
+        std::fs::write(
+            &source,
+            "#include <unistd.h>\nint main(void) { char byte; return read(0, &byte, 1) < 0; }\n",
+        )
+        .unwrap();
+        assert!(
+            std::process::Command::new("cc")
+                .arg(&source)
+                .arg("-o")
+                .arg(&binary)
+                .status()
+                .unwrap()
+                .success()
+        );
         let profile = root.join("owned profile");
         std::fs::create_dir_all(&profile).unwrap();
-        let child = std::process::Command::new(&binary).args(["-c", "read value"])
+        let child = std::process::Command::new(&binary)
+            .args(["-c", "read value"])
             .arg(format!("--user-data-dir={}", profile.display()))
-            .stdin(std::process::Stdio::piped()).process_group(0).spawn().unwrap();
+            .stdin(std::process::Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
         let pid = child.id();
         let child = super::BrowserChild::new(child, profile.clone());
         super::save_browser_pid(&profile, pid);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while !super::browser_pid_alive(&profile) {
-            assert!(std::time::Instant::now() < deadline, "kernel did not expose the browser identity");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "kernel did not expose the browser identity"
+            );
             std::thread::yield_now();
         }
         assert!(!super::profile_pid_owned(pid, &root.join("owned")));
-        assert!(super::profile_process_commands(&profile).iter().any(|line| line.starts_with(&format!("{pid} "))));
+        assert!(
+            super::profile_process_commands(&profile)
+                .iter()
+                .any(|line| line.starts_with(&format!("{pid} ")))
+        );
         async_io::block_on(child.terminate());
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -702,20 +906,32 @@ mod ownership_tests {
     #[test]
     fn cancelled_teardown_keeps_waiter_until_child_is_reaped() {
         use std::os::unix::process::CommandExt;
-        let profile = std::env::temp_dir().join(format!("shadowdriver-close-{}", std::process::id()));
+        let profile =
+            std::env::temp_dir().join(format!("shadowdriver-close-{}", std::process::id()));
         std::fs::create_dir_all(&profile).unwrap();
-        let child = std::process::Command::new("sleep").arg("60").process_group(0).spawn().unwrap();
+        let child = std::process::Command::new("sleep")
+            .arg("60")
+            .process_group(0)
+            .spawn()
+            .unwrap();
         let pid = child.id();
         let child = super::BrowserChild::new(child, profile.clone());
         super::save_browser_pid(&profile, pid);
         async_io::block_on(async {
             let mut closing = Box::pin(child.terminate());
-            assert!(futures_lite::future::poll_once(&mut closing).await.is_none(),
-                "teardown must yield while the process worker runs");
+            assert!(
+                futures_lite::future::poll_once(&mut closing)
+                    .await
+                    .is_none(),
+                "teardown must yield while the process worker runs"
+            );
             drop(closing);
             super::wait_for_browser_cleanup(&profile).await;
         });
-        assert!(!super::process_alive(pid), "cancelled teardown lost its reaper");
+        assert!(
+            !super::process_alive(pid),
+            "cancelled teardown lost its reaper"
+        );
         assert!(!profile.join("browser-pid").exists());
         std::fs::remove_dir_all(profile).unwrap();
     }
@@ -723,11 +939,16 @@ mod ownership_tests {
     #[test]
     fn stale_profile_marker_never_signals_unrelated_child() {
         use std::os::unix::process::CommandExt;
-        let profile = std::env::temp_dir().join(format!("shadowdriver-unrelated-{}", std::process::id()));
+        let profile =
+            std::env::temp_dir().join(format!("shadowdriver-unrelated-{}", std::process::id()));
         std::fs::create_dir_all(&profile).unwrap();
-        let mut child = std::process::Command::new("/bin/sh").args(["-c", "read value"])
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", "read value"])
             .arg(format!("{}-personal", profile.display()))
-            .stdin(std::process::Stdio::piped()).process_group(0).spawn().unwrap();
+            .stdin(std::process::Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
         super::save_browser_pid(&profile, child.id());
         super::terminate_profile_processes(&profile);
         let survived = child.try_wait().unwrap().is_none();
@@ -739,31 +960,66 @@ mod ownership_tests {
     #[test]
     fn supported_browser_executable_names_preserve_profile_ownership() {
         let profile = std::path::Path::new("/managed");
-        for name in ["Chromium", "Google Chrome", "Google Chrome Canary", "Microsoft Edge", "Helium",
-            "chrome", "chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "microsoft-edge", "helium"] {
-            assert!(super::owns_profile(std::path::Path::new(name),
-                &[b"--user-data-dir=/managed".to_vec()], profile), "{name}");
+        for name in [
+            "Chromium",
+            "Google Chrome",
+            "Google Chrome Canary",
+            "Microsoft Edge",
+            "Helium",
+            "chrome",
+            "chromium",
+            "chromium-browser",
+            "google-chrome",
+            "google-chrome-stable",
+            "microsoft-edge",
+            "helium",
+        ] {
+            assert!(
+                super::owns_profile(
+                    std::path::Path::new(name),
+                    &[b"--user-data-dir=/managed".to_vec()],
+                    profile
+                ),
+                "{name}"
+            );
         }
-        assert!(!super::owns_profile(std::path::Path::new("Helium Helper"),
-            &[b"--user-data-dir=/managed".to_vec()], profile));
+        assert!(!super::owns_profile(
+            std::path::Path::new("Helium Helper"),
+            &[b"--user-data-dir=/managed".to_vec()],
+            profile
+        ));
     }
 
     #[test]
     fn dropped_child_retires_cleanup_tracking_without_a_waiter() {
         use std::os::unix::process::CommandExt;
-        let profile = std::env::temp_dir().join(format!("shadowdriver-retire-{}", std::process::id()));
+        let profile =
+            std::env::temp_dir().join(format!("shadowdriver-retire-{}", std::process::id()));
         std::fs::create_dir_all(&profile).unwrap();
-        let child = std::process::Command::new("sleep").arg("60").process_group(0).spawn().unwrap();
+        let child = std::process::Command::new("sleep")
+            .arg("60")
+            .process_group(0)
+            .spawn()
+            .unwrap();
         super::save_browser_pid(&profile, child.id());
         drop(super::BrowserChild::new(child, profile.clone()));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            if !super::CLEANUP_JOBS.lock().unwrap().iter().any(|(path, _, _)| path == &profile) { break; }
-            assert!(std::time::Instant::now() < deadline, "completed cleanup was retained");
+            if !super::CLEANUP_JOBS
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(path, _, _)| path == &profile)
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "completed cleanup was retained"
+            );
             std::thread::yield_now();
         }
         assert!(!profile.join("browser-pid").exists());
         std::fs::remove_dir_all(profile).unwrap();
     }
-
 }

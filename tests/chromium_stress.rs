@@ -78,8 +78,8 @@ fn run_stress(pages: usize) -> Result<(), Box<dyn std::error::Error>> {
         let pool = Arc::new(
             Pool::new(BrowserOptions {
                 common: BrowserCommonOptions {
-            instrumentation: shadowdriver::BrowserInstrumentation::InstrumentedCapture,
-            native_compatibility: shadowdriver::NativeCompatibilityMode::Disabled,
+                    instrumentation: shadowdriver::BrowserInstrumentation::InstrumentedCapture,
+                    native_compatibility: shadowdriver::NativeCompatibilityMode::Disabled,
                     identity_mode,
                     headless: true,
                     workers,

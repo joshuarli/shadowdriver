@@ -69,7 +69,10 @@ impl BrowserLaunchPolicy {
     pub fn stable_hash(&self) -> String {
         let mut hash = Sha256::new();
         hash.field(b"schema", b"shadowdriver-launch-policy-v3");
-        hash.field(b"native_compatibility", self.native_compatibility.as_str().as_bytes());
+        hash.field(
+            b"native_compatibility",
+            self.native_compatibility.as_str().as_bytes(),
+        );
         hash.field(b"instrumentation", self.instrumentation.as_str().as_bytes());
         hash.bool_field(b"headless", self.headless);
         hash.bool_field(b"http_only", self.http_only);
@@ -510,7 +513,7 @@ mod tests {
 
     fn policy() -> BrowserLaunchPolicy {
         BrowserLaunchPolicy {
-                instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,
+            instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,
             native_compatibility: crate::NativeCompatibilityMode::Disabled,
             headless: true,
             http_only: false,
@@ -536,12 +539,15 @@ mod tests {
             "7f40a4002e2f0300a39c78c2022a870dee53d6d4d92374d0d36cd773563713b2"
         );
         assert_ne!(emulated.stable_hash(), browser_native.stable_hash());
-        let mut passive=browser_native.clone();
-        passive.instrumentation=crate::BrowserInstrumentation::Passive;
-        assert_ne!(browser_native.stable_hash(),passive.stable_hash());
-        let mut native_compatibility=browser_native.clone();
-        native_compatibility.native_compatibility=crate::NativeCompatibilityMode::Enabled;
-        assert_ne!(browser_native.stable_hash(),native_compatibility.stable_hash());
+        let mut passive = browser_native.clone();
+        passive.instrumentation = crate::BrowserInstrumentation::Passive;
+        assert_ne!(browser_native.stable_hash(), passive.stable_hash());
+        let mut native_compatibility = browser_native.clone();
+        native_compatibility.native_compatibility = crate::NativeCompatibilityMode::Enabled;
+        assert_ne!(
+            browser_native.stable_hash(),
+            native_compatibility.stable_hash()
+        );
     }
 
     #[test]

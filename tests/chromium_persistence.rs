@@ -25,10 +25,8 @@ fn persistent_chromium_close_preserves_reconnect_metadata() -> Result<(), Box<dy
         .await?;
         let _cleanup = PersistentProfile(environment.profile_dir.clone());
 
-        let mut opts = ChromiumSessionOptions::new(
-            environment.binary,
-            environment.profile_dir.clone(),
-        );
+        let mut opts =
+            ChromiumSessionOptions::new(environment.binary, environment.profile_dir.clone());
         opts.persistent = true;
 
         let session = CrawlerSession::ensure_chromium(opts.clone()).await?;
@@ -68,7 +66,10 @@ fn persistent_identity_policy_mismatch_is_rejected() -> Result<(), Box<dyn std::
     let _browser_lock = browser_test_lock();
     async_io::block_on(async {
         let binary = std::path::PathBuf::from(std::env::var("SHADOWDRIVER_CHROMIUM_BINARY")?);
-        for initial in [shadowdriver::BrowserIdentityMode::Emulated, shadowdriver::BrowserIdentityMode::BrowserNative] {
+        for initial in [
+            shadowdriver::BrowserIdentityMode::Emulated,
+            shadowdriver::BrowserIdentityMode::BrowserNative,
+        ] {
             let profile = temp_profile_dir("shadowdriver-policy-reuse");
             let _cleanup = PersistentProfile(profile.clone());
             let mut options = ChromiumSessionOptions::new(binary.clone(), profile.clone());
@@ -87,21 +88,32 @@ fn persistent_identity_policy_mismatch_is_rejected() -> Result<(), Box<dyn std::
                 std::fs::remove_file(&path)?;
                 let missing = CrawlerSession::ensure_chromium(options.clone()).await;
                 std::fs::write(&path, &contents)?;
-                assert!(missing.is_err(), "missing managed metadata was trusted: {marker}");
+                assert!(
+                    missing.is_err(),
+                    "missing managed metadata was trusted: {marker}"
+                );
                 std::fs::write(&path, b"999999999")?;
                 let stale = CrawlerSession::ensure_chromium(options.clone()).await;
                 std::fs::write(&path, &contents)?;
-                assert!(stale.is_err(), "stale managed metadata was trusted: {marker}");
+                assert!(
+                    stale.is_err(),
+                    "stale managed metadata was trusted: {marker}"
+                );
                 assert!(shadowdriver::process::browser_pid_alive(&profile));
             }
             options.identity_mode = if initial == shadowdriver::BrowserIdentityMode::Emulated {
                 shadowdriver::BrowserIdentityMode::BrowserNative
-            } else { shadowdriver::BrowserIdentityMode::Emulated };
+            } else {
+                shadowdriver::BrowserIdentityMode::Emulated
+            };
             let mismatch = CrawlerSession::ensure_chromium(options.clone()).await;
-            assert!(mismatch.is_err(), "a warm browser was reused with a different launch identity");
+            assert!(
+                mismatch.is_err(),
+                "a warm browser was reused with a different launch identity"
+            );
             assert!(shadowdriver::process::browser_pid_alive(&profile));
             let port = std::fs::read_to_string(profile.join("devtools-port"))?;
-            options.control_url = Some(format!("http://127.0.0.1:{}",port.trim()));
+            options.control_url = Some(format!("http://127.0.0.1:{}", port.trim()));
             let external = CrawlerSession::ensure_chromium(options).await?;
             assert!(!external.provenance().await?.launch_policy_verified);
             external.close(false).await;
@@ -113,11 +125,15 @@ fn persistent_identity_policy_mismatch_is_rejected() -> Result<(), Box<dyn std::
 
 #[test]
 #[ignore = "requires the staged native compatibility candidate"]
-fn persistent_native_compatibility_policy_mismatch_is_rejected() -> Result<(), Box<dyn std::error::Error>> {
+fn persistent_native_compatibility_policy_mismatch_is_rejected()
+-> Result<(), Box<dyn std::error::Error>> {
     let _browser_lock = browser_test_lock();
     async_io::block_on(async {
         let binary = std::path::PathBuf::from(std::env::var("SHADOWDRIVER_CHROMIUM_BINARY")?);
-        for initial in [shadowdriver::NativeCompatibilityMode::Disabled, shadowdriver::NativeCompatibilityMode::Enabled] {
+        for initial in [
+            shadowdriver::NativeCompatibilityMode::Disabled,
+            shadowdriver::NativeCompatibilityMode::Enabled,
+        ] {
             let profile = temp_profile_dir("shadowdriver-native-policy-reuse");
             let _cleanup = PersistentProfile(profile.clone());
             let mut options = ChromiumSessionOptions::new(binary.clone(), profile.clone());
@@ -130,16 +146,26 @@ fn persistent_native_compatibility_policy_mismatch_is_rejected() -> Result<(), B
             assert!(same.provenance().await?.launch_policy_verified);
             same.close(false).await;
             drop(same);
-            options.native_compatibility = if initial == shadowdriver::NativeCompatibilityMode::Disabled {
-                shadowdriver::NativeCompatibilityMode::Enabled
-            } else { shadowdriver::NativeCompatibilityMode::Disabled };
-            assert!(CrawlerSession::ensure_chromium(options.clone()).await.is_err());
+            options.native_compatibility =
+                if initial == shadowdriver::NativeCompatibilityMode::Disabled {
+                    shadowdriver::NativeCompatibilityMode::Enabled
+                } else {
+                    shadowdriver::NativeCompatibilityMode::Disabled
+                };
+            assert!(
+                CrawlerSession::ensure_chromium(options.clone())
+                    .await
+                    .is_err()
+            );
             assert!(shadowdriver::process::browser_pid_alive(&profile));
             let port = std::fs::read_to_string(profile.join("devtools-port"))?;
             options.control_url = Some(format!("http://127.0.0.1:{}", port.trim()));
             let external = CrawlerSession::ensure_chromium(options).await;
             if initial == shadowdriver::NativeCompatibilityMode::Disabled {
-                assert!(external.is_err(), "an ignored native compatibility request was accepted");
+                assert!(
+                    external.is_err(),
+                    "an ignored native compatibility request was accepted"
+                );
             } else {
                 let external = external?;
                 assert!(!external.provenance().await?.launch_policy_verified);
