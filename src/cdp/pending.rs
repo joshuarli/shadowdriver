@@ -255,7 +255,6 @@ impl PendingRegistry {
             )));
         }
     }
-
 }
 
 /// Why an entry could not be registered.
@@ -558,5 +557,4 @@ mod tests {
         guards.clear();
         assert_eq!(registry.len(), 0, "clearing the guards releases the bound");
     }
-
 }

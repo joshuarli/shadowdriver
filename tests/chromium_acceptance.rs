@@ -1,7 +1,7 @@
 use std::env;
 use std::error::Error;
-use std::future::Future;
 use std::fs;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -27,10 +27,13 @@ fn staged_chromium_acceptance() -> Result<(), Box<dyn Error>> {
     async_io::block_on(run())
 }
 
-fn acceptance_native_compatibility() -> Result<shadowdriver::NativeCompatibilityMode, Box<dyn Error>> {
+fn acceptance_native_compatibility() -> Result<shadowdriver::NativeCompatibilityMode, Box<dyn Error>>
+{
     match env::var("CHROMIUM_TEST_NATIVE_COMPATIBILITY").as_deref() {
         Ok("enabled") => Ok(shadowdriver::NativeCompatibilityMode::Enabled),
-        Ok("disabled") | Err(env::VarError::NotPresent) => Ok(shadowdriver::NativeCompatibilityMode::Disabled),
+        Ok("disabled") | Err(env::VarError::NotPresent) => {
+            Ok(shadowdriver::NativeCompatibilityMode::Disabled)
+        }
         _ => Err("CHROMIUM_TEST_NATIVE_COMPATIBILITY must be enabled or disabled".into()),
     }
 }
@@ -68,14 +71,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
         _ => None,
     }
     .ok_or("uBlock background page did not appear as an active extension target")?;
-    let core_result = run_browser_checks(
-        &session,
-        &server,
-        &ublock_background,
-    )
-    .await;
+    let core_result = run_browser_checks(&session, &server, &ublock_background).await;
     if let Err(error) = &core_result {
-        eprintln!("fixture origins: main={} frame=opaque data URL", server.base_url());
+        eprintln!(
+            "fixture origins: main={} frame=opaque data URL",
+            server.base_url()
+        );
         eprintln!(
             "loopback requests before failure: {:?}",
             server
@@ -87,7 +88,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
         );
         eprintln!(
             "browser log before cleanup: {}",
-            fs::read_to_string(profile.join("chromium.log")).unwrap_or_else(|read_error| read_error.to_string())
+            fs::read_to_string(profile.join("chromium.log"))
+                .unwrap_or_else(|read_error| read_error.to_string())
         );
         eprintln!("acceptance failure: {error}");
     }
@@ -148,8 +150,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     println!(
         "shadowdriver acceptance passed: product={} revision={} network=loopback-fixture-and-proxy-sink browser_native=first-navigation,reload,new-target,restart,frame,dedicated-worker,shared-worker,service-worker cdp=contexts,console,exception,binding,response-body,interception,screenshot,pdf extensions=mv2,mv3 ublock=local-filter pages=32,64 admission={PAGE_ADMISSION} headed={headed}",
-        provenance.product,
-        provenance.revision
+        provenance.product, provenance.revision
     );
     Ok(())
 }
@@ -165,7 +166,10 @@ async fn run_browser_checks(
         format!("uBlock became ready without EasyList enabled: {ublock_filter_lists:?}"),
     )?;
     let tab = session.new_tab(TabOptions::default()).await?;
-    eprintln!("core: created identity target at {}", server.url("/identity"));
+    eprintln!(
+        "core: created identity target at {}",
+        server.url("/identity")
+    );
     let execution_contexts = Arc::new(Mutex::new(Vec::new()));
     let console_events = Arc::new(Mutex::new(Vec::new()));
     let exception_events = Arc::new(Mutex::new(Vec::new()));
@@ -230,8 +234,10 @@ async fn run_browser_checks(
     let identity = evaluate_identity(&tab).await?;
     let user_agent = verify_identity_surfaces(&identity, &server.requests())?;
     ensure(
-        field_text(field(&identity, "frame").ok_or("frame identity was omitted")?, "messageOrigin")
-            == Some("null"),
+        field_text(
+            field(&identity, "frame").ok_or("frame identity was omitted")?,
+            "messageOrigin",
+        ) == Some("null"),
         "identity frame did not have an opaque cross-origin origin",
     )?;
     ensure(
@@ -266,7 +272,10 @@ async fn run_browser_checks(
         "(async()=>await fetch('/body').then(response=>response.text()))()",
     )
     .await?;
-    ensure(response_text == "campaign-response-body", "local response body mismatch")?;
+    ensure(
+        response_text == "campaign-response-body",
+        "local response body mismatch",
+    )?;
     let response_id = response_request_id(&response_events, "/body")
         .ok_or("CDP did not report the local response request id")?;
     let response = tab
@@ -303,7 +312,9 @@ async fn run_browser_checks(
     }])
     .await?;
     let intercepted = tab
-        .evaluate("(async()=>{try{await fetch('/intercepted.js');return false}catch{return true}})()")
+        .evaluate(
+            "(async()=>{try{await fetch('/intercepted.js');return false}catch{return true}})()",
+        )
         .await?;
     ensure(
         matches!(intercepted, Value::Bool(true)),
@@ -351,7 +362,11 @@ async fn run_browser_checks(
 
     let target = session.new_tab(TabOptions::default()).await?;
     target
-        .navigate(&server.url("/page?index=new-target"), "complete", Duration::from_secs(15))
+        .navigate(
+            &server.url("/page?index=new-target"),
+            "complete",
+            Duration::from_secs(15),
+        )
         .await?;
     let target_identity = evaluate_json(
         &target,
@@ -364,7 +379,9 @@ async fn run_browser_checks(
     )?;
     target.close().await?;
 
-    let gpu = session.command("SystemInfo.getInfo", empty_object()).await?;
+    let gpu = session
+        .command("SystemInfo.getInfo", empty_object())
+        .await?;
     verify_metal_gpu(&gpu, "headless")?;
     println!(
         "browser identity surfaces passed: userAgent={user_agent} requestHeaders=User-Agent,Sec-CH-UA,Sec-CH-UA-Platform reload=true frameOrigin=opaque-data-url workerTypes=dedicated,shared,service"
@@ -423,7 +440,8 @@ async fn wait_for_ublock_ready(
             "JSON.stringify(globalThis.µBlock ? {readyToFilter: globalThis.µBlock.readyToFilter, allReadyAfter: globalThis.µBlock.supportStats?.allReadyAfter, selectedFilterLists: globalThis.µBlock.selectedFilterLists} : {state: 'starting'})",
         )
         .await?;
-        let response_deadline = (Instant::now() + Duration::from_millis(250)).min(readiness_deadline);
+        let response_deadline =
+            (Instant::now() + Duration::from_millis(250)).min(readiness_deadline);
         while Instant::now() < response_deadline {
             if let Some(response) =
                 background_evaluate_response(&responses, target_session, command_id)?
@@ -431,7 +449,9 @@ async fn wait_for_ublock_ready(
                 let value = evaluate_value(&response)?;
                 let status: serde_json::Value = serde_json::from_str(&value)?;
                 last_status = status.to_string();
-                if status.get("readyToFilter").and_then(serde_json::Value::as_bool)
+                if status
+                    .get("readyToFilter")
+                    .and_then(serde_json::Value::as_bool)
                     == Some(true)
                     && status
                         .get("allReadyAfter")
@@ -539,7 +559,11 @@ fn evaluate_value(response: &serde_json::Value) -> Result<String, Box<dyn Error>
         .pointer("/result/result/value")
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned)
-        .ok_or_else(|| failure(format!("uBlock readiness probe returned no value: {response}")))
+        .ok_or_else(|| {
+            failure(format!(
+                "uBlock readiness probe returned no value: {response}"
+            ))
+        })
 }
 
 async fn run_page_wave(
@@ -590,7 +614,10 @@ async fn run_page_wave(
         try_join_all(pages).await?;
         completed += end - first;
     }
-    ensure(completed == count, format!("only {completed} of {count} pages completed"))?;
+    ensure(
+        completed == count,
+        format!("only {completed} of {count} pages completed"),
+    )?;
     println!("page wave passed: pages={count} admission={PAGE_ADMISSION}");
     Ok(())
 }
@@ -624,15 +651,10 @@ async fn run_extension_acceptance(
     )?;
     fs::write(
         extension.join("content.js"),
-        format!(
-            "document.documentElement.dataset.campaignExtension=\"{name}\";"
-        ),
+        format!("document.documentElement.dataset.campaignExtension=\"{name}\";"),
     )?;
 
-    let mut options = ChromiumSessionOptions::new(
-        binary.to_path_buf(),
-        profile.clone(),
-    );
+    let mut options = ChromiumSessionOptions::new(binary.to_path_buf(), profile.clone());
     options.headless = true;
     options.persistent = false;
     options.identity_mode = BrowserIdentityMode::BrowserNative;
@@ -652,13 +674,19 @@ async fn run_extension_acceptance(
         ensure(
             provenance.extensions.len() == 1
                 && provenance.identity_mode == BrowserIdentityMode::BrowserNative,
-            format!("Chromium did not retain the MV{manifest_version} BrowserNative extension policy"),
+            format!(
+                "Chromium did not retain the MV{manifest_version} BrowserNative extension policy"
+            ),
         )?;
         let tab = session.new_tab(TabOptions::default()).await?;
-        tab.navigate(&server.url("/extension"), "complete", Duration::from_secs(15))
-            .await?;
-        let marker = evaluate_text(&tab, "document.documentElement.dataset.campaignExtension")
-            .await?;
+        tab.navigate(
+            &server.url("/extension"),
+            "complete",
+            Duration::from_secs(15),
+        )
+        .await?;
+        let marker =
+            evaluate_text(&tab, "document.documentElement.dataset.campaignExtension").await?;
         ensure(
             marker == name,
             format!("MV{manifest_version} content script did not run; marker={marker:?}"),
@@ -692,13 +720,25 @@ async fn run_headed_acceptance(
     let session = CrawlerSession::ensure_chromium(options).await?;
     let result = async {
         let provenance = session.provenance().await?;
-        ensure(!provenance.headless, "headed launch was recorded as headless")?;
+        ensure(
+            !provenance.headless,
+            "headed launch was recorded as headless",
+        )?;
         let tab = session.new_tab(TabOptions::default()).await?;
-        tab.navigate(&server.url("/page?index=headed"), "complete", Duration::from_secs(15))
-            .await?;
+        tab.navigate(
+            &server.url("/page?index=headed"),
+            "complete",
+            Duration::from_secs(15),
+        )
+        .await?;
         let title = evaluate_text(&tab, "document.title").await?;
-        ensure(title == "shadowdriver-headed", "headed Chromium did not render the local page")?;
-        let gpu = session.command("SystemInfo.getInfo", empty_object()).await?;
+        ensure(
+            title == "shadowdriver-headed",
+            "headed Chromium did not render the local page",
+        )?;
+        let gpu = session
+            .command("SystemInfo.getInfo", empty_object())
+            .await?;
         verify_metal_gpu(&gpu, "headed")?;
         tab.close().await?;
         Ok::<(), Box<dyn Error>>(())
@@ -706,7 +746,9 @@ async fn run_headed_acceptance(
     .await;
     session.close(true).await;
     result?;
-    println!("headed app acceptance passed: visible browser window launched and rendered a local page");
+    println!(
+        "headed app acceptance passed: visible browser window launched and rendered a local page"
+    );
     Ok(())
 }
 
@@ -746,7 +788,10 @@ window.__identityPromise=Promise.all([main,frameIdentity,dedicated,shared,servic
             "/service-worker.js" => {
                 Response::ok("application/javascript", service_worker.as_bytes().to_vec())
             }
-            "/body" => Response::ok("text/plain; charset=utf-8", b"campaign-response-body".to_vec()),
+            "/body" => Response::ok(
+                "text/plain; charset=utf-8",
+                b"campaign-response-body".to_vec(),
+            ),
             "/ads_controller.js" => Response::ok(
                 "application/javascript",
                 b"window.__campaignBlockedScriptLoaded=true;".to_vec(),
@@ -799,16 +844,15 @@ fn isolate_profile_network(profile: &Path, proxy_url: &str) -> Result<(), Box<dy
         ("server", string_value(proxy_url)),
         ("bypass_list", string_value("localhost;127.0.0.1;[::1]")),
     ]);
-    fs::write(
-        preferences,
-        serialize(&object_value(&[("proxy", proxy)])),
-    )?;
+    fs::write(preferences, serialize(&object_value(&[("proxy", proxy)])))?;
     Ok(())
 }
 
 fn html_response(body: String) -> Response {
-    Response::ok("text/html; charset=utf-8", body.into_bytes())
-        .with_header("Accept-CH", "Sec-CH-UA-Platform, Sec-CH-UA-Platform-Version")
+    Response::ok("text/html; charset=utf-8", body.into_bytes()).with_header(
+        "Accept-CH",
+        "Sec-CH-UA-Platform, Sec-CH-UA-Platform-Version",
+    )
 }
 
 fn verify_identity_surfaces(
@@ -819,12 +863,19 @@ fn verify_identity_surfaces(
     let user_agent = field_text(main, "userAgent").ok_or("main frame omitted userAgent")?;
     let platform = field_text(main, "platform").ok_or("main frame omitted platform")?;
     let ua_ch = field(main, "uaCH").ok_or("main frame omitted userAgentData")?;
-    ensure(!matches!(ua_ch, Value::Null), "Chromium omitted User-Agent Client Hints")?;
+    ensure(
+        !matches!(ua_ch, Value::Null),
+        "Chromium omitted User-Agent Client Hints",
+    )?;
     for name in ["frame", "dedicatedWorker", "sharedWorker", "serviceWorker"] {
-        let context = field(identity, name).ok_or_else(|| format!("identity result omitted {name}"))?;
+        let context =
+            field(identity, name).ok_or_else(|| format!("identity result omitted {name}"))?;
         ensure(
             field_text(context, "error").is_none(),
-            format!("BrowserNative identity failed in {name}: {}", serialize(context)),
+            format!(
+                "BrowserNative identity failed in {name}: {}",
+                serialize(context)
+            ),
         )?;
         ensure(
             field_text(context, "userAgent") == Some(user_agent),
@@ -843,7 +894,10 @@ fn verify_identity_surfaces(
         if name == "frame" && field_text(context, "messageOrigin") == Some("null") {
             ensure(
                 matches!(field(context, "uaCH"), Some(Value::Null)),
-                format!("opaque frame unexpectedly exposed UA-CH: {}", serialize(context)),
+                format!(
+                    "opaque frame unexpectedly exposed UA-CH: {}",
+                    serialize(context)
+                ),
             )?;
         } else {
             ensure(
@@ -882,10 +936,12 @@ fn verify_identity_surfaces(
 
 fn verify_metal_gpu(gpu: &Value, launch_mode: &str) -> Result<(), Box<dyn Error>> {
     let gpu_info = field(gpu, "gpu").ok_or("GPU report omitted GPU information")?;
-    let attributes = field(gpu_info, "auxAttributes").ok_or("GPU report omitted auxiliary attributes")?;
+    let attributes =
+        field(gpu_info, "auxAttributes").ok_or("GPU report omitted auxiliary attributes")?;
     let implementation = field_text(attributes, "glImplementationParts")
         .ok_or("GPU report omitted the GL implementation")?;
-    let renderer = field_text(attributes, "glRenderer").ok_or("GPU report omitted the GL renderer")?;
+    let renderer =
+        field_text(attributes, "glRenderer").ok_or("GPU report omitted the GL renderer")?;
     let features = field(gpu_info, "featureStatus").ok_or("GPU report omitted feature status")?;
     let compositing = field_text(features, "gpu_compositing").unwrap_or("unreported");
     let sandboxed = matches!(field(attributes, "sandboxed"), Some(Value::Bool(true)));
@@ -925,14 +981,22 @@ fn stored_event_handler(events: Arc<Mutex<Vec<String>>>) -> EventHandler {
     })
 }
 
-async fn wait_for_event(events: &Arc<Mutex<Vec<String>>>, marker: &str) -> Result<(), Box<dyn Error>> {
+async fn wait_for_event(
+    events: &Arc<Mutex<Vec<String>>>,
+    marker: &str,
+) -> Result<(), Box<dyn Error>> {
     for _ in 0..100 {
-        if event_snapshot(events).iter().any(|event| event.contains(marker)) {
+        if event_snapshot(events)
+            .iter()
+            .any(|event| event.contains(marker))
+        {
             return Ok(());
         }
         async_io::Timer::after(Duration::from_millis(20)).await;
     }
-    Err(failure(format!("CDP did not report event marker {marker:?}")))
+    Err(failure(format!(
+        "CDP did not report event marker {marker:?}"
+    )))
 }
 
 fn event_snapshot(events: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
@@ -962,7 +1026,9 @@ async fn evaluate_identity(tab: &CrawlerTab) -> Result<Value, Box<dyn Error>> {
 async fn evaluate_text(tab: &CrawlerTab, expression: &str) -> Result<String, Box<dyn Error>> {
     match tab.evaluate(expression).await? {
         Value::String(value) => Ok(value),
-        other => Err(failure(format!("JavaScript returned a non-string value: {other:?}"))),
+        other => Err(failure(format!(
+            "JavaScript returned a non-string value: {other:?}"
+        ))),
     }
 }
 
@@ -1075,15 +1141,17 @@ fn staged_passive_automation_has_no_capture_footprint() -> Result<(), Box<dyn Er
     async_io::block_on(async {
         let binary = PathBuf::from(env::var("CHROMIUM_TEST_EXECUTABLE")?);
         let profile = PathBuf::from(env::var("CHROMIUM_TEST_PROFILE")?).join("passive-regression");
-        let fixture = LocalHttpServer::bind_handler(|_| html_response(r#"<!doctype html><script>
+        let fixture = LocalHttpServer::bind_handler(|_| {
+            html_response(r#"<!doctype html><script>
 window.firstObservation={globals:Object.getOwnPropertyNames(window).filter(name=>/^__(grab|shadowdriver)/.test(name)),attachShadow:String(Element.prototype.attachShadow),descriptor:Object.getOwnPropertyDescriptor(Element.prototype,"attachShadow").enumerable};
-</script><div>passive fixture</div>"#.into()));
-        let mut options = ChromiumSessionOptions::new(binary,profile.clone());
+</script><div>passive fixture</div>"#.into())
+        });
+        let mut options = ChromiumSessionOptions::new(binary, profile.clone());
         options.persistent = false;
         options.identity_mode = BrowserIdentityMode::BrowserNative;
         options.native_compatibility = acceptance_native_compatibility()?;
         options.instrumentation = shadowdriver::BrowserInstrumentation::Passive;
-        isolate_profile_network(&profile,&fixture.base_url())?;
+        isolate_profile_network(&profile, &fixture.base_url())?;
         let session = CrawlerSession::ensure_chromium(options).await?;
         let result = async {
             let provenance = session.provenance().await?;
