@@ -662,6 +662,7 @@ async fn run_extension_acceptance(
     options.native_compatibility = acceptance_native_compatibility()?;
     options.stealth = true;
     options.extensions = vec![extension.clone()];
+    options.no_sandbox = env::var("CHROMIUM_TEST_NO_SANDBOX").as_deref() == Ok("1");
     isolate_profile_network(&profile, proxy_url)?;
     let session = match CrawlerSession::ensure_chromium(options).await {
         Ok(session) => session,
@@ -717,6 +718,7 @@ async fn run_headed_acceptance(
     options.identity_mode = BrowserIdentityMode::BrowserNative;
     options.native_compatibility = acceptance_native_compatibility()?;
     options.stealth = true;
+    options.no_sandbox = env::var("CHROMIUM_TEST_NO_SANDBOX").as_deref() == Ok("1");
     isolate_profile_network(&profile, proxy_url)?;
     let session = CrawlerSession::ensure_chromium(options).await?;
     let result = async {
@@ -1152,6 +1154,7 @@ window.firstObservation={globals:Object.getOwnPropertyNames(window).filter(name=
         options.identity_mode = BrowserIdentityMode::BrowserNative;
         options.native_compatibility = acceptance_native_compatibility()?;
         options.instrumentation = shadowdriver::BrowserInstrumentation::Passive;
+        options.no_sandbox = env::var("CHROMIUM_TEST_NO_SANDBOX").as_deref() == Ok("1");
         isolate_profile_network(&profile, &fixture.base_url())?;
         let session = CrawlerSession::ensure_chromium(options).await?;
         let result = async {
