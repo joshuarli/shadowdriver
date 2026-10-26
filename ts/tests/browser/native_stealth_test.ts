@@ -59,7 +59,7 @@ window.fixtureProgress={};const observe=(name,promise)=>promise.then(value=>(fix
       const listener = await node_listen({hostname:"127.0.0.1",port:0});const port=listener.addr.port;listener.close();
       await node_mkdir(`${root}/Default`);
       await node_write_text_file(`${root}/Default/Preferences`,JSON.stringify({proxy:{mode:"fixed_servers",server:`http://127.0.0.1:${main.port}`,bypass_list:"localhost;127.0.0.1;[::1]"}}));
-      const args=[`--user-data-dir=${root}`,`--remote-debugging-port=${port}`,"--no-first-run","--no-default-browser-check","--force-color-profile=srgb","--window-size=1200,800","--no-sandbox","about:blank"];
+      const args=[`--user-data-dir=${root}`,`--remote-debugging-port=${port}`,"--no-first-run","--no-default-browser-check","--force-color-profile=srgb","--window-size=1200,800","--no-sandbox","--use-mock-keychain","about:blank"];
       if(mode!=="headed-base")args.unshift("--headless=new");
       if(mode==="native-automation-control"||mode==="automation-control")args.unshift("--enable-automation");
       if(mode.startsWith("native-"))args.unshift("--native-automation-compatibility");
