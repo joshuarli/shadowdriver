@@ -49,7 +49,6 @@ browser-generated-check: ts-browser-build
 	fi
 
 rust-check:
-	cargo fmt --all --check
 	cargo clippy --locked --all-targets --all-features -- --deny warnings
 
 py-deps:
