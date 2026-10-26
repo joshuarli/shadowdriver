@@ -1,7 +1,7 @@
-.PHONY: lint test build install install-deps install-shims ts-browser-build ts-deps grab-deps ig-deps py-deps \
+.PHONY: lint test test-node build install install-deps install-shims ts-browser-build ts-deps grab-deps ig-deps py-deps \
 	browser-generated-check rust-check rust-test py-test ci ts-check grab-check ig-check ig-site
 
-.NOTPARALLEL: ci test
+.NOTPARALLEL: ci
 
 PNPM ?= pnpm
 PREFIX ?= $(HOME)/.local
@@ -78,7 +78,14 @@ ig-site:
 
 ci: browser-generated-check rust-check rust-test
 
-test: rust-test py-test ts-check grab-check ig-check
+# `test` installs dependencies serially, then fans out to
+# tools/test-parallel.sh: rust, py, and node lanes run side by side with
+# per-lane logs. The node lane stays sequential because grab and ig rebuild
+# the shared ts/dist.
+test: py-deps ts-deps grab-deps ig-deps
+	sh tools/test-parallel.sh
+
+test-node: ts-check grab-check ig-check
 
 build:
 	cargo build

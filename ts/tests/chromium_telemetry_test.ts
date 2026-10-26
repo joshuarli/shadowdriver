@@ -130,7 +130,7 @@ test("pool stats collect CDP targets, process CPU, active-tab memory, and live s
       return;
     }
     if (command.method === "SystemInfo.getProcessInfo") {
-      peer.reply(command, socket, { processInfo: [{ type: "browser", id: 123, cpuTime: 12.5 }] });
+      peer.reply(command, socket, { processInfo: [{ type: "browser", id: 99_999_999, cpuTime: 12.5 }] });
       return;
     }
     if (command.method === "Page.navigate") return;
@@ -160,7 +160,7 @@ test("pool stats collect CDP targets, process CPU, active-tab memory, and live s
       target_id: "target-1", url: "https://example.test/path", heap_used_bytes: 4096, heap_total_bytes: 8192,
       documents: 3, nodes: 5, js_event_listeners: 6,
     }]);
-    equal(stats.processes.map(({ process_type, pid, cpu_time_seconds }) => [process_type, pid, cpu_time_seconds]), [["browser", 123, 12.5]]);
+    equal(stats.processes.map(({ process_type, pid, cpu_time_seconds }) => [process_type, pid, cpu_time_seconds]), [["browser", 99_999_999, 12.5]]);
     assert(stats.open_fd_count === undefined || stats.open_fd_count >= 0);
     assert(stats.cdp.commands_started > 0 && stats.cdp.messages_sent > 0);
 

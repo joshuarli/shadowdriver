@@ -57,6 +57,11 @@
 - Keep all generated work under `.work/` in the repository that owns it; do not require `/Volumes/dev`.
 - The owner authorized one bounded small Chromium build and cache validation after Shadowdriver source checks and the refreshed lock. Wider builds remain sequential and require review of the small-build evidence.
 
+### Owner-decided — 2026-10-26
+
+- The host is macOS, so Linux work is out of scope until a Linux host is in use. Findings and campaigns that target Linux are recorded below and not executed.
+- Performance measurements are out of scope for now but stay recorded. The priority is a high-quality, feature-complete build, not speed or size tuning.
+
 ### Prescribed
 
 - Add a closed BrowserIdentityMode with Emulated and BrowserNative variants. Default to Emulated. Do not infer the mode from the OS, executable filename, Chromium.app path, or CDP URL.
@@ -269,6 +274,52 @@ The timing ranges overlap across modes. The 64-page workload has the widest spre
 
 At the campaign close, run the narrow commands for changed areas first. Run make test once for the shared public API and consumer integration, after browser tests are permitted. It includes Rust, TypeScript, Grab, and IG suites. Do not run unrelated CI or formatters.
 
+## Chromium-build audit (2026-10-26)
+
+An external source review of chromium-build `bf542ca` (grades: build engineering B+, release assurance C−). No GitHub Release existed, so no shipped binary was inspected. The macOS findings below were checked against a fresh clone at `bf542ca`, which descends from the `10bf6a83` recorded above and already carries the `.work/` path policy.
+
+**Scope.** Linux work is out of scope on this macOS host. Performance and size measurements are out of scope for now; keep the records. Workflow edits touch CI, so they wait for an explicit owner request. Commits, pushes, installation, and distribution remain unauthorized.
+
+### Verified macOS findings
+
+| # | Finding | Evidence in `bf542ca` |
+|---|---|---|
+| M1 | The CI workflow builds a mutable branch and publishes a different commit. | `.github/workflows/macos-26-smoke.yml` clones `--branch "$GITHUB_REF_NAME"` and runs `gh release create --target "$GITHUB_SHA"` with no `rev-parse HEAD` comparison. |
+| M2 | CI publishes with acceptance skipped. | The workflow sets `MACOS_SKIP_ACCEPTANCE=1`. `package_bundle` (`scripts/macos_backend.py:3573`) requires only a complete staged candidate with a complete bundle audit, not an accepted `test-staged` record. |
+| M3 | The LLVM pin is a floor. | `select_llvm` (`:736`) accepts any LLVM at or above `MIN_LLVM`, preferring but not requiring 23.1.1. The workflow runs `brew install` and `brew upgrade`. |
+| M4 | `NETWORK_MODE` enforces nothing. | `isolated_environment` (`:458`) only exports `NETWORK_MODE`. `package_bundle` and other offline phases rely on it. |
+| M5 | The Mach-O audit is shallow. | `audit_bundle` (`:3304`) checks symlinks, `otool -L` dependencies, and RPATHs against host paths. It does not check `MH_PIE`, the deployment target, or load commands. |
+| M6 | Signing re-signs every object ad hoc with no entitlements policy. | `sign_bundle` (`:3409`) runs `codesign --force --sign -` per object, records the app's entitlements, and enforces none. Whether `--force` drops entitlements that helpers or V8 need is unknown. |
+| M7 | The workflow is loosely pinned. | Actions use `@v4` tags, and the job holds `contents: write`. |
+
+Not verified: the Linux findings (stale 153 source, ELF hardening, privileged test container, unpinned APKs, Gate D/F staleness). Check them against `scripts/build.py`, `stage-runtime.py`, and `config/*.lock` when Linux work resumes.
+
+### In-scope work
+
+1. **Release gate (M1–M4, M7).**
+   - Compare `git rev-parse HEAD` with `GITHUB_SHA` before compiling and publishing.
+   - Replace the LLVM floor with an exact pinned toolchain identity and no Homebrew install or upgrade. Record Xcode, SDK, linker, Rust, and compiler identities.
+   - Make sealed compilation actually deny network (macOS sandbox profile or equivalent) and fail if it cannot. Keep fetch as the only network phase.
+   - `package` must require a passing `test-staged` record bound to the same fingerprint. Label any CI build that skips acceptance as experimental and never promote it.
+   - Pin actions by commit SHA and scope `contents: write` to the publish step.
+2. **Mach-O audit and signing (M5, M6).** Require `MH_PIE` on executables, check minimum OS and load commands, and add a reviewed entitlements policy. Capture the entitlements of the built helpers before re-signing and confirm they survive. Do not add hardened-runtime flags until native execution proves V8 JIT, the GPU process, and the renderer sandbox still work. Notarization is not required for internal artifacts; state signing status accurately.
+3. **Fingerprint and stale receipts.** Fold source, lock, overlay, toolchain, and effective GN args into the one fingerprint; find what `bundle_fingerprint` (`:3460`) and the candidate manifest omit. Add tests for a stale report, an altered lock, an altered overlay, a wrong source version, and a mismatched toolchain.
+4. **Release manifest and consumer test.** Emit `SHA256SUMS` and a manifest recording commit and tree cleanliness, Chromium and ungoogled versions, lock and overlay digests, toolchain and GN identities, acceptance results, skipped capabilities, and archive and payload digests. Assemble transactionally. After packaging, extract the exact ZIP into a clean, differently named directory and repeat signature, audit, version, and a CDP/PDF/extension/HTTPS smoke from there. Keep the controller in Python stdlib.
+5. **Reproducibility check.** Two independent builds with byte differences classified. This costs two full builds; report the expected cost before starting.
+
+Items 1 and 2 first, since they close real defects. Item 3 may already be partly covered by the `51e713b5` fingerprint match.
+
+### Deferred (recorded, not scheduled)
+
+- Size budgets for the runtime closure, resource packs, fonts, and duplicate libraries.
+- Optimization campaign: ThinLTO, PGO, official-build switches, CFI, and macOS optimization within the Xcode 27 TAPI limit. Benchmarks: cold startup, CDP readiness, 32- and 64-page waves, screenshot and PDF throughput, JavaScript, real-page rendering, RSS, and artifact size. Compare only against a same-version reference, record hardware, GN args, repeats, and spread, and verify any claimed protection in the final binary.
+- Safe Browsing stays a separate privacy decision. The profile sets `safe_browsing_mode=0`; do not restore Google services or telemetry to satisfy a checklist.
+- A read-only comparison of the macOS GN args against Chromium's official release configuration needs no build and can be done at any time.
+
+### Linux (recorded, not executed)
+
+Resume only on a Linux host: a fail-closed ELF auditor on the packaged runtime (PIE, full RELRO, non-executable stack, no text relocations or W+X segments, no glibc), a sandbox audit without weakening it, a non-`--privileged` qualification container, a current Linux source with byte-pinned APKs, repaired Gate D/F and `ensure-source` invalidation, and a relocatable Linux archive qualified by a native workflow.
+
 ## Execution boundary
 
 The owner launched the campaign. Shadowdriver source changes and named focused checks are in scope now. Chromium-build origin refresh, its macOS path-policy update, and lock refresh may proceed in the assigned isolated worktree while Shadowdriver remains the primary delivery. After those inputs and the Shadowdriver code checkpoint are ready, one small source build and cache validation are authorized. Later widened builds and browser/product acceptance remain sequential and evidence-gated. All generated state belongs under `.work/` in its owning repository. Commits, pushes, installation, and distribution remain unauthorized.
@@ -309,5 +360,6 @@ The public Rust option/provenance fields and TypeScript options change. The camp
 - 2026-10-23 — `test-staged` passed on the signed, audited local candidate with 32 pages and one extension, then promoted it under `.work`. Rust BrowserNative identity passed. The TypeScript BrowserNative test first failed because it requested layout-only readiness while asserting screenshot dimensions; it now requests strict screenshot capture, and the full 11-test browser suite passes. Both direct Shadowdriver runs set `SHADOWDRIVER_CHROMIUM_BINARY` to the staged candidate executable.
 - 2026-10-23 — Candidate fingerprint `51e713b5` passed the expanded staged acceptance and the same acceptance from its relocated copy. The candidate package was created under `.work` and was not installed or distributed. Chromium-build's campaign edits remain uncommitted. P4 is complete; gated P5 measurements remain.
 - 2026-10-23 — P5 completed 20 gated Emulated and BrowserNative pairs across 1, 8, 32, and 64 pages on candidate `51e713b5`. All 40 samples passed. Timing ranges overlap, including the noisy 64-page workload, so no mode speedup is claimed. The package remains under `.work` and was not installed or distributed.
+- 2026-10-26 — Recorded an external chromium-build audit. Owner scoped it: Linux work is out of scope on this macOS host, and performance measurements are out of scope for now but recorded; the goal is a high-quality, feature-complete build. See the audit section for the macOS-applicable work.
 - Current accepted campaign revision: Shadowdriver commit `8a0ff28`; chromium-build remains at `10bf6a83` with campaign changes in the working tree. The accepted candidate and package stay under `.work`. Browser-backed smoke must use `SHADOWDRIVER_CHROMIUM_BINARY` pointed at the staged executable, never `/Applications/Chromium.app`.
 

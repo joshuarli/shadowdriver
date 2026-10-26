@@ -16,7 +16,11 @@ both settings and records this narrower acceptance scope.
 - `make ts-check` checks the TypeScript SDK.
 - `make grab-check` checks grab.
 - `make ig-check` checks ig.
-- `make test` runs Rust, the TypeScript SDK, Grab, and IG.
+- `make test` runs the Rust, Python, TypeScript SDK, Grab, and IG suites in
+  three parallel lanes (rust, py, node), each logging to
+  `.work/tmp/test-<lane>.log`. The node lane runs the TypeScript SDK, Grab,
+  and IG checks sequentially because Grab and IG rebuild the shared
+  `ts/dist`.
 - `cargo test --test <name> -- --ignored --nocapture` runs a selected ignored
   browser or stress test when its prerequisites are available.
 
