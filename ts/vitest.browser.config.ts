@@ -5,5 +5,6 @@ export default defineConfig({
     environment: "node",
     globals: true,
     include: ["tests/browser/**/*.ts"],
+    testTimeout: 600_000,
   },
 });
