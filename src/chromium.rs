@@ -812,6 +812,7 @@ pub async fn chromium_startup_environment(
         &extensions,
         options.keep_browser_extensions,
         options.identity_mode,
+        false,
     );
     apply_native_compatibility(
         &mut args,
@@ -4059,6 +4060,7 @@ async fn launch_managed_browser(
                     &extensions,
                     identity_mode,
                     native_compatibility,
+                    false,
                 ),
             }?;
             let pid = child.id();
@@ -4130,6 +4132,7 @@ pub(crate) fn launch_chromium(
     extensions: &[PathBuf],
     identity_mode: crate::BrowserIdentityMode,
     native_compatibility: crate::NativeCompatibilityMode,
+    no_sandbox: bool,
 ) -> Result<Child, String> {
     std::fs::create_dir_all(profile_dir).map_err(|e| format!("create profile dir: {e}"))?;
     if !extensions.is_empty() {
@@ -4143,6 +4146,7 @@ pub(crate) fn launch_chromium(
         extensions,
         false,
         identity_mode,
+        no_sandbox,
     );
     apply_native_compatibility(&mut args, identity_mode, native_compatibility)?;
     launch_chromium_with_args(binary, profile_dir, &args)
@@ -4231,6 +4235,7 @@ fn validate_existing_launch(opts: &Options) -> Result<(), String> {
                 &opts.extensions,
                 false,
                 opts.common.identity_mode,
+                false,
             );
             apply_native_compatibility(
                 &mut args,
@@ -4266,6 +4271,7 @@ pub(crate) fn chromium_args(
     extensions: &[PathBuf],
     keep_browser_extensions: bool,
     identity_mode: crate::BrowserIdentityMode,
+    no_sandbox: bool,
 ) -> Vec<String> {
     chromium_args_for_platform(
         profile_dir,
@@ -4276,6 +4282,7 @@ pub(crate) fn chromium_args(
         keep_browser_extensions,
         identity_mode,
         cfg!(target_os = "macos"),
+        no_sandbox,
     )
 }
 
@@ -4288,6 +4295,7 @@ fn chromium_args_for_platform(
     keep_browser_extensions: bool,
     identity_mode: crate::BrowserIdentityMode,
     is_macos: bool,
+    no_sandbox: bool,
 ) -> Vec<String> {
     let browser_native_macos =
         is_macos && identity_mode == crate::BrowserIdentityMode::BrowserNative;
@@ -4380,6 +4388,9 @@ fn chromium_args_for_platform(
         // The opt-in setting exists for high-cardinality test/benchmark runs;
         // ordinary managed crawls retain Chromium's resource policy.
         args.push(format!("--renderer-process-limit={limit}"));
+    }
+    if no_sandbox {
+        args.push("--no-sandbox".to_string());
     }
     args
 }
@@ -6056,6 +6067,7 @@ mod tests {
             &[],
             false,
             crate::BrowserIdentityMode::Emulated,
+            false,
         );
         assert!(args.contains(&"--headless=new".to_string()));
         assert!(args.contains(&"--remote-debugging-port=9222".to_string()));
@@ -6069,6 +6081,21 @@ mod tests {
     }
 
     #[test]
+    fn test_chromium_args_no_sandbox_opt_in() {
+        let args = chromium_args(
+            Path::new("/tmp/profile"),
+            9222,
+            true,
+            false,
+            &[],
+            false,
+            crate::BrowserIdentityMode::Emulated,
+            true,
+        );
+        assert!(args.iter().any(|arg| arg == "--no-sandbox"));
+    }
+
+    #[test]
     fn browser_native_macos_args_preserve_browser_owned_capabilities() {
         let args = chromium_args_for_platform(
             Path::new("/tmp/profile"),
@@ -6079,6 +6106,7 @@ mod tests {
             false,
             crate::BrowserIdentityMode::BrowserNative,
             true,
+            false,
         );
         for forbidden in [
             "--disable-gpu",
@@ -6099,6 +6127,7 @@ mod tests {
             false,
             crate::BrowserIdentityMode::Emulated,
             true,
+            false,
         );
         for preserved in [
             "--disable-gpu",
@@ -6117,6 +6146,7 @@ mod tests {
             &[],
             false,
             crate::BrowserIdentityMode::BrowserNative,
+            false,
             false,
         );
         for preserved in [
@@ -6262,6 +6292,7 @@ mod tests {
             &extensions,
             false,
             crate::BrowserIdentityMode::Emulated,
+            false,
         );
         assert!(!args.iter().any(|arg| arg == "--disable-extensions"));
         assert!(
@@ -6297,6 +6328,7 @@ mod tests {
             &[],
             true,
             crate::BrowserIdentityMode::Emulated,
+            false,
         );
 
         assert!(args.contains(&"--headless=new".to_string()));

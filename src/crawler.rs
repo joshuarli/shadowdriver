@@ -38,6 +38,7 @@ pub struct ChromiumSessionOptions {
     pub stealth: bool,
     pub viewport_width: u64,
     pub viewport_height: u64,
+    pub no_sandbox: bool,
 }
 
 impl ChromiumSessionOptions {
@@ -55,6 +56,7 @@ impl ChromiumSessionOptions {
             stealth: true,
             viewport_width: DEFAULT_WIDTH,
             viewport_height: DEFAULT_HEIGHT,
+            no_sandbox: false,
         }
     }
 }
@@ -397,6 +399,7 @@ impl CrawlerSession {
                     &opts.extensions,
                     false,
                     opts.identity_mode,
+                    opts.no_sandbox,
                 );
                 crate::chromium::apply_native_compatibility(
                     &mut args,
@@ -494,6 +497,7 @@ impl CrawlerSession {
         let extensions = opts.extensions.clone();
         let identity_mode = opts.identity_mode;
         let native_compatibility = opts.native_compatibility;
+        let no_sandbox = opts.no_sandbox;
         let child = rt::spawn_blocking(move || {
             let child = crate::chromium::launch_chromium(
                 &binary,
@@ -504,6 +508,7 @@ impl CrawlerSession {
                 &extensions,
                 identity_mode,
                 native_compatibility,
+                no_sandbox,
             )?;
             let pid = child.id();
             let child = process::BrowserChild::new(child, profile_dir.clone());

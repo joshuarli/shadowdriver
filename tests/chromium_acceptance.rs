@@ -51,6 +51,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     options.native_compatibility = acceptance_native_compatibility()?;
     options.stealth = true;
     options.extensions = vec![ublock.clone()];
+    options.no_sandbox = env::var("CHROMIUM_TEST_NO_SANDBOX").as_deref() == Ok("1");
     isolate_profile_network(&profile, &proxy_url)?;
 
     let session = CrawlerSession::ensure_chromium(options.clone()).await?;
