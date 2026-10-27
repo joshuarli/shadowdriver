@@ -1,8 +1,3 @@
-// Browser process lifecycle management.
-//
-// Handles port discovery, PID tracking, process-group termination,
-// and deterministic cleanup of managed browser profiles.
-
 use std::fs;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -82,10 +77,12 @@ const RUSAGE_INFO_V2: i32 = 2;
 pub fn process_cpu_time_seconds(pid: u32) -> Option<f64> {
     let pid = i32::try_from(pid).ok()?;
     let mut info = std::mem::MaybeUninit::<RusageInfoV2>::uninit();
+    // SAFETY: `info` is a writable `rusage_info_v2`-sized buffer and `RUSAGE_INFO_V2` selects that struct.
     let result = unsafe { proc_pid_rusage(pid, RUSAGE_INFO_V2, info.as_mut_ptr().cast()) };
     if result != 0 {
         return None;
     }
+    // SAFETY: `proc_pid_rusage` returned 0 after writing a `rusage_info_v2` into `info`.
     let info = unsafe { info.assume_init() };
     Some((info.user_time + info.system_time) as f64 / 1_000_000_000.0)
 }
@@ -101,10 +98,12 @@ pub fn process_rss_bytes(pid: u32) -> Option<u64> {
     let pid = i32::try_from(pid).ok()?;
     let mut info = std::mem::MaybeUninit::<ProcTaskInfo>::uninit();
     let size = i32::try_from(std::mem::size_of::<ProcTaskInfo>()).ok()?;
+    // SAFETY: `info` is a writable `proc_taskinfo` buffer and `size` is that buffer's byte length.
     let result = unsafe { proc_pidinfo(pid, PROC_PIDTASKINFO, 0, info.as_mut_ptr().cast(), size) };
     if result != size {
         return None;
     }
+    // SAFETY: `proc_pidinfo` returned `size_of::<ProcTaskInfo>()`, so `info` is initialized.
     Some(unsafe { info.assume_init() }.resident_size)
 }
 
@@ -145,6 +144,7 @@ fn descendant_pids(root_pid: u32) -> Vec<u32> {
         let mut stack = vec![root_pid as i32];
         let mut buf = vec![0i32; 256];
         while let Some(pid) = stack.pop() {
+            // SAFETY: `buf` holds 256 `i32`s and the size argument is that buffer's byte length.
             let n = unsafe { proc_listchildpids(pid, buf.as_mut_ptr(), buf.len() as i32 * 4) };
             let count = if n <= 0 { 0 } else { n as usize };
             for &child in &buf[..count.min(buf.len())] {
@@ -214,7 +214,7 @@ fn process_identity(pid: u32) -> Option<(PathBuf, Vec<Vec<u8>>)> {
     use std::os::unix::ffi::OsStringExt;
     let pid = i32::try_from(pid).ok()?;
     let mut executable = vec![0u8; 4096];
-    // Both kernel APIs write only within the supplied buffers.
+    // SAFETY: `proc_pidpath` writes at most 4096 bytes into `executable`.
     let size = unsafe { proc_pidpath(pid, executable.as_mut_ptr().cast(), 4096) };
     if size <= 0 {
         return None;
@@ -223,6 +223,7 @@ fn process_identity(pid: u32) -> Option<(PathBuf, Vec<Vec<u8>>)> {
     let mut name = [1, 49, pid]; // CTL_KERN, KERN_PROCARGS2
     let mut data = vec![0u8; 1024 * 1024];
     let mut len = data.len();
+    // SAFETY: `sysctl` writes at most `data.len()` bytes through `old` and updates `len`.
     let status = unsafe {
         sysctl(
             name.as_mut_ptr(),

@@ -310,14 +310,6 @@ struct ChildSessionSetup {
     load_deferred_before_frames: bool,
 }
 
-/// Bring one freshly attached child target up to the parent's render policy.
-///
-/// Runs off the reader task, inside the spawn that the `Target.attachedToTarget`
-/// handler starts, and every step is best-effort: a child that cannot be
-/// configured is left as Chromium made it rather than failing the render that
-/// attached it. `Target.setAutoAttach` is the last setup step that matters for
-/// liveness — `Runtime.runIfWaitingForDebugger` releases a child that was
-/// started paused — so a failure before it is logged and the rest still runs.
 async fn prepare_child_session(
     conn: &Connection,
     child_session: &str,

@@ -12,7 +12,7 @@ both settings and records this narrower acceptance scope.
 
 - `cargo test --locked --workspace` runs Rust unit and integration tests for
   every workspace member that do not require a live Chromium instance.
-- `cd py && uv sync && uv run pytest` runs the Python SDK suite.
+- `cd py && uv sync --locked && uv run --locked maturin develop && uv run --locked pytest tests` runs the Python SDK suite.
 - `make ts-check` checks the TypeScript SDK.
 - `make grab-check` checks grab.
 - `make ig-check` checks ig.

@@ -328,6 +328,7 @@ pub mod sync {
             type Output = Result<T, ()>;
 
             fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+                // SAFETY: `self` is pinned and `Receiver` does not move its channel out of the pin.
                 let this = unsafe { self.get_unchecked_mut() };
                 match unsafe { Pin::new_unchecked(&mut this.0) }.poll_next(cx) {
                     Poll::Ready(Some(value)) => Poll::Ready(Ok(value)),
@@ -418,6 +419,7 @@ impl<T> Future for JoinHandle<T> {
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Self::Output> {
         use std::task::Poll;
+        // SAFETY: `self` is pinned and this poll does not move the task out of the handle.
         let this = unsafe { self.get_unchecked_mut() };
         let task = this.task.as_mut().expect("join handle polled after drop");
         Poll::Ready(Ok(futures_lite::ready!(Pin::new(task).poll(cx))))
@@ -430,6 +432,7 @@ impl<T> Future for BlockingJoinHandle<T> {
     type Output = Result<T, JoinError>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        // SAFETY: `self` is pinned and the oneshot receiver stays in place.
         let this = unsafe { self.get_unchecked_mut() };
         match unsafe { Pin::new_unchecked(&mut this.0) }.poll(cx) {
             Poll::Ready(Ok(value)) => Poll::Ready(Ok(value)),
