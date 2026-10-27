@@ -57,7 +57,10 @@ Managed macOS launches pass `--use-mock-keychain`, which selects Chromium's
 fake Keychain provider. BrowserNative launches keep this flag and omit
 `--disable-gpu`, `--disable-blink-features=AutomationControlled`, and
 `--allow-running-insecure-content`. Other platforms keep the existing launch
-flags. A `ChromiumStartupEnvironment` must use the same mode as its pool; the
+flags. `ChromiumSessionOptions.no_sandbox` defaults to false. Set it to pass
+`--no-sandbox` on a Rust crawler launch. The render pool, the TypeScript SDK,
+and the Python API do not expose that switch. Rust acceptance sets it from
+`CHROMIUM_TEST_NO_SANDBOX=1`. A `ChromiumStartupEnvironment` must use the same mode as its pool; the
 pool rejects mismatches. A pool attached through `control_url` cannot change
 the external browser's launch flags.
 
