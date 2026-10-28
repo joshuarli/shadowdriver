@@ -1,6 +1,6 @@
 # SHD-15: Child target setup failures
 
-Status: draft
+Status: implemented
 
 ## Summary
 
@@ -30,4 +30,6 @@ Should a child that closes before setup finishes count as success? Recommendatio
 
 ## Decision
 
-Pending.
+Adopted: a required child setup command that fails on a live target fails the
+render with a protocol error and closes the target. A target that is already
+gone counts as success.

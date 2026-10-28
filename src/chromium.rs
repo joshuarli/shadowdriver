@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -311,114 +312,256 @@ struct ChildSessionSetup {
 }
 
 async fn prepare_child_session(
+    sessions: &Mutex<FxHashSet<String>>,
     conn: &Connection,
     child_session: &str,
     setup: &ChildSessionSetup,
     document_start_hooks: &[ScriptHook],
-) {
+) -> Result<(), BrowserError> {
     if setup.service_worker {
-        prepare_service_worker_session(conn, child_session, setup).await;
-        return;
+        return prepare_service_worker_session(sessions, conn, child_session, setup).await;
     }
     let session = conn.session(child_session);
-    if let Err(error) = page::methods::Enable::default().send(&session).await {
-        tracing::debug!(%error, "child session page setup failed");
-    }
-    if let Err(error) = runtime::methods::Enable::default().send(&session).await {
-        tracing::debug!(%error, "child session runtime setup failed");
-    }
-    if let Err(error) = network::methods::Enable::default().send(&session).await {
-        tracing::debug!(%error, "child session network setup failed");
-    }
-    if setup.has_network_request_policy
-        && let Err(error) = enable_http_request_interception(conn, child_session).await
-    {
-        tracing::debug!(%error, "child session request interception failed");
+    run_child_setup_command(
+        sessions,
+        child_session,
+        "Page.enable",
+        page::methods::Enable::default().send(&session),
+    )
+    .await?;
+    run_child_setup_command(
+        sessions,
+        child_session,
+        "Runtime.enable",
+        runtime::methods::Enable::default().send(&session),
+    )
+    .await?;
+    run_child_setup_command(
+        sessions,
+        child_session,
+        "Network.enable",
+        network::methods::Enable::default().send(&session),
+    )
+    .await?;
+    if setup.has_network_request_policy {
+        run_child_setup_command(
+            sessions,
+            child_session,
+            "Fetch.enable",
+            enable_http_request_interception(conn, child_session),
+        )
+        .await?;
     }
     if setup.identity_mode == crate::BrowserIdentityMode::Emulated {
-        let _ = network::methods::SetUserAgentOverride::new(setup.user_agent.as_str())
-            .with_accept_language(setup.locale.as_str())
-            .with_platform("MacIntel")
-            .send(&session)
-            .await;
-        let _ = emulation::methods::SetTimezoneOverride::new(setup.timezone_id.as_str())
-            .send(&session)
-            .await;
-        let _ = emulation::methods::SetLocaleOverride::default()
-            .with_locale(setup.locale.as_str())
-            .send(&session)
-            .await;
-    }
-    let _ = target::methods::SetAutoAttach::new(
-        true,
-        setup.load_deferred_before_frames || setup.has_network_request_policy,
-    )
-    .send(&session)
-    .await;
-    let _ = page::methods::AddScriptToEvaluateOnNewDocument::new(crate::document_start_js())
-        .send(&session)
-        .await;
-    for hook in document_start_hooks {
-        let _ = page::methods::AddScriptToEvaluateOnNewDocument::new(&hook.source)
-            .send(&session)
-            .await;
-    }
-    if setup.identity_mode == crate::BrowserIdentityMode::Emulated && setup.stealth {
-        let _ = page::methods::AddScriptToEvaluateOnNewDocument::new(chromium_stealth_js())
-            .send(&session)
-            .await;
-    }
-    let _ = runtime::methods::RunIfWaitingForDebugger::default()
-        .send(&session)
-        .await;
-}
-
-async fn prepare_service_worker_session(
-    conn: &Connection,
-    child_session: &str,
-    setup: &ChildSessionSetup,
-) {
-    let session = conn.session(child_session);
-    if setup.has_network_request_policy
-        && let Err(error) = enable_http_request_interception(conn, child_session).await
-    {
-        tracing::error!(%error, "service worker interception setup failed");
-        return;
-    }
-    let identity_setup = async {
-        if setup.identity_mode == crate::BrowserIdentityMode::Emulated {
+        run_child_setup_command(
+            sessions,
+            child_session,
+            "Network.setUserAgentOverride",
             network::methods::SetUserAgentOverride::new(setup.user_agent.as_str())
                 .with_accept_language(setup.locale.as_str())
                 .with_platform("MacIntel")
-                .send(&session)
-                .await?;
-        }
-        Ok::<(), CdpError>(())
-    };
-    let configuration = rt::try_join4(
-        runtime::methods::Enable::default().send(&session),
-        network::methods::Enable::default().send(&session),
-        identity_setup,
+                .send(&session),
+        )
+        .await?;
+        run_child_setup_command(
+            sessions,
+            child_session,
+            "Emulation.setTimezoneOverride",
+            emulation::methods::SetTimezoneOverride::new(setup.timezone_id.as_str())
+                .send(&session),
+        )
+        .await?;
+        run_child_setup_command(
+            sessions,
+            child_session,
+            "Emulation.setLocaleOverride",
+            emulation::methods::SetLocaleOverride::default()
+                .with_locale(setup.locale.as_str())
+                .send(&session),
+        )
+        .await?;
+    }
+    run_child_setup_command(
+        sessions,
+        child_session,
+        "Target.setAutoAttach",
         target::methods::SetAutoAttach::new(
             true,
             setup.load_deferred_before_frames || setup.has_network_request_policy,
         )
         .send(&session),
+    )
+    .await?;
+    run_child_setup_command(
+        sessions,
+        child_session,
+        "Page.addScriptToEvaluateOnNewDocument",
+        page::methods::AddScriptToEvaluateOnNewDocument::new(crate::document_start_js())
+            .send(&session),
+    )
+    .await?;
+    for hook in document_start_hooks {
+        run_child_setup_command(
+            sessions,
+            child_session,
+            "Page.addScriptToEvaluateOnNewDocument",
+            page::methods::AddScriptToEvaluateOnNewDocument::new(&hook.source).send(&session),
+        )
+        .await?;
+    }
+    if setup.identity_mode == crate::BrowserIdentityMode::Emulated && setup.stealth {
+        run_child_setup_command(
+            sessions,
+            child_session,
+            "Page.addScriptToEvaluateOnNewDocument",
+            page::methods::AddScriptToEvaluateOnNewDocument::new(chromium_stealth_js())
+                .send(&session),
+        )
+        .await?;
+    }
+    run_child_setup_command(
+        sessions,
+        child_session,
+        "Runtime.runIfWaitingForDebugger",
+        runtime::methods::RunIfWaitingForDebugger::default().send(&session),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Whether `error` only means the child target is already gone.
+///
+/// A detach the render has observed drops the session from `sessions` and
+/// fails later commands before they reach the browser. A detach still in
+/// flight surfaces as Chromium's rejection of the unknown session or target.
+/// Either way the child can make no further requests, so setup stops
+/// successfully instead of failing the render.
+fn child_session_gone(
+    sessions: &Mutex<FxHashSet<String>>,
+    child_session: &str,
+    error: &CdpError,
+) -> bool {
+    if !lock_named(sessions, "render.sessions").contains(child_session) {
+        return true;
+    }
+    match error.kind() {
+        CdpErrorKind::SessionClosed | CdpErrorKind::Closed => true,
+        CdpErrorKind::Protocol => {
+            let message = error.message().to_lowercase();
+            message.contains("no session with given id")
+                || message.contains("no target with given id")
+        }
+        _ => false,
+    }
+}
+
+fn child_setup_error(
+    child_session: &str,
+    context: &'static str,
+    error: CdpError,
+) -> BrowserError {
+    let code = error.code();
+    let message = format!("child target {child_session} setup failed during {context}: {error}");
+    match error.kind() {
+        CdpErrorKind::Protocol | CdpErrorKind::Decode | CdpErrorKind::Unsupported => {
+            BrowserError::Protocol {
+                backend: "chromium",
+                message,
+                code,
+            }
+        }
+        _ => BrowserError::ConnectionDead {
+            backend: "chromium",
+            message,
+        },
+    }
+}
+
+async fn run_child_setup_command<T>(
+    sessions: &Mutex<FxHashSet<String>>,
+    child_session: &str,
+    context: &'static str,
+    send: impl Future<Output = Result<T, CdpError>>,
+) -> Result<(), BrowserError> {
+    match send.await {
+        Ok(_) => Ok(()),
+        Err(error) if child_session_gone(sessions, child_session, &error) => Ok(()),
+        Err(error) => Err(child_setup_error(child_session, context, error)),
+    }
+}
+
+async fn prepare_service_worker_session(
+    sessions: &Mutex<FxHashSet<String>>,
+    conn: &Connection,
+    child_session: &str,
+    setup: &ChildSessionSetup,
+) -> Result<(), BrowserError> {
+    let session = conn.session(child_session);
+    if setup.has_network_request_policy {
+        run_child_setup_command(
+            sessions,
+            child_session,
+            "Fetch.enable",
+            enable_http_request_interception(conn, child_session),
+        )
+        .await?;
+    }
+    let identity_setup = async {
+        if setup.identity_mode == crate::BrowserIdentityMode::Emulated {
+            run_child_setup_command(
+                sessions,
+                child_session,
+                "Network.setUserAgentOverride",
+                network::methods::SetUserAgentOverride::new(setup.user_agent.as_str())
+                    .with_accept_language(setup.locale.as_str())
+                    .with_platform("MacIntel")
+                    .send(&session),
+            )
+            .await?;
+        }
+        Ok::<(), BrowserError>(())
+    };
+    let configuration = rt::try_join4(
+        run_child_setup_command(
+            sessions,
+            child_session,
+            "Runtime.enable",
+            runtime::methods::Enable::default().send(&session),
+        ),
+        run_child_setup_command(
+            sessions,
+            child_session,
+            "Network.enable",
+            network::methods::Enable::default().send(&session),
+        ),
+        identity_setup,
+        run_child_setup_command(
+            sessions,
+            child_session,
+            "Target.setAutoAttach",
+            target::methods::SetAutoAttach::new(
+                true,
+                setup.load_deferred_before_frames || setup.has_network_request_policy,
+            )
+            .send(&session),
+        ),
     );
-    let release = runtime::methods::RunIfWaitingForDebugger::default().send(&session);
+    let release = run_child_setup_command(
+        sessions,
+        child_session,
+        "Runtime.runIfWaitingForDebugger",
+        runtime::methods::RunIfWaitingForDebugger::default().send(&session),
+    );
     let (configuration, release) = futures_lite::future::zip(configuration, release).await;
-    if let Err(error) = configuration {
-        tracing::error!(%error, "service worker session setup failed");
-    }
-    if let Err(error) = release {
-        tracing::error!(%error, "service worker startup release failed");
-    }
+    configuration?;
+    release?;
+    Ok(())
 }
 
 async fn enable_http_request_interception(
     conn: &Connection,
     session_id: &str,
-) -> Result<(), BrowserError> {
+) -> Result<(), CdpError> {
     let patterns = vec![
         http_request_pattern("http://*/*"),
         http_request_pattern("https://*/*"),
@@ -427,7 +570,6 @@ async fn enable_http_request_interception(
         .with_patterns(patterns)
         .send(&conn.session(session_id))
         .await
-        .map_err(chromium_protocol_error)
         .map(|_| ())
 }
 
@@ -1806,6 +1948,10 @@ impl Pool {
             contexts
         }));
         let detached_targets = Arc::new(AtomicU64::new(0));
+        let child_setup_error: Arc<Mutex<Option<BrowserError>>> =
+            Arc::new(Mutex::new(None));
+        let child_setup_tasks: Arc<Mutex<Vec<rt::JoinHandle<()>>>> =
+            Arc::new(Mutex::new(Vec::new()));
         let load_deferred_before_frames = policy.load_deferred_before_frames;
         let block_unmatched_http = policy.network_access.block_unmatched_http;
         let blocked_http_url_prefixes = policy.network_access.blocked_http_url_prefixes.clone();
@@ -1897,6 +2043,7 @@ impl Pool {
         };
         let _target_handler = {
             let handler_conn = conn.transport().clone();
+            let browser_conn = conn.clone();
             let sessions = Arc::clone(&sessions);
             let trace = trace.clone();
             let identity_mode = self.opts.common.identity_mode;
@@ -1907,6 +2054,8 @@ impl Pool {
             let common_document_start_hooks =
                 hooks_for_phase(&policy.hooks, HookPhase::DocumentStart);
             let target_contexts = Arc::clone(&target_contexts);
+            let child_setup_error = Arc::clone(&child_setup_error);
+            let child_setup_tasks = Arc::clone(&child_setup_tasks);
             handler_conn.clone().on_event(
                 move |parent_session_id, event: &target::events::AttachedToTarget| {
                     if !tracked_session(&sessions, parent_session_id) {
@@ -1930,6 +2079,7 @@ impl Pool {
                         },
                     );
                     let conn = handler_conn.clone();
+                    let browser_conn = browser_conn.clone();
                     let setup = ChildSessionSetup {
                         service_worker: event.target_info.type_ == "service_worker",
                         identity_mode,
@@ -1941,10 +2091,40 @@ impl Pool {
                         load_deferred_before_frames,
                     };
                     let document_start_hooks = common_document_start_hooks.clone();
-                    rt::spawn(async move {
-                        prepare_child_session(&conn, &child_session, &setup, &document_start_hooks)
-                            .await;
+                    let sessions = Arc::clone(&sessions);
+                    let target_contexts = Arc::clone(&target_contexts);
+                    let child_setup_error = Arc::clone(&child_setup_error);
+                    let task = rt::spawn(async move {
+                        if let Err(error) = prepare_child_session(
+                            &sessions,
+                            &conn,
+                            &child_session,
+                            &setup,
+                            &document_start_hooks,
+                        )
+                        .await
+                        {
+                            {
+                                let mut slot =
+                                    lock_named(&child_setup_error, "render.child_setup_error");
+                                if slot.is_none() {
+                                    *slot = Some(error);
+                                }
+                            }
+                            let target_id = lock_named(
+                                &target_contexts,
+                                "render.target_contexts",
+                            )
+                            .get(&child_session)
+                            .map(|context| context.target_id.clone());
+                            if let Some(target_id) = target_id
+                                && !target_id.is_empty()
+                            {
+                                let _ = close_target(&browser_conn, &target_id).await;
+                            }
+                        }
                     });
+                    lock_named(&child_setup_tasks, "render.child_setup_tasks").push(task);
                 },
             )
         };
@@ -2432,7 +2612,9 @@ impl Pool {
         };
 
         if has_network_request_policy {
-            enable_http_request_interception(conn.transport(), session_id).await?;
+            enable_http_request_interception(conn.transport(), session_id)
+                .await
+                .map_err(chromium_protocol_error)?;
         }
         page::methods::SetLifecycleEventsEnabled::new(true)
             .send(&conn.session(session_id))
@@ -2717,6 +2899,14 @@ impl Pool {
             Vec::new()
         };
         record_stage(diagnostics, RenderStage::NetworkDrain, drain_started);
+        let pending_setup =
+            std::mem::take(&mut *lock_named(&child_setup_tasks, "render.child_setup_tasks"));
+        for task in pending_setup {
+            let _ = task.await;
+        }
+        if let Some(error) = lock_named(&child_setup_error, "render.child_setup_error").take() {
+            return Err(error);
+        }
         let (observations, observations_truncated, total_observation_count) =
             network_observations(&responses, &failures, &collected, &blocked_requests);
         diagnostics.network_observations = observations;
@@ -5699,8 +5889,18 @@ mod tests {
             source: "() => { window.callerHook = true; }".to_owned(),
             failure_policy: crate::HookFailurePolicy::Continue,
         }];
+        let mut live = FxHashSet::default();
+        live.insert("session-child".to_string());
+        let sessions = Mutex::new(live);
         let operation = rt::spawn(async move {
-            prepare_child_session(conn.transport(), "session-child", &setup, &hooks).await;
+            prepare_child_session(
+                &sessions,
+                conn.transport(),
+                "session-child",
+                &setup,
+                &hooks,
+            )
+            .await
         });
         let count = if identity_mode == crate::BrowserIdentityMode::Emulated {
             11
@@ -5721,12 +5921,178 @@ mod tests {
                 peer.reply(id, response).await;
                 commands.push(command);
             }
-            operation.await.expect("child setup task");
+            operation
+                .await
+                .expect("child setup task")
+                .expect("child setup succeeds");
             commands
         });
         transport.close();
         async_io::block_on(transport.closed());
         commands
+    }
+
+    #[test]
+    fn child_session_gone_matches_dead_targets() {
+        let mut live = FxHashSet::default();
+        live.insert("child".to_string());
+        let sessions = Mutex::new(live);
+        assert!(child_session_gone(
+            &sessions,
+            "other",
+            &CdpError::protocol("boom", Some(-32000), None),
+        ));
+        for kind in [CdpErrorKind::SessionClosed, CdpErrorKind::Closed] {
+            assert!(child_session_gone(
+                &sessions,
+                "child",
+                &CdpError::new(kind, "gone"),
+            ));
+        }
+        for message in ["No session with given id", "No target with given id"] {
+            assert!(child_session_gone(
+                &sessions,
+                "child",
+                &CdpError::protocol(message, Some(-32000), None),
+            ));
+        }
+        assert!(!child_session_gone(
+            &sessions,
+            "child",
+            &CdpError::protocol("boom", Some(-32000), None),
+        ));
+        assert!(!child_session_gone(
+            &sessions,
+            "child",
+            &CdpError::new(CdpErrorKind::Timeout, "slow"),
+        ));
+    }
+
+    #[test]
+    fn child_setup_failure_on_live_target_fails_render() {
+        async_io::block_on(async {
+            let peer = FakePeer::start(Handshake::Valid);
+            let conn = CdpConnection::connect(peer.url()).await.unwrap();
+            peer.handshake().await;
+            let transport = conn.transport().clone();
+            let setup = ChildSessionSetup {
+                service_worker: false,
+                identity_mode: crate::BrowserIdentityMode::Emulated,
+                user_agent: "legacy-agent".into(),
+                locale: "en-US".into(),
+                timezone_id: "UTC".into(),
+                stealth: false,
+                has_network_request_policy: true,
+                load_deferred_before_frames: true,
+            };
+            let mut live = FxHashSet::default();
+            live.insert("session-child".to_string());
+            let sessions = Mutex::new(live);
+            let operation = rt::spawn(async move {
+                prepare_child_session(&sessions, conn.transport(), "session-child", &setup, &[])
+                    .await
+            });
+            let request = peer.read_text().await;
+            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            assert_eq!(command["method"], "Page.enable");
+            let id = command["id"].as_u64().expect("command id");
+            peer.reply_error(id, -32000, "boom").await;
+            let result = operation.await.expect("child setup task");
+            let error = result.expect_err("live setup failure must fail the render");
+            assert!(
+                matches!(error, BrowserError::Protocol { .. }),
+                "unexpected error: {error:?}"
+            );
+            let stray = rt::timeout(Duration::from_millis(200), peer.read_text()).await;
+            assert!(stray.is_err(), "failed setup must stop before release");
+            transport.close();
+            transport.closed().await;
+        });
+    }
+
+    #[test]
+    fn child_setup_destroyed_target_succeeds() {
+        async_io::block_on(async {
+            let peer = FakePeer::start(Handshake::Valid);
+            let conn = CdpConnection::connect(peer.url()).await.unwrap();
+            peer.handshake().await;
+            let transport = conn.transport().clone();
+            let setup = ChildSessionSetup {
+                service_worker: false,
+                identity_mode: crate::BrowserIdentityMode::Emulated,
+                user_agent: "legacy-agent".into(),
+                locale: "en-US".into(),
+                timezone_id: "UTC".into(),
+                stealth: true,
+                has_network_request_policy: true,
+                load_deferred_before_frames: true,
+            };
+            let mut live = FxHashSet::default();
+            live.insert("session-child".to_string());
+            let sessions = Mutex::new(live);
+            let operation = rt::spawn(async move {
+                prepare_child_session(&sessions, conn.transport(), "session-child", &setup, &[])
+                    .await
+            });
+            for _ in 0..11 {
+                let request = peer.read_text().await;
+                let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+                let id = command["id"].as_u64().expect("command id");
+                peer
+                    .reply_error(id, -32000, "No session with given id")
+                    .await;
+            }
+            operation
+                .await
+                .expect("child setup task")
+                .expect("destroyed target is not a failure");
+            transport.close();
+            transport.closed().await;
+        });
+    }
+
+    #[test]
+    fn child_setup_detached_session_succeeds() {
+        async_io::block_on(async {
+            let peer = FakePeer::start(Handshake::Valid);
+            let conn = CdpConnection::connect(peer.url()).await.unwrap();
+            peer.handshake().await;
+            let transport = conn.transport().clone();
+            let setup = ChildSessionSetup {
+                service_worker: false,
+                identity_mode: crate::BrowserIdentityMode::Emulated,
+                user_agent: "legacy-agent".into(),
+                locale: "en-US".into(),
+                timezone_id: "UTC".into(),
+                stealth: true,
+                has_network_request_policy: true,
+                load_deferred_before_frames: true,
+            };
+            let mut live = FxHashSet::default();
+            live.insert("session-child".to_string());
+            let sessions = Mutex::new(live);
+            let operation = rt::spawn(async move {
+                prepare_child_session(&sessions, conn.transport(), "session-child", &setup, &[])
+                    .await
+            });
+            let request = peer.read_text().await;
+            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            let id = command["id"].as_u64().expect("command id");
+            peer
+                .send_event(
+                    "Target.detachedFromTarget",
+                    None,
+                    serde_json::json!({"sessionId": "session-child", "targetId": "child"}),
+                )
+                .await;
+            peer.reply_error(id, -32000, "boom").await;
+            operation
+                .await
+                .expect("child setup task")
+                .expect("detached target is not a failure");
+            transport.close();
+            transport.closed().await;
+        });
     }
 
     #[test]
@@ -5746,8 +6112,12 @@ mod tests {
                 has_network_request_policy: false,
                 load_deferred_before_frames: true,
             };
+            let mut live = FxHashSet::default();
+            live.insert("service-worker".to_string());
+            let sessions = Mutex::new(live);
             let operation = rt::spawn(async move {
-                prepare_child_session(conn.transport(), "service-worker", &setup, &[]).await
+                prepare_child_session(&sessions, conn.transport(), "service-worker", &setup, &[])
+                    .await
             });
             let mut pending = Vec::new();
             let mut methods = Vec::new();
@@ -5774,7 +6144,7 @@ mod tests {
                     pending.push(id);
                 }
             }
-            operation.await.unwrap();
+            operation.await.unwrap().unwrap();
             let release = methods
                 .iter()
                 .position(|method| method == "Runtime.runIfWaitingForDebugger")
