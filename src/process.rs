@@ -452,9 +452,34 @@ pub fn kill_process_group(leader_pid: u32) {
 /// Graceful shutdown (SIGTERM + 2 s wait) was already attempted by the
 /// caller, so this sends SIGKILL directly.
 fn kill_stragglers(root_pid: u32) {
-    for pid in descendant_pids(root_pid) {
-        kill_process(pid);
+    for descendant in descendant_processes(root_pid) {
+        kill_descendant_process(&descendant);
     }
+}
+
+struct DescendantProcess {
+    pid: u32,
+    identity: Option<(PathBuf, Vec<Vec<u8>>)>,
+}
+
+fn descendant_processes(root_pid: u32) -> Vec<DescendantProcess> {
+    descendant_pids(root_pid)
+        .into_iter()
+        .map(|pid| DescendantProcess {
+            pid,
+            identity: process_identity(pid),
+        })
+        .collect()
+}
+
+fn kill_descendant_process(descendant: &DescendantProcess) {
+    let Some(expected) = descendant.identity.as_ref() else {
+        return;
+    };
+    if process_identity(descendant.pid).as_ref() != Some(expected) {
+        return;
+    }
+    kill_process(descendant.pid);
 }
 
 fn kill_process(pid: u32) {
@@ -489,10 +514,10 @@ pub(crate) fn force_terminate_profile_processes(profile_dir: &Path, emergency_pi
     }
 
     for root_pid in roots.iter().copied() {
-        let descendants = descendant_pids(root_pid);
+        let descendants = descendant_processes(root_pid);
         kill_profile_group(root_pid, profile_dir);
-        for pid in descendants {
-            kill_process(pid);
+        for descendant in &descendants {
+            kill_descendant_process(descendant);
         }
         // Catch children created while the TERM grace period elapsed.
         kill_stragglers(root_pid);
@@ -547,7 +572,7 @@ pub fn terminate_profile_processes(profile_dir: &Path) {
         if !profile_pid_owned(pid, profile_dir) {
             continue;
         }
-        let descendants = descendant_pids(pid);
+        let descendants = descendant_processes(pid);
         // Interactive LaunchServices browsers may not lead a process group.
         if rustix::process::getpgid(Pid::from_raw(pid as i32))
             .ok()
@@ -564,8 +589,8 @@ pub fn terminate_profile_processes(profile_dir: &Path) {
                 kill_process(pid);
             }
         }
-        for descendant in descendants {
-            kill_process(descendant);
+        for descendant in &descendants {
+            kill_descendant_process(descendant);
         }
     }
 
@@ -721,10 +746,10 @@ pub(crate) fn cleanup_chromium_profile(profile_dir: &Path) {
 
 fn reap_browser(mut child: std::process::Child, profile: PathBuf) {
     let pid = child.id();
-    let descendants = descendant_pids(pid);
+    let descendants = descendant_processes(pid);
     kill_process_group(pid);
-    for descendant in descendants {
-        kill_process(descendant);
+    for descendant in &descendants {
+        kill_descendant_process(descendant);
     }
     if let Err(error) = child.wait() {
         tracing::error!(%error, "reap Chromium child failed");
@@ -989,6 +1014,60 @@ mod ownership_tests {
             &[b"--user-data-dir=/managed".to_vec()],
             profile
         ));
+    }
+
+    #[test]
+    fn verified_descendant_kill_terminates_matching_process() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let descendant = super::DescendantProcess {
+            pid,
+            identity: super::process_identity(pid),
+        };
+        assert!(descendant.identity.is_some());
+        super::kill_descendant_process(&descendant);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if child.try_wait().unwrap().is_some() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "verified descendant survived SIGKILL"
+            );
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn verified_descendant_kill_skips_reused_pid() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let forged = super::DescendantProcess {
+            pid,
+            identity: Some((
+                std::path::PathBuf::from("/reused"),
+                vec![b"reused".to_vec()],
+            )),
+        };
+        super::kill_descendant_process(&forged);
+        let unidentified = super::DescendantProcess {
+            pid,
+            identity: None,
+        };
+        super::kill_descendant_process(&unidentified);
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "a mismatched or missing identity authorized SIGKILL"
+        );
+        child.kill().unwrap();
+        child.wait().unwrap();
     }
 
     #[test]

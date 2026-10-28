@@ -11,15 +11,6 @@ Next: 19
 - **Effort:** M
 - **Design:** [docs/rfc/SHD-15-child-target-setup.md](docs/rfc/SHD-15-child-target-setup.md)
 
-### SHD-16 · P3 · Shutdown SIGKILLs descendant PIDs without a second identity check
-
-- **Area:** Security
-- **Where:** `src/process.rs:721`, `src/process.rs:545`, `ts/src/browser.ts:1615`
-- **Problem:** `reap_browser` and `terminate_profile_processes` snapshot descendant PIDs, then `kill_process_group` waits two seconds, then `kill_process` sends SIGKILL to those PIDs with no further check. The browser root is checked with `profile_pid_owned` before it is signalled. A descendant that exits during the wait frees its PID. macOS `PID_MAX` is 99999, so reuse inside two seconds is uncommon, and a live collision was not executed. TypeScript `kill` already skips SIGKILL unless `ps` still reports the same command. The unconditional Rust SIGKILL is the reachable path on every owned-browser drop.
-- **Recommendation:** Capture each descendant's executable and start time with the PID. Send SIGKILL only when that pair still matches. Drop the PID when it does not.
-- **Fix with:** os-boundaries
-- **Effort:** S
-
 ### SHD-17 · P3 · Rust and TypeScript launch arguments have already diverged
 
 - **Area:** Config
