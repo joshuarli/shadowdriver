@@ -4325,15 +4325,14 @@ fn chromium_args_for_platform(
     };
     args.extend([
         format!("--remote-debugging-port={port}"),
+        "--remote-debugging-address=127.0.0.1".to_string(),
         format!("--user-data-dir={}", profile_dir.display()),
+        "--no-first-run".to_string(),
+        "--no-default-browser-check".to_string(),
     ]);
     if !browser_native_macos {
         args.push("--disable-blink-features=AutomationControlled".to_string());
     }
-    args.extend([
-        "--no-first-run".to_string(),
-        "--no-default-browser-check".to_string(),
-    ]);
     if is_macos {
         args.push("--use-mock-keychain".to_string());
     }
@@ -4356,7 +4355,6 @@ fn chromium_args_for_platform(
         "--disable-sync".to_string(),
         "--force-webrtc-ip-handling-policy=default_public_interface_only".to_string(),
         "--disable-dev-shm-usage".to_string(),
-        "about:blank".to_string(),
     ]);
     if extensions.is_empty() && !keep_browser_extensions {
         args.push("--disable-background-networking".to_string());
@@ -4384,6 +4382,7 @@ fn chromium_args_for_platform(
     if no_sandbox {
         args.push("--no-sandbox".to_string());
     }
+    args.push("about:blank".to_string());
     args
 }
 
@@ -6085,6 +6084,66 @@ mod tests {
             true,
         );
         assert!(args.iter().any(|arg| arg == "--no-sandbox"));
+    }
+
+    #[test]
+    fn chromium_args_match_shared_launch_fixture() {
+        unsafe {
+            std::env::remove_var("SHADOWDRIVER_RENDERER_PROCESS_LIMIT");
+        }
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/chromium_launch_args.json"
+        ))
+        .expect("launch args fixture parses");
+        let profile = Path::new(
+            fixture["profile_dir"]
+                .as_str()
+                .expect("fixture profile_dir"),
+        );
+        let port = fixture["port"].as_u64().expect("fixture port") as u16;
+        let cases = fixture["cases"].as_array().expect("fixture cases");
+        assert!(!cases.is_empty(), "launch args fixture has no cases");
+        for case in cases {
+            let identity = match case["identity_mode"].as_str() {
+                Some("browser_native") => crate::BrowserIdentityMode::BrowserNative,
+                _ => crate::BrowserIdentityMode::Emulated,
+            };
+            let extensions: Vec<std::path::PathBuf> = case["extensions"]
+                .as_array()
+                .expect("fixture extensions")
+                .iter()
+                .map(|extension| {
+                    std::path::PathBuf::from(extension.as_str().expect("extension path"))
+                })
+                .collect();
+            let actual = chromium_args_for_platform(
+                profile,
+                port,
+                case["headless"].as_bool().expect("fixture headless"),
+                case["http_only"].as_bool().expect("fixture http_only"),
+                &extensions,
+                case["keep_browser_extensions"]
+                    .as_bool()
+                    .expect("fixture keep_browser_extensions"),
+                identity,
+                case["platform"].as_str().expect("fixture platform") == "macos",
+                case["no_sandbox"]
+                    .as_bool()
+                    .expect("fixture no_sandbox"),
+            );
+            let expected: Vec<String> = case["args"]
+                .as_array()
+                .expect("fixture args")
+                .iter()
+                .map(|arg| arg.as_str().expect("fixture arg").to_string())
+                .collect();
+            assert_eq!(
+                actual,
+                expected,
+                "launch args diverged for case {}",
+                case["name"].as_str().unwrap_or("?")
+            );
+        }
     }
 
     #[test]

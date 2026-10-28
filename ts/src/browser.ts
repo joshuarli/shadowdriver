@@ -297,7 +297,7 @@ async function allocatePort(): Promise<number> {
   return address.port;
 }
 
-function chromium_args(
+export function chromium_args(
   profileDir: string,
   port: number,
   headless: boolean,

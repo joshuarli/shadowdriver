@@ -11,12 +11,3 @@ Next: 19
 - **Effort:** M
 - **Design:** [docs/rfc/SHD-15-child-target-setup.md](docs/rfc/SHD-15-child-target-setup.md)
 
-### SHD-17 · P3 · Rust and TypeScript launch arguments have already diverged
-
-- **Area:** Config
-- **Where:** `src/chromium.rs:4289`, `ts/src/browser.ts:300`, `src/crawler.rs:41`
-- **Problem:** Each stack builds Chromium's argv by hand, and warm reuse compares that list exactly (`validate_browser_launch` in Rust, `validateManagedLaunch` in TypeScript). They already differ. TypeScript always passes `--remote-debugging-address=127.0.0.1` and puts extension switches before `about:blank`. Rust omits the address switch, appends extension switches and `--no-sandbox` after `about:blank`, and only `ChromiumSessionOptions.no_sandbox` can add `--no-sandbox`. No test compares the two lists. The next flag edit lands on one stack.
-- **Recommendation:** Add one fixture of the shared matrix (platform, headless, identity mode, extensions, `http_only`) and check both builders against it. Keep `no_sandbox` as an explicit Rust-only row, not a silent extra argument.
-- **Fix with:** single-source-of-truth
-- **Effort:** M
-
