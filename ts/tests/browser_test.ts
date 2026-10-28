@@ -664,7 +664,7 @@ test("Tab response_body validates limits and decodes bounded response bytes", as
   } finally { await tab.close(); await browser.close(); await peer.close(); }
 });
 
-test("child locale override failures do not fail the attached browser session", async () => {
+test("child locale override failure on a live target fails the render", async () => {
   const peer = await CdpPeer.start((command, peer, socket) => {
     if (command.method === "Target.setAutoAttach" && command.sessionId === "session-target-1") {
       peer.event(socket, "Target.attachedToTarget", {
@@ -681,9 +681,8 @@ test("child locale override failures do not fail the attached browser session", 
   const tab = await browser.new_tab();
   try {
     await tab._trackChildren({ pauseOnStart: false, configure: async () => {} });
-    await tab._childrenReady();
-    assert(peer.commands.some((command) => command.method === "Target.setAutoAttach" && command.sessionId === "child-session"));
-    assert(!peer.commands.some((command) => command.method === "Target.closeTarget" && command.params.targetId === "child-target"));
+    await rejects(() => tab._childrenReady(), (error) => error instanceof ProtocolError && error.message.includes("Another locale override is already in effect"));
+    assert(peer.commands.some((command) => command.method === "Target.closeTarget" && command.params.targetId === "child-target"));
   } finally { await tab.close(); await browser.close(); await peer.close(); }
 });
 
