@@ -121,6 +121,53 @@ test("Emulated keeps identity and stealth overrides on page and attached child t
   equal(provenance.timezone, "Europe/Paris");
 });
 
+test("child setup failure on a live target fails the render", async () => {
+  const peer = await CdpPeer.start((command, peer, socket) => {
+    if (command.sessionId === "child-session" && command.method === "Network.setUserAgentOverride") {
+      socket.send(JSON.stringify({ id: command.id, error: { code: -32000, message: "boom" } }));
+      return;
+    }
+    if (command.method === "Target.setAutoAttach" && command.sessionId === "session-target-1") {
+      peer.event(socket, "Target.attachedToTarget", {
+        sessionId: "child-session",
+        targetInfo: { targetId: "child-target", type: "iframe", title: "", url: "https://child.example/", attached: true, canAccessOpener: false },
+        waitingForDebugger: false,
+      }, command.sessionId);
+    }
+    peer.respond(command, socket);
+  });
+  const browser = await Browser.connect({ control_url: peer.endpoint, user_agent: "legacy-agent" });
+  try {
+    const tab = await browser.new_tab();
+    await tab._trackChildren({ pauseOnStart: false, configure: async () => {} });
+    await rejects(() => tab._childrenReady(), (error) => error instanceof ProtocolError && error.message.includes("boom"));
+    assert(peer.commands.some((command) => command.method === "Target.closeTarget" && command.params["targetId"] === "child-target"), "failed child was not closed");
+  } finally { await browser.close(); await peer.close(); }
+});
+
+test("child setup on a destroyed target succeeds", async () => {
+  const peer = await CdpPeer.start((command, peer, socket) => {
+    if (command.sessionId === "child-session") {
+      socket.send(JSON.stringify({ id: command.id, error: { code: -32000, message: "No session with given id" } }));
+      return;
+    }
+    if (command.method === "Target.setAutoAttach" && command.sessionId === "session-target-1") {
+      peer.event(socket, "Target.attachedToTarget", {
+        sessionId: "child-session",
+        targetInfo: { targetId: "child-target", type: "iframe", title: "", url: "https://child.example/", attached: true, canAccessOpener: false },
+        waitingForDebugger: false,
+      }, command.sessionId);
+    }
+    peer.respond(command, socket);
+  });
+  const browser = await Browser.connect({ control_url: peer.endpoint, user_agent: "legacy-agent" });
+  try {
+    const tab = await browser.new_tab();
+    await tab._trackChildren({ pauseOnStart: false, configure: async () => {} });
+    await tab._childrenReady();
+  } finally { await browser.close(); await peer.close(); }
+});
+
 test("managed launch arguments use Chromium's mock keychain only on macOS", async () => {
   const root = `${scratchDir}browser-native-launch-${crypto.randomUUID()}`;
   await node_mkdir(scratchDir, { recursive: true });

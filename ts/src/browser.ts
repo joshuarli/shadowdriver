@@ -213,6 +213,16 @@ function hasSystemCode(error: unknown, codes: readonly string[]): boolean {
   return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" && codes.includes(error.code);
 }
 
+// A child that closed before its setup finished can make no further requests.
+// Chromium rejects commands addressed to a destroyed session or target with
+// "No session with given id" / "No target with given id"; a closed connection
+// fails the render elsewhere, so setup treats it as gone too.
+function childTargetGone(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /no (session|target) with given id/i.test(message)
+    || /CDP (connection is closed|connection closed|WebSocket (closed|failed))/.test(message);
+}
+
 function expandHome(path: string): string {
   if (path === "~" || path.startsWith("~/")) {
     const home = process.env.HOME;
@@ -993,29 +1003,43 @@ export class Browser {
 
   async _prepareChild(connection: CdpConnection, sessionId: string, type: string, signal: AbortSignal): Promise<void> {
     const send = <Result>(command: CdpCommand<Result>): Promise<Result> => connection.send(command, sessionId, 30_000, signal);
+    // A child that closed before setup finished can make no further requests,
+    // so its remaining setup stops successfully instead of failing the render.
+    // Chromium rejects commands addressed to a destroyed session or target
+    // with "No session with given id" / "No target with given id".
+    const setup = async <Result>(command: CdpCommand<Result>): Promise<Result | undefined> => {
+      try {
+        return await send(command);
+      } catch (error) {
+        if (childTargetGone(error)) return undefined;
+        throw error;
+      }
+    };
     const emulated = (this.#options.identity_mode ?? BrowserIdentityMode.EMULATED) === BrowserIdentityMode.EMULATED;
     if (type === "service_worker") {
-      const runtimeSetup = send(Runtime.enable());
-      const networkSetup = send(Network.enable({ maxTotalBufferSize: 64 * 1024 * 1024, maxResourceBufferSize: 16 * 1024 * 1024 }));
+      const runtimeSetup = setup(Runtime.enable());
+      const networkSetup = setup(Network.enable({ maxTotalBufferSize: 64 * 1024 * 1024, maxResourceBufferSize: 16 * 1024 * 1024 }));
       const identitySetup = emulated && this.#options.user_agent
-        ? send(Network.setUserAgentOverride({ userAgent: this.#options.user_agent, acceptLanguage: this.#options.locale ?? "en-US" }))
-        : Promise.resolve();
-      const release = send(Runtime.runIfWaitingForDebugger());
+        ? setup(Network.setUserAgentOverride({ userAgent: this.#options.user_agent, acceptLanguage: this.#options.locale ?? "en-US" }))
+        : Promise.resolve(undefined);
+      const release = setup(Runtime.runIfWaitingForDebugger());
       await Promise.all([runtimeSetup, networkSetup, identitySetup, release]);
       return;
     }
-    await send(Runtime.enable()).catch(() => undefined);
-    await send(Network.enable({ maxTotalBufferSize: 64 * 1024 * 1024, maxResourceBufferSize: 16 * 1024 * 1024 })).catch(() => undefined);
-    if (emulated && this.#options.user_agent) await send(Network.setUserAgentOverride({ userAgent: this.#options.user_agent, acceptLanguage: this.#options.locale ?? "en-US" })).catch(() => undefined);
+    if (await setup(Runtime.enable()) === undefined) return;
+    if (await setup(Network.enable({ maxTotalBufferSize: 64 * 1024 * 1024, maxResourceBufferSize: 16 * 1024 * 1024 })) === undefined) return;
+    if (emulated && this.#options.user_agent) {
+      if (await setup(Network.setUserAgentOverride({ userAgent: this.#options.user_agent, acceptLanguage: this.#options.locale ?? "en-US" })) === undefined) return;
+    }
     if (type === "iframe" || type === "page") {
-      await send(Page.enable()).catch(() => undefined);
+      if (await setup(Page.enable()) === undefined) return;
       if (emulated) {
-        await send(Emulation.setLocaleOverride({ locale: this.#options.locale ?? "en-US" })).catch(() => undefined);
-        await send(Emulation.setTimezoneOverride({ timezoneId: this.#options.timezone_id ?? "America/Los_Angeles" })).catch(() => undefined);
-        if (this.#options.stealth ?? true) await send(Page.addScriptToEvaluateOnNewDocument({ source: POOL_STEALTH })).catch(() => undefined);
+        if (await setup(Emulation.setLocaleOverride({ locale: this.#options.locale ?? "en-US" })) === undefined) return;
+        if (await setup(Emulation.setTimezoneOverride({ timezoneId: this.#options.timezone_id ?? "America/Los_Angeles" })) === undefined) return;
+        if ((this.#options.stealth ?? true) && await setup(Page.addScriptToEvaluateOnNewDocument({ source: POOL_STEALTH })) === undefined) return;
       }
       if (this.#options.instrumentation !== BrowserInstrumentation.PASSIVE) {
-        await send(Page.addScriptToEvaluateOnNewDocument({ source: DOCUMENT_START }));
+        await setup(Page.addScriptToEvaluateOnNewDocument({ source: DOCUMENT_START }));
       }
     }
   }
@@ -1347,7 +1371,7 @@ export class Tab {
           await this._sendInSession(session, Target.setAutoAttach({ autoAttach: true, waitForDebuggerOnStart: options.pauseOnStart, flatten: true }));
           if (options.pauseOnStart) await this._sendInSession(session, Runtime.runIfWaitingForDebugger());
         } catch (error) {
-          if (!this.#closed && !this.#signal.aborted && this.#sessions.has(session)) this.#childFailure = error;
+          if (!this.#closed && !this.#signal.aborted && this.#sessions.has(session) && !childTargetGone(error)) this.#childFailure = error;
           await this.#connection.send(Target.closeTarget({ targetId: params.targetInfo.targetId }), undefined, 3000).catch(() => undefined);
         }
       })();
