@@ -1,0 +1,25 @@
+<!doctype html>
+<title>rendering readiness fixture</title>
+<style>
+  .animate-on-scroll { opacity: 0; transform: translateY(24px); }
+  .animate-on-scroll.is-visible { opacity: 1; transform: none; }
+  #never-revealed { opacity: 0; }
+  delayed-card { display: block; color: rgb(1, 2, 3); }
+  #scroll-container { height: 80px; overflow-y: auto; border: 1px solid #123; }
+  #scroll-container .spacer { height: 180px; }
+  #fixture-carousel { width: 240px; height: 80px; overflow: hidden; }
+  #fixture-carousel .flickity-slider { height: 80px; }
+  #fixture-carousel .carousel-cell { width: 240px; height: 80px; }
+</style>
+<main id="rendered">waiting for JavaScript</main>
+<section class="animate-on-scroll" id="revealed">scroll reveal fixture</section>
+<section id="never-revealed">offline finalization fixture</section>
+<delayed-card id="upgraded">waiting for custom element upgrade</delayed-card>
+<div id="closed-widget">waiting for closed shadow root</div>
+<img id="lazy-image" loading="lazy" data-src="/lazy.svg" alt="lazy fixture">
+<div id="scroll-container"><div class="spacer">independently scrollable content</div><img loading="lazy" data-src="/lazy.svg" alt="container lazy fixture"></div>
+<div id="fixture-carousel" class="flickity-viewport"><div class="flickity-slider" style="transform: translate3d(-240px, 0, 0); left: -240px; height: 80px;"><div class="carousel-cell is-selected" style="position:absolute;left:0;transform:translate3d(0,0,0)">selected carousel slide</div><div class="carousel-cell" style="position:absolute;left:240px" aria-hidden="true">inactive carousel slide</div></div></div>
+<section id="closed-modal" style="display:none">closed modal fixture</section>
+<script src="/render.js"></script>
+<p>This deterministic fixture is intentionally verbose enough for the browser capture threshold. It represents a normal page whose meaningful content is completed by JavaScript before grab captures the settled DOM.</p>
+<p>0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789</p>

@@ -1,5 +1,5 @@
-.PHONY: lint test test-node build install install-deps install-shims ts-browser-build ts-deps grab-deps ig-deps py-deps \
-	browser-generated-check rust-check rust-test py-test ci ts-check grab-check ig-check ig-site
+.PHONY: lint test test-node build install install-deps install-shims ts-browser-build ts-deps grab-deps ig-deps grab-ts-deps ig-ts-deps py-deps \
+	browser-generated-check rust-check rust-test py-test ci ts-check grab-check ig-check grab-ts-check ig-ts-check ig-site ig-ts-site
 
 .NOTPARALLEL: ci
 
@@ -7,33 +7,40 @@ PNPM ?= pnpm
 PREFIX ?= $(HOME)/.local
 BIN_DIR ?= $(PREFIX)/bin
 
-lint: ts-deps grab-deps ig-deps
+lint: ts-deps grab-ts-deps ig-ts-deps
 	cargo clippy --all-targets --all-features -- --deny warnings
 	$(PNPM) --dir ts run lint
-	$(PNPM) --dir grab run lint
-	$(PNPM) --dir ig run lint
+	$(PNPM) --dir grab-ts run lint
+	$(PNPM) --dir ig-ts run lint
 
 ts-deps:
 	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir ts install --frozen-lockfile
 
+grab-ts-deps:
+	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir grab-ts install --frozen-lockfile
+
+ig-ts-deps:
+	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir ig-ts install --frozen-lockfile
+
 grab-deps:
-	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir grab install --frozen-lockfile
+	cd grab && uv sync --locked
 
 ig-deps:
-	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir ig install --frozen-lockfile
+	cd ig && uv sync --locked
 
-install-deps:
-	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir ts install --frozen-lockfile
-	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir grab install --frozen-lockfile
-	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir ig install --frozen-lockfile
+install-deps: py-deps grab-deps ig-deps ts-deps grab-ts-deps ig-ts-deps
 
 install-shims:
 	mkdir -p "$(BIN_DIR)"
-	printf '%s\n' '#!/bin/sh' 'case "$$1" in' '  serve) shift; exec $(PNPM) --dir "$(CURDIR)/ig" run serve "$$@" ;;' '  *) exec $(PNPM) --dir "$(CURDIR)/ig" run start "$$@" ;;' 'esac' > "$(BIN_DIR)/ig"
+	printf '%s\n' '#!/bin/sh' 'exec uv run --project "$(CURDIR)/ig" ig "$$@"' > "$(BIN_DIR)/ig"
 	chmod +x "$(BIN_DIR)/ig"
-	printf '%s\n' '#!/bin/sh' 'exec $(PNPM) --dir "$(CURDIR)/grab" run start "$$@"' > "$(BIN_DIR)/grab"
+	printf '%s\n' '#!/bin/sh' 'exec uv run --project "$(CURDIR)/grab" grab "$$@"' > "$(BIN_DIR)/grab"
 	chmod +x "$(BIN_DIR)/grab"
-	@printf 'Installed ig and grab in %s\n' "$(BIN_DIR)"
+	printf '%s\n' '#!/bin/sh' 'case "$$1" in' '  serve) shift; exec $(PNPM) --dir "$(CURDIR)/ig-ts" run serve "$$@" ;;' '  *) exec $(PNPM) --dir "$(CURDIR)/ig-ts" run start "$$@" ;;' 'esac' > "$(BIN_DIR)/ig-ts"
+	chmod +x "$(BIN_DIR)/ig-ts"
+	printf '%s\n' '#!/bin/sh' 'exec $(PNPM) --dir "$(CURDIR)/grab-ts" run start "$$@"' > "$(BIN_DIR)/grab-ts"
+	chmod +x "$(BIN_DIR)/grab-ts"
+	@printf 'Installed ig and grab (Python) plus ig-ts and grab-ts (TypeScript prototype) in %s\n' "$(BIN_DIR)"
 
 install: install-deps install-shims
 
@@ -57,34 +64,50 @@ rust-test: py-deps
 	PATH="$(CURDIR)/py/.venv/bin:$$PATH" cargo test --locked --workspace
 	cargo run --locked -p shadowdriver-cdp-codegen -- check
 
-py-test: py-deps
+py-test: py-deps grab-deps ig-deps
 	cd py && uv run --locked maturin develop && uv run --locked pytest tests
+	cd grab && uv run --locked pytest -q
+	cd ig && uv run --locked pytest -q
 
 ts-check: ts-deps
 	$(PNPM) --dir ts run typecheck
 	$(PNPM) --dir ts run test
 
+grab-ts-check: grab-ts-deps
+	$(PNPM) --dir grab-ts run typecheck
+	$(PNPM) --dir grab-ts run test
+
+ig-ts-check: ig-ts-deps
+	$(PNPM) --dir ig-ts run typecheck
+	$(PNPM) --dir ig-ts run test
+
 grab-check: grab-deps
-	$(PNPM) --dir grab run typecheck
-	$(PNPM) --dir grab run test
+	cd grab && uv run --locked ruff check src tests tools
+	cd grab && uv run --locked ty check
+	cd grab && uv run --locked pytest -q
 
 ig-check: ig-deps
-	$(PNPM) --dir ig run typecheck
-	$(PNPM) --dir ig run test
+	cd ig && uv run --locked ruff check src tests
+	cd ig && uv run --locked ty check
+	cd ig && uv run --locked pytest -q
 
 ig-site:
 	$(MAKE) -C ig build-site
+
+ig-ts-site:
+	$(MAKE) -C ig-ts build-site
 
 ci: browser-generated-check rust-check rust-test
 
 # `test` installs dependencies serially, then fans out to
 # tools/test-parallel.sh: rust, py, and node lanes run side by side with
-# per-lane logs. The node lane stays sequential because grab and ig rebuild
-# the shared ts/dist.
-test: py-deps ts-deps grab-deps ig-deps
+# per-lane logs. The node lane stays sequential because grab-ts and ig-ts rebuild
+# the shared ts/dist. The py lane runs the Python SDK plus the Python grab and
+# ig suites.
+test: py-deps ts-deps grab-deps ig-deps grab-ts-deps ig-ts-deps
 	sh tools/test-parallel.sh
 
-test-node: ts-check grab-check ig-check
+test-node: ts-check grab-ts-check ig-ts-check
 
 build:
 	cargo build

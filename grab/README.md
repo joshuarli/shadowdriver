@@ -1,77 +1,49 @@
 # grab
 
-`grab` captures rendered websites into local folders for offline viewing.
-It uses Chromium through the `shadowdriver` TypeScript SDK. This is a private
-source checkout, not a published package.
+grab captures browser-rendered websites into folders that can be opened offline. Chromium runs each page so JavaScript-built content is present in the captured HTML; grab then removes executable scripts, rewrites resource URLs to local paths, and saves resources fetched by the browser or direct HTTP fallback.
 
-## Requirements
+## Availability
 
-- Node.js 26 and pnpm 12.15.0.
-- A Chromium based browser. Set `SHADOWDRIVER_CHROMIUM_BINARY` or use
-  `--binary` if it is not in a standard location.
-- The local `ts/` SDK package linked as `shadowdriver`.
+This checkout resolves the runtime `shadowdriver` package from the sibling workspace at `../py`; it does not define a standalone install command. The current workspace setup is in [docs/development.md](docs/development.md).
 
-## Install and run
+## Run a crawl
 
-Run `make install` from the repository root. The target installs package
-dependencies and places the `grab` shim under `~/.local/bin`.
-Set `PREFIX` to change the install prefix, or `BIN_DIR` to choose another
-command directory. Add that directory to `PATH` if needed.
+    grab https://example.com
 
-```sh
-make install
-grab https://example.com
-```
+By default, mirrors go under `$GRAB_HOME/.grab`, or `$HOME/.grab` when that variable is unset. The host name determines the mirror directory. Choose a common parent with `-o`:
 
-For CLI help, run `grab --help`. When it starts a managed browser, the first
-run may download uBlock Origin unless `--no-ublock` is set.
+    grab -o ./mirrors https://example.com
 
-## Output and state
+Resume is on by default. Running the command again resumes unfinished work from `<mirror>/_grab/state.db`; completed pages and assets are reused.
 
-The default output parent is `$GRAB_HOME/.grab`, or `$HOME/.grab` when
-`GRAB_HOME` is unset. `--out DIR` selects another parent. Each seed is written
-under a subdirectory named for its host, such as `$HOME/.grab/example.com`.
+## Concurrency
 
-Each site directory contains mirrored files and `_grab/state.db` for crawl
-state. `--update`, `--full-update`, and `--retry-failed` require persistent
-state. The final integrity report is written to
-`_grab/diagnostics/integrity.json`.
+Worker counts are per website. Defaults are 4 page workers, 2 browser pages, and 8 asset workers. Supplying `-j N` sets page workers and browser pages to N and asset workers to 4N unless you override them. Multiple websites run concurrently in one invocation and share one Chromium process.
 
-Use `--update` to re-render captured pages, `--full-update` with `--update` to
-also refresh existing assets. Persistent runs retry failures below the
-configured attempt limit; `--retry-failed` explicitly requeues failures even
-after they reach that limit while retaining their failure evidence. These
-options require persistent state.
+    grab -j 8 --browser-pages 2 --asset-workers 16 https://a.example https://b.example
 
-## Inspect a mirror
+Use the defaults first. Browser rendering and target-site rate limits often constrain useful concurrency.
 
-```sh
-pnpm run start -- check "$HOME/.grab/example.com"
-pnpm run start -- status "$HOME/.grab/example.com"
-pnpm run start -- explain "$HOME/.grab/example.com" https://example.com/
-pnpm run start -- diff "$HOME/.grab/example.com" ./previous-copy
-```
+## Mirror contents and updates
 
-`check` reports broken local references. `status` shows page and asset counts;
-`explain` looks up one capture manifest entry; `diff` compares two mirror
-directories. Use `check --include-remote-links` to include remote resource and
-navigation references.
+Grab follows in-scope links, can seed pages from sitemaps, and can respect `robots.txt` when `--robots` is set. The rewriter removes scripts, event-handler attributes, and unsafe JavaScript URLs. The built-in finalization may replace referenced JPEG or PNG files with smaller WebP files and writes an integrity report to `_grab/diagnostics/integrity.json`.
 
-`diff --check` fails only when entries are added, removed, or changed. File
-comparison includes captured assets under `_grab` while excluding state and
-diagnostic files, and compares their current bytes.
+Use `--update` to re-render previously captured HTML pages and discover new links. Existing assets are reused when present. Add `--full-update` to fetch existing assets again. Updates do not delete pages or assets that are no longer referenced.
 
-## Limitations
+Useful limits and controls include `--max-pages`, `--max-depth`, `--max-runtime`, `--single`, `--subdomains`, `--no-sitemap`, `--no-scroll`, `--cookies FILE`, and `--timeout SECS`. Scrolling is on by default. See [the CLI guide](docs/cli.md) for their semantics and the full command list.
 
-With `--robots`, disallowed pages and directly scheduled linked assets are
-excluded from crawler requests; page scripts and browser preloads may still
-request disallowed URLs. Robots and sitemap response bodies have byte limits.
-Saved HTML removes scripts and event-handler attributes and neutralizes unsafe
-JavaScript URLs.
+## Inspect or compare mirrors
 
-## Investigations
+- `grab status <root>` summarizes persisted crawl state.
+- `grab check <root>` audits local visual resources without starting Chromium or reading crawl state.
+- `grab explain <root> <url-or-key>` explains a resource decision.
+- `grab verify <root>` replays pages offline in Chromium.
+- `grab diff <old-root> <new-root>` compares two mirrors.
 
-- [CloudFront access-denied investigation](CLOUDFRONT.md)
-- [Helium browser investigation](HELIUM.md)
+See [troubleshooting](docs/debugging.md) for diagnosis and [capture evidence](docs/evidence.md) for the persisted audit data.
 
-**License:** MIT. See [../LICENSE](../LICENSE).
+For help, start with the troubleshooting guide or report a reproducible issue in the [GitHub issue tracker](https://github.com/joshuarli/grab/issues).
+
+## License
+
+The project metadata declares the MIT license. This checkout does not include a license text file.

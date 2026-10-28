@@ -3,10 +3,11 @@
 #
 # Lanes:
 #   rust  `make rust-test`  (cargo workspace tests + codegen check)
-#   py    `make py-test`    (maturin develop + pytest)
-#   node  `make test-node`  (ts, grab, ig checks, kept sequential: grab and
-#                            ig rebuild the shared ts/dist, so running them
-#                            side by side races concurrent tsc emits)
+#   py    `make py-test`    (Python SDK maturin develop + pytest, plus Python
+#                            grab and ig suites)
+#   node  `make test-node`  (ts, grab-ts, ig-ts checks, kept sequential:
+#                            grab-ts and ig-ts rebuild the shared ts/dist, so
+#                            running them side by side races concurrent tsc emits)
 #
 # Each lane streams to .work/tmp/test-<lane>.log. While lanes run, the
 # terminal shows only this script's own lines. Afterwards, failing lanes

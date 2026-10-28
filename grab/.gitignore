@@ -1,2 +1,13 @@
-node_modules/
-.deno.types.d.ts
+target
+e2e/__pycache__/
+shopstoriedobjects.com*
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+*.egg-info/
+
+# Chromium profile directories created by tests next to fixtures.
+_profile/

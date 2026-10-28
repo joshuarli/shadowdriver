@@ -1,12 +1,27 @@
-# ig
+# Instagram scraper
 
-- Node.js owns TypeScript execution; pnpm owns dependencies, scripts, and lockfiles.
-- Use strict TypeScript and Effect 4 for browser lifetime and fallible asynchronous boundaries.
-- Shadowdriver is the generic browser SDK; Instagram selectors and policy belong here.
-- Never use personal browser profiles. The default profile is isolated for ig.
-- Preserve SQLite compatibility, collection scope, inferred media paths, atomic saves, and global rate-limit shutdown.
-- Browser snippets in src/browser_scripts run as classic scripts through Tab.evaluate.
-- Do not add dependencies or run formatters, linters, tests, or stress gates without an explicit request.
-- Do not commit or push unless explicitly requested.
-- Read [README.md](README.md) for user commands and archive behavior.
-- Find package test and check commands in [the repository testing guide](../docs/testing.md).
+Headless Instagram archiver CLI using SQLite and Shadowdriver.
+
+Setup/build: `make sync`; build the archive with `uv run ig build`; serve it with `make site`.
+Checks: `uv run ruff check src tests`, `uv run ty check`, `uv run pytest -q`.
+
+## Invariants
+
+- Keep Chromium in Shadowdriver's isolated managed profile; `ig kill` must not stop personal browser windows.
+- Keep Instagram selectors, request policy, media selection, and persistence in this repo; Shadowdriver owns generic browser and CDP behavior.
+- Keep saved and normal membership separate through `profile_post.saved`.
+- Use `is_done()` to determine whether a scoped post has metadata and all media files.
+- Serialize concurrent downloader SQLite writes and stop queued work on HTTP 429.
+- Use authenticated `/api/v1/` endpoints; do not restore retired `/graphql/query` requests.
+
+## Topic docs
+
+- User installation, commands, options, and output: [README](README.md).
+- Module ownership and boundaries: [architecture](docs/architecture.md).
+- Browser lifecycle and fingerprint expectations: [browser](docs/browser.md).
+- Profile and saved-post scans and downloads: [profile workflow](docs/profile-workflow.md).
+- Database, memberships, and media paths: [storage](docs/storage.md).
+- Authenticated Instagram web APIs: [web API](docs/web-api.md).
+- Direct post scraping and media selection: [scraping](docs/scraping.md).
+- Video resolution and save fallbacks: [video](docs/video.md).
+- Static archive generation and serving: [archive site](docs/archive-site.md).

@@ -1,0 +1,12 @@
+:root { color: #242424; background: #f8f7f4; font-family: ui-sans-serif, system-ui, sans-serif; }
+body { margin: 0; background: #f8f7f4 url("grid.webp") repeat; }
+a { color: #9b1c31; text-decoration-thickness: 1px; }
+.publication-header { display: flex; gap: 1rem; align-items: center; justify-content: space-between; padding: 1rem 5vw; background: #fff; border-bottom: 1px solid #ddd; }
+.wordmark { font-size: 1.3rem; font-weight: 750; color: #242424; text-decoration: none; }
+nav { display: flex; gap: 1rem; } main { max-width: 920px; margin: 0 auto; padding: 2rem 1rem 4rem; }
+.hero, .post, .static-page, .archive-list article { background: #fff; padding: 1.5rem; border: 1px solid #e2dfd9; }
+.hero img, .post img { width: 100%; height: auto; display: block; margin: 1rem 0; }
+.post-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-top: 1rem; }
+.post-grid article { padding: 1rem; background: #fff; border: 1px solid #e2dfd9; }.post-grid img { width: 100%; height: auto; }
+.archive-list { display: grid; gap: 1rem; }.eyebrow, .byline { color: #686868; }.subtitle { font-size: 1.2rem; }.callout, blockquote { padding: 1rem; border-left: 4px solid #9b1c31; background: #f5eeee; }
+th, td { border: 1px solid #ddd; padding: .5rem; text-align: left; }

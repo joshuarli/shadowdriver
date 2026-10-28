@@ -1,0 +1,71 @@
+[build-system]
+requires = ["uv_build"]
+build-backend = "uv_build"
+
+[project]
+name = "instagram"
+version = "0.1.0"
+requires-python = ">=3.15"
+dependencies = ["uvloop>=0.22.1", "websockets>=16.0", "shadowdriver"]
+
+[tool.uv.sources]
+shadowdriver = { path = "../py" }
+
+[project.scripts]
+ig = "instagram.cli:run"
+
+[tool.ty.environment]
+root = ["src"]
+
+[tool.ty.src]
+include = ["src"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+# Python 3.14 deprecates policy-era asyncio APIs. Current uvloop/pytest-asyncio
+# integration still uses an EventLoopPolicy to run tests under uvloop, and
+# stdlib asyncio.to_thread() currently trips uvloop's deprecated coroutine check
+# internally. Keep these filters narrow so unrelated deprecations still surface.
+filterwarnings = [
+  "ignore:'asyncio\\.AbstractEventLoopPolicy' is deprecated and slated for removal in Python 3\\.16:DeprecationWarning:uvloop",
+  "ignore:'asyncio\\.iscoroutinefunction' is deprecated and slated for removal in Python 3\\.16; use inspect\\.iscoroutinefunction\\(\\) instead:DeprecationWarning:asyncio\\.threads",
+]
+
+[tool.ruff]
+target-version = "py315"
+line-length = 120
+src = ["src"]
+
+[tool.ruff.lint]
+select = [
+  "F",
+  "E",
+  "W",
+  "I",
+  "N",
+  "UP",
+  "B",
+  "A",
+  "SIM",
+  "RUF",
+  "PT",
+  "RET",
+  "PIE",
+  "C4",
+  "T20",
+  "TCH",
+  "PERF",
+  "FURB",
+]
+ignore = ["E501", "SIM105", "T201", "RET505", "SIM108", "TCH", "RUF003", "RUF002"]
+
+[dependency-groups]
+dev = [
+  "pytest>=9.0.3",
+  "pytest-asyncio>=1.3.0",
+  "ruff>=0.16",
+  "ty",
+  "maturin>=1.9,<2",
+  "joshuarli-pytest-parallel>=0.2.0",
+]
