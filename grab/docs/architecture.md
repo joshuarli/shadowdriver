@@ -1,51 +1,50 @@
 # Architecture
 
-`src/main.ts` dispatches the CLI commands. `src/cli.ts` parses arguments and
-`src/config.ts` holds crawl defaults. `src/coordinator.ts` creates one shared
-Chromium pool for the invocation, runs a `Cloner` for each seed, and closes
-the pool through Effect's acquire/use/release scope. The coordinator exposes a
-Promise API; `src/effect.ts` adapts fallible Promise operations to Effect.
+grab is a Python command-line application. It owns crawl policy, URL mapping, persistence, rewriting, and mirror output. The sibling shadowdriver package owns Chromium startup and browser rendering.
 
-`Cloner` schedules page and asset work. `Downloader` reuses browser-captured
-response bodies when available and falls back to HTTP. The HTML and CSS
-rewriters in `src/asset/` map resource references into the mirror. Crawl keys
-omit URL fragments; rewritten references retain them so in-page destinations
-continue to work.
+## Crawl flow
 
-Each site uses `_grab/state.db` for its queues and capture manifest. Pending
-rows remain durable until their worker reaches a terminal state. Completion
-and manifest publication share a transaction, and opening older state repairs
-missing manifest rows for completed resources. Narrow update rejections retain
-the prior completed page state so a later wider update can admit it. A
-version 1 database upgrades to version 2 in one transaction. Existing browser
-sessions receive `identity_mode = 'emulated'`, and all crawl and audit rows are
-preserved. A crawl removes and recreates other unsupported versions. The
-finalization pass rewrites known references and writes
-`_grab/diagnostics/integrity.json`. `status`, `explain`, and `diff` read the
-persistent capture state.
+1. The CLI parses all options and website arguments, then batch preflight checks output collisions, update databases, and output parents.
+2. The process coordinator starts one shared Chromium pool and one independent Cloner per website. Requested `--force` removals happen only after the full batch passes preflight.
+3. Each Cloner fetches robots rules and sitemap data through the direct HTTP transport, then sends page work to shadowdriver for browser rendering.
+4. grab sanitizes and rewrites rendered HTML. Page and asset work use separate queues and state. Page bytes and deduplication hardlinks are staged, synced, and atomically published before completed state or child discoveries are recorded; publication failures remain failed pages available to resume.
+5. Assets come from the browser response cache when available; remaining assets use the direct HTTP downloader. See [asset capture](assets.md).
+6. SQLite state is checkpointed during the crawl. After work drains, finalization processes eligible referenced assets and audits the mirror.
 
-`verify` upgrades version 1 state and rejects other unsupported versions
-without resetting them. It appends verification runs and page diagnostics
-while leaving capture rows intact, links the replay browser generation as
-evidence, and serves the mirror on loopback under an egress policy that blocks
-requests outside it.
+## Ownership and concurrency
 
-The `shadowdriver` SDK lives in the repository-root `ts/` directory.
-`src/mirror_policy.ts` exposes `offline_reveal_source()` and adds that source as
-a hook before capture. Robots rules filter pages and direct asset scheduling;
-page scripts and browser preloads can still request disallowed URLs. Robots
-and sitemap bodies are bounded before parsing. Pages, assets, and reports use
-root-confined staged publication.
-Rendered HTML is classified before publication: throttles and retryable
-challenges enter retry handling, while blocked and not-found pages are recorded
-with their corresponding outcome.
+Worker settings are per website. With `-j N`, grab uses N page workers, N browser pages, and 4N asset workers unless an explicit override is supplied. Without `-j`, the defaults are 4 page workers, 2 browser pages, and 8 asset workers.
 
-Asset size checks apply to browser-cached and direct bodies. Minimum-size
-policy rejections are non-retryable, and worker counts must be positive safe
-integers before state or queues are opened.
+A single-site and multi-site crawl use the same coordinator. It owns the browser pool, signal handling, shared telemetry, and shutdown. Cancellation during startup or active crawl work joins site workers and closes each acquired shared resource before the original cancellation propagates. Each Cloner owns only one website's queues, SQLite state, downloader, retry state, and output tree. A site-local browser semaphore preserves its configured tab limit even when other sites share the pool.
 
-The shared coordinator waits for every site worker to stop before closing its
-state or releasing the shared pool, even after one worker fails. Failed-asset
-retry admission respects the attempt limit unless `retry_failed` explicitly
-requests exhausted failures; prior failure records remain available for
-inspection.
+Preflight rejects seeds that resolve to the same host output directory and verifies all update databases before deleting anything for `--force`. It completes before the browser or site logs start.
+
+## URL and queue invariants
+
+Every discovered URL passes through `urlx`. Normalization produces the key used for deduplication; `local_path` maps that canonical URL deterministically to a mirror path. The page rewriter can therefore reference an asset before it has been downloaded. URL mapping is pure and has no network, filesystem, or clock access.
+
+The explicit seed bypasses path scope; every other page admission applies the same prefix and exclusion policy, including sitemap, restore, retry, and update paths. Scope rejections appear in discovery evidence.
+
+Page and asset queues have separate state. Each normalized key is offered under its corresponding state lock, suppressing duplicate discoveries; retries can requeue failed work. Traversal order affects page queue placement, not uniqueness.
+
+Queue capacity applies to asynchronous sitemap admission, whose walkers also stop at the configured total fetch budget. Synchronous page and asset discoveries can exceed that capacity; worker counts bound active work rather than all retained discoveries.
+
+## Resume and update
+
+Resume is for unfinished work. `_grab/state.db` is authoritative: completed pages are not re-rendered, completed assets are not revalidated, and grab does not scan existing output files to infer crawl state. Missing or incompatible state starts a fresh crawl.
+
+Update requires an existing state database and re-renders previously captured textual HTML pages so new links can be discovered. By default, existing assets are reused when their recorded final paths still exist. `--full-update` refreshes known assets too. Neither mode deletes pages or assets that are no longer referenced.
+
+When a narrower update excludes a previously completed page, its prior completed status and manifest facts are restored. Widening scope later can therefore admit it again.
+
+## Deliberate port differences
+
+- Sitemap CDATA locations are preserved, and non-finite `Crawl-delay` values mean no delay; both avoid defects that caused the original implementation to drop data or panic.
+- robots matching indexes Unicode code points, so a non-ASCII pattern cannot be sliced mid-character.
+- Gzip sitemap bodies are not decoded; adding that support would change the established behavior.
+- Read-only `status` and `verify` report missing state without creating a database in the mirror.
+- Direct HTTP requests resolve `*.localhost` to loopback explicitly, including on musl systems.
+- A crawl raises its soft open-file limit to the hard limit before opening browser tabs.
+- `active_tabs_high_water` is site-local; browser-wide target counts are recorded separately.
+- A distinctive CloudFront access-denied document is recorded as a page-render failure, without challenge retries.
+- WebP encoders can produce different bytes from the former Rust encoder even when decoded pixels match; conversion eligibility and the strictly-smaller rule are unchanged.

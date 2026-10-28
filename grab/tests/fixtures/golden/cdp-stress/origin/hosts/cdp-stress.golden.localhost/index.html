@@ -1,0 +1,10 @@
+<!doctype html>
+<html><head><title>CDP stress seed</title></head><body><main id="links"></main>
+<script>
+for (let id = 0; id < {{CDP_STRESS_PAGE_COUNT}}; id += 1) {
+  const a = document.createElement('a');
+  a.href = `/page.html?id=${String(id).padStart(3, '0')}`;
+  a.textContent = `stress page ${id}`;
+  document.querySelector('#links').append(a, document.createElement('br'));
+}
+</script></body></html>

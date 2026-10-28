@@ -1,3 +1,3 @@
-# Grab findings
+# Review: grab
 
-Open findings are tracked in [TODO.md](../TODO.md).
+No open findings.

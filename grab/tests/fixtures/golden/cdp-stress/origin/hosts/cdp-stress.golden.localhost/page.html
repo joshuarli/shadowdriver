@@ -1,0 +1,23 @@
+<!doctype html>
+<html><head><title>CDP stress page</title></head><body><main id="page">source marker absent</main>
+<script>
+const id = new URL(location.href).searchParams.get('id');
+document.querySelector('#page').textContent = `Rendered stress page ${id}`;
+for (let slot = 0; slot < 2; slot += 1) {
+  const img = new Image();
+  img.src = `/assets/payload.svg?page=${id}&slot=${slot}`;
+  img.alt = `payload ${slot}`;
+  document.body.append(img);
+}
+// A parser-blocking, fixture-only script keeps this tab live for the
+// controlled overlap interval. Each page gets its own .golden.localhost host
+// so browser per-origin socket limits do not serialize the stress workload.
+document.write(`<script src="http://hold-${id}.cdp-stress.golden.localhost:${location.port}/_grab/stress-hold.js"><\/script>`);
+Promise.all([
+  `/assets/payload.svg?page=${encodeURIComponent(id)}&slot=0`,
+  `/assets/payload.svg?page=${encodeURIComponent(id)}&slot=1`,
+].map(async asset => {
+  const response = await fetch(asset, {cache: 'reload'});
+  await response.arrayBuffer();
+})).then(() => { document.documentElement.dataset.stressAssets = 'reloaded'; });
+</script></body></html>

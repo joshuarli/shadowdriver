@@ -1,167 +1,37 @@
-# Instagram archiver for TypeScript
+# Instagram archive
 
-The TypeScript Instagram archiver lives in this repository's `ig/`
-directory. It uses the sibling `ts/` Shadowdriver SDK to drive Chromium over
-CDP. Node.js 26 and Chromium are required at runtime.
+`ig` downloads Instagram posts and reels into a local SQLite-backed archive, tracks profile and saved-post collections, and builds a static site.
 
-## Setup
+## Install
 
-Install pnpm 12.15.0 and Chromium. Run `make install` from the repository root
-to install dependencies in all packages and place the `ig` and `grab` shims
-under `~/.local/bin`. Set `PREFIX` to change the install prefix, or `BIN_DIR`
-to choose another command directory. Add that directory to `PATH` if needed.
-Each TypeScript package has its own manifest and lockfile.
-Browser commands check Chromium before starting. Video downloads and archive
-builds also check for FFmpeg 9 or newer; builds verify that it can generate
-WebP thumbnails, using `sips` or `cwebp` when FFmpeg lacks `libwebp`. Run
-`ig preflight` to check all required binaries before a batch run.
-Set `SHADOWDRIVER_CHROMIUM_BINARY` to choose a Chromium executable.
+This checkout requires Python 3.15 or newer, `uv`, and the Shadowdriver checkout at `..`.
+Run `make sync` to build and install the Shadowdriver Python extension and CLI.
+
+## Use
 
 ```sh
-make -C ~/d/shadowdriver install
-ig login
-ig scan @username
-ig get -j 2 @username
-ig build
-ig serve
+uv run ig login
+uv run ig scan @username
+uv run ig get @username
+uv run ig scan --saved
+uv run ig get --saved
+uv run ig update
+uv run ig build
+make site
 ```
 
-The browser profile is `~/.cache/ig/chromium/profile`. Log in once using
-`login`. It is separate from Grab and personal browser profiles. `kill` only
-targets Chromium processes using this exact profile. Browser sessions close
-their tabs and terminate their managed
-Chromium process when the command finishes. Ctrl-C cancels browser work,
-downloads, and owned media subprocesses before cleanup.
+`scan` records a profile's posts; `get` downloads pending media. `scan --saved` scans the logged-in account's saved collection, and `get --saved` downloads saved posts already recorded in the database. `update` rescans known profiles and saved posts, then downloads incomplete items. HTTP 429 stops a scan or download invocation with status 1; pending items remain available for a later retry.
 
-Node.js supplies the runtime. pnpm installs the locked dependencies.
+Use `ig --help` and `ig <command> --help` for all commands and options. Common options include `--live` to show Chromium, `--media-dir DIR` to change the media directory, and `-j N` to download posts concurrently. Global options include `--extension PATH`, `--no-ublock`, and `-v`; put global options before the subcommand.
 
-## Commands
+`ig get-post SHORTID` or `ig get-post URL` downloads one post through the direct-page debug path. `ig get-following @username` prints a cached list or fetches it; `--refresh` fetches again. `ig follow @username` follows an account. `ig import-db PATH` imports data from another database. `ig info` summarizes the archive, and `ig remove --dry-run @username` previews removing one profile's membership and files. Add `--saved` to `remove` to target saved-post membership.
 
-```sh
-ig --help
-ig scan --full @alice @bob
-ig scan --saved
-ig get @alice
-ig get --saved @alice
-ig get                         # All incomplete known collections
-ig get --saved                 # Incomplete saved collections only
-ig get-post SHORTCODE
-ig get-post https://www.instagram.com/reel/SHORTCODE/
-ig update -j 2
-ig get-following @alice
-ig get-following --refresh @alice
-ig get-following --refresh     # All known normal profiles
-ig get-following --dump @alice
-ig follow @alice @bob
-ig info -i
-ig info --usernames
-ig import-db /path/to/previous/instagram.db
-ig remove --dry-run alice
-ig remove --saved alice
-ig build --media-dir /path/to/images
-ig doctor
-ig preflight
-ig fingerprint --live
-ig kill
-ig serve 8080
-```
+## Data and output
 
-`scan`, `get`, `get-following`, and `follow` accept `@username` targets.
-`get-post` extracts a shortcode from a `/p/<shortcode>` or `/reel/<shortcode>`
-path and accepts bare shortcodes. `scan`
-without targets rescans known normal profiles; `scan --saved` without targets
-uses `example_saved_profile` as the saved collection key. The saved page
-itself is the logged-in account's global `/saved/all-posts/` route, so every
-`--saved` scan and download requires a logged-in isolated profile
-(`pnpm start login`); saved work refuses to run while logged out instead of
-recording public-profile posts. `get`
-without targets finds incomplete collections already in SQLite. An explicit
-`get @profile` scans first when no membership exists.
+The database is `instagram.db`. Downloads default to `site/images/`; `ig build` writes the static site under `site/`. `make site` builds the site and serves it on `127.0.0.1:8080` (override the port with `PORT`).
 
-`update` rescans existing normal and saved collections and then downloads
-incomplete posts. Ordinary scan failures are reported and downloads continue.
-HTTP 429 stops the command. `get-following` prints a cached current list when
-available; `--refresh` fetches a complete replacement. Following sync performs
-one retry after the bounded rate-limit backoff.
-`--dump` reads the cache without opening a browser.
+The browser uses a persistent, isolated Shadowdriver profile. Run `ig doctor` to inspect its location and `ig kill` to stop the managed browser.
 
-Global options are `--extension PATH` (repeatable), `--no-ublock`, and
-`-v/--verbose`. Browser commands accept `--live` where applicable. Download
-and build commands accept `--media-dir`; `get` and `update` accept
-`-j/--jobs`. The supported pace is `fast`. Unknown or inapplicable options
-fail before browser or database work starts.
+## License
 
-Direct post downloads retain the occasional Like action
-(a 1-in-20 chance after a successful save). `follow` changes the logged-in
-account's following state. Profile scans and saved downloads do not follow
-accounts automatically.
-
-## Storage and downloads
-
-Collections separate normal and saved posts. Post and media metadata is shared
-by shortcode. Existing databases migrate to the saved collection schema.
-
-Normal profile scans use authenticated timeline data and fall back to the
-profile grid unless rate limited. Saved scans use the grid. Downloads prefer
-stored post metadata and open a direct post tab when metadata is missing,
-unusable, or expired.
-
-Images try a browser-context fetch before direct CDN requests. HQ video/audio
-tracks are muxed first. Standard downloads prefer complete captured segments,
-then separate CDN tracks, then the selected MP4. A 429 never selects a lower
-quality fallback.
-
-Files live under `site/images/by-profile/<collection>/`. Single images use
-`<shortid>.jpg`, carousel items use `<shortid>_1.jpg`, and videos use
-`<shortid>.mp4`. Mixed carousel videos retain `.mp4`. Completion accepts the
-legacy `<media-dir>/<last-two-shortid-characters>/` shard paths as a migration
-fallback. A post is complete when its post type is known, it has media rows,
-and every inferred file is nonempty. Explicit profile downloads also revisit
-videos whose stored URL indicates a known resolution below 1080p.
-
-Media downloads stage files, commit metadata in a synchronous SQLite
-transaction, and then promote staged files. An interrupted promotion leaves
-missing files detectable on the next run. Concurrent download jobs cannot
-interleave database transactions. The first 429 records the triggering post
-failure, cancels sibling jobs, and stops later collections. Other failures
-are recorded in `profile_failure` with stage `scan_direct` and remain
-retryable. Progress lines carry the post prefix.
-
-`import-db` opens the source read-only, checks integrity and collection
-conflicts, and imports all rows in one target transaction. It preserves
-existing non-null post metadata for shared shortids. It imports database
-state only; media is not copied. `build --media-dir /path/to/previous/site/images`
-can materialize referenced legacy media into the new archive. `remove` deletes
-one collection's membership and files, preserves metadata shared with other
-collections, and removes orphaned metadata for the removed collection.
-
-## Archive site
-
-`build` copies the existing CSS, JavaScript, and icons from `web/assets`,
-materializes referenced media using hard links where possible, generates
-640px WebP thumbnails, and writes:
-
-- `site/index.html` and `<collection>.html`
-- `site/data/<collection>.json`
-- Extensionless `site/p/<shortid>` pages
-- `site/images/by-profile/<collection>/` and `site/thumbs/`
-
-Saved collections use `<username>-saved` keys. Posts sort by their original
-shortcode timestamp, with caption date fallback. Modal and standalone pages
-emit video elements for video media. Existing thumbnails are reused. Media
-pruning requires a nonempty archive with every referenced source present. An
-empty or partial database does not justify deleting old media. Stale data, post
-pages, and thumbnails are removed from the current reference set even when a
-media source is missing.
-
-`pnpm serve [port]` serves `site/` on `127.0.0.1`, including extensionless
-HTML and video byte ranges. Open the HTTP URL so profile JSON can be fetched;
-opening profile pages as `file:` URLs does not provide that behavior.
-
-## Limits
-
-Instagram can change endpoint shapes, selectors, cookies, and CDN URLs.
-Fingerprint output is diagnostic; native hardware and worker surfaces can
-differ from Chromium.
-The Chromium profile remains isolated at `~/.cache/ig/chromium/profile` so
-commands cannot stop or reuse a personal browser profile.
+This repository does not include a license file.

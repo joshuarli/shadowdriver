@@ -1,8 +1,9 @@
 # TypeScript SDK
 
 The SDK in `ts/` implements browser, tab, and pooled-render APIs in Node.js.
-It speaks CDP over WebSockets. Chromium is the only backend. The `grab/` and
-`ig/` packages are TypeScript applications in the same repository.
+It speaks CDP over WebSockets. Chromium is the only backend. The `grab-ts/` and
+`ig-ts/` packages are explicit TypeScript prototypes in the same repository;
+the default `grab/` and `ig/` applications are Python.
 TypeScript 7 checks the SDK and its generated-file validation; Vitest 5 runs
 the Node test suite.
 

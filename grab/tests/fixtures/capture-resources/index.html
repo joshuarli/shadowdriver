@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>capture resources fixture</title>
+<link rel="stylesheet" href="/base.css">
+<main>
+  <form><input id="name" value="initial"><textarea id="notes">captured notes</textarea></form>
+  <picture><source srcset="/small.svg 320w, /large.svg 1280w"><img src="/small.svg" alt="picture asset"></picture>
+  <video controls poster="/poster.svg"></video>
+  <canvas id="drawing" width="32" height="16"></canvas>
+  <div id="component">waiting for component</div>
+  <img loading="lazy" data-src="/lazy.svg" alt="lazy asset">
+  <p>This focused fixture isolates form state, media references, canvas capture, shadow content, and lazy assets.</p>
+  <p>0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789</p>
+</main>
+<script>
+  const dynamicStylesheet = document.createElement('link');
+  dynamicStylesheet.rel = 'stylesheet';
+  dynamicStylesheet.href = '/dynamic.css';
+  document.head.appendChild(dynamicStylesheet);
+  const canvas = document.querySelector('#drawing');
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#123456';
+  context.fillRect(0, 0, 32, 16);
+  const root = document.querySelector('#component').attachShadow({mode: 'closed'});
+  root.innerHTML = '<span>closed component content</span>';
+</script>

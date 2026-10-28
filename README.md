@@ -37,19 +37,29 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 ```
 
-## Node.js TypeScript
+## Python applications (default)
 
-Install Node.js 26, pnpm 12.15.0, and Chromium. Run `make install` to install
-the package dependencies and the `ig` and `grab` commands under `~/.local/bin`.
-Set `PREFIX` to change the install prefix, or `BIN_DIR` to choose another
-command directory. Add that directory to `PATH` if needed. The SDK is in the
-`ts/` package:
+The default `grab` and `ig` commands are the Python applications in `grab/`
+and `ig/`. They require Python 3.15 or newer, `uv`, and Chromium. Run
+`make install` to install dependencies and place the `grab`, `ig`,
+`grab-ts`, and `ig-ts` commands under `~/.local/bin` (`-ts` are the
+TypeScript prototypes). Set `PREFIX` to change the install prefix, or
+`BIN_DIR` to choose another command directory. Add that directory to `PATH`
+if needed.
 
 ```sh
 make install
 grab https://example.com
 ig login
 ```
+
+See [Grab](grab/README.md) and [IG](ig/README.md) for application details.
+See the [Python SDK guide](py/README.md) for the `py/` API.
+
+## Node.js TypeScript
+
+The `ts/` package is the TypeScript SDK. `grab-ts/` and `ig-ts/` are
+explicit prototypes; prefer the Python commands above.
 
 ```ts
 import { browser_session } from "shadowdriver";
@@ -71,11 +81,6 @@ node ts/example.mjs
 
 See the [TypeScript user guide](ts/README.md) for SDK details.
 See [rendering and capture](docs/rendering.md) for identity and capture policy.
-
-## Python
-
-The PyO3 package in `py/` requires Python 3.15 or newer. See the
-[Python SDK guide](py/README.md) for installation and API details.
 
 ## Supported platforms
 

@@ -1,0 +1,1 @@
+(() => { document.documentElement.dataset.shopifyShell = "ready"; for (const form of document.querySelectorAll("form")) form.addEventListener("submit", event => event.preventDefault()); for (const button of document.querySelectorAll(".quick-shop")) button.addEventListener("click", () => document.documentElement.dataset.quickShop = "opened"); })();

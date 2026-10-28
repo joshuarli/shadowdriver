@@ -43,8 +43,8 @@ jobs:
           cache: pnpm
           cache-dependency-path: |
             ts/pnpm-lock.yaml
-            grab/pnpm-lock.yaml
-            ig/pnpm-lock.yaml
+            grab-ts/pnpm-lock.yaml
+            ig-ts/pnpm-lock.yaml
 
       - name: Check the TypeScript SDK
         run: make ts-check

@@ -1,0 +1,118 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "grab"
+version = "0.1.0"
+description = "Clone a website into a self-contained offline folder"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.15"
+keywords = ["web", "archiver", "offline", "clone", "crawler"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS :: MacOS X",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Topic :: Internet :: WWW/HTTP",
+    "Typing :: Typed",
+]
+dependencies = [
+    "shadowdriver",
+    "uvloop>=0.21; sys_platform != 'win32'",
+    # Asset/robots/sitemap transport. The Rust side used hyper with ALPN
+    # h2 + http/1.1 and rustls' platform trust store; httpx2 (Pydantic's
+    # continuation of httpx) with HTTP/2 and truststore is the closest
+    # equivalent that stays a small dependency.
+    "httpx2[http2]>=2.13",
+    "truststore>=0.10",
+    # The URL parser's host step: UTS-46 mapping and the contextual rules, which
+    # `url` 2.5.8 runs through the `idna` crate. The stdlib codec is IDNA2003 and
+    # maps `faß.de` to a different registered domain.
+    "idna>=3.20",
+    # Finalization decodes JPEG/PNG and encodes WebP. The Rust side used
+    # focused codecs (webpx/zune-jpeg/png); Pillow is the only maintained
+    # Python codec library, so it is the narrowest available choice.
+    "pillow>=12",
+]
+
+[tool.uv.sources]
+# Local checkout during migration. Once shadowdriver-py is published this
+# becomes an ordinary versioned dependency.
+shadowdriver = { path = "../py", editable = true }
+
+[project.scripts]
+grab = "grab.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/joshuarli/grab"
+Repository = "https://github.com/joshuarli/grab"
+
+[dependency-groups]
+dev = [
+    "joshuarli-pytest-parallel",
+    "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.0",
+    "ruff>=0.16",
+    "ty>=0.0.42",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/grab"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+# Browser contracts are opt-in, mirroring the original suite's `--ignored`
+# convention. Select them with `-m browser`, or `-m network` / `-m stress`.
+markers = [
+    "browser: requires a real Chromium and is excluded from the default run",
+    "network: requires outbound internet access",
+    "stress: long-running operational stress coverage",
+]
+addopts = "-m 'not browser and not network and not stress'"
+
+[tool.ruff]
+target-version = "py315"
+line-length = 120
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+known-first-party = ["grab"]
+
+[tool.ruff.lint]
+select = [
+  "F",
+  "E",
+  "W",
+  "I",
+  "N",
+  "UP",
+  "B",
+  "A",
+  "SIM",
+  "RUF",
+  "PT",
+  "RET",
+  "PIE",
+  "C4",
+  "T20",
+  "TCH",
+  "PERF",
+  "FURB",
+]
+ignore = ["E501", "SIM105", "T201", "RET505", "SIM108", "TCH"]
+
+[tool.ty.environment]
+root = ["src"]
+# Tests import the fixture server from `tools/` (added to sys.path by
+# tests/conftest.py) and helpers from `tests/support/`. Both must be on the
+# search path or every such import reads as unresolvable.
+extra-paths = ["tools", "tests"]
+
+[tool.ty.src]
+include = ["src", "tests", "tools"]

@@ -211,6 +211,8 @@ SHA-256, and caches the unpacked extension under
 | `ts/src/cdp.ts` | WebSocket CDP transport, event routing, and request correlation. |
 | `ts/src/browser.ts` | Chromium launch, browser and tab operations, and utility entry points. |
 | `ts/src/pool.ts` | Bounded rendering, resource collection, readiness, and TypeScript telemetry. |
-| `grab/` | TypeScript website mirror CLI and crawler application. |
-| `ig/` | TypeScript Instagram archive application. |
+| `grab/` | Python website mirror CLI and crawler application (default). |
+| `ig/` | Python Instagram archive application (default). |
+| `grab-ts/` | TypeScript website mirror prototype (explicitly experimental). |
+| `ig-ts/` | TypeScript Instagram archive prototype (explicitly experimental). |
 | `tests/` | Rust integration tests, fixtures, stress diagnostics, the migration-guard and no-Tokio audits, and managed-browser cleanup. |

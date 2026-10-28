@@ -1,2 +1,22 @@
-node_modules/
-.deno.types.d.ts
+.venv
+__pycache__
+browser
+instagram.db
+instagram.db-shm
+instagram.db-wal
+.DS_Store
+
+# chrome-data: keep only session credentials, preferences
+chrome-data/*
+!chrome-data/Local State
+!chrome-data/Default
+chrome-data/Default/*
+!chrome-data/Default/Cookies
+!chrome-data/Default/Preferences
+!chrome-data/Default/Secure Preferences
+
+site/
+debug/
+web/bin/
+
+node_modules

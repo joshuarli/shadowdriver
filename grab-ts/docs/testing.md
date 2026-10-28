@@ -3,9 +3,9 @@
 Run these commands from the repository root:
 
 ```sh
-pnpm --dir grab run typecheck
-pnpm --dir grab run test
-pnpm --dir grab run test:browser
+pnpm --dir grab-ts run typecheck
+pnpm --dir grab-ts run test
+pnpm --dir grab-ts run test:browser
 ```
 
 `typecheck` checks the TypeScript project. `test` builds the CLI and runs the
