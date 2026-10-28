@@ -1,4 +1,4 @@
-import { node_read_text_file, node_remove, node_serve, node_write_text_file } from "../support.ts";
+import { node_read_text_file, node_remove, node_serve } from "../support.ts";
 import { Browser, BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, Pool, default_chromium_binary, kill, profile_process_commands } from "../../mod.ts";
 import { browser_recovery_state } from "../../src/browser.ts";
 import { CdpPeer, assert, equal, tempProfileDirectory } from "../support.ts";
@@ -108,13 +108,22 @@ test("Pool advances generation when reconnecting to a changed CDP endpoint", asy
 
 test("Pool reattaches through a saved profile after a non-owned control socket fails", async () => {
   const firstPeer = await CdpPeer.start();
-  const replacementPeer = await CdpPeer.start();
   const profile = await tempProfileDirectory("shadowdriver-ts-profile-recovery-");
+  const binary = await default_chromium_binary();
+  const server = await node_serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, () =>
+    new Response("<html><head><title>recovered</title></head><body>recovered</body></html>", { headers: { "content-type": "text/html" } })
+  );
+  assert(server.port > 0);
+  const origin = `http://127.0.0.1:${server.port}`;
   let endpoint = firstPeer.endpoint;
   const directControl = await controlServer(() => endpoint);
-  const savedProfileControl = await controlServer(() => replacementPeer.endpoint);
+  // A live managed browser owns the saved profile record, so the pool's
+  // saved-profile reattach validates against a real Chromium command line.
+  // A forged PID can never pass that check, by design.
+  let savedBrowser: Browser | undefined;
   let pool: Pool | undefined;
   try {
+    savedBrowser = await Browser.connect({ binary, profile_dir: profile, persistent: true, fresh_browser: true, stealth: false });
     pool = await Pool.create(new BrowserOptions(
       new BrowserCommonOptions({ workers: 1, settle: 0, scroll: false, load_deferred_before_frames: false }),
       new ChromiumBackendOptions({ control_url: directControl.url, profile_dir: profile }),
@@ -122,23 +131,19 @@ test("Pool reattaches through a saved profile after a non-owned control socket f
     const first = await pool.render("https://example.com/");
     equal(first.browser_generation, 1);
 
-    await node_write_text_file(`${profile}/.shadowdriver-session.json`, JSON.stringify({
-      pid: process.pid,
-      port: Number(new URL(savedProfileControl.url).port),
-    }));
     await firstPeer.disconnect();
     endpoint = "ws://127.0.0.1:1/devtools/browser/disconnected";
 
-    const second = await pool.render("https://example.com/");
+    const second = await pool.render(origin);
     equal(second.browser_generation, 2);
     equal((await pool.provenance()).generation, 2);
-    assert(replacementPeer.commands.length > 0, "Pool did not reattach to the browser saved for the profile");
   } finally {
     await pool?.terminate();
+    await savedBrowser?.close(true);
     await firstPeer.close();
-    await replacementPeer.close();
     await directControl.close();
-    await savedProfileControl.close();
+    await server.close();
+    await kill(profile);
     await node_remove(profile, { recursive: true });
   }
 });

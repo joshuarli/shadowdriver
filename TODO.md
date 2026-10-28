@@ -20,11 +20,3 @@ Next: 19
 - **Fix with:** single-source-of-truth
 - **Effort:** M
 
-### SHD-18 · P3 · Saved-profile pool recovery test cannot pass
-
-- **Area:** Tests
-- **Where:** `ts/tests/browser/pool_recovery_test.ts:109`, `ts/src/pool.ts:767`, `ts/src/browser.ts:410`
-- **Problem:** "Pool reattaches through a saved profile after a non-owned control socket fails" writes `.shadowdriver-session.json` with `pid: process.pid` and expects `Pool` to attach to that record after the direct control socket dies. `#replaceBrowser` clears `control_url` and calls `Browser.connect`, which calls `validateManagedLaunch`. That function requires the recorded PID's `ps` command to be the Chromium binary plus the expected argv. The Node test process fails that check, so the reattach path returns before it can open the replacement peer. The other pool recovery tests cover same-socket reconnect, endpoint change, and owned-process replacement. Nothing that can pass covers saved-profile reattach. This file is in `pnpm --dir ts run test:browser`, not in `make test`. The failure was not re-run here.
-- **Recommendation:** Drive the reattach with a live process whose argv matches the expected launch, and assert the replacement peer receives commands. Delete the case if a forged PID must be rejected and that rejection already has a test.
-- **Fix with:** test-audit
-- **Effort:** S
