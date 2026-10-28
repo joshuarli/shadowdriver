@@ -8,7 +8,6 @@ PREFIX ?= $(HOME)/.local
 BIN_DIR ?= $(PREFIX)/bin
 
 lint: ts-deps grab-deps ig-deps
-	cargo clippy --fix --allow-dirty --allow-staged --all-targets --all-features
 	cargo clippy --all-targets --all-features -- --deny warnings
 	$(PNPM) --dir ts run lint
 	$(PNPM) --dir grab run lint
