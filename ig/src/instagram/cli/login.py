@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import shadowdriver
 
+from instagram.browser import ig_profile_dir
+
 
 async def _login(ublock: bool = True) -> None:
-    profile_dir = await shadowdriver.default_profile_dir()
+    profile_dir = await ig_profile_dir()
     print(f"Profile: {profile_dir}", flush=True)
     print("Log in to Instagram, then close the window.", flush=True)
 
@@ -29,4 +31,4 @@ async def _login(ublock: bool = True) -> None:
             profile_dir=profile_dir,
         )
     finally:
-        await shadowdriver.kill()
+        await shadowdriver.kill(profile_dir=profile_dir)
