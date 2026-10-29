@@ -1,6 +1,6 @@
 # Browser
 
-Shadowdriver launches and owns the persistent isolated Chromium profile. The scraper must not use or stop a personal browser profile. `ig kill` delegates to Shadowdriver's managed-browser shutdown.
+Shadowdriver launches and owns the persistent isolated Chromium profile at `~/.cache/shadowdriver/ig-chromium-profile`. The scraper must not use or stop a personal browser profile. `ig kill` delegates to Shadowdriver's managed-browser shutdown.
 
 Browser operations default to headless mode. Use `--live` on supported commands or `ig login` to show the managed browser while interacting with Instagram. `ig doctor` reports the managed profile, process, port, and log state.
 

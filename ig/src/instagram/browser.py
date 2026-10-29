@@ -229,13 +229,20 @@ BLOCKED_URL_PATTERNS = (
     },
 )
 
+IG_PROFILE_NAME = "ig-chromium-profile"
+
+
+async def ig_profile_dir() -> Path:
+    default = await shadowdriver.default_profile_dir()
+    return Path(default).parent / IG_PROFILE_NAME
+
 
 async def _profile_process_commands() -> list[str]:
-    return list(await shadowdriver.profile_process_commands())
+    return list(await shadowdriver.profile_process_commands(profile_dir=await ig_profile_dir()))
 
 
 async def _browser_log_tail(lines: int = 40) -> str:
-    return str(await shadowdriver.browser_log_tail(lines))
+    return str(await shadowdriver.browser_log_tail(lines, profile_dir=await ig_profile_dir()))
 
 
 async def close_browser(browser: Any, *, terminate: bool = False) -> None:
@@ -341,6 +348,7 @@ async def ensure_browser(
         headless=headless,
         persistent=True,
         stealth=True,
+        profile_dir=await ig_profile_dir(),
         extensions=[str(p) for p in ext_paths] if ext_paths else None,
     )
     try:
@@ -576,6 +584,6 @@ async def _apply_resource_observation(
 
 
 async def _kill() -> None:
-    profile_dir = await shadowdriver.default_profile_dir()
-    await shadowdriver.kill()
+    profile_dir = await ig_profile_dir()
+    await shadowdriver.kill(profile_dir=profile_dir)
     print(f"browser stopped ({profile_dir})")

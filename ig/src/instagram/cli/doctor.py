@@ -5,12 +5,13 @@ import shadowdriver
 from instagram.browser import (
     _browser_log_tail,
     _profile_process_commands,
+    ig_profile_dir,
 )
 
 
 async def _doctor() -> None:
     browser_exe = await shadowdriver.default_chromium_binary()
-    profile_dir = await shadowdriver.default_profile_dir()
+    profile_dir = await ig_profile_dir()
     port_file = profile_dir / "devtools-port"
     log_file = profile_dir / "chromium.log"
     print("browser: chromium")
