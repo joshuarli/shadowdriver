@@ -30,5 +30,4 @@ site: build-site $(DARKHTTPD)
 	./$(DARKHTTPD) site --addr 127.0.0.1 --port $(PORT) --no-listing --default-mimetype text/html
 
 lint:
-	uv run ruff format
 	uv run ruff check --fix
