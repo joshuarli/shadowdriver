@@ -28,12 +28,12 @@
     "scripts:check": "node tools/generate_scripts.ts --check"
   },
   "dependencies": {
-    "effect": "4.0.0"
+    "effect": "4.1.0"
   },
   "devDependencies": {
-    "@types/node": "26.6.5",
-    "@types/ws": "8.18.1",
-    "oxlint": "1.89.0",
+    "@types/node": "26.6.6",
+    "@types/ws": "8.18.2",
+    "oxlint": "1.90.0",
     "oxlint-tsgolint": "7.0.2005",
     "typescript": "7.0.2",
     "vitest": "5.0.5",
