@@ -112,7 +112,7 @@ and the [macOS release build](https://github.com/imputnet/helium-macos).
 The investigation spans both repositories:
 
 - `grab`: `/Users/josh/d/grab`
-- `shadowdriver`: `/Users/josh/d/shadowdriver`
+- `shadowdriver`: the repository root
 
 The following changes belong to this investigation and are present in the
 current worktrees. The worktrees were clean before the follow-up, and the only
@@ -148,8 +148,8 @@ new change from this pass is this evidence update in `grab/HELIUM.md`:
   - cover the new option.
 
 The rebuilt shadowdriver wheel is installed into grab's environment. If
-shadowdriver source changes, rebuild it from `/Users/josh/d/shadowdriver`
-with its existing `make build-py` workflow before testing grab.
+shadowdriver source changes, rebuild it from the repository root
+with its existing `make build` workflow before testing grab.
 
 ## Evidence already collected
 

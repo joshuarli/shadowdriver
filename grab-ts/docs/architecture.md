@@ -21,7 +21,7 @@ version 1 database upgrades to version 2 in one transaction. Existing browser
 sessions receive `identity_mode = 'emulated'`, and all crawl and audit rows are
 preserved. A crawl removes and recreates other unsupported versions. The
 finalization pass rewrites known references and writes
-`_grab/diagnostics/integrity.json`. `status`, `explain`, and `diff` read the
+`integrity.json`. `status`, `explain`, and `diff` read the
 persistent capture state.
 
 `verify` upgrades version 1 state and rejects other unsupported versions
