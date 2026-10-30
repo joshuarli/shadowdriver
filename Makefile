@@ -9,9 +9,9 @@ BIN_DIR ?= $(PREFIX)/bin
 
 lint: ts-deps grab-ts-deps ig-ts-deps
 	cargo clippy --all-targets --all-features -- --deny warnings
-	$(PNPM) --dir ts run lint
-	$(PNPM) --dir grab-ts run lint
-	$(PNPM) --dir ig-ts run lint
+	pnpm --dir ts run lint
+	pnpm --dir grab-ts run lint
+	pnpm --dir ig-ts run lint
 
 ts-deps:
 	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir ts install --frozen-lockfile
