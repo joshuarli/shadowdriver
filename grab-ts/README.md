@@ -40,7 +40,7 @@ under a subdirectory named for its host, such as `$HOME/.grab/example.com`.
 Each site directory contains mirrored files and `_grab/state.db` for crawl
 state. `--update`, `--full-update`, and `--retry-failed` require persistent
 state. The final integrity report is written to
-`_grab/diagnostics/integrity.json`.
+`integrity.json`.
 
 Use `--update` to re-render captured pages, `--full-update` with `--update` to
 also refresh existing assets. Persistent runs retry failures below the

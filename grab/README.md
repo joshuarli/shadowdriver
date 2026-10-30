@@ -26,7 +26,7 @@ Use the defaults first. Browser rendering and target-site rate limits often cons
 
 ## Mirror contents and updates
 
-Grab follows in-scope links, can seed pages from sitemaps, and can respect `robots.txt` when `--robots` is set. The rewriter removes scripts, event-handler attributes, and unsafe JavaScript URLs. The built-in finalization may replace referenced JPEG or PNG files with smaller WebP files and writes an integrity report to `_grab/diagnostics/integrity.json`.
+Grab follows in-scope links, can seed pages from sitemaps, and can respect `robots.txt` when `--robots` is set. The rewriter removes scripts, event-handler attributes, and unsafe JavaScript URLs. The built-in finalization may replace referenced JPEG or PNG files with smaller WebP files and writes an integrity report to `integrity.json`.
 
 Use `--update` to re-render previously captured HTML pages and discover new links. Existing assets are reused when present. Add `--full-update` to fetch existing assets again. Updates do not delete pages or assets that are no longer referenced.
 

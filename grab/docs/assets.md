@@ -18,6 +18,6 @@ These are independent filters: a small byte threshold is the fallback catch-all,
 
 After page work, asset work, and retries drain, finalization examines referenced manifest assets. It can convert safe JPEG and PNG files to WebP only when the result is smaller. Corrupt, animated, orientation-sensitive, or otherwise unsafe inputs remain unchanged. Bytes already encoded as WebP are never re-encoded.
 
-The finalizer publishes the new file before rewriting exact local references in HTML and CSS. It then records the final path and content metadata in the manifest and writes `_grab/diagnostics/integrity.json`. The report lists missing local targets and remote resource dependencies; external navigation links are counted separately.
+The finalizer publishes the new file before rewriting exact local references in HTML and CSS. It then records the final path and content metadata in the manifest and writes `integrity.json`. The report lists missing local targets and remote resource dependencies; external navigation links are counted separately.
 
 Finalization is deliberately narrow. It does not minify HTML, translate content, optimize arbitrary CSS or fonts, remove page elements, or run as a general postprocessor.

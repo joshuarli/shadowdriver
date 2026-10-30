@@ -20,7 +20,7 @@ The trace contains Chromium readiness and network evidence. See [Chromium render
 
 Successful asset log entries identify their source as `(cdp)` or `(fallback)`. Fallback protocol lines show whether the connection negotiated HTTP/1.1 or HTTP/2. A long asset tail after pages finish usually points to fallback downloads, slow hosts, or retries.
 
-A completed crawl writes `_grab/diagnostics/integrity.json`. It distinguishes missing local resources from remote resource dependencies; ordinary external navigation links are counted separately. See [capture evidence](evidence.md) for the state tables and SQL queries.
+A completed crawl writes `integrity.json`. It distinguishes missing local resources from remote resource dependencies; ordinary external navigation links are counted separately. See [capture evidence](evidence.md) for the state tables and SQL queries.
 
 ## Common causes
 

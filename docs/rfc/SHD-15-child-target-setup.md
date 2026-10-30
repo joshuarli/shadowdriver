@@ -8,7 +8,7 @@ Rust releases a paused iframe or worker even when CDP setup of that target faile
 
 ## Motivation
 
-`RenderPolicy.network_access` is how grab keeps a replay on one origin. `grab/src/verify.ts` sets `block_unmatched_http` and then treats requests recorded with `network_access_policy` as external. A child that never received `Fetch.enable` can load other origins without that marker, so the replay can pass while it used the network.
+`RenderPolicy.network_access` is how grab keeps a replay on one origin. `grab-ts/src/verify.ts` sets `block_unmatched_http` and then treats requests recorded with `network_access_policy` as external. A child that never received `Fetch.enable` can load other origins without that marker, so the replay can pass while it used the network.
 
 Emulated mode has the same shape for identity. The main frame fails the render when the user-agent, locale, or timezone override fails. `prepare_child_session` and `Browser._prepareChild` discard those errors. The iframe then runs with Chromium's own headless identity.
 

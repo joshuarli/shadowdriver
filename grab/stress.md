@@ -19,7 +19,7 @@ The final implementation must be validated at three levels:
 
 1. Shadowdriver transport/unit correctness.
 2. Shadowdriver real-Chromium concurrency/performance stress tests.
-3. Grab's real `tests/golden.rs` end-to-end suite, including a fixture capable of actually sustaining 32–256 simultaneous Chromium tabs.
+3. Grab's real `grab/tests/test_golden.py` end-to-end suite, including a fixture capable of actually sustaining 32–256 simultaneous Chromium tabs.
 
 ## Critical Current-State Correction
 
@@ -709,7 +709,7 @@ late responses are zero.
 
 ### Rustybench baseline
 
-`benches/chromium_stress.rs` is the opt-in one-sample external-process
+`tests/chromium_stress.rs` is the opt-in one-sample external-process
 baseline. It runs the same 256-page/256-tab workload for a fixed 20-second
 capacity window, then sends Grab SIGINT and verifies its normal interrupt exit.
 Rustybench records elapsed benchmark time; the benchmark writes a companion
@@ -847,7 +847,7 @@ This is not yet a complete 256-tab correctness fix.
 
 # Phase 6 — Upgrade Grab's Existing Golden Harness for Concurrency
 
-`tests/golden.rs` is the final acceptance surface.
+`grab/tests/test_golden.py` is the final acceptance surface.
 
 Existing captures currently hardcode:
 
@@ -973,7 +973,7 @@ Also verify the captured output has undergone the same script removal/finalizati
 
 That proves the path passed through actual Chromium rendering.
 
-## Stress tests in `tests/golden.rs`
+## Stress tests in `grab/tests/test_golden.py`
 
 Add:
 

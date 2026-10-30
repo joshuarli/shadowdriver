@@ -384,8 +384,8 @@ the next level only after the previous level passes.
 Target: seconds.
 
 Run the narrowest unit/integration tests covering the code being changed. The
-existing shared-browser tests in `tests/concurrent-chromium.rs` and
-`tests/integration.rs` are the starting point.
+existing shared-browser tests in `grab/tests/test_coordinator.py` and
+`grab/tests/test_cloner.py` are the starting point.
 
 Do not run formatters or linters as part of this task. Do not use an unrelated
 full test suite to substitute for a missing focused regression.
@@ -746,7 +746,7 @@ The work is complete only when all of these are true.
 8. The uncapped two-site production run reaches normal queue drain and records
    `finished_at` correctly for both sites.
 9. Both naturally completed sites run finalization and write
-   `_grab/diagnostics/integrity.json`.
+   `integrity.json`.
 10. Focused tests cover fair admission, browser circuit breaking, origin 429
     control, retry/liveness behavior, runtime-budget shutdown, and resume after
     a bounded/interrupted run.
