@@ -4,7 +4,7 @@ instagram.db*
 /target
 /dist
 /*/dist
-js/node_modules/
+node_modules/
 
 # Transaction lock held by the protocol codegen while it publishes generated
 # files. Recovery artifacts (`.shadowdriver-cdp-stage-*` / `-backup-*`) are
