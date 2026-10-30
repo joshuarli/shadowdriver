@@ -30,3 +30,4 @@ Headless Chromium automation for Rust, Python, and Node.js TypeScript callers, d
 - Website mirroring: [Grab (Python, default)](grab/README.md); [Grab-TS prototype](grab-ts/README.md).
 - Instagram archiving: [IG (Python, default)](ig/README.md); [IG-TS prototype](ig-ts/README.md).
 - Historical CDP concurrency investigation: [performance report](docs/cdp-performance.md).
+- Child target setup RFC: [SHD-15](docs/rfc/SHD-15-child-target-setup.md).
