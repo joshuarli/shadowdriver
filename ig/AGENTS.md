@@ -12,7 +12,7 @@ Checks: `uv run ruff check src tests`, `uv run ty check`, `uv run pytest -q`.
 - Keep saved and normal membership separate through `profile_post.saved`.
 - Use `is_done()` to determine whether a scoped post has metadata and all media files.
 - Serialize concurrent downloader SQLite writes and stop queued work on HTTP 429.
-- Use authenticated `/api/v1/` endpoints; do not restore retired `/graphql/query` requests.
+- Use the current authenticated web surfaces: `/api/v1/` where Instagram still serves data and the app's `/api/graphql` persisted queries for profile timelines. Do not restore retired `/graphql/query` or `/api/v1/feed/user/.../username/` requests.
 
 ## Topic docs
 

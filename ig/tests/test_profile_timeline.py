@@ -1,133 +1,122 @@
-"""Unit tests for instagram.profile_timeline — web v1 profile feed scraping.
+"""Unit tests for instagram.profile_timeline — GraphQL profile feed scraping.
 
 All tests are fully offline: no browser, no network.
 """
 
+from __future__ import annotations
+
+import json
 import urllib.parse
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from unittest.mock import AsyncMock
 
+from instagram import profile_timeline
 from instagram.profile_timeline import (
+    ProfilePostsQuery,
     ProfileTimelineSession,
     ProfileTimelineUnavailableError,
-    _feed_page_url,
+    _query_cache,
+    _query_captures,
     fetch_profile_posts_page,
     open_profile_timeline,
     post_from_timeline_node,
 )
-from instagram.web_api import WebApiError
 
 
-def test_feed_page_url_omits_max_id_on_first_page():
-    url = _feed_page_url("123")
-
-    parsed = urllib.parse.urlparse(url)
-    assert parsed.path == "/api/v1/feed/user/123/"
-    assert urllib.parse.parse_qs(parsed.query) == {"count": ["12"]}
-
-
-def test_feed_page_url_adds_max_id_on_later_pages():
-    url = _feed_page_url("123", after="CURSOR")
-
-    parsed = urllib.parse.urlparse(url)
-    assert urllib.parse.parse_qs(parsed.query) == {"count": ["12"], "max_id": ["CURSOR"]}
+@pytest.fixture(autouse=True)
+def _clear_query_cache():
+    _query_cache.clear()
+    _query_captures.clear()
+    yield
+    _query_cache.clear()
+    _query_captures.clear()
 
 
-def _session() -> ProfileTimelineSession:
-    return ProfileTimelineSession("alice", None, {"sessionid": "s", "csrftoken": "c"})
-
-
-@pytest.mark.asyncio
-async def test_open_profile_timeline_does_not_resolve_id_through_profile_info(monkeypatch):
-    tab = MagicMock()
-    tab.get_cookies = AsyncMock(
-        return_value={
-            "cookies": [
-                {"domain": ".instagram.com", "name": "sessionid", "value": {"type": "string", "value": "s"}},
-                {"domain": ".instagram.com", "name": "csrftoken", "value": {"type": "string", "value": "c"}},
-            ]
-        }
+def _session(tab=None, username: str = "alice") -> ProfileTimelineSession:
+    return ProfileTimelineSession(
+        username,
+        tab or AsyncMock(),
+        ProfilePostsQuery("DOC", {"data": {"count": 12}, "username": "template"}),
     )
 
-    def fail(*_args, **_kwargs):
-        raise AssertionError("profile info should not be requested for timeline scans")
 
-    monkeypatch.setattr("instagram.web_api.request_json", fail)
+def _page(nodes, *, cursor=None, has_next=False):
+    return {
+        "status": 200,
+        "data": {
+            "xdt_api__v1__feed__user_timeline_graphql_connection": {
+                "edges": [{"node": node} for node in nodes],
+                "page_info": {"end_cursor": cursor, "has_next_page": has_next},
+            }
+        },
+    }
 
-    session = await open_profile_timeline(tab, "alice")
 
-    assert session.username == "alice"
-    assert session.user_id is None
-
-
-@pytest.mark.asyncio
-async def test_fetch_profile_posts_page_uses_username_feed_when_id_is_unset(monkeypatch):
-    captured: list[str] = []
-
-    def fake_request_json(url, *_args, **_kwargs):
-        captured.append(url)
-        return {"items": []}
-
-    monkeypatch.setattr("instagram.profile_timeline.request_json", fake_request_json)
-
-    session = ProfileTimelineSession("alice smith", None, {"sessionid": "s", "csrftoken": "c"})
-    await fetch_profile_posts_page(session, after="CURSOR")
-
-    assert captured == [
-        "https://www.instagram.com/api/v1/feed/user/alice%20smith/username/?count=12&max_id=CURSOR"
-    ]
+def _script(tab) -> str:
+    return tab.evaluate.call_args.args[0]
 
 
 @pytest.mark.asyncio
-async def test_fetch_profile_posts_page_parses_items(monkeypatch):
-    def fake_request_json(url, cookies, referer, label, *, error_cls=WebApiError):
-        return {
-            "items": [
-                {
-                    "code": "ABC123",
-                    "media_type": 1,
-                    "user": {"username": "owner"},
-                    "image_versions2": {
-                        "candidates": [
-                            {"url": "https://cdn/small.jpg", "width": 320, "height": 320},
-                            {"url": "https://cdn/large.jpg", "width": 1440, "height": 1800},
-                        ]
-                    },
-                }
-            ],
-            "more_available": True,
-            "next_max_id": "NEXT",
-        }
+async def test_fetch_profile_posts_page_uses_username_and_cursor():
+    tab = AsyncMock()
+    tab.evaluate.return_value = _page([])
 
-    monkeypatch.setattr("instagram.profile_timeline.request_json", fake_request_json)
+    await fetch_profile_posts_page(_session(tab), after="CURSOR")
 
-    page = await fetch_profile_posts_page(_session())
+    script = _script(tab)
+    assert '"DOC"' in script
+    assert '"username":"alice"' in script
+    assert '"after":"CURSOR"' in script
+
+
+@pytest.mark.asyncio
+async def test_fetch_profile_posts_page_parses_edges():
+    tab = AsyncMock()
+    tab.evaluate.return_value = _page(
+        [
+            {
+                "code": "ABC123",
+                "media_type": 1,
+                "user": {"username": "owner"},
+                "caption": {"text": "caption"},
+                "image_versions2": {
+                    "candidates": [
+                        {"url": "https://cdn/small.jpg", "width": 320, "height": 320},
+                        {"url": "https://cdn/large.jpg", "width": 1440, "height": 1800},
+                    ]
+                },
+            }
+        ],
+        cursor="NEXT",
+        has_next=True,
+    )
+
+    page = await fetch_profile_posts_page(_session(tab))
 
     assert page.posts[0].shortid == "ABC123"
     assert page.posts[0].post_type == "image"
     assert page.posts[0].username == "owner"
+    assert page.posts[0].caption == "caption"
     assert page.posts[0].media_urls == ["https://cdn/large.jpg"]
     assert page.end_cursor == "NEXT"
     assert page.has_next_page is True
 
 
 @pytest.mark.asyncio
-async def test_fetch_profile_posts_page_uses_username_hint_for_missing_owner(monkeypatch):
-    def fake_request_json(url, cookies, referer, label, *, error_cls=WebApiError):
-        return {
-            "items": [
-                {
-                    "code": "X1",
-                    "media_type": 1,
-                    "image_versions2": {"candidates": [{"url": "https://cdn/a.jpg", "width": 1, "height": 1}]},
-                }
-            ]
-        }
+async def test_fetch_profile_posts_page_uses_username_hint_for_missing_owner():
+    tab = AsyncMock()
+    tab.evaluate.return_value = _page(
+        [
+            {
+                "code": "X1",
+                "media_type": 1,
+                "image_versions2": {"candidates": [{"url": "https://cdn/a.jpg", "width": 1, "height": 1}]},
+            }
+        ]
+    )
 
-    monkeypatch.setattr("instagram.profile_timeline.request_json", fake_request_json)
-
-    page = await fetch_profile_posts_page(_session())
+    page = await fetch_profile_posts_page(_session(tab))
 
     assert page.posts[0].username == "alice"
     assert page.end_cursor is None
@@ -135,67 +124,112 @@ async def test_fetch_profile_posts_page_uses_username_hint_for_missing_owner(mon
 
 
 @pytest.mark.asyncio
-async def test_fetch_profile_posts_page_raises_when_items_missing(monkeypatch):
-    monkeypatch.setattr(
-        "instagram.profile_timeline.request_json",
-        lambda *a, **k: {"status": "ok"},
-    )
+async def test_fetch_profile_posts_page_raises_when_data_is_missing():
+    tab = AsyncMock()
+    tab.evaluate.return_value = {
+        "status": 200,
+        "errors": [{"message": "missing_required_variable_value"}],
+    }
 
-    with pytest.raises(ProfileTimelineUnavailableError, match="did not include items"):
-        await fetch_profile_posts_page(_session())
-
-
-@pytest.mark.asyncio
-async def test_fetch_profile_posts_page_translates_web_api_errors(monkeypatch):
-    def fail(*a, **k):
-        raise WebApiError("profile timeline HTTP 429", status=429, retry_after=60, url="https://x")
-
-    monkeypatch.setattr("instagram.profile_timeline.request_json", fail)
-
-    with pytest.raises(ProfileTimelineUnavailableError, match="HTTP 429"):
-        await fetch_profile_posts_page(_session())
+    with pytest.raises(ProfileTimelineUnavailableError, match="did not include data.*missing_required"):
+        await fetch_profile_posts_page(_session(tab))
 
 
 @pytest.mark.asyncio
-async def test_fetch_profile_posts_page_retries_transient_400(monkeypatch):
-    calls = 0
+async def test_fetch_profile_posts_page_raises_when_connection_is_missing():
+    tab = AsyncMock()
+    tab.evaluate.return_value = {"status": 200, "data": {"user": {}}}
 
-    def flaky_request(*_args, **_kwargs):
-        nonlocal calls
-        calls += 1
-        if calls < 3:
-            raise WebApiError("profile timeline HTTP 400", status=400)
-        return {"items": []}
+    with pytest.raises(ProfileTimelineUnavailableError, match="timeline connection"):
+        await fetch_profile_posts_page(_session(tab))
+
+
+@pytest.mark.asyncio
+async def test_fetch_profile_posts_page_retries_transient_status(monkeypatch):
+    tab = AsyncMock()
+    tab.evaluate.side_effect = [{"status": 500, "error": "temporary"}, _page([])]
 
     async def no_sleep(_delay):
         pass
 
-    monkeypatch.setattr("instagram.profile_timeline.request_json", flaky_request)
-    monkeypatch.setattr("instagram.profile_timeline.asyncio.sleep", no_sleep)
+    monkeypatch.setattr(profile_timeline.asyncio, "sleep", no_sleep)
 
-    page = await fetch_profile_posts_page(_session())
+    page = await fetch_profile_posts_page(_session(tab))
 
+    assert tab.evaluate.await_count == 2
     assert page.posts == []
-    assert calls == 3
 
 
 @pytest.mark.asyncio
-async def test_open_profile_timeline_snapshots_cookies():
-    tab = MagicMock()
-    tab.get_cookies = AsyncMock(
-        return_value={
-            "cookies": [
-                {"domain": ".instagram.com", "name": "sessionid", "value": {"type": "string", "value": "s"}},
-                {"domain": ".instagram.com", "name": "csrftoken", "value": {"type": "string", "value": "c"}},
-            ]
+async def test_fetch_profile_posts_page_does_not_retry_429():
+    tab = AsyncMock()
+    tab.evaluate.return_value = {"status": 429, "retryAfter": "120"}
+
+    with pytest.raises(ProfileTimelineUnavailableError) as exc_info:
+        await fetch_profile_posts_page(_session(tab))
+
+    assert exc_info.value.status == 429
+    assert exc_info.value.retry_after == 120
+    assert tab.evaluate.await_count == 1
+
+
+class _Tab:
+    context = "tab-1"
+
+    def __init__(self) -> None:
+        self.handlers = {}
+        self.commands = []
+
+    def add_handler(self, method, callback) -> None:
+        self.handlers[method] = callback
+
+    async def command(self, method, params=None, timeout=30.0):
+        self.commands.append(method)
+        return {}
+
+
+@pytest.mark.asyncio
+async def test_open_profile_timeline_captures_and_caches_query(monkeypatch):
+    tab = _Tab()
+    navigated = []
+    variables = {"data": {"count": 12}, "username": "alice", "after": "OLD", "before": "OLD"}
+    body = urllib.parse.urlencode(
+        {
+            "doc_id": "DOC",
+            "variables": json.dumps(variables),
+            "fb_api_req_friendly_name": "PolarisProfilePostsQuery",
         }
     )
 
-    session = await open_profile_timeline(tab, "alice")
+    async def fake_navigate(tab_arg, url):
+        navigated.append(url)
+        tab_arg.handlers["Network.requestWillBeSent"]({"request": {"postData": body}})
 
+    monkeypatch.setattr(profile_timeline, "navigate", fake_navigate)
+
+    session = await open_profile_timeline(tab, "alice")
+    cached = await open_profile_timeline(tab, "bob")
+
+    assert navigated == ["https://www.instagram.com/alice/"]
     assert session.username == "alice"
-    assert session.user_id is None
-    assert session.cookies["sessionid"] == "s"
+    assert session.query.doc_id == "DOC"
+    assert session.query.variables == {"data": {"count": 12}, "username": "alice"}
+    assert cached.query is session.query
+    assert tab.commands == ["Network.enable"]
+
+
+@pytest.mark.asyncio
+async def test_open_profile_timeline_raises_when_page_never_queries(monkeypatch):
+    tab = _Tab()
+
+    async def fake_navigate(_tab, _url):
+        pass
+
+    monkeypatch.setattr(profile_timeline, "navigate", fake_navigate)
+    monkeypatch.setattr(profile_timeline, "_QUERY_CAPTURE_TIMEOUT", 0.01)
+
+    with pytest.raises(ProfileTimelineUnavailableError, match="did not issue"):
+        await open_profile_timeline(tab, "alice")
 
 
 def test_timeline_node_to_mixed_carousel_post():

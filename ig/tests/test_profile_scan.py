@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
+from instagram.browser import ProtocolError
 from instagram.db import init_db
 from instagram.media import media_path
 from instagram.post import RateLimitError
@@ -31,7 +32,12 @@ from instagram.profile_scan import (
     scan_profiles,
     scanned_profile_shortids,
 )
-from instagram.profile_timeline import ProfilePostsPage, ProfileTimelineSession
+from instagram.profile_timeline import (
+    ProfilePostsPage,
+    ProfilePostsQuery,
+    ProfileTimelineSession,
+    ProfileTimelineUnavailableError,
+)
 from instagram.scraper import save_post
 from instagram.types import Pace, ScrapedPost
 
@@ -158,6 +164,10 @@ def _browser_session_for(tab):
         yield object(), tab
 
     return session
+
+
+async def _timeline_unavailable(*_args, **_kwargs):
+    raise ProfileTimelineUnavailableError("profile timeline unavailable")
 
 
 class _ReloadTab:
@@ -303,6 +313,7 @@ class TestProfileScanStubs:
         monkeypatch.setattr("instagram.profile_scan.browser_session", _browser_session_for(tab))
         monkeypatch.setattr("instagram.profile_scan.navigate_to", noop)
         monkeypatch.setattr("instagram.profile_scan.wait_ready", noop)
+        monkeypatch.setattr("instagram.profile_scan.open_profile_timeline", _timeline_unavailable)
         monkeypatch.setattr("instagram.profile_scan._wait_scan_grid", noop)
         monkeypatch.setattr(
             "instagram.profile_scan._wait_scroll_height_growth",
@@ -325,6 +336,7 @@ class TestProfileScanStubs:
         monkeypatch.setattr("instagram.profile_scan.browser_session", _browser_session_for(tab))
         monkeypatch.setattr("instagram.profile_scan.navigate_to", noop)
         monkeypatch.setattr("instagram.profile_scan.wait_ready", noop)
+        monkeypatch.setattr("instagram.profile_scan.open_profile_timeline", _timeline_unavailable)
         monkeypatch.setattr("instagram.profile_scan._wait_scan_grid", noop)
         monkeypatch.setattr(
             "instagram.profile_scan._wait_scroll_height_growth",
@@ -359,6 +371,7 @@ class TestProfileScanStubs:
         monkeypatch.setattr("instagram.profile_scan.browser_session", _browser_session_for(tab))
         monkeypatch.setattr("instagram.profile_scan.navigate_to", noop)
         monkeypatch.setattr("instagram.profile_scan.wait_ready", noop)
+        monkeypatch.setattr("instagram.profile_scan.open_profile_timeline", _timeline_unavailable)
         monkeypatch.setattr("instagram.profile_scan._wait_scan_grid", noop)
         monkeypatch.setattr(
             "instagram.profile_scan._wait_scroll_height_growth",
@@ -390,7 +403,11 @@ class TestProfileScanStubs:
         ]
 
         async def fake_open(_tab, _username):
-            return ProfileTimelineSession("alice", "123", {"sessionid": "s", "csrftoken": "c"})
+            return ProfileTimelineSession(
+                "alice",
+                _tab,
+                ProfilePostsQuery("DOC", {"data": {"count": 12}}),
+            )
 
         async def fake_fetch(_session, *, after=None):
             afters.append(after)
@@ -479,6 +496,34 @@ class TestProfileScanStubs:
             (tab, "bob", db, True, False),
         ]
         assert auto_follows == []
+
+    @pytest.mark.asyncio
+    async def test_scan_profiles_restarts_browser_after_connection_loss(self, monkeypatch, capsys):
+        db = init_db(":memory:")
+        sessions = 0
+        calls = []
+
+        @asynccontextmanager
+        async def fake_browser_session(**_):
+            nonlocal sessions
+            sessions += 1
+            yield object(), object()
+
+        async def fake_scan_profile_in_tab(_tab, username, _db, **_kwargs):
+            calls.append(username)
+            if sessions == 1 and username == "alice":
+                raise ProtocolError("the DevTools endpoint closed the WebSocket connection")
+
+        monkeypatch.setattr("instagram.profile_scan.browser_session", fake_browser_session)
+        monkeypatch.setattr("instagram.profile_scan._scan_profile_in_tab", fake_scan_profile_in_tab)
+
+        await scan_profiles(["alice", "bob"], db)
+
+        assert sessions == 2
+        assert calls == ["alice", "alice", "bob"]
+        errors = capsys.readouterr().err
+        assert "browser connection lost; restarting" in errors
+        assert "failed to scan @alice" not in errors
 
     @pytest.mark.asyncio
     async def test_scan_profiles_continues_after_one_profile_fails(self, monkeypatch, capsys):

@@ -1,43 +1,40 @@
-"""Profile timeline metadata through Instagram's authenticated web v1 API.
+"""Profile timeline metadata through Instagram's current GraphQL endpoint.
 
-The previous approach captured the app's `PolarisProfilePostsQuery` request body
-and replayed `/graphql/query` changing only the pagination cursor.  Instagram
-retires those GraphQL queries; the current path is the authenticated web v1
-`feed/user/<username>/username/` endpoint.  Resolving the ID first through
-`web_profile_info` is deliberately avoided because Instagram now rate-limits
-that endpoint even when the username feed is available.  The feed returns the
-same per-item JSON shape (`code`, `media_type`, `caption`, `image_versions2`,
-`video_versions`, `carousel_media`, `user`) that `post_from_timeline_node`
-already understands.
+Instagram retired the web v1 username feed that this module used to page. The
+web app now loads profile posts with its ``PolarisProfilePostsQuery`` persisted
+query on ``/api/graphql``. The query is issued from the profile page context so
+the request carries the browser's cookies, TLS fingerprint, and page tokens,
+then subsequent pages reuse the captured document id and variables with the
+``after`` cursor. Responses keep the per-item shape (``code``, ``media_type``,
+``caption``, ``image_versions2``, ``video_versions``, ``carousel_media``,
+``user``) that ``post_from_timeline_node`` already understands.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import urllib.parse
 from dataclasses import dataclass
 from typing import Any
 
+from instagram.browser import navigate
 from instagram.browser_types import TabLike
-from instagram.hq_video import instagram_cookie_values
+from instagram.hq_video import parse_retry_after
+from instagram.scraper import read_js
 from instagram.types import ScrapedPost
-from instagram.web_api import WebApiError, request_json
 
 FEED_PAGE_SIZE = 12
 
-# The feed endpoint can transiently answer with a server error while the
-# browser session is settling. `request_json` already retries these statuses
-# for its normal transient policy; the extra bounded attempts here keep a
-# temporary response from immediately selecting the much slower grid-scroll
-# fallback.
+_QUERY_REQUEST_NAME = "PolarisProfilePostsQuery"
+_QUERY_CAPTURE_TIMEOUT = 20.0
+_PROFILE_POSTS_QUERY_JS = read_js("profile_posts_query.js")
+
 _TIMELINE_API_ATTEMPTS = 4
 _TIMELINE_RETRY_DELAY = 0.5
 _TIMELINE_RETRYABLE_STATUSES = frozenset({400, 408, 425, 500, 502, 503, 504})
 
-# Instagram can return placeholder URLs for unavailable/missing media.
-# These look like http://static.cdninstagram.com/rsrc.php/null.jpg and do not
-# contain the real CDN path pattern (/t\d+\.\d+-(?:15|6)/).
 _PLACEHOLDER_URL_RE = re.compile(r"(?:rsrc\.php|/null\.(?:jpg|png|gif|webp))(?:$|[?#])")
 
 
@@ -59,13 +56,16 @@ class ProfileTimelineUnavailableError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class ProfilePostsQuery:
+    doc_id: str
+    variables: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class ProfileTimelineSession:
     username: str
-    # Kept for callers that construct sessions from the older ID-based API.
-    # Sessions opened by this module use Instagram's username feed endpoint and
-    # therefore leave the numeric ID unset.
-    user_id: str | None
-    cookies: dict[str, str]
+    tab: TabLike
+    query: ProfilePostsQuery
 
 
 @dataclass(frozen=True)
@@ -75,46 +75,127 @@ class ProfilePostsPage:
     has_next_page: bool
 
 
+class _QueryCapture:
+    def __init__(self, tab: TabLike) -> None:
+        self._loop = asyncio.get_running_loop()
+        self._body: str | None = None
+        self._waiter: asyncio.Future[str] | None = None
+        tab.add_handler("Network.requestWillBeSent", self._on_request)
+
+    def reset(self) -> None:
+        self._body = None
+
+    def _on_request(self, params: dict[str, Any]) -> None:
+        request = params.get("request") or {}
+        body = request.get("postData") or ""
+        if _QUERY_REQUEST_NAME not in body:
+            return
+        self._body = body
+        waiter = self._waiter
+        if waiter is not None and not waiter.done():
+            self._loop.call_soon_threadsafe(_set_result_if_pending, waiter, body)
+
+    async def wait(self, timeout: float) -> str:
+        if self._body is not None:
+            return self._body
+        waiter = self._loop.create_future()
+        self._waiter = waiter
+        try:
+            return await asyncio.wait_for(waiter, timeout)
+        finally:
+            self._waiter = None
+
+
+def _set_result_if_pending(waiter: asyncio.Future[str], value: str) -> None:
+    if not waiter.done():
+        waiter.set_result(value)
+
+
+_query_cache: dict[str, ProfilePostsQuery] = {}
+_query_captures: dict[str, _QueryCapture] = {}
+
+
+def _tab_key(tab: TabLike) -> str:
+    return str(tab.context)
+
+
+def _capture_for_tab(tab: TabLike) -> _QueryCapture:
+    key = _tab_key(tab)
+    capture = _query_captures.get(key)
+    if capture is None:
+        capture = _QueryCapture(tab)
+        _query_captures[key] = capture
+    return capture
+
+
+def _invalidate_query(session: ProfileTimelineSession) -> None:
+    _query_cache.pop(_tab_key(session.tab), None)
+    capture = _query_captures.get(_tab_key(session.tab))
+    if capture is not None:
+        capture.reset()
+
+
 async def open_profile_timeline(tab: TabLike, username: str) -> ProfileTimelineSession:
-    """Snapshot authenticated cookies for the username-based timeline API.
+    key = _tab_key(tab)
+    query = _query_cache.get(key)
+    if query is None:
+        query = await _capture_profile_posts_query(tab, username)
+        _query_cache[key] = query
+    return ProfileTimelineSession(username=username, tab=tab, query=query)
 
-    Do not resolve the username through ``web_profile_info`` here. Instagram
-    currently rate-limits that endpoint independently of the profile feed, so
-    doing the ID lookup first turns an otherwise available timeline into the
-    slow grid-scroll fallback.
-    """
+
+async def _capture_profile_posts_query(tab: TabLike, username: str) -> ProfilePostsQuery:
+    await tab.command("Network.enable")
+    capture = _capture_for_tab(tab)
+    capture.reset()
+    await navigate(tab, f"https://www.instagram.com/{username}/")
     try:
-        cookies = await instagram_cookie_values(tab)
-    except Exception as exc:
-        raise ProfileTimelineUnavailableError(f"could not read browser cookies: {exc}") from exc
-    return ProfileTimelineSession(username=username, user_id=None, cookies=cookies)
+        body = await capture.wait(_QUERY_CAPTURE_TIMEOUT)
+    except asyncio.TimeoutError as exc:
+        raise ProfileTimelineUnavailableError(
+            "profile page did not issue the profile posts query"
+        ) from exc
+
+    form = urllib.parse.parse_qs(body, keep_blank_values=True)
+    doc_id = (form.get("doc_id") or [""])[0]
+    raw_variables = (form.get("variables") or [""])[0]
+    if not doc_id or not raw_variables:
+        raise ProfileTimelineUnavailableError("profile posts query was missing its document or variables")
+    try:
+        variables = json.loads(raw_variables)
+    except json.JSONDecodeError as exc:
+        raise ProfileTimelineUnavailableError("profile posts query had invalid variables") from exc
+    if not isinstance(variables, dict):
+        raise ProfileTimelineUnavailableError("profile posts query variables were not an object")
+    variables.pop("after", None)
+    variables.pop("before", None)
+    return ProfilePostsQuery(doc_id=doc_id, variables=variables)
 
 
-def _feed_page_url(
-    user_id: str,
-    *,
-    after: str | None = None,
-    count: int = FEED_PAGE_SIZE,
-) -> str:
-    """Build the legacy ID-based feed URL for one timeline page."""
-    query = urllib.parse.urlencode({"count": count})
+def _query_script(session: ProfileTimelineSession, *, after: str | None) -> str:
+    variables = dict(session.query.variables)
+    variables["username"] = session.username
+    variables.pop("after", None)
+    variables.pop("before", None)
     if after:
-        query = f"{query}&max_id={urllib.parse.quote(after)}"
-    return f"https://www.instagram.com/api/v1/feed/user/{user_id}/?{query}"
+        variables["after"] = after
+    return (
+        f"({_PROFILE_POSTS_QUERY_JS})"
+        f"({json.dumps(session.query.doc_id)}, {json.dumps(variables, separators=(',', ':'))})"
+    )
 
 
-def _feed_username_page_url(
-    username: str,
-    *,
-    after: str | None = None,
-    count: int = FEED_PAGE_SIZE,
-) -> str:
-    """Build the web v1 feed URL that resolves a profile by username."""
-    query = urllib.parse.urlencode({"count": count})
-    if after:
-        query = f"{query}&max_id={urllib.parse.quote(after)}"
-    encoded_username = urllib.parse.quote(username, safe="")
-    return f"https://www.instagram.com/api/v1/feed/user/{encoded_username}/username/?{query}"
+def _error_detail(result: dict[str, Any]) -> str:
+    errors = result.get("errors")
+    if isinstance(errors, list):
+        messages = [
+            str(error.get("message"))
+            for error in errors
+            if isinstance(error, dict) and error.get("message")
+        ]
+        if messages:
+            return "; ".join(messages[:2])
+    return str(result.get("error") or result.get("errorSummary") or "unknown error")
 
 
 async def fetch_profile_posts_page(
@@ -122,46 +203,67 @@ async def fetch_profile_posts_page(
     *,
     after: str | None = None,
 ) -> ProfilePostsPage:
-    url = (
-        _feed_page_url(session.user_id, after=after)
-        if session.user_id
-        else _feed_username_page_url(session.username, after=after)
-    )
-    data: Any | None = None
     for attempt in range(_TIMELINE_API_ATTEMPTS):
-        try:
-            data = await asyncio.to_thread(
-                request_json,
-                url,
-                session.cookies,
-                f"https://www.instagram.com/{session.username}/",
-                "profile timeline",
+        result = await session.tab.evaluate(_query_script(session, after=after))
+        if not isinstance(result, dict):
+            raise ProfileTimelineUnavailableError("profile timeline returned an invalid response")
+        status = int(result.get("status") or 0)
+        if status == 429:
+            raise ProfileTimelineUnavailableError(
+                "profile timeline HTTP 429",
+                status=429,
+                retry_after=parse_retry_after(result.get("retryAfter")),
+                url=f"https://www.instagram.com/{session.username}/",
             )
-            break
-        except WebApiError as exc:
-            if exc.status not in _TIMELINE_RETRYABLE_STATUSES or attempt == _TIMELINE_API_ATTEMPTS - 1:
-                raise ProfileTimelineUnavailableError(
-                    str(exc), status=exc.status, retry_after=exc.retry_after, url=exc.url
-                ) from exc
+        if status in _TIMELINE_RETRYABLE_STATUSES and attempt < _TIMELINE_API_ATTEMPTS - 1:
             await asyncio.sleep(_TIMELINE_RETRY_DELAY * (2**attempt))
+            continue
+        if status != 200:
+            detail = _error_detail(result) if status else str(result.get("error") or "request failed")
+            raise ProfileTimelineUnavailableError(
+                f"profile timeline {detail}",
+                status=status,
+                url=f"https://www.instagram.com/{session.username}/",
+            )
 
-    items = data.get("items") if isinstance(data, dict) else None
-    if not isinstance(items, list):
-        raise ProfileTimelineUnavailableError("profile timeline response did not include items")
+        data = result.get("data")
+        if not isinstance(data, dict):
+            detail = _error_detail(result)
+            _invalidate_query(session)
+            raise ProfileTimelineUnavailableError(f"profile timeline response did not include data ({detail})")
+        connection = data.get("xdt_api__v1__feed__user_timeline_graphql_connection")
+        if not isinstance(connection, dict):
+            detail = _error_detail(result)
+            _invalidate_query(session)
+            raise ProfileTimelineUnavailableError(
+                f"profile timeline response did not include a timeline connection ({detail})"
+            )
 
-    posts: list[ScrapedPost] = []
-    for item in items:
-        if isinstance(item, dict):
-            post = post_from_timeline_node(item, username_hint=session.username)
+        edges = connection.get("edges")
+        if not isinstance(edges, list):
+            _invalidate_query(session)
+            raise ProfileTimelineUnavailableError("profile timeline response did not include edges")
+
+        posts: list[ScrapedPost] = []
+        for edge in edges:
+            node = edge.get("node") if isinstance(edge, dict) else None
+            if not isinstance(node, dict):
+                continue
+            post = post_from_timeline_node(node, username_hint=session.username)
             if post:
                 posts.append(post)
 
-    next_max_id = data.get("next_max_id") if isinstance(data, dict) else None
-    return ProfilePostsPage(
-        posts=posts,
-        end_cursor=str(next_max_id) if next_max_id else None,
-        has_next_page=bool(data.get("more_available")) if isinstance(data, dict) else False,
-    )
+        page_info = connection.get("page_info")
+        if not isinstance(page_info, dict):
+            page_info = {}
+        end_cursor = page_info.get("end_cursor")
+        return ProfilePostsPage(
+            posts=posts,
+            end_cursor=str(end_cursor) if end_cursor else None,
+            has_next_page=bool(page_info.get("has_next_page")),
+        )
+
+    raise ProfileTimelineUnavailableError("profile timeline retries exhausted")
 
 
 def post_from_timeline_node(node: dict[str, Any], *, username_hint: str | None = None) -> ScrapedPost | None:

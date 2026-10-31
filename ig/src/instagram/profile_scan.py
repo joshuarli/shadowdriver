@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
-from instagram.browser import browser_session, close_tab, fetch_bytes, new_tab
+from instagram.browser import ProtocolError, browser_session, close_tab, fetch_bytes, new_tab
 from instagram.db import clear_media, is_done, upsert_media, upsert_post
 from instagram.media import MEDIA_DIR
 from instagram.post import RateLimitError, RateLimitTracker, scrape_post_in_tab
@@ -38,6 +38,13 @@ _GRID_LAYOUT_JS = read_js("grid_layout.js")
 _PROFILE_APP_REFRESH_JS = read_js("profile_app_refresh.js")
 _SCAN_SHORTIDS_JS = read_js("scan_shortids.js")
 DEFAULT_SAVED_PROFILE = "________emanon________"
+_MAX_BROWSER_RESTARTS = 3
+_CONNECTION_LOST_MARKERS = (
+    "DevTools endpoint closed",
+    "WebSocket read failed",
+    "connection dead",
+    "browser process has exited",
+)
 
 
 @dataclass(frozen=True)
@@ -212,6 +219,12 @@ def _format_failure(exc: Exception) -> str:
     if detail:
         return f"{type(exc).__name__}: {detail}"
     return type(exc).__name__
+
+
+def _connection_lost(exc: Exception) -> bool:
+    return isinstance(exc, ProtocolError) and any(
+        marker in str(exc) for marker in _CONNECTION_LOST_MARKERS
+    )
 
 
 def _truncate_reason(raw: str, *, max_len: int = 4000) -> str:
@@ -706,31 +719,57 @@ async def scan_profiles(
 ) -> None:
     """Scan profiles in one browser session, keeping later profiles best-effort."""
     init_profile_scan(db)
-    async with browser_session(headless=not live, extensions=extensions, ublock=ublock) as (_browser, tab):
-        for username in usernames:
-            try:
-                await _scan_profile_in_tab(
-                    tab,
-                    username,
-                    db,
-                    max_scrolls=max_scrolls,
-                    stop_at_known=stop_at_known,
-                    saved=saved,
-                )
-            except Exception as exc:
-                db.rollback()
-                if isinstance(exc, RateLimitError):
-                    raise
-                if getattr(exc, "status", None) == 429:
-                    raise RateLimitError(
-                        retry_after=getattr(exc, "retry_after", None),
-                        url=getattr(exc, "url", ""),
-                    ) from exc
-                print(
-                    f"scan: failed to scan @{username}; continuing with remaining profiles ({_format_failure(exc)})",
-                    file=sys.stderr,
-                    flush=True,
-                )
+    pending = list(usernames)
+    restarts = 0
+    while pending:
+        restart = False
+        try:
+            async with browser_session(
+                headless=not live, extensions=extensions, ublock=ublock
+            ) as (_browser, tab):
+                while pending:
+                    username = pending[0]
+                    try:
+                        await _scan_profile_in_tab(
+                            tab,
+                            username,
+                            db,
+                            max_scrolls=max_scrolls,
+                            stop_at_known=stop_at_known,
+                            saved=saved,
+                        )
+                    except Exception as exc:
+                        db.rollback()
+                        if isinstance(exc, RateLimitError):
+                            raise
+                        if getattr(exc, "status", None) == 429:
+                            raise RateLimitError(
+                                retry_after=getattr(exc, "retry_after", None),
+                                url=getattr(exc, "url", ""),
+                            ) from exc
+                        if _connection_lost(exc) and restarts < _MAX_BROWSER_RESTARTS:
+                            restarts += 1
+                            print(
+                                f"scan: browser connection lost; restarting browser and retrying @{username} "
+                                f"({restarts}/{_MAX_BROWSER_RESTARTS})",
+                                file=sys.stderr,
+                                flush=True,
+                            )
+                            restart = True
+                            break
+                        print(
+                            f"scan: failed to scan @{username}; continuing with remaining profiles "
+                            f"({_format_failure(exc)})",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                    pending.pop(0)
+        except Exception:
+            if restart:
+                continue
+            raise
+        if not restart:
+            return
 
 
 async def _scan_profile_in_tab(
