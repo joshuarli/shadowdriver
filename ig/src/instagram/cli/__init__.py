@@ -14,6 +14,7 @@ from instagram.browser import (
     set_network_verbose,
 )
 from instagram.errors import RateLimitError
+from instagram.media import MEDIA_DIR
 
 from .build import _build_site
 from .doctor import _doctor
@@ -82,7 +83,7 @@ def _build_parser() -> argparse.ArgumentParser:
     get_post_cmd = sub.add_parser("get-post", help="download one post by shortid or URL (debug/direct path)")
     get_post_cmd.add_argument("target", help="post shortid or /p/<shortid>/ or /reel/<shortid>/ URL")
     get_post_cmd.add_argument("--live", action="store_true", help="show the browser window while scraping")
-    get_post_cmd.add_argument("--media-dir", default="site/images", help="directory for downloaded media files")
+    get_post_cmd.add_argument("--media-dir", default=str(MEDIA_DIR), help="directory for downloaded media files")
     get_post_cmd.add_argument(
         "--pace",
         choices=["fast"],
@@ -100,7 +101,7 @@ def _build_parser() -> argparse.ArgumentParser:
     update_cmd.add_argument(
         "--full", action="store_true", help="rescan whole profiles instead of stopping at known posts"
     )
-    update_cmd.add_argument("--media-dir", default="site/images", help="directory for downloaded media files")
+    update_cmd.add_argument("--media-dir", default=str(MEDIA_DIR), help="directory for downloaded media files")
     update_cmd.add_argument("-j", "--jobs", type=_positive_int, default=1, help="number of concurrent post downloads")
     update_cmd.add_argument(
         "--pace",
@@ -112,7 +113,7 @@ def _build_parser() -> argparse.ArgumentParser:
     info_cmd = sub.add_parser("info", help="print database summary of scanned profiles")
     import_cmd = sub.add_parser("import-db", help="import data from another instagram.db")
     import_cmd.add_argument("source", help="path to the source instagram.db")
-    info_cmd.add_argument("--media-dir", default="site/images", help="directory containing downloaded media files")
+    info_cmd.add_argument("--media-dir", default=str(MEDIA_DIR), help="directory containing downloaded media files")
     info_cmd.add_argument(
         "-i", "--images", action="store_true", help="scan filesystem to check which posts have downloaded images"
     )
@@ -122,12 +123,12 @@ def _build_parser() -> argparse.ArgumentParser:
     rm_cmd = sub.add_parser("remove", help="remove a profile's scanned posts and files")
     rm_cmd.add_argument("username", help="username to remove (with or without @)")
     rm_cmd.add_argument("--dry-run", action="store_true", help="list what would be removed without deleting")
-    rm_cmd.add_argument("--media-dir", default="site/images", help="directory containing downloaded media files")
+    rm_cmd.add_argument("--media-dir", default=str(MEDIA_DIR), help="directory containing downloaded media files")
     rm_cmd.add_argument("--saved", action="store_true", help="remove saved-post membership for this profile")
     get_cmd.add_argument("url", nargs="*", help="@profile")
     get_cmd.add_argument("--live", action="store_true", help="show the browser window while scraping")
     get_cmd.add_argument("--saved", action="store_true", help="download pending saved posts for a profile")
-    get_cmd.add_argument("--media-dir", default="site/images", help="directory for downloaded media files")
+    get_cmd.add_argument("--media-dir", default=str(MEDIA_DIR), help="directory for downloaded media files")
     get_cmd.add_argument("-j", "--jobs", type=_positive_int, default=1, help="number of concurrent post downloads")
     get_cmd.add_argument(
         "--pace",
@@ -147,7 +148,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--full", action="store_true", help="rescan the whole profile instead of stopping at known posts"
     )
     build_cmd = sub.add_parser("build", help="build a static archive site from the database")
-    build_cmd.add_argument("--media-dir", default="site/images", help="directory containing downloaded media files")
+    build_cmd.add_argument("--media-dir", default=str(MEDIA_DIR), help="directory containing downloaded media files")
     return parser
 
 

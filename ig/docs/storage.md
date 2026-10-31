@@ -1,6 +1,6 @@
 # Storage
 
-The default SQLite database is `instagram.db` in the current working directory. `init_db()` enables WAL mode and creates the core tables; profile scanning and following add their own tables.
+The default SQLite database is `ig/instagram.db`, anchored to the ig project directory regardless of the invoking working directory. `init_db()` enables WAL mode and creates the core tables; profile scanning and following add their own tables.
 
 ## Membership and completion
 
@@ -14,7 +14,7 @@ Legacy membership migration is transactional and preserves saved values when the
 
 Media URLs are stored in `media`, but file paths are inferred; filenames are not stored. `media.py` infers names from shortid, media index, total media count, and media URL. A single item uses `{shortid}.{extension}`; multiple items use `{shortid}_1.{extension}`, `{shortid}_2.{extension}`, and so on. Profile downloads are stored under `site/images/by-profile/<profile-key>/`; saved collections use keys such as `alice-saved`. Legacy shortid-sharded paths are still read during migration.
 
-The default media directory is `site/images/`. Override it with `--media-dir` for downloads, removal, or site building.
+The default media directory is `ig/site/images/`, anchored to the ig project directory. Override it with `--media-dir` for downloads, removal, or site building.
 
 ## Supporting tables
 

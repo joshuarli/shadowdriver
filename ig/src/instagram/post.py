@@ -12,7 +12,7 @@ from typing import Any
 from instagram.browser import browser_session, fetch_bytes
 from instagram.errors import RateLimitError
 from instagram.hq_video import parse_retry_after
-from instagram.media import dest_path, media_url_ext, profile_key
+from instagram.media import MEDIA_DIR, dest_path, media_url_ext, profile_key
 from instagram.scraper import (
     SegmentCapture,
     navigate_to,
@@ -172,7 +172,7 @@ async def scrape_post(
     pace: Pace | None = None,
     username_hint: str | None = None,
     hq_video: bool = True,
-    media_dir: str | Path = "site/images",
+    media_dir: str | Path = MEDIA_DIR,
     extensions: list[str] | None = None,
     ublock: bool = True,
 ) -> None:
@@ -217,7 +217,7 @@ async def scrape_post_in_tab(
     seg_capture: SegmentCapture | None = None,
     rate_limit: RateLimitTracker | None = None,
     hq_video: bool = True,
-    media_dir: str | Path = "site/images",
+    media_dir: str | Path = MEDIA_DIR,
     profile_saved: SavedScope = "profile",
     reporter: Any | None = None,
     db_lock: asyncio.Lock | None = None,

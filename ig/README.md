@@ -28,7 +28,7 @@ Use `ig --help` and `ig <command> --help` for all commands and options. Common o
 
 ## Data and output
 
-The database is `instagram.db`. Downloads default to `site/images/`; `ig build` writes the static site under `site/`. `make site` builds the site and serves it on `127.0.0.1:8080` (override the port with `PORT`).
+The database is `ig/instagram.db`. Downloads default to `ig/site/images/`; `ig build` writes the static site under `ig/site/`. `make site` builds the site and serves it on `127.0.0.1:8080` (override the port with `PORT`). Run `ig` from any directory; paths stay contained to `ig/`.
 
 The browser uses a persistent, isolated Shadowdriver profile. Run `ig doctor` to inspect its location and `ig kill` to stop the managed browser.
 

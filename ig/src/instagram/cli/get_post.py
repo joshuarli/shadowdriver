@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from instagram.db import init_db
+from instagram.media import MEDIA_DIR
 from instagram.post import RateLimitError, scrape_post
 from instagram.scraper import extract_shortid
 from instagram.types import Pace
@@ -24,7 +25,7 @@ async def _get_post(
     *,
     live: bool = False,
     pace: str = "fast",
-    media_dir: str | Path = "site/images",
+    media_dir: str | Path = MEDIA_DIR,
     extensions: list[str] | None = None,
     ublock: bool = True,
 ) -> None:

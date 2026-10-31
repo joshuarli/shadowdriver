@@ -2,6 +2,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+IG_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_DB_PATH = IG_ROOT / "instagram.db"
+DEFAULT_MEDIA_DIR = IG_ROOT / "site" / "images"
+DEFAULT_SITE_DIR = IG_ROOT / "site"
+
 
 def confined_path(root: str | Path, relative: str | Path, *, follow_leaf: bool = True) -> Path:
     """Return a path under root, rejecting parent traversal and escaping symlinks."""

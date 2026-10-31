@@ -74,8 +74,8 @@ async def test_main_routes_update_rescans_then_gets(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_update_rescans_only_saved_profiles_still_in_the_database(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    db = init_db("instagram.db")
+    db_path = tmp_path / "instagram.db"
+    db = init_db(str(db_path))
     init_profile_table(db)
     db.executescript(
         """
@@ -85,6 +85,8 @@ async def test_update_rescans_only_saved_profiles_still_in_the_database(tmp_path
     )
     db.commit()
     db.close()
+
+    monkeypatch.setattr("instagram.cli.scan.init_db", lambda: init_db(str(db_path)))
 
     scans = []
 
@@ -237,8 +239,8 @@ def test_dump_following_prints_current_usernames(monkeypatch, capsys):
 
 
 def test_info_done_counts_downloaded_files(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    db = init_db("instagram.db")
+    db_path = tmp_path / "instagram.db"
+    db = init_db(str(db_path))
     db.executescript(
         """
         INSERT INTO post VALUES ('DONE1', 'alice', 'cap', 'image', 1);
@@ -252,6 +254,8 @@ def test_info_done_counts_downloaded_files(tmp_path, monkeypatch, capsys):
     db.commit()
     db.close()
 
+    monkeypatch.setattr("instagram.cli.info.init_db", lambda: init_db(str(db_path)))
+
     media_dir = tmp_path / "images"
     (media_dir / "E1").mkdir(parents=True)
     (media_dir / "E1" / "DONE1.jpg").write_bytes(b"image")
@@ -264,8 +268,8 @@ def test_info_done_counts_downloaded_files(tmp_path, monkeypatch, capsys):
 
 
 def test_info_colors_completed_rows(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    db = init_db("instagram.db")
+    db_path = tmp_path / "instagram.db"
+    db = init_db(str(db_path))
     db.executescript(
         """
         INSERT INTO post VALUES ('DONE1', 'alice', 'cap', 'image', 1);
@@ -275,6 +279,8 @@ def test_info_colors_completed_rows(tmp_path, monkeypatch, capsys):
     )
     db.commit()
     db.close()
+
+    monkeypatch.setattr("instagram.cli.info.init_db", lambda: init_db(str(db_path)))
 
     media_dir = tmp_path / "images"
     (media_dir / "E1").mkdir(parents=True)
@@ -641,8 +647,8 @@ async def test_get_passes_jobs_to_profile_download(monkeypatch):
 
 
 def test_remove_preserves_standalone_post_rows(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    db = init_db("instagram.db")
+    db_path = tmp_path / "instagram.db"
+    db = init_db(str(db_path))
     db.executescript(
         """
         INSERT INTO post VALUES ('PROFILE1', 'alice', 'cap', 'image', 1);
@@ -655,6 +661,8 @@ def test_remove_preserves_standalone_post_rows(tmp_path, monkeypatch):
     db.commit()
     db.close()
 
+    monkeypatch.setattr("instagram.cli.remove.init_db", lambda: init_db(str(db_path)))
+
     media_dir = tmp_path / "site" / "images"
     (media_dir / "E1").mkdir(parents=True)
     (media_dir / "E1" / "PROFILE1.jpg").write_bytes(b"profile")
@@ -663,7 +671,7 @@ def test_remove_preserves_standalone_post_rows(tmp_path, monkeypatch):
 
     _remove("alice", media_dir=str(media_dir))
 
-    db = init_db("instagram.db")
+    db = init_db(str(db_path))
     try:
         assert db.execute("SELECT COUNT(*) FROM post WHERE shortid = 'PROFILE1'").fetchone()[0] == 0
         assert db.execute("SELECT COUNT(*) FROM post WHERE shortid = 'DIRECT1'").fetchone()[0] == 1
@@ -673,8 +681,8 @@ def test_remove_preserves_standalone_post_rows(tmp_path, monkeypatch):
 
 
 def test_remove_saved_removes_orphaned_metadata_stubs(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    db = init_db("instagram.db")
+    db_path = tmp_path / "instagram.db"
+    db = init_db(str(db_path))
     init_profile_table(db)
     db.executescript(
         """
@@ -691,9 +699,11 @@ def test_remove_saved_removes_orphaned_metadata_stubs(tmp_path, monkeypatch):
     db.commit()
     db.close()
 
+    monkeypatch.setattr("instagram.cli.remove.init_db", lambda: init_db(str(db_path)))
+
     _remove("alice", saved=True, media_dir=str(tmp_path / "site" / "images"))
 
-    db = init_db("instagram.db")
+    db = init_db(str(db_path))
     try:
         assert db.execute("SELECT COUNT(*) FROM profile_post WHERE username = 'alice' AND saved = 1").fetchone()[0] == 0
         assert db.execute("SELECT COUNT(*) FROM post WHERE shortid = 'SAVEDSTUB'").fetchone()[0] == 0

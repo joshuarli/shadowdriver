@@ -11,7 +11,7 @@ from instagram.browser import ProtocolError
 from instagram.browser_types import TabLike
 from instagram.errors import RateLimitError
 from instagram.hq_video import HqVideoFetchError, resolve_hq_video_tracks
-from instagram.media import profile_key
+from instagram.media import MEDIA_DIR, profile_key
 from instagram.scraper import (
     SegmentCapture,
     _DownloadCancellation,
@@ -162,7 +162,7 @@ async def save_video_post_media(
     seg_capture: SegmentCapture,
     bases_before: set[str],
     hq_video: bool = True,
-    media_dir: str | Path = "site/images",
+    media_dir: str | Path = MEDIA_DIR,
     profile_saved: SavedScope = "profile",
     hq_rate_limit_error: Callable[[HqVideoFetchError], Exception],
     resolve_captured_audio: bool = True,

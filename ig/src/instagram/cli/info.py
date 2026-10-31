@@ -4,6 +4,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from instagram.db import init_db, is_done
+from instagram.media import MEDIA_DIR
 
 _GREEN = "\033[32m"
 _RESET = "\033[0m"
@@ -29,7 +30,7 @@ def _info_usernames() -> None:
         db.close()
 
 
-def _info(media_dir: str | Path = "site/images", *, images: bool = False) -> None:
+def _info(media_dir: str | Path = MEDIA_DIR, *, images: bool = False) -> None:
     db = init_db()
     try:
         rows = db.execute(

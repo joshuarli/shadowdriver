@@ -5,9 +5,9 @@ from pathlib import Path
 
 from instagram.identifiers import profile_key as make_profile_key
 from instagram.identifiers import validate_profile_key, validate_shortcode
-from instagram.paths import confined_path
+from instagram.paths import DEFAULT_MEDIA_DIR, confined_path
 
-MEDIA_DIR = Path("site") / "images"
+MEDIA_DIR = DEFAULT_MEDIA_DIR
 
 
 def media_ext(post_type: str | None) -> str:

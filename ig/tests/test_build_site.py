@@ -76,13 +76,15 @@ def test_load_posts_skips_posts_without_profile_membership(tmp_path, monkeypatch
     con.commit()
     con.close()
 
-    by_user = site_builder.load_posts(db_path=str(db_path))
+    by_user = site_builder.load_posts(db_path=str(db_path), out=tmp_path / "site")
 
     assert list(by_user) == ["alice"]
     assert [post["shortid"] for post in by_user["alice"]] == ["GOOD1"]
     assert by_user["alice"][0]["author"] == "alice"
     assert by_user["alice"][0]["images"] == ["images/by-profile/alice/GOOD1.jpg"]
-    assert by_user["alice"][0]["image_sources"] == ["site/images/by-profile/alice/GOOD1.jpg"]
+    assert by_user["alice"][0]["image_sources"] == [
+        str(tmp_path / "site" / "images" / "by-profile" / "alice" / "GOOD1.jpg")
+    ]
 
 
 def test_load_posts_sorts_by_original_post_date_when_caption_has_no_date(tmp_path, monkeypatch):

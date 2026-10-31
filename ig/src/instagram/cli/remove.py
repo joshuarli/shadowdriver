@@ -3,11 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from instagram.db import init_db
-from instagram.media import media_path, profile_key
+from instagram.media import MEDIA_DIR, media_path, profile_key
 from instagram.profile_scan import init_profile_table as _init_profile_table
 
 
-def _remove(username: str, *, dry_run: bool = False, media_dir: str = "site/images", saved: bool = False) -> None:
+def _remove(username: str, *, dry_run: bool = False, media_dir: str | Path = MEDIA_DIR, saved: bool = False) -> None:
     db = init_db()
     _init_profile_table(db)
     saved_int = int(saved)

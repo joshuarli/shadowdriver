@@ -14,6 +14,7 @@ from typing import TextIO
 
 from instagram.browser import browser_session, close_tab, fetch_bytes, new_tab
 from instagram.db import clear_media, is_done, upsert_media, upsert_post
+from instagram.media import MEDIA_DIR
 from instagram.post import RateLimitError, RateLimitTracker, scrape_post_in_tab
 from instagram.profile_timeline import (
     ProfileTimelineUnavailableError,
@@ -833,7 +834,7 @@ async def _download_scope_posts(
     pending: list[str],
     *,
     pace: Pace,
-    media_dir: str | Path = "site/images",
+    media_dir: str | Path = MEDIA_DIR,
     jobs: int = 1,
     bootstrap_rate_limit: RateLimitTracker | None = None,
 ) -> None:
@@ -1035,7 +1036,7 @@ async def download_scanned_profile(
     *,
     live: bool = False,
     pace: Pace | None = None,
-    media_dir: str | Path = "site/images",
+    media_dir: str | Path = MEDIA_DIR,
     saved: bool = False,
     jobs: int = 1,
     extensions: list[str] | None = None,
@@ -1092,7 +1093,7 @@ async def download_scanned_profiles(
     *,
     live: bool = False,
     pace: Pace | None = None,
-    media_dir: str | Path = "site/images",
+    media_dir: str | Path = MEDIA_DIR,
     jobs: int = 1,
     extensions: list[str] | None = None,
     ublock: bool = True,

@@ -6,9 +6,10 @@ from pathlib import Path
 from re import sub
 
 from instagram.media import MEDIA_DIR, media_path, profile_key
+from instagram.paths import DEFAULT_DB_PATH
 from instagram.types import SavedScope
 
-DB_PATH = "instagram.db"
+DB_PATH = DEFAULT_DB_PATH
 
 
 def _profile_post_needs_saved_migration(db: sqlite3.Connection) -> bool:
@@ -108,7 +109,7 @@ def _migrate_profile_post_saved(db: sqlite3.Connection) -> None:
         raise
 
 
-def init_db(path: str = DB_PATH) -> sqlite3.Connection:
+def init_db(path: str | Path = DB_PATH) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
         db.execute("PRAGMA journal_mode=WAL")
