@@ -26,7 +26,7 @@ from instagram.hq_video import (
     resolve_hq_video_tracks,
     shortcode_to_media_id,
 )
-from instagram.media import dest_path, media_path
+from instagram.media import MEDIA_DIR, dest_path, media_path
 from instagram.post import RateLimitError
 from instagram.scraper import (
     SegmentCapture,
@@ -120,21 +120,21 @@ class TestRaiseIfLogin:
 
 class TestDest:
     def test_single_image(self):
-        assert dest_path("ABC", 0, 1, ".jpg") == Path("site/images/bc/ABC.jpg")
+        assert dest_path("ABC", 0, 1, ".jpg") == MEDIA_DIR / "bc" / "ABC.jpg"
 
     def test_single_video(self):
-        assert dest_path("ABC", 0, 1, ".mp4") == Path("site/images/bc/ABC.mp4")
+        assert dest_path("ABC", 0, 1, ".mp4") == MEDIA_DIR / "bc" / "ABC.mp4"
 
     def test_carousel_first(self):
-        assert dest_path("ABC", 0, 3, ".jpg") == Path("site/images/bc/ABC_1.jpg")
+        assert dest_path("ABC", 0, 3, ".jpg") == MEDIA_DIR / "bc" / "ABC_1.jpg"
 
     def test_carousel_last(self):
-        assert dest_path("ABC", 2, 3, ".jpg") == Path("site/images/bc/ABC_3.jpg")
+        assert dest_path("ABC", 2, 3, ".jpg") == MEDIA_DIR / "bc" / "ABC_3.jpg"
 
     def test_carousel_index_is_one_based(self):
         # idx=0 → _1, idx=1 → _2, etc.
         for i in range(5):
-            assert dest_path("X", i, 5, ".jpg") == Path(f"site/images/x/X_{i + 1}.jpg")
+            assert dest_path("X", i, 5, ".jpg") == MEDIA_DIR / "x" / f"X_{i + 1}.jpg"
 
     def test_custom_media_dir(self, tmp_path):
         assert dest_path("ABC", 0, 1, ".jpg", media_dir=tmp_path / "media") == tmp_path / "media" / "bc" / "ABC.jpg"
@@ -142,7 +142,7 @@ class TestDest:
     def test_mixed_carousel_path_uses_url_extension(self):
         path = media_path("ABC", "carousel", 0, 2, url="https://cdn/video.mp4")
 
-        assert path == Path("site/images/bc/ABC_1.mp4")
+        assert path == MEDIA_DIR / "bc" / "ABC_1.mp4"
 
 
 # ---------------------------------------------------------------------------

@@ -30,16 +30,16 @@ from instagram.identifiers import (
 )
 from instagram.identifiers import profile_key as make_profile_key
 from instagram.media import media_url_ext
-from instagram.paths import confined_path
+from instagram.paths import DEFAULT_DB_PATH, DEFAULT_SITE_DIR, IG_ROOT, confined_path
 
 _FFMPEG: str | None = which("ffmpeg")
 _SIPS: str | None = which("sips")
 _CWEBP: str | None = which("cwebp")
 _IS_DARWIN = system() == "Darwin"
 
-DB = "instagram.db"
-OUT = Path("site")
-WEB = Path("web")
+DB = DEFAULT_DB_PATH
+OUT = DEFAULT_SITE_DIR
+WEB = IG_ROOT / "web"
 ASSET_NAMES = ("site.css", "site.js", "carousel.svg", "play.svg")
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 THUMB_MAX = 640
@@ -415,7 +415,7 @@ def build_index(usernames: list[str]) -> str:
 
 
 def load_posts(
-    db_path: str = DB,
+    db_path: str | Path = DB,
     media_dir: str | Path | None = None,
     out: Path = OUT,
 ) -> dict[str, list[dict[str, Any]]]:
@@ -1016,7 +1016,7 @@ def sync_profile_data(by_user: dict[str, list[dict[str, Any]]], out: Path = OUT)
 
 def build(
     media_dir: str | Path | None = None,
-    db_path: str = DB,
+    db_path: str | Path = DB,
     out: Path = OUT,
     verbose: bool = True,
 ) -> None:

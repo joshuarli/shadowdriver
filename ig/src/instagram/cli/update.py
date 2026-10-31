@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 from instagram.errors import RateLimitError
+from instagram.media import MEDIA_DIR
 
 from .get import _get
 from .scan import _scan
@@ -13,7 +15,7 @@ async def _update(
     live: bool = False,
     full: bool = False,
     pace: str = "fast",
-    media_dir: str = "site/images",
+    media_dir: str | Path = MEDIA_DIR,
     jobs: int = 1,
     extensions: list[str] | None = None,
     ublock: bool = True,

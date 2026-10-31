@@ -4,6 +4,7 @@ import sqlite3
 from pathlib import Path
 
 from instagram.db import init_db, is_done
+from instagram.media import MEDIA_DIR
 from instagram.profile_scan import download_scanned_profile, download_scanned_profiles
 from instagram.types import Pace
 
@@ -46,7 +47,7 @@ async def _get(
     *,
     live: bool = False,
     pace: str = "fast",
-    media_dir: str = "site/images",
+    media_dir: str | Path = MEDIA_DIR,
     saved: bool = False,
     jobs: int = 1,
     extensions: list[str] | None = None,
