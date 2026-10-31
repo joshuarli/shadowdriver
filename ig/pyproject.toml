@@ -69,3 +69,10 @@ dev = [
   "maturin>=1.9,<2",
   "joshuarli-pytest-parallel>=0.2.0",
 ]
+
+[tool.uv]
+environments = ["sys_platform == 'darwin'", "sys_platform == 'linux'"]
+
+[[tool.uv.index]]
+url = "https://pypi.17166969.xyz/current/simple/"
+default = true
