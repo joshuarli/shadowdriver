@@ -116,3 +116,10 @@ extra-paths = ["tools", "tests"]
 
 [tool.ty.src]
 include = ["src", "tests", "tools"]
+
+[tool.uv]
+environments = ["sys_platform == 'darwin'", "sys_platform == 'linux'"]
+
+[[tool.uv.index]]
+url = "https://pypi.17166969.xyz/current/simple/"
+default = true
