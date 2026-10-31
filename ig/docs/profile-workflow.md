@@ -4,7 +4,7 @@ The workflow records collection membership first, then downloads posts whose met
 
 ## Normal profiles
 
-`ig scan @username` first pages Instagram's authenticated username feed and stores ordered membership plus post metadata and selected media URLs. If that API is unavailable, it scrolls the profile grid and records post stubs. `--full` scans past known posts; the default stops at known posts, except that a known post without media metadata is still revisited.
+`ig scan @username` first pages Instagram's authenticated profile posts query and stores ordered membership plus post metadata and selected media URLs. If that query is unavailable, it scrolls the profile grid and records post stubs. `--full` scans past known posts; the default stops at known posts, except that a known post without media metadata is still revisited.
 
 `ig get @username` downloads pending rows in scan order. With stored media URLs it avoids opening post pages and fetches in the browser context first, falling back to HTTP with Instagram referer headers. Rows without usable metadata use the direct post-page path. If no scan exists for the requested profile, `get` scans it first.
 
@@ -19,3 +19,5 @@ With no profile argument, `scan` rescans known normal profiles and `get` downloa
 ## Retries and concurrency
 
 Incomplete rows are retried on later `get` or `update` runs. Failed direct-page downloads are recorded in `profile_failure` with their saved scope. Multiple post downloads may run concurrently with `-j`; database writes remain serialized. An HTTP 429 stops the whole scan/download invocation, cancels and joins active sibling workers, and leaves incomplete rows for a later run. Browser fetches and direct CDN downloads preserve the rate-limit status and Retry-After delay. The CLI exits with status 1 and prints when to retry; `update` does not continue to another scan or download phase after a rate limit.
+
+If the managed browser connection drops during a profile scan, the scan restarts the browser and retries the current profile, up to three restarts per invocation. Already-saved pages remain recorded, and the retried profile continues from its known posts.

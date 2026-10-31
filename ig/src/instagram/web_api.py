@@ -136,7 +136,7 @@ def _profile_id_from_username_feed(
     *,
     error_cls: type[InstagramHttpError],
 ) -> str:
-    """Resolve a profile ID from the username feed used by profile timelines."""
+    """Resolve a profile ID from the username feed as a bounded fallback."""
     encoded_username = urllib.parse.quote(username, safe="")
     url = f"https://www.instagram.com/api/v1/feed/user/{encoded_username}/username/?count=1"
     data = request_json(
