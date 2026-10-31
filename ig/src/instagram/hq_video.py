@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 import urllib.error
 import urllib.request
@@ -166,6 +167,8 @@ def _download_hq_media_json(cookies: dict[str, str], shortid: str) -> dict:
         ) from exc
     except urllib.error.URLError as exc:
         raise HqVideoFetchError(f"HQ video metadata request failed: {exc.reason}", url=url) from exc
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise HqVideoFetchError(f"HQ video metadata returned invalid JSON: {exc}", url=url) from exc
 
 
 async def resolve_hq_video_tracks(tab: TabLike, shortid: str) -> HqVideoTracks | None:
