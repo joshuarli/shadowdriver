@@ -98,7 +98,7 @@ async def _maybe_like(tab, *, reporter: Any | None = None) -> None:
     if reporter is None:
         reporter = logging.getLogger(__name__)
 
-    from instagram.browser import ProtocolError
+    from instagram.browser import ProtocolError, connection_lost
 
     try:
         liked = await tab.evaluate("""
@@ -118,7 +118,9 @@ async def _maybe_like(tab, *, reporter: Any | None = None) -> None:
                 return false;
             })()
         """)
-    except ProtocolError, RuntimeError:
+    except (ProtocolError, RuntimeError) as exc:
+        if connection_lost(exc):
+            raise
         reporter.debug("  like evaluate failed", exc_info=True)
         return
     if liked:

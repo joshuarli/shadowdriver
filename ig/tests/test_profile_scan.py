@@ -17,7 +17,9 @@ from instagram.profile_scan import (
     _PAGE_TEXT_JS,
     _SCAN_SHORTIDS_JS,
     ProfileScope,
+    _BrowserConnectionLostError,
     _clear_profile_deleted,
+    _download_scope_posts,
     _download_stored_post_metadata,
     _hard_refresh_profile_page,
     _mark_profile_deleted,
@@ -701,6 +703,113 @@ class TestProfileScanStubs:
 
         assert downloaded_scopes == [ProfileScope("alice", saved=True)]
         assert auto_follows == []
+
+    @pytest.mark.asyncio
+    async def test_download_scope_aborts_remaining_posts_on_connection_loss(self, tmp_path, monkeypatch):
+        db = init_db(":memory:")
+        save_profile_posts_metadata(
+            db,
+            "alice",
+            [
+                ScrapedPost("A1", "image", ["https://cdn/a1.jpg"], username="owner", caption="cap"),
+                ScrapedPost("A2", "image", ["https://cdn/a2.jpg"], username="owner", caption="cap"),
+            ],
+        )
+        media_dir = tmp_path / "images"
+        started: list[str] = []
+
+        async def fail_save(*args, **_kwargs):
+            started.append(args[1])
+            raise ProtocolError("the DevTools endpoint closed the WebSocket connection")
+
+        async def noop(*_args, **_kwargs):
+            pass
+
+        async def no_sleep(*_args, **_kwargs):
+            pass
+
+        monkeypatch.setattr("instagram.profile_scan.navigate_to", noop)
+        monkeypatch.setattr("instagram.profile_scan.wait_ready", noop)
+        monkeypatch.setattr("instagram.profile_scan.raise_if_login", lambda _href: None)
+        monkeypatch.setattr("instagram.profile_scan.save_post", fail_save)
+        monkeypatch.setattr("instagram.profile_scan.asyncio.sleep", no_sleep)
+
+        with pytest.raises(_BrowserConnectionLostError):
+            await _download_scope_posts(
+                object(),
+                _DownloadTab(),
+                ProfileScope("alice"),
+                db,
+                ["A1", "A2"],
+                pace=Pace.fast(),
+                media_dir=media_dir,
+            )
+
+        assert started == ["A1"]
+        failures = db.execute("SELECT shortid FROM profile_failure WHERE resolved_at IS NULL").fetchall()
+        assert failures == [("A1",)]
+
+    @pytest.mark.asyncio
+    async def test_download_restarts_browser_after_connection_loss(self, monkeypatch, capsys):
+        db = init_db(":memory:")
+        save_profile_shortids(db, "alice", ["A1", "A2"])
+        sessions = 0
+        downloads = 0
+
+        @asynccontextmanager
+        async def fake_browser_session(**_):
+            nonlocal sessions
+            sessions += 1
+            yield object(), _DownloadTab()
+
+        async def fake_download_scope(_browser, _tab, _scope, _db, _pending, **_kwargs):
+            nonlocal downloads
+            downloads += 1
+            if sessions == 1:
+                raise _BrowserConnectionLostError(
+                    ProtocolError("the DevTools endpoint closed the WebSocket connection")
+                )
+
+        monkeypatch.setattr("instagram.profile_scan.browser_session", fake_browser_session)
+        monkeypatch.setattr("instagram.profile_scan._download_scope_posts", fake_download_scope)
+
+        await download_scanned_profiles([("alice", False)], db)
+
+        assert sessions == 2
+        assert downloads == 2
+        assert "browser connection lost; restarting browser" in capsys.readouterr().err
+
+    @pytest.mark.asyncio
+    async def test_download_restart_budget_resets_after_a_completed_post(self, monkeypatch):
+        db = init_db(":memory:")
+        save_profile_shortids(db, "alice", ["A1", "A2"])
+        sessions = 0
+        attempts = 0
+
+        @asynccontextmanager
+        async def fake_browser_session(**_):
+            nonlocal sessions
+            sessions += 1
+            yield object(), _DownloadTab()
+
+        async def fake_download_scope(_browser, _tab, _scope, _db, _pending, *, on_completed, **_kwargs):
+            nonlocal attempts
+            attempts += 1
+            if attempts > 2:
+                return
+            on_completed()
+            raise _BrowserConnectionLostError(
+                ProtocolError("the DevTools endpoint closed the WebSocket connection")
+            )
+
+        monkeypatch.setattr("instagram.profile_scan.browser_session", fake_browser_session)
+        monkeypatch.setattr("instagram.profile_scan._download_scope_posts", fake_download_scope)
+        monkeypatch.setattr("instagram.profile_scan._MAX_BROWSER_RESTARTS", 1)
+
+        await download_scanned_profiles([("alice", False)], db)
+
+        assert sessions == 3
+        assert attempts == 3
 
     @pytest.mark.asyncio
     async def test_completed_post_processing_failure_does_not_leave_pending_failure(self, tmp_path, monkeypatch):

@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from instagram.browser import ProtocolError
+from instagram.browser import ProtocolError, connection_lost
 from instagram.browser_types import TabLike
 from instagram.errors import RateLimitError
 from instagram.hq_video import HqVideoFetchError, resolve_hq_video_tracks
@@ -195,6 +195,8 @@ async def save_video_post_media(
             _progress(reporter, "HQ metadata lookup failed; using standard quality")
             hq_failed = True
         except ProtocolError as exc:
+            if connection_lost(exc):
+                raise
             reporter.warning(f"  hq video: cookie read failed ({exc}); saving standard quality")
             _progress(reporter, "HQ metadata lookup failed; using standard quality")
             hq_failed = True

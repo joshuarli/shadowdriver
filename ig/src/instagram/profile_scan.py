@@ -8,11 +8,18 @@ import sqlite3
 import sys
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
-from instagram.browser import ProtocolError, browser_session, close_tab, fetch_bytes, new_tab
+from instagram.browser import (
+    browser_session,
+    close_tab,
+    connection_lost,
+    fetch_bytes,
+    new_tab,
+)
 from instagram.db import clear_media, is_done, upsert_media, upsert_post
 from instagram.media import MEDIA_DIR
 from instagram.post import RateLimitError, RateLimitTracker, scrape_post_in_tab
@@ -41,12 +48,6 @@ _PROFILE_APP_REFRESH_JS = read_js("profile_app_refresh.js")
 _SCAN_SHORTIDS_JS = read_js("scan_shortids.js")
 DEFAULT_SAVED_PROFILE = "________emanon________"
 _MAX_BROWSER_RESTARTS = 3
-_CONNECTION_LOST_MARKERS = (
-    "DevTools endpoint closed",
-    "WebSocket read failed",
-    "connection dead",
-    "browser process has exited",
-)
 
 
 @dataclass(frozen=True)
@@ -101,6 +102,12 @@ class _PostOutput:
 
 class _ParallelRateLimitShutdownError(Exception):
     def __init__(self, error: RateLimitError) -> None:
+        self.error = error
+        super().__init__(str(error))
+
+
+class _BrowserConnectionLostError(Exception):
+    def __init__(self, error: BaseException) -> None:
         self.error = error
         super().__init__(str(error))
 
@@ -240,9 +247,7 @@ def _format_failure(exc: Exception) -> str:
 
 
 def _connection_lost(exc: Exception) -> bool:
-    return isinstance(exc, ProtocolError) and any(
-        marker in str(exc) for marker in _CONNECTION_LOST_MARKERS
-    )
+    return connection_lost(exc)
 
 
 def _truncate_reason(raw: str, *, max_len: int = 4000) -> str:
@@ -943,6 +948,7 @@ async def _download_scope_posts(
     media_dir: str | Path = MEDIA_DIR,
     jobs: int = 1,
     bootstrap_rate_limit: RateLimitTracker | None = None,
+    on_completed: Callable[[], None] | None = None,
 ) -> None:
     """Download pending posts for one scope using an already-open browser."""
     if not pending:
@@ -1026,6 +1032,8 @@ async def _download_scope_posts(
                                 )
                             if completed:
                                 raise
+                            if _connection_lost(exc):
+                                raise
                             output.progress(
                                 f"stored profile metadata failed ({type(exc).__name__}); refreshing direct post"
                             )
@@ -1077,6 +1085,10 @@ async def _download_scope_posts(
                                 f"scanned{scope.saved_label} post failed, logged for retry: {_format_failure(exc)}",
                                 file=sys.stderr,
                             )
+                    if _connection_lost(exc):
+                        shutdown_event.set()
+                        await output.flush(output_lock)
+                        raise _BrowserConnectionLostError(exc) from exc
                     if isinstance(exc, RateLimitError):
                         shutdown_event.set()
                         delay = exc.backoff_seconds()
@@ -1091,6 +1103,8 @@ async def _download_scope_posts(
                     async with db_lock:
                         _clear_failure(db, scope.username, shortid, saved=scope.saved)
                     output.progress("completed")
+                    if on_completed is not None:
+                        on_completed()
                     await output.flush(output_lock)
                 finally:
                     queue.task_done()
@@ -1173,24 +1187,79 @@ async def download_scanned_profile(
     if not pending:
         return
 
-    bootstrap_rate_limit = RateLimitTracker()
-    async with browser_session(
-        headless=not live,
-        on_response_status=bootstrap_rate_limit.on_response_status,
+    await _download_scopes(
+        [(scope, shortids)],
+        db,
+        live=live,
+        pace=pace,
+        media_dir=media_dir,
+        jobs=jobs,
         extensions=extensions,
         ublock=ublock,
-    ) as (browser, bootstrap_tab):
-        await _download_scope_posts(
-            browser,
-            bootstrap_tab,
-            scope,
-            db,
-            pending,
-            pace=pace,
-            media_dir=media_dir,
-            jobs=jobs,
-            bootstrap_rate_limit=bootstrap_rate_limit,
-        )
+    )
+
+
+async def _download_scopes(
+    scope_shortids: list[tuple[ProfileScope, list[str]]],
+    db: sqlite3.Connection,
+    *,
+    live: bool,
+    pace: Pace,
+    media_dir: str | Path,
+    jobs: int,
+    extensions: list[str] | None,
+    ublock: bool,
+) -> None:
+    bootstrap_rate_limit = RateLimitTracker()
+    restarts = 0
+    completed = 0
+    while True:
+        scope_pending: list[tuple[ProfileScope, list[str]]] = []
+        for scope, shortids in scope_shortids:
+            pending = _pending_profile_shortids(db, scope, shortids, media_dir=media_dir)
+            if pending:
+                scope_pending.append((scope, pending))
+        if not scope_pending:
+            return
+        completed_before = completed
+
+        def record_completed() -> None:
+            nonlocal completed
+            completed += 1
+
+        try:
+            async with browser_session(
+                headless=not live,
+                on_response_status=bootstrap_rate_limit.on_response_status,
+                extensions=extensions,
+                ublock=ublock,
+            ) as (browser, bootstrap_tab):
+                for scope, pending in scope_pending:
+                    await _download_scope_posts(
+                        browser,
+                        bootstrap_tab,
+                        scope,
+                        db,
+                        pending,
+                        pace=pace,
+                        media_dir=media_dir,
+                        jobs=jobs,
+                        bootstrap_rate_limit=bootstrap_rate_limit,
+                        on_completed=record_completed,
+                    )
+            return
+        except _BrowserConnectionLostError as exc:
+            if completed > completed_before:
+                restarts = 0
+            if restarts >= _MAX_BROWSER_RESTARTS:
+                raise exc.error from None
+            restarts += 1
+            print(
+                f"download: browser connection lost; restarting browser "
+                f"({restarts}/{_MAX_BROWSER_RESTARTS})",
+                file=sys.stderr,
+                flush=True,
+            )
 
 
 async def download_scanned_profiles(
@@ -1210,7 +1279,7 @@ async def download_scanned_profiles(
     if jobs < 1:
         raise ValueError("jobs must be at least 1")
 
-    scope_pending: list[tuple[ProfileScope, list[str]]] = []
+    scope_shortids: list[tuple[ProfileScope, list[str]]] = []
     for username, saved in scopes:
         scope = ProfileScope(username, saved)
         shortids = scanned_profile_shortids(db, scope.username, saved=scope.saved)
@@ -1231,27 +1300,18 @@ async def download_scanned_profiles(
             flush=True,
         )
         if pending:
-            scope_pending.append((scope, pending))
+            scope_shortids.append((scope, shortids))
 
-    if not scope_pending:
+    if not scope_shortids:
         return
 
-    bootstrap_rate_limit = RateLimitTracker()
-    async with browser_session(
-        headless=not live,
-        on_response_status=bootstrap_rate_limit.on_response_status,
+    await _download_scopes(
+        scope_shortids,
+        db,
+        live=live,
+        pace=pace,
+        media_dir=media_dir,
+        jobs=jobs,
         extensions=extensions,
         ublock=ublock,
-    ) as (browser, bootstrap_tab):
-        for scope, pending in scope_pending:
-            await _download_scope_posts(
-                browser,
-                bootstrap_tab,
-                scope,
-                db,
-                pending,
-                pace=pace,
-                media_dir=media_dir,
-                jobs=jobs,
-                bootstrap_rate_limit=bootstrap_rate_limit,
-            )
+    )
