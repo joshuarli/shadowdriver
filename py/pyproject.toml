@@ -53,6 +53,7 @@ macos-deployment-target = "11.0"
 macos-deployment-target = "11.0"
 
 [tool.uv]
+environments = ["sys_platform == 'darwin'", "sys_platform == 'linux'"]
 cache-keys = [
     { file = "pyproject.toml" },
     { file = "Cargo.toml" },
@@ -111,3 +112,7 @@ select = [
   "FURB",
 ]
 ignore = ["E501", "SIM105", "T201", "RET505", "SIM108", "TCH"]
+
+[[tool.uv.index]]
+url = "https://pypi.17166969.xyz/current/simple/"
+default = true
