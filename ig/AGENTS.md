@@ -10,6 +10,7 @@ Checks: `uv run ruff check src tests`, `uv run ty check`, `uv run pytest -q`.
 - Keep Chromium in Shadowdriver's isolated managed profile; `ig kill` must not stop personal browser windows.
 - Keep Instagram selectors, request policy, media selection, and persistence in this repo; Shadowdriver owns generic browser and CDP behavior.
 - Keep saved and normal membership separate through `profile_post.saved`.
+- Mark unavailable profiles in `profile_scrape.deleted` without deleting their posts, media, or files.
 - Use `is_done()` to determine whether a scoped post has metadata and all media files.
 - Serialize concurrent downloader SQLite writes and stop queued work on HTTP 429.
 - Use the current authenticated web surfaces: `/api/v1/` where Instagram still serves data and the app's `/api/graphql` persisted queries for profile timelines. Do not restore retired `/graphql/query` or `/api/v1/feed/user/.../username/` requests.

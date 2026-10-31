@@ -5,6 +5,7 @@ from pathlib import Path
 
 from instagram.db import init_db, is_done
 from instagram.media import MEDIA_DIR
+from instagram.profile_scan import deleted_profile_usernames
 
 _GREEN = "\033[32m"
 _RESET = "\033[0m"
@@ -47,6 +48,7 @@ def _info(media_dir: str | Path = MEDIA_DIR, *, images: bool = False) -> None:
                 "SELECT username, COUNT(*) FROM profile_following WHERE current = 1 GROUP BY username"
             ).fetchall()
         )
+        deleted = deleted_profile_usernames(db)
 
         if not rows:
             print("database is empty — no profiles scanned yet")
@@ -85,6 +87,8 @@ def _info(media_dir: str | Path = MEDIA_DIR, *, images: bool = False) -> None:
                 f"{label:<24} {total:>6} {done_col} {follow:>7}  "
                 f"{stats['images']:>5} {stats['carousels']:>5} {stats['videos']:>5}"
             )
+            if not saved and username in deleted:
+                line += "  [deleted]"
             print(_green_if_done(line, total, completed))
 
         print("-" * 72)

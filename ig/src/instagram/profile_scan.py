@@ -17,9 +17,11 @@ from instagram.db import clear_media, is_done, upsert_media, upsert_post
 from instagram.media import MEDIA_DIR
 from instagram.post import RateLimitError, RateLimitTracker, scrape_post_in_tab
 from instagram.profile_timeline import (
+    ProfileDeletedError,
     ProfileTimelineUnavailableError,
     fetch_profile_posts_page,
     open_profile_timeline,
+    profile_page_is_deleted,
 )
 from instagram.scraper import (
     SegmentCapture,
@@ -106,6 +108,20 @@ class _ParallelRateLimitShutdownError(Exception):
 # -- DB helpers ----------------------------------------------------------------
 
 
+def _profile_scrape_has_deleted(db: sqlite3.Connection) -> bool:
+    cols = {row[1] for row in db.execute("PRAGMA table_info(profile_scrape)")}
+    return "deleted" in cols
+
+
+def _migrate_profile_scrape_deleted(db: sqlite3.Connection) -> None:
+    if _profile_scrape_has_deleted(db):
+        return
+    db.execute(
+        "ALTER TABLE profile_scrape ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0 "
+        "CHECK (deleted IN (0, 1))"
+    )
+
+
 def _profile_failure_has_saved_check(db: sqlite3.Connection) -> bool:
     row = db.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'profile_failure'").fetchone()
     if not row:
@@ -169,7 +185,8 @@ def init_profile_table(db: sqlite3.Connection) -> None:
             last_shortid       TEXT,
             updated_at         INTEGER,
             current_shortid    TEXT,
-            current_updated_at INTEGER
+            current_updated_at INTEGER,
+            deleted            INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1))
         );
 
         CREATE TABLE IF NOT EXISTS profile_failure (
@@ -184,6 +201,7 @@ def init_profile_table(db: sqlite3.Connection) -> None:
         );
     """)
     _migrate_profile_failure_saved(db)
+    _migrate_profile_scrape_deleted(db)
     db.execute(
         """
         UPDATE profile_failure
@@ -273,6 +291,46 @@ def _clear_failure(db: sqlite3.Connection, username: str, shortid: str, *, saved
         (int(time.time()), username, int(saved), shortid),
     )
     db.commit()
+
+
+def _mark_profile_deleted(db: sqlite3.Connection, username: str) -> None:
+    init_profile_scan(db)
+    db.execute(
+        """
+        INSERT INTO profile_scrape (username, updated_at, deleted)
+        VALUES (?, ?, 1)
+        ON CONFLICT(username) DO UPDATE SET
+            deleted = 1,
+            updated_at = excluded.updated_at
+        """,
+        (username, int(time.time())),
+    )
+    db.commit()
+
+
+def _clear_profile_deleted(db: sqlite3.Connection, username: str) -> None:
+    init_profile_scan(db)
+    db.execute(
+        "UPDATE profile_scrape SET deleted = 0, updated_at = ? WHERE username = ? AND deleted = 1",
+        (int(time.time()), username),
+    )
+    db.commit()
+
+
+def deleted_profile_usernames(db: sqlite3.Connection) -> set[str]:
+    init_profile_scan(db)
+    return {
+        row[0]
+        for row in db.execute("SELECT username FROM profile_scrape WHERE deleted = 1").fetchall()
+    }
+
+
+def _report_deleted_profile(db: sqlite3.Connection, username: str) -> None:
+    _mark_profile_deleted(db, username)
+    print(
+        f"scan: @{username} is deleted or unavailable; keeping existing data",
+        flush=True,
+    )
 
 
 # -- Browser helpers -----------------------------------------------------------
@@ -798,6 +856,10 @@ async def _scan_profile_in_tab(
                 stop_at_known=stop_at_known,
                 known_shortids=known_shortids,
             )
+            _clear_profile_deleted(db, username)
+            return
+        except ProfileDeletedError:
+            _report_deleted_profile(db, username)
             return
         except ProfileTimelineUnavailableError as exc:
             if exc.status == 429:
@@ -812,6 +874,9 @@ async def _scan_profile_in_tab(
     if saved:
         await _wait_saved_scan_grid(tab)
     else:
+        if profile_page_is_deleted(await tab.evaluate(_PAGE_TEXT_JS)):
+            _report_deleted_profile(db, username)
+            return
         await _wait_scan_grid(tab)
 
     seen: list[str] = []
@@ -861,6 +926,8 @@ async def _scan_profile_in_tab(
         print("scan: reached an already-known post", flush=True)
 
     inserted = save_profile_shortids(db, username, seen, saved=saved)
+    if not saved:
+        _clear_profile_deleted(db, username)
     saved_label = " saved" if saved else ""
     print(f"scan: recorded {len(seen)}{saved_label} posts for @{username} ({inserted} new stubs)", flush=True)
 
