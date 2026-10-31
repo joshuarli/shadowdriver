@@ -30,6 +30,25 @@ _MAX_MEDIA_RESPONSE_BYTES = 64 * 1024 * 1024
 _MAX_PENDING_MEDIA_REQUESTS = 256
 _MAX_MEDIA_BODY_READS = 4
 _CONTENT_RANGE_RE = re.compile(r"bytes\s+(\d+)-(\d+)/(\d+|\*)", re.IGNORECASE)
+_CONNECTION_LOST_MARKERS = (
+    "DevTools endpoint closed",
+    "WebSocket read failed",
+    "connection dead",
+    "browser process has exited",
+)
+
+
+def connection_lost(exc: BaseException) -> bool:
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, ProtocolError) and any(
+            marker in str(current) for marker in _CONNECTION_LOST_MARKERS
+        ):
+            return True
+        current = current.__cause__
+    return False
 
 
 @dataclass(frozen=True)
@@ -285,8 +304,11 @@ async def _close_preserving_primary_error(tab, browser=None, *, terminate: bool 
     except asyncio.CancelledError:
         # A cleanup cancellation must not replace the error that began unwinding.
         pass
-    except BaseException:
-        _logger.exception("failed to close tab while handling a browser operation error")
+    except BaseException as exc:
+        if connection_lost(exc):
+            _logger.debug("tab already gone while handling a browser operation error: %s", exc)
+        else:
+            _logger.exception("failed to close tab while handling a browser operation error")
     if browser is not None:
         try:
             await close_browser(browser, terminate=terminate)

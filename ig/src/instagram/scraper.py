@@ -14,7 +14,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from instagram.browser import ProtocolError, human_click, human_scroll, navigate, think
+from instagram.browser import ProtocolError, connection_lost, human_click, human_scroll, navigate, think
 from instagram.db import add_profile_post, clear_media, upsert_media, upsert_post
 from instagram.errors import RateLimitError
 from instagram.hq_video import parse_retry_after
@@ -998,6 +998,8 @@ async def save_post(
                 except RateLimitError:
                     raise
                 except Exception as exc:
+                    if connection_lost(exc):
+                        raise
                     reporter.debug(f"  {label} browser fetch failed ({type(exc).__name__}): {exc}")
                     reporter.info(f"  {label} browser fetch unavailable, downloading...")
                     deferred_pending_cleanup = True

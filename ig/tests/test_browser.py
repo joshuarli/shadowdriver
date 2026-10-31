@@ -14,6 +14,7 @@ from instagram.browser import (
     browser_session,
     close_browser,
     close_tab,
+    connection_lost,
     enable_network_logging,
     ensure_browser,
     new_tab,
@@ -21,6 +22,16 @@ from instagram.browser import (
 )
 from instagram.errors import RateLimitError
 from instagram.post import RateLimitTracker
+
+
+def test_connection_lost_follows_the_exception_cause_chain():
+    dead = ProtocolError("the DevTools endpoint closed the WebSocket connection")
+    wrapped = RuntimeError("A1: 1 download(s) failed: HTTP Error 403: Forbidden")
+    wrapped.__cause__ = dead
+
+    assert connection_lost(wrapped)
+    assert not connection_lost(ProtocolError("some other protocol failure"))
+    assert not connection_lost(RuntimeError("HTTP Error 403: Forbidden"))
 
 
 @pytest.mark.asyncio
