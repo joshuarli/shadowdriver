@@ -22,13 +22,15 @@ from typing import Any
 from instagram.browser import navigate
 from instagram.browser_types import TabLike
 from instagram.hq_video import parse_retry_after
-from instagram.scraper import read_js
+from instagram.scraper import read_js, wait_ready
 from instagram.types import ScrapedPost
 
 FEED_PAGE_SIZE = 12
 
 _QUERY_REQUEST_NAME = "PolarisProfilePostsQuery"
 _QUERY_CAPTURE_TIMEOUT = 20.0
+_DELETED_PAGE_MARKER = "Sorry, this page isn't available"
+_PAGE_TEXT_JS = read_js("page_text.js")
 _PROFILE_POSTS_QUERY_JS = read_js("profile_posts_query.js")
 
 _TIMELINE_API_ATTEMPTS = 4
@@ -53,6 +55,14 @@ class ProfileTimelineUnavailableError(RuntimeError):
         self.retry_after = retry_after
         self.url = url
         super().__init__(message)
+
+
+class ProfileDeletedError(RuntimeError):
+    """Instagram no longer serves the profile page."""
+
+
+def profile_page_is_deleted(text: object) -> bool:
+    return isinstance(text, str) and _DELETED_PAGE_MARKER in text
 
 
 @dataclass(frozen=True)
@@ -144,17 +154,30 @@ async def open_profile_timeline(tab: TabLike, username: str) -> ProfileTimelineS
     return ProfileTimelineSession(username=username, tab=tab, query=query)
 
 
+async def _wait_for_profile_posts_query(tab: TabLike, capture: _QueryCapture) -> str:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _QUERY_CAPTURE_TIMEOUT
+    while True:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            raise ProfileTimelineUnavailableError(
+                "profile page did not issue the profile posts query"
+            )
+        try:
+            return await capture.wait(min(remaining, 1.0))
+        except asyncio.TimeoutError:
+            pass
+        if profile_page_is_deleted(await tab.evaluate(_PAGE_TEXT_JS)):
+            raise ProfileDeletedError("profile page is unavailable (deleted or removed)")
+
+
 async def _capture_profile_posts_query(tab: TabLike, username: str) -> ProfilePostsQuery:
     await tab.command("Network.enable")
     capture = _capture_for_tab(tab)
     capture.reset()
     await navigate(tab, f"https://www.instagram.com/{username}/")
-    try:
-        body = await capture.wait(_QUERY_CAPTURE_TIMEOUT)
-    except asyncio.TimeoutError as exc:
-        raise ProfileTimelineUnavailableError(
-            "profile page did not issue the profile posts query"
-        ) from exc
+    await wait_ready(tab, timeout=5.0)
+    body = await _wait_for_profile_posts_query(tab, capture)
 
     form = urllib.parse.parse_qs(body, keep_blank_values=True)
     doc_id = (form.get("doc_id") or [""])[0]

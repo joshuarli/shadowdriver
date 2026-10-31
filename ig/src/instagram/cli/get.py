@@ -5,7 +5,11 @@ from pathlib import Path
 
 from instagram.db import init_db, is_done
 from instagram.media import MEDIA_DIR
-from instagram.profile_scan import download_scanned_profile, download_scanned_profiles
+from instagram.profile_scan import (
+    deleted_profile_usernames,
+    download_scanned_profile,
+    download_scanned_profiles,
+)
 from instagram.types import Pace
 
 from ._profile_arg import profile_arg
@@ -26,10 +30,13 @@ def _incomplete_scopes(
         """
     ).fetchall()
 
+    deleted = deleted_profile_usernames(db)
     incomplete: list[tuple[str, bool]] = []
     for username, saved_int in rows:
         is_saved = bool(saved_int)
         if saved_only and not is_saved:
+            continue
+        if not is_saved and username in deleted:
             continue
         shortids = db.execute(
             "SELECT shortid FROM profile_post WHERE username = ? AND saved = ? ORDER BY seq",

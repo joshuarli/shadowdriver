@@ -17,11 +17,15 @@ from instagram.profile_scan import (
     _PAGE_TEXT_JS,
     _SCAN_SHORTIDS_JS,
     ProfileScope,
+    _clear_profile_deleted,
     _download_stored_post_metadata,
     _hard_refresh_profile_page,
+    _mark_profile_deleted,
     _pending_profile_shortids,
     _record_failure,
+    _scan_profile_in_tab,
     _wait_scan_grid,
+    deleted_profile_usernames,
     download_scanned_profile,
     download_scanned_profiles,
     init_profile_scan,
@@ -33,6 +37,7 @@ from instagram.profile_scan import (
     scanned_profile_shortids,
 )
 from instagram.profile_timeline import (
+    ProfileDeletedError,
     ProfilePostsPage,
     ProfilePostsQuery,
     ProfileTimelineSession,
@@ -94,6 +99,109 @@ def test_profile_failure_migration_rejects_invalid_saved_and_preserves_old_table
         assert db.execute("SELECT username, saved, shortid FROM profile_failure").fetchall() == [
             ("alice", 2, "POST1")
         ]
+    finally:
+        db.close()
+
+
+def test_profile_scrape_deleted_migration_preserves_rows(tmp_path):
+    path = tmp_path / "instagram.db"
+    db = sqlite3.connect(path)
+    db.executescript(
+        """
+        CREATE TABLE profile_scrape (
+            username TEXT PRIMARY KEY,
+            last_shortid TEXT,
+            updated_at INTEGER,
+            current_shortid TEXT,
+            current_updated_at INTEGER
+        );
+        INSERT INTO profile_scrape VALUES ('alice', 'A1', 40, 'B2', 41);
+        """
+    )
+    db.commit()
+
+    init_profile_table(db)
+
+    try:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(profile_scrape)")}
+        assert "deleted" in columns
+        assert db.execute(
+            """
+            SELECT username, last_shortid, updated_at, current_shortid, current_updated_at, deleted
+            FROM profile_scrape
+            """
+        ).fetchall() == [("alice", "A1", 40, "B2", 41, 0)]
+    finally:
+        db.close()
+
+
+def test_mark_and_clear_deleted_profile_preserves_posts():
+    db = init_db(":memory:")
+    try:
+        save_profile_shortids(db, "alice", ["A1"])
+
+        _mark_profile_deleted(db, "alice")
+
+        assert deleted_profile_usernames(db) == {"alice"}
+        assert db.execute(
+            "SELECT deleted, updated_at IS NOT NULL FROM profile_scrape WHERE username = 'alice'"
+        ).fetchone() == (1, 1)
+        assert scanned_profile_shortids(db, "alice") == ["A1"]
+
+        _clear_profile_deleted(db, "alice")
+
+        assert deleted_profile_usernames(db) == set()
+        assert scanned_profile_shortids(db, "alice") == ["A1"]
+    finally:
+        db.close()
+
+
+@pytest.mark.asyncio
+async def test_scan_profile_marks_deleted_account_and_keeps_posts(monkeypatch):
+    db = init_db(":memory:")
+    save_profile_shortids(db, "alice", ["A1"])
+
+    class Tab:
+        async def activate(self):
+            pass
+
+    async def deleted(*_args, **_kwargs):
+        raise ProfileDeletedError("profile page is unavailable")
+
+    monkeypatch.setattr("instagram.profile_scan._scan_profile_timeline", deleted)
+
+    try:
+        await _scan_profile_in_tab(
+            Tab(), "alice", db, max_scrolls=None, stop_at_known=True, saved=False
+        )
+
+        assert deleted_profile_usernames(db) == {"alice"}
+        assert scanned_profile_shortids(db, "alice") == ["A1"]
+    finally:
+        db.close()
+
+
+@pytest.mark.asyncio
+async def test_scan_profile_clears_deleted_marker_after_success(monkeypatch):
+    db = init_db(":memory:")
+    save_profile_shortids(db, "alice", ["A1"])
+    _mark_profile_deleted(db, "alice")
+
+    class Tab:
+        async def activate(self):
+            pass
+
+    async def scanned(*_args, **_kwargs):
+        return True
+
+    monkeypatch.setattr("instagram.profile_scan._scan_profile_timeline", scanned)
+
+    try:
+        await _scan_profile_in_tab(
+            Tab(), "alice", db, max_scrolls=None, stop_at_known=True, saved=False
+        )
+
+        assert deleted_profile_usernames(db) == set()
     finally:
         db.close()
 

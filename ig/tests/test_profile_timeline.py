@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 
 from instagram import profile_timeline
 from instagram.profile_timeline import (
+    ProfileDeletedError,
     ProfilePostsQuery,
     ProfileTimelineSession,
     ProfileTimelineUnavailableError,
@@ -21,6 +22,7 @@ from instagram.profile_timeline import (
     fetch_profile_posts_page,
     open_profile_timeline,
     post_from_timeline_node,
+    profile_page_is_deleted,
 )
 
 
@@ -176,7 +178,8 @@ async def test_fetch_profile_posts_page_does_not_retry_429():
 class _Tab:
     context = "tab-1"
 
-    def __init__(self) -> None:
+    def __init__(self, page_text: str = "") -> None:
+        self.page_text = page_text
         self.handlers = {}
         self.commands = []
 
@@ -186,6 +189,9 @@ class _Tab:
     async def command(self, method, params=None, timeout=30.0):
         self.commands.append(method)
         return {}
+
+    async def evaluate(self, _js):
+        return self.page_text
 
 
 @pytest.mark.asyncio
@@ -205,7 +211,11 @@ async def test_open_profile_timeline_captures_and_caches_query(monkeypatch):
         navigated.append(url)
         tab_arg.handlers["Network.requestWillBeSent"]({"request": {"postData": body}})
 
+    async def noop(*_args, **_kwargs):
+        pass
+
     monkeypatch.setattr(profile_timeline, "navigate", fake_navigate)
+    monkeypatch.setattr(profile_timeline, "wait_ready", noop)
 
     session = await open_profile_timeline(tab, "alice")
     cached = await open_profile_timeline(tab, "bob")
@@ -225,11 +235,37 @@ async def test_open_profile_timeline_raises_when_page_never_queries(monkeypatch)
     async def fake_navigate(_tab, _url):
         pass
 
+    async def noop(*_args, **_kwargs):
+        pass
+
     monkeypatch.setattr(profile_timeline, "navigate", fake_navigate)
+    monkeypatch.setattr(profile_timeline, "wait_ready", noop)
     monkeypatch.setattr(profile_timeline, "_QUERY_CAPTURE_TIMEOUT", 0.01)
 
     with pytest.raises(ProfileTimelineUnavailableError, match="did not issue"):
         await open_profile_timeline(tab, "alice")
+
+
+@pytest.mark.asyncio
+async def test_open_profile_timeline_raises_for_deleted_page(monkeypatch):
+    tab = _Tab("Sorry, this page isn't available. The link you followed may be broken.")
+
+    async def fake_navigate(_tab, _url):
+        pass
+
+    async def noop(*_args, **_kwargs):
+        pass
+
+    monkeypatch.setattr(profile_timeline, "navigate", fake_navigate)
+    monkeypatch.setattr(profile_timeline, "wait_ready", noop)
+
+    with pytest.raises(ProfileDeletedError, match="deleted or removed"):
+        await open_profile_timeline(tab, "alice")
+
+
+def test_deleted_page_marker():
+    assert profile_page_is_deleted("Sorry, this page isn't available.")
+    assert not profile_page_is_deleted("This account is private")
 
 
 def test_timeline_node_to_mixed_carousel_post():

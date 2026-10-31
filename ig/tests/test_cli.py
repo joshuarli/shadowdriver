@@ -21,12 +21,12 @@ from instagram.cli.get_post import _get_post, shortid_arg
 from instagram.cli.import_db import ImportDbConflictError, ImportDbError, import_db
 from instagram.cli.info import _info
 from instagram.cli.remove import _remove
-from instagram.cli.scan import _scan
+from instagram.cli.scan import _scan, _skip_deleted_profiles
 from instagram.cli.update import _update
 from instagram.db import init_db
 from instagram.following import Followee, save_following
 from instagram.post import RateLimitError
-from instagram.profile_scan import DEFAULT_SAVED_PROFILE, init_profile_table
+from instagram.profile_scan import DEFAULT_SAVED_PROFILE, _mark_profile_deleted, init_profile_table
 
 
 @pytest.mark.asyncio
@@ -292,6 +292,28 @@ def test_info_colors_completed_rows(tmp_path, monkeypatch, capsys):
     assert "\033[32m@alice                        1      1       0      1     0     0\033[0m" in output
 
 
+def test_info_marks_deleted_profiles(tmp_path, monkeypatch, capsys):
+    db_path = tmp_path / "instagram.db"
+    db = init_db(str(db_path))
+    db.executescript(
+        """
+        INSERT INTO post VALUES ('DONE1', 'alice', 'cap', 'image', 1);
+        INSERT INTO media VALUES ('DONE1', 0, 'https://cdn/done.jpg');
+        INSERT INTO profile_post VALUES ('alice', 0, 'DONE1', 1, 0);
+        """
+    )
+    db.commit()
+    _mark_profile_deleted(db, "alice")
+    db.close()
+
+    monkeypatch.setattr("instagram.cli.info.init_db", lambda: init_db(str(db_path)))
+
+    media_dir = tmp_path / "images"
+    _info(media_dir=media_dir)
+
+    assert "[deleted]" in capsys.readouterr().out
+
+
 def test_import_db_copies_profiles_failures_and_following(tmp_path):
     target_path = tmp_path / "target.db"
     source_path = tmp_path / "source.db"
@@ -315,7 +337,9 @@ def test_import_db_copies_profiles_failures_and_following(tmp_path):
         INSERT INTO profile_following VALUES (
             'alice', 'bob', '2', 'Bob', 0, 'https://cdn/bob.jpg', 30, 31, 0, 1
         );
-        INSERT INTO profile_scrape VALUES ('alice', 'A1', 40, 'SHARED1', 41);
+        INSERT INTO profile_scrape (
+            username, last_shortid, updated_at, current_shortid, current_updated_at, deleted
+        ) VALUES ('alice', 'A1', 40, 'SHARED1', 41, 1);
         INSERT INTO profile_failure (
             username, saved, shortid, stage, reason, failed_at, resolved_at
         ) VALUES ('alice', 0, 'A1', 'scan_direct', 'failed', 50, NULL);
@@ -358,8 +382,40 @@ def test_import_db_copies_profiles_failures_and_following(tmp_path):
             ("alice", 0, "A1", "scan_direct", "failed", None),
             ("alice", 1, "A1", "scan_direct", "resolved", 52),
         ]
+        assert target.execute("SELECT username, deleted FROM profile_scrape").fetchall() == [("alice", 1)]
         assert target.execute("PRAGMA quick_check").fetchone()[0] == "ok"
         assert target.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        target.close()
+
+
+def test_import_db_accepts_legacy_profile_scrape_without_deleted(tmp_path):
+    source_path = tmp_path / "source.db"
+    target_path = tmp_path / "target.db"
+
+    source = sqlite3.connect(source_path)
+    source.executescript(
+        """
+        CREATE TABLE profile_scrape (
+            username TEXT PRIMARY KEY,
+            last_shortid TEXT,
+            updated_at INTEGER,
+            current_shortid TEXT,
+            current_updated_at INTEGER
+        );
+        INSERT INTO profile_scrape VALUES ('alice', 'A1', 40, 'B2', 41);
+        """
+    )
+    source.commit()
+    source.close()
+
+    summary = import_db(source_path, target_path=target_path)
+
+    assert summary.profile_scrapes == 1
+    target = init_db(str(target_path))
+    init_profile_table(target)
+    try:
+        assert target.execute("SELECT username, deleted FROM profile_scrape").fetchall() == [("alice", 0)]
     finally:
         target.close()
 
@@ -586,6 +642,39 @@ async def test_get_no_args_discovers_incomplete_scopes(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_get_no_args_skips_deleted_profiles(monkeypatch):
+    calls: list[list[tuple[str, bool]]] = []
+
+    async def fake_profiles(scopes, *_args, **kwargs):
+        calls.append(sorted(scopes))
+
+    db = init_db(":memory:")
+    init_profile_table(db)
+    db.executescript(
+        """
+        INSERT INTO post (shortid, post_type) VALUES ('S1', 'image');
+        INSERT INTO media (shortid, idx, url) VALUES ('S1', 0, 'http://x/s1.jpg');
+        INSERT INTO profile_post VALUES ('alice', 0, 'S1', 0, 0);
+        INSERT INTO profile_post VALUES ('alice', 1, 'S1', 0, 0);
+        """
+    )
+    db.commit()
+    _mark_profile_deleted(db, "alice")
+
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        media_dir = Path(tmp)
+        monkeypatch.setattr("instagram.cli.get.init_db", lambda: db)
+        monkeypatch.setattr("instagram.cli.get.download_scanned_profiles", fake_profiles)
+
+        await _get([], media_dir=str(media_dir))
+
+    assert calls == [[("alice", True)]]
+
+
+@pytest.mark.asyncio
 async def test_get_saved_no_args_discovers_saved_only(monkeypatch):
     """When --saved with no urls, discover only saved incomplete scopes."""
     calls: list[list[tuple[str, bool]]] = []
@@ -714,6 +803,44 @@ def test_remove_saved_removes_orphaned_metadata_stubs(tmp_path, monkeypatch):
         assert db.execute("SELECT COUNT(*) FROM media WHERE shortid = 'SHARED1'").fetchone()[0] == 1
     finally:
         db.close()
+
+
+def test_skip_deleted_profiles_reports_and_filters(capsys):
+    db = init_db(":memory:")
+    try:
+        _mark_profile_deleted(db, "alice")
+        assert _skip_deleted_profiles(db, ["alice", "bob"]) == ["bob"]
+        assert "skipping 1 deleted profile" in capsys.readouterr().out
+    finally:
+        db.close()
+
+
+@pytest.mark.asyncio
+async def test_scan_rescan_skips_deleted_profiles(monkeypatch, capsys):
+    db = init_db(":memory:")
+    init_profile_table(db)
+    db.executescript(
+        """
+        INSERT INTO post (shortid) VALUES ('A1');
+        INSERT INTO post (shortid) VALUES ('B1');
+        INSERT INTO profile_post VALUES ('alice', 0, 'A1', 0, 0);
+        INSERT INTO profile_post VALUES ('bob', 0, 'B1', 0, 0);
+        """
+    )
+    db.commit()
+    _mark_profile_deleted(db, "alice")
+    calls = []
+
+    async def fake_scan_profiles(identifiers, *_args, **_kwargs):
+        calls.append(identifiers)
+
+    monkeypatch.setattr("instagram.cli.scan.init_db", lambda: db)
+    monkeypatch.setattr("instagram.cli.scan.scan_profiles", fake_scan_profiles)
+
+    await _scan([], rescan=True)
+
+    assert calls == [["bob"]]
+    assert "skipping 1 deleted profile" in capsys.readouterr().out
 
 
 @pytest.mark.asyncio

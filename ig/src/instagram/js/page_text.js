@@ -1,1 +1,1 @@
-((document.body && document.body.textContent) || "").replace(/\s+/g, " ").slice(0, 500);
+((document.body && document.body.innerText) || "").replace(/\s+/g, " ").slice(0, 2000);

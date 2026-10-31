@@ -102,6 +102,22 @@ def _validate_saved_values(db: sqlite3.Connection, schema: str = "main", label: 
             raise ImportDbError(f"{label} database contains invalid {table}.saved value: {invalid[0]!r}")
 
 
+def _validate_deleted_values(db: sqlite3.Connection, schema: str = "main", label: str = "source") -> None:
+    if not _table_exists(db, schema, "profile_scrape"):
+        return
+    cols = _columns(db, schema, "profile_scrape")
+    if "deleted" not in cols:
+        return
+    invalid = db.execute(
+        f"SELECT deleted FROM {schema}.profile_scrape "
+        "WHERE typeof(deleted) <> 'integer' OR deleted NOT IN (0, 1) LIMIT 1"
+    ).fetchone()
+    if invalid:
+        raise ImportDbError(
+            f"{label} database contains invalid profile_scrape.deleted value: {invalid[0]!r}"
+        )
+
+
 def _validate_source_database(source: Path) -> None:
     db = sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True)
     try:
@@ -109,6 +125,7 @@ def _validate_source_database(source: Path) -> None:
         _check_foreign_keys(db, "main", "source")
         _validate_source_identifiers(db)
         _validate_saved_values(db)
+        _validate_deleted_values(db)
     finally:
         db.close()
 
@@ -167,7 +184,7 @@ def _preflight_import(db: sqlite3.Connection) -> None:
 
     scrape_conflicts = _source_usernames(db, "profile_scrape") & _main_usernames(db, "profile_scrape")
     if scrape_conflicts:
-        conflicts.append("legacy scan state: " + ", ".join(f"@{username}" for username in sorted(scrape_conflicts)))
+        conflicts.append("profile scan state: " + ", ".join(f"@{username}" for username in sorted(scrape_conflicts)))
 
     if conflicts:
         raise ImportDbConflictError(conflicts)
@@ -280,21 +297,25 @@ def _import_following(db: sqlite3.Connection) -> None:
 def _import_profile_scrape(db: sqlite3.Connection) -> None:
     if not _table_exists(db, "src", "profile_scrape"):
         return
+    cols = _columns(db, "src", "profile_scrape")
+    deleted_expr = "deleted" if "deleted" in cols else "0"
     db.execute(
-        """
+        f"""
         INSERT INTO profile_scrape (
             username,
             last_shortid,
             updated_at,
             current_shortid,
-            current_updated_at
+            current_updated_at,
+            deleted
         )
         SELECT
             username,
             last_shortid,
             updated_at,
             current_shortid,
-            current_updated_at
+            current_updated_at,
+            {deleted_expr}
         FROM src.profile_scrape
         WHERE true
         ON CONFLICT(username) DO NOTHING
@@ -344,6 +365,7 @@ def import_db(source_path: str | Path, *, target_path: str | Path = DB_PATH) -> 
             db.execute("BEGIN")
             _validate_source_identifiers(db, "src")
             _validate_saved_values(db, "src")
+            _validate_deleted_values(db, "src")
             _preflight_import(db)
 
             before = {

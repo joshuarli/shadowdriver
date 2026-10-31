@@ -20,7 +20,7 @@ uv run ig build
 make site
 ```
 
-`scan` records a profile's posts; `get` downloads pending media. `scan --saved` scans the logged-in account's saved collection, and `get --saved` downloads saved posts already recorded in the database. `update` rescans known profiles and saved posts, then downloads incomplete items. HTTP 429 stops a scan or download invocation with status 1; pending items remain available for a later retry.
+`scan` records a profile's posts; `get` downloads pending media. `scan --saved` scans the logged-in account's saved collection, and `get --saved` downloads saved posts already recorded in the database. `update` rescans known profiles and saved posts, then downloads incomplete items. Deleted profiles are marked and skipped by automatic rescans; their archived posts and media are kept. HTTP 429 stops a scan or download invocation with status 1; pending items remain available for a later retry.
 
 Use `ig --help` and `ig <command> --help` for all commands and options. Common options include `--live` to show Chromium, `--media-dir DIR` to change the media directory, and `-j N` to download posts concurrently. Global options include `--extension PATH`, `--no-ublock`, and `-v`; put global options before the subcommand.
 
