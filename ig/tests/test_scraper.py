@@ -564,6 +564,15 @@ class TestHqVideoTracks:
         assert any(name.lower() == "x-asbd-id" and value == "359341" for name, value in calls[-1].headers.items())
         assert "Chrome/" in calls[-1].headers["User-agent"]
 
+    def test_hq_media_json_wraps_invalid_json_as_fetch_error(self, monkeypatch):
+        def invalid_json(*_args, **_kwargs):
+            raise json.JSONDecodeError("Expecting value", "", 0)
+
+        monkeypatch.setattr("instagram.hq_video.http_request_json", invalid_json)
+
+        with pytest.raises(HqVideoFetchError, match="invalid JSON"):
+            _download_hq_media_json({"sessionid": "s", "csrftoken": "c"}, "TESTID")
+
 
 @pytest.mark.asyncio
 class TestSavePost:
