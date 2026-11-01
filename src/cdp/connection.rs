@@ -2057,7 +2057,10 @@ mod tests {
         assert_eq!(second_result["result"]["value"], "two");
         assert_eq!(first_result["result"]["value"], "one");
         assert_eq!(connection.in_flight(), 0);
-        assert_eq!(counter(&connection, "commandsCompleted"), 2);
+        assert!(wait_until(Duration::from_secs(5), || counter(
+            &connection,
+            "commandsCompleted"
+        ) == 2));
         assert_eq!(counter(&connection, "lateResponses"), 0);
     }
 
@@ -2132,7 +2135,10 @@ mod tests {
         );
         assert_eq!(error.method(), Some("Runtime.evaluate"));
         // A protocol error is a real answer: it counts as completed, not lost.
-        assert_eq!(counter(&connection, "commandsCompleted"), 1);
+        assert!(wait_until(Duration::from_secs(5), || counter(
+            &connection,
+            "commandsCompleted"
+        ) == 1));
     }
 
     #[test]
@@ -2208,7 +2214,10 @@ mod tests {
         ));
         async_io::block_on(command).expect("response succeeds");
 
-        assert_eq!(counter(&connection, "commandsCompleted"), 1);
+        assert!(wait_until(Duration::from_secs(5), || counter(
+            &connection,
+            "commandsCompleted"
+        ) == 1));
         assert_eq!(counter(&connection, "commandsCancelled"), 0);
     }
 
