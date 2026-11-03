@@ -4,6 +4,20 @@ Page rendering collects responses from Chromium's network layer. The asset worke
 
 `--max-asset-mb` limits direct HTTP downloads and browser-collected bodies, including srcset fallbacks. Asset and finalization writes stay beneath the mirror root, reject symlinked path components, and publish staged files atomically.
 
+## Authenticated fallback
+
+The normal fast path remains unchanged: reuse bodies collected from Chromium,
+then fetch missing assets over HTTP. When `--cookies` or `--interactive` is
+specified, the HTTP downloader also sends matching cookies for the exact seed
+host, using a short-lived Chromium snapshot. Cookies for third-party/CDN hosts
+and partitioned cookies are never copied to the HTTP client. The snapshot is
+refreshed periodically and never persisted or logged.
+
+This is an authentication consistency improvement, not a replacement for the
+Chromium network stack: a site can still reject HTTP fallback because of TLS
+fingerprints, Cloudflare clearance binding, or other browser signals. The
+captured CDP responses remain the preferred source for those assets.
+
 ## Tracking-pixel filters
 
 Three checks can prevent a tracking image from being fetched:

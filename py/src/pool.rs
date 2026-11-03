@@ -2285,6 +2285,22 @@ impl PyPool {
             .transpose()
     }
 
+    /// Open a visible Chromium target in the existing browser context.
+    async fn open_interactive_tab(&self, url: String) -> PyResult<()> {
+        let pool = Arc::clone(&self.inner);
+        BlockingTask::spawn(async move { pool.open_interactive_tab(&url).await })
+            .await
+            .map_err(|error| with_gil(|py| browser_error_to_py_err(py, error)))
+    }
+
+    /// A transient cookie snapshot for authenticated clients. Never log it.
+    async fn cookies_json(&self) -> PyResult<String> {
+        let pool = Arc::clone(&self.inner);
+        BlockingTask::spawn(async move { pool.cookies_json().await })
+            .await
+            .map_err(|error| with_gil(|py| browser_error_to_py_err(py, error)))
+    }
+
     /// Install cookies from a JSON or Netscape cookie export.
     async fn set_cookies_file(&self, path: PathBuf) -> PyResult<()> {
         let pool = Arc::clone(&self.inner);

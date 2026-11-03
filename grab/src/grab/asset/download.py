@@ -64,6 +64,7 @@ from pathlib import Path
 from typing import ClassVar
 
 from grab import urlx, whitespace
+from grab.auth import BrowserCookieSource
 from grab.config import (
     ASSET_BACKOFF_CAP,
     BACKOFF_EXPONENT_CAP,
@@ -328,6 +329,8 @@ class Downloader:
         "head_cache",
         "protocol_seen",
         "collected_cache",
+        "auth_cookies",
+        "auth_host",
     )
 
     def __init__(
@@ -339,6 +342,8 @@ class Downloader:
         ban_threshold: int,
         max_per_host: int,
         http_only: bool,
+        auth_cookies: BrowserCookieSource | None = None,
+        auth_host: str = "",
     ) -> None:
         """Mirrors ``Downloader::new``; the cloner supplies these from config.
 
@@ -352,6 +357,8 @@ class Downloader:
         if max_per_host < 1:
             raise ValueError("max_per_host must be at least 1; a zero-slot semaphore never admits a request")
         self._client = HttpClient(timeout)
+        self.auth_cookies = auth_cookies
+        self.auth_host = auth_host
         self.user_agent = user_agent
         self.max_bytes = max_bytes
         self.min_bytes = min_bytes
@@ -448,6 +455,9 @@ class Downloader:
     async def try_fetch_inner(self, url: Url, referer: str) -> AssetResult:
         """One GET plus the response policy applied to it."""
         headers = {"user-agent": self.user_agent, "referer": referer}
+        cookie = await self._cookie_header(url)
+        if cookie is not None:
+            headers["cookie"] = cookie
         try:
             response = await self._client.send(_GET, str(url), headers=headers)
         except HttpTimeoutError as error:
@@ -625,10 +635,19 @@ class Downloader:
         self.store_head(key, status, content_length)
         return content_length
 
+    async def _cookie_header(self, url: Url) -> str | None:
+        if self.auth_cookies is None:
+            return None
+        return await self.auth_cookies.header_for(str(url), self.auth_host)
+
     async def head_request(self, client: HttpClient, url: Url) -> HttpResponse:
-        """Issue a HEAD with the user agent and no referer (``download.rs:423``)."""
+        """Issue a HEAD with the user agent and auth cookies when opted in."""
+        headers = {"user-agent": self.user_agent}
+        cookie = await self._cookie_header(url)
+        if cookie is not None:
+            headers["cookie"] = cookie
         try:
-            return await client.send(_HEAD, str(url), headers={"user-agent": self.user_agent})
+            return await client.send(_HEAD, str(url), headers=headers)
         except HttpTimeoutError as error:
             raise DownloadTimeoutError() from error
         except HttpError as error:

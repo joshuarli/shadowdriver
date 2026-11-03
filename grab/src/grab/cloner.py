@@ -62,6 +62,7 @@ from grab.asset.download import (
     force_fallback,
     is_transient,
 )
+from grab.auth import BrowserCookieSource
 from grab.config import (
     BROWSER_INFRA_REQUEUES,
     BROWSER_REQUEUE_BACKOFF_CAP,
@@ -276,6 +277,7 @@ class Inner:
         runtime_budget: RuntimeBudget,
         browser_admission: BrowserAdmission,
         site_index: int,
+        auth_cookies: BrowserCookieSource | None = None,
     ) -> None:
         self.cfg = cfg
         self.seed = seed
@@ -304,6 +306,8 @@ class Inner:
             dl_ban_threshold,
             dl_max_per_host,
             cfg.http_only,
+            auth_cookies=auth_cookies,
+            auth_host=self.seed_host,
         )
 
         try:
@@ -357,12 +361,13 @@ class Cloner:
         runtime_budget: RuntimeBudget | None = None,
         browser_admission: BrowserAdmission | None = None,
         site_index: int = 0,
+        auth_cookies: BrowserCookieSource | None = None,
     ) -> None:
         if runtime_budget is None:
             runtime_budget = RuntimeBudget()
         if browser_admission is None:
             browser_admission = BrowserAdmission(cfg.browser_pages)
-        self.inner = Inner(cfg, seed, pool, runtime_budget, browser_admission, site_index)
+        self.inner = Inner(cfg, seed, pool, runtime_budget, browser_admission, site_index, auth_cookies)
 
     @classmethod
     def new(cls, seed: urlx.Url, cfg: Config, pool: Any) -> Cloner:
@@ -378,9 +383,10 @@ class Cloner:
         runtime_budget: RuntimeBudget,
         browser_admission: BrowserAdmission,
         site_index: int,
+        auth_cookies: BrowserCookieSource | None = None,
     ) -> Cloner:
         """``Cloner::with_runtime_budget_and_admission`` (``cloner.rs:805``)."""
-        return cls(seed, cfg, pool, runtime_budget, browser_admission, site_index)
+        return cls(seed, cfg, pool, runtime_budget, browser_admission, site_index, auth_cookies)
 
     # ----------------------------------------------------------------- run
 
@@ -1911,9 +1917,8 @@ async def _render_page(inner: Inner, j: PageItem, page_key: str, started: float)
                     else:
                         last_reason = (
                             "page is behind a bot-protection challenge (Cloudflare or "
-                            "similar WAF). Try re-opening with --single --headful to "
-                            "solve the challenge interactively, then clone the result "
-                            "normally."
+                            "similar WAF). Try --interactive to complete login or "
+                            "the challenge in the same Chromium session before crawling."
                         )
                         last_browser_error = None
                         break

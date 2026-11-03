@@ -10,6 +10,17 @@ This checkout resolves the runtime `shadowdriver` package from the sibling works
 
     grab https://example.com
 
+For a site requiring login or an interactive browser challenge:
+
+    grab --interactive https://example.com
+
+A headed Chromium tab opens. Complete login or the challenge, then press Enter
+in the terminal. The crawl continues in the same browser process and profile.
+Use `--cookies FILE` instead when an ordinary cookie export is sufficient.
+In either authenticated mode, same-host HTTP asset fallbacks receive matching
+browser cookies; this cannot guarantee acceptance by bot protection that also
+checks TLS or browser identity. See [interactive authentication](docs/interactive-auth.md).
+
 By default, mirrors go under `$GRAB_HOME/.grab`, or `$HOME/.grab` when that variable is unset. The host name determines the mirror directory. Choose a common parent with `-o`:
 
     grab -o ./mirrors https://example.com

@@ -12,6 +12,28 @@ Worker settings are per website. Without `-j`, defaults are 4 page workers, 2 br
 
 The managed browser profile is under `$HOME/.cache/grab/profile-chromium`, or under the current directory when `HOME` is unavailable. It is independent of the mirror output parent. `--control-url` attaches to an existing DevTools endpoint.
 
+## Interactive authentication
+
+`grab --interactive https://example.com` implies headed Chromium and requires
+an interactive terminal. Before crawling, it opens each seed in the *same*
+Chromium process and default browser context used for subsequent rendering.
+Log in or complete any challenge in that tab, then press Enter in the terminal.
+For multiple seeds, each site is handled in sequence. The tabs remain open
+until the shared pool shuts down.
+
+`--cookies FILE` remains the noninteractive alternative; both options may be
+combined. `--profile-root` selects the managed Chromium profile and
+`--control-url` can attach to an existing DevTools browser (which must already
+be headed for interactive use). Do not point a remote debugging port at an
+untrusted interface; browser CDP access is equivalent to session access.
+
+In either explicitly authenticated mode, a transient Chromium cookie snapshot
+is used for same-host direct-HTTP asset fallbacks. Cross-host assets remain
+unauthenticated on the HTTP transport, but any bodies captured during rendering
+are still reused. Cookie secrets are never stored in the mirror's crawl database.
+WAF checks may still reject the separate HTTP client despite valid cookies.
+See [authentication limitations](interactive-auth.md).
+
 ## Crawl scope and capture
 
 - Subdomains are included by default. Use `--subdomains=blog,docs` to limit them, or `--subdomains` to include all.
