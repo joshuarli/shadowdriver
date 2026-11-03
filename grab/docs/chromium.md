@@ -16,6 +16,17 @@ Managed profile state is stored at `$HOME/.cache/grab/profile-chromium`, or unde
 
 uBlock Origin is loaded by default. `--no-ublock` disables it. `--preserve-native-extensions` keeps extensions supplied by the selected browser; grab enables this mode automatically for the standard Helium application so its built-in uBlock is not duplicated.
 
+## Interactive login
+
+`--interactive` opens ordinary targets in the already-running pool's Chromium
+process and waits for confirmation on standard input *before* site dispatch.
+It does not start a second Chrome process or import a different profile. The
+targets stay open until pool shutdown. A user challenge is not automated or
+guaranteed to succeed; `--headful` alone does not pause for login.
+
+The pool also exposes a transient cookie JSON snapshot for explicit
+authenticated HTTP fallback. The browser retains ownership of the session.
+
 ## Telemetry
 
 `src/grab/chromium_telemetry.py` owns normal Chromium sampling. It writes process samples to each active site's `_grab/chromium.log` and records the telemetry mode in `_grab/chromium-telemetry.meta`. In a multi-site crawl, the samples describe the shared Chromium process, not a per-site resource attribution. A final sample is requested before a site is deactivated.

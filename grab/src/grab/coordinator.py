@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from grab import logging as grab_logging
 from grab.admission import BrowserAdmission, RuntimeBudget
+from grab.auth import BrowserCookieSource
 from grab.chromium_telemetry import ChromiumTelemetry, TelemetryDestination
 from grab.config import TAB_START_JITTER, Config, resolve_browser_cache_root
 from grab.runtime import install_shutdown_with
@@ -244,6 +245,7 @@ class _Cloner(Protocol):
         runtime_budget: RuntimeBudget,
         browser_admission: BrowserAdmission,
         site_index: int,
+        auth_cookies: BrowserCookieSource | None = None,
     ) -> _Cloner: ...
 
     async def run(self) -> RunResult: ...
@@ -256,10 +258,13 @@ def _make_cloner(
     budget: RuntimeBudget,
     admission: BrowserAdmission,
     site_index: int,
+    auth_cookies: BrowserCookieSource | None = None,
 ) -> _Cloner:
     from grab.cloner import Cloner
 
-    return Cloner.with_runtime_budget_and_admission(seed, cfg, pool, budget, admission, site_index)
+    return Cloner.with_runtime_budget_and_admission(
+        seed, cfg, pool, budget, admission, site_index, auth_cookies
+    )
 
 
 @dataclass(slots=True)
@@ -281,6 +286,8 @@ async def run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> None:
     """
     import shadowdriver
 
+    if flags.interactive and not sys.stdin.isatty():
+        raise CoordinatorError("--interactive requires a terminal on standard input")
     plan.preflight()
     common_cfg = plan.sites[0].cfg
     grab_logging.init_process(common_cfg, quiet)
@@ -417,6 +424,7 @@ async def run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> None:
             except BaseException as error:
                 _log.error("coordinator startup cleanup failed owner=log multiplexer: %s", error)
 
+    auth_cookie_source: BrowserCookieSource | None = None
     try:
         if common_cfg.cookies is not None:
             try:
@@ -425,6 +433,28 @@ async def run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> None:
                 raise CoordinatorError(
                     f"failed to install cookies from {common_cfg.cookies}: {error}"
                 ) from error
+
+        if flags.interactive:
+            # Keep the same browser process and default context for the crawl.
+            # Browser tab state (including clearance) remains live throughout.
+            for site in plan.sites:
+                try:
+                    await pool.open_interactive_tab(str(site.seed))
+                except Exception as error:
+                    raise CoordinatorError(
+                        f"failed to open interactive tab for {site.display_label}: {error}"
+                    ) from error
+                print(
+                    f"[{site.display_label}] Log in or complete any browser challenge, "
+                    "then press Enter here to start crawling.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                if not await asyncio.to_thread(sys.stdin.readline):
+                    raise CoordinatorError("interactive authentication cancelled (stdin closed)")
+
+        if flags.interactive or common_cfg.cookies is not None:
+            auth_cookie_source = BrowserCookieSource(pool)
 
         # No site dispatch exists before browser/cookie startup succeeds, so
         # the multiplexer owns only registered site logs during setup.
@@ -546,6 +576,7 @@ async def run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> None:
                         runtime_budget,
                         browser_admission,
                         site.input_index,
+                        auth_cookie_source,
                     )
                     completion.result = await cloner.run()
                 except Exception as error:

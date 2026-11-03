@@ -1442,6 +1442,44 @@ impl Pool {
         }
     }
 
+    /// Open a normal Chromium tab for an operator to finish login or a challenge.
+    /// The target stays open while the pool crawls, preserving the browser
+    /// context instead of copying cookies to another Chromium process.
+    pub async fn open_interactive_tab(&self, url: &str) -> Result<(), BrowserError> {
+        let conn = self.connection().await?;
+        target::methods::CreateTarget::new(url)
+            .send(conn.transport())
+            .await
+            .map_err(chromium_protocol_error)?;
+        Ok(())
+    }
+
+    /// Read the browser's current cookie jar for an explicitly authenticated
+    /// caller. Never persist this value to grab's crawl state or diagnostics.
+    pub async fn cookies_json(&self) -> Result<String, BrowserError> {
+        let conn = self.connection().await?;
+        let policy = self.default_render_policy();
+        let mut diagnostics = RenderDiagnostics::default();
+        let tab = self.create_tab(&conn, &policy, &mut diagnostics).await?;
+        let cleanup = TabCleanupGuard::new(
+            Arc::clone(&self.active_tabs),
+            conn,
+            tab.target_id.clone(),
+            Arc::clone(&self.tab_close_sem),
+        );
+        #[allow(deprecated)]
+        let response = network::methods::GetAllCookies::new()
+            .send(&tab.conn.session(&tab.session_id))
+            .await
+            .map_err(chromium_protocol_error);
+        cleanup.cleanup().await;
+        let cookies = response?.cookies;
+        serde_json::to_string(&cookies).map_err(|error| BrowserError::Backend {
+            backend: "chromium",
+            message: format!("encode Chromium cookies: {error}"),
+        })
+    }
+
     pub async fn set_cookies(&self, cookies: json::Value) -> Result<(), BrowserError> {
         let conn = self.connection().await?;
         let policy = self.default_render_policy();

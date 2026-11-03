@@ -110,6 +110,7 @@ Advanced:
       --robots               Respect robots.txt
       --no-sitemap           Do not seed URLs from sitemaps
       --headful
+      --interactive           Open each seed in headed Chromium for manual login before crawling
       --keep-noscript        Preserve <noscript> content
       --no-resume            Start without loading resume state
       --update               Re-render previously captured HTML pages
@@ -164,6 +165,7 @@ class BrowserFlags:
     binary: Path | None = None
     profile_root: Path | None = None
     control_url: str | None = None
+    interactive: bool = False
     stealth: bool = True
     debug_trace_dir: Path | None = None
     extensions: list[Path] = field(default_factory=list)
@@ -533,6 +535,8 @@ def parse_config_from_with_env(args: Sequence[str], env: ParseEnvironment) -> Pa
                 cfg.follow_sitemap = False
             case _Long("headful"):
                 cfg.headless = False
+            case _Long("interactive"):
+                flags.interactive = True
             case _Long("keep-noscript"):
                 cfg.keep_noscript = True
             case _Long("no-resume"):
@@ -596,6 +600,8 @@ def parse_config_from_with_env(args: Sequence[str], env: ParseEnvironment) -> Pa
     if not website_args:
         raise UsageError("at least one WEBSITE is required (try 'grab --help')")
     cfg.out_dir = resolve_output_root(out_override, env.grab_home, env.home)
+    if flags.interactive:
+        cfg.headless = False
     if cfg.full_update and not cfg.update:
         raise UsageError("--full-update requires --update")
     if cfg.update and not cfg.resume:
