@@ -30,6 +30,7 @@ dependencies = [
     { name = "idna" },
     { name = "pillow" },
     { name = "shadowdriver" },
+    { name = "truststore" },
     { name = "uvloop" },
 ]
 
@@ -48,6 +49,7 @@ requires-dist = [
     { name = "idna", specifier = ">=3.20" },
     { name = "pillow", specifier = ">=12" },
     { name = "shadowdriver", editable = "../py" },
+    { name = "truststore", specifier = ">=0.10" },
     { name = "uvloop", marker = "sys_platform != 'win32'", specifier = ">=0.21" },
 ]
 

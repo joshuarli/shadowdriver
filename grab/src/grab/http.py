@@ -16,9 +16,8 @@ the callers depend on is preserved exactly:
   for ``["http/1.1", "h2"]``, so :class:`_AlpnOrderContext` pins the Rust
   order.
 * **Certificate roots come from the platform trust store**, not certifi
-  (``http.rs:443``); ``load_default_certs`` reads the system CA bundle, which
-  mirrors ``rustls-native-certs`` except for roots added to the user keychain
-  on macOS. TLS 1.2 and 1.3
+  (``http.rs:443``); ``truststore`` is what makes an OpenSSL-backed Python
+  client use the OS store, mirroring ``rustls-native-certs``. TLS 1.2 and 1.3
   are enabled and nothing older, and the whole client is
   constructed through ``trust_env=False`` so no proxy or ``SSL_CERT_FILE``
   environment variable can silently replace that store.
@@ -51,6 +50,7 @@ from typing import Final
 
 import httpcore2
 import httpx2
+import truststore
 
 # httpx2's own transport layer; it exports neither the default backend nor the
 # socket-option type, both of which a wrapping backend needs.
@@ -489,11 +489,10 @@ def tls_client_context() -> ssl.SSLContext:
     Port of ``tls_client_config`` (``http.rs:443``): roots from the platform
     trust store, TLS 1.2 and 1.3, ALPN ``h2`` then ``http/1.1``. The Rust
     fails hard when the platform store yields no usable roots
-    (``http.rs:447``); the stdlib context raises at handshake time instead of
-    at construction, so that failure surfaces as a connect error per request.
+    (``http.rs:447``); truststore raises at handshake time instead of at
+    construction, so that failure surfaces as a connect error per request.
     """
     context = _AlpnOrderContext(ssl.PROTOCOL_TLS_CLIENT)
-    context.load_default_certs()
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.maximum_version = ssl.TLSVersion.TLSv1_3
     context.verify_mode = ssl.CERT_REQUIRED
@@ -502,8 +501,8 @@ def tls_client_context() -> ssl.SSLContext:
     return context
 
 
-class _AlpnOrderContext(ssl.SSLContext):
-    """A context that advertises ALPN in the Rust's order.
+class _AlpnOrderContext(truststore.SSLContext):
+    """A trust-store context that advertises ALPN in the Rust's order.
 
     httpcore2 passes ``["http/1.1", "h2"]`` (``httpcore2/_async/connection.py``),
     which offers a dual-stack server HTTP/1.1 even though the Rust prefers h2.

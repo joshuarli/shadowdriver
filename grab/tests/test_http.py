@@ -557,7 +557,7 @@ def _unused_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def test_tls_client_config_uses_system_roots_with_tls12_tls13_and_alpn() -> None:
+def test_tls_client_config_uses_truststore_with_tls12_tls13_and_alpn() -> None:
     """Port of ``http.rs::tls_client_config_uses_graviola_with_tls12_tls13_and_alpn``.
 
     The Rust test asserts its *dependency graph* carries no OpenSSL, ring, or
@@ -565,7 +565,7 @@ def test_tls_client_config_uses_system_roots_with_tls12_tls13_and_alpn() -> None
     ``h2`` then ``http/1.1``. The Python transport has no rustls, so the
     equivalent assertions are: the configured context's protocol floor and
     ceiling, the ALPN order, and that certificate roots come from the platform
-    system CA bundle rather than a bundled CA file.
+    trust store rather than a bundled CA file.
     """
     import ssl
 
@@ -577,7 +577,9 @@ def test_tls_client_config_uses_system_roots_with_tls12_tls13_and_alpn() -> None
     assert context.minimum_version is ssl.TLSVersion.TLSv1_2
     assert context.maximum_version is ssl.TLSVersion.TLSv1_3
 
-    assert context.get_ca_certs()
+    # The Rust loads roots through `rustls-native-certs`; the port uses
+    # `truststore`, whose context is the base of grab's ALPN-ordering subclass.
+    assert any(base.__module__.startswith("truststore") for base in type(context).__mro__)
 
     # CPython 3.14 exposes no `get_alpn_protocols`, so the negotiated order can
     # only be asserted at the source of truth the context was configured from.
