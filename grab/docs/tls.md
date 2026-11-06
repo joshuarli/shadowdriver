@@ -2,7 +2,7 @@
 
 The direct HTTP transport in `src/grab/http.py` serves asset fallback requests, robots.txt, and sitemaps. Page content is rendered by Chromium and does not use this transport.
 
-HTTPS uses `httpx2` with certificate roots from the platform trust store via `truststore`. The context requires TLS 1.2 or 1.3 and advertises ALPN as `h2` then HTTP/1.1; the underlying HTTP stack proposes the reverse order, so grab pins the order to preserve HTTP/2 preference. The client disables environment proxy settings and automatic redirects.
+HTTPS uses `httpx2` with certificate roots from the system CA bundle via `ssl.SSLContext.load_default_certs` (on macOS, roots added only to the user keychain are not trusted). The context requires TLS 1.2 or 1.3 and advertises ALPN as `h2` then HTTP/1.1; the underlying HTTP stack proposes the reverse order, so grab pins the order to preserve HTTP/2 preference. The client disables environment proxy settings and automatic redirects.
 
 The request uses `Accept-Encoding: identity` so reported content lengths and size limits describe the response bytes being stored. The per-request timeout applies to socket operations; the caller also imposes a whole-fetch deadline.
 

@@ -25,11 +25,10 @@ dependencies = [
     "shadowdriver",
     "uvloop>=0.21; sys_platform != 'win32'",
     # Asset/robots/sitemap transport. The Rust side used hyper with ALPN
-    # h2 + http/1.1 and rustls' platform trust store; httpx2 (Pydantic's
-    # continuation of httpx) with HTTP/2 and truststore is the closest
-    # equivalent that stays a small dependency.
+    # h2 + http/1.1; httpx2 (Pydantic's continuation of httpx) is the
+    # smallest async pooled HTTP/2 client with streaming bodies. The stdlib
+    # has no HTTP/2 and urllib is blocking, unpooled, and follows redirects.
     "httpx2[http2]>=2.13",
-    "truststore>=0.10",
     # The URL parser's host step: UTS-46 mapping and the contextual rules, which
     # `url` 2.5.8 runs through the `idna` crate. The stdlib codec is IDNA2003 and
     # maps `faß.de` to a different registered domain.
