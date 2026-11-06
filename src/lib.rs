@@ -1035,6 +1035,17 @@ impl Pool {
         self.inner.set_cookies(cookies).await
     }
 
+    /// Open a normal Chromium tab for an operator to finish login or a challenge.
+    pub async fn open_interactive_tab(&self, url: &str) -> Result<(), BrowserError> {
+        self.inner.open_interactive_tab(url).await
+    }
+
+    /// Read the browser's current cookie jar for an explicitly authenticated
+    /// caller. Never persist this value.
+    pub async fn cookies_json(&self) -> Result<String, BrowserError> {
+        self.inner.cookies_json().await
+    }
+
     pub async fn chromium_stats(&self) -> Result<Option<ChromiumStats>, BrowserError> {
         rt::timeout(Duration::from_secs(5), self.inner.stats())
             .await
