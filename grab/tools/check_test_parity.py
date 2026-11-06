@@ -146,7 +146,7 @@ RELOCATED_TESTS: dict[str, str] = {
     # transport has no rustls, so the test is renamed for what it now asserts:
     # the platform trust store plus the protocol/ALPN bounds.
     "tls_client_config_uses_graviola_with_tls12_tls13_and_alpn":
-        "test_tls_client_config_uses_system_roots_with_tls12_tls13_and_alpn",
+        "test_tls_client_config_uses_truststore_with_tls12_tls13_and_alpn",
 }
 
 
