@@ -25,7 +25,6 @@ source = { editable = "." }
 dependencies = [
     { name = "shadowdriver" },
     { name = "uvloop" },
-    { name = "websockets" },
 ]
 
 [package.dev-dependencies]
@@ -42,7 +41,6 @@ dev = [
 requires-dist = [
     { name = "shadowdriver", directory = "../py" },
     { name = "uvloop", specifier = ">=0.22.1" },
-    { name = "websockets", specifier = ">=16.0" },
 ]
 
 [package.metadata.requires-dev]
@@ -168,14 +166,4 @@ wheels = [
     { url = "https://pypi.17166969.xyz/current/wheels/uvloop-0.23.0-cp315-cp315-macosx_10_15_universal2.whl", hash = "sha256:f1341c6abcee1c31277cfe28d34e46196f2143ec3d755e6efe7452126e1f626d" },
     { url = "https://pypi.17166969.xyz/current/wheels/uvloop-0.23.0-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:f673d835bdb1a60229cc3609a113fd2c9ce3f4a3c75ad4eaed111180c00199d2" },
     { url = "https://pypi.17166969.xyz/current/wheels/uvloop-0.23.0-cp315-cp315-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:c3f23f403a273900d57de6ee5ca0614c650f7f58563065dad1a4744498960e53" },
-]
-
-[[package]]
-name = "websockets"
-version = "17.3"
-source = { registry = "https://pypi.17166969.xyz/current/simple/" }
-wheels = [
-    { url = "https://pypi.17166969.xyz/current/wheels/websockets-17.3-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:09f007b2150eff015b2109f006e2ac2012d376f41486defa88ae78a776b00cff" },
-    { url = "https://pypi.17166969.xyz/current/wheels/websockets-17.3-cp315-cp315-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:15decc0fe293d9e3f924bd483f3d76f3d0ff26845112a470e3f8842fec2c82a1" },
-    { url = "https://pypi.17166969.xyz/current/wheels/websockets-17.3-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:997617dd7856c5dad742bf6893b872319156dd43f47587541a59e4a852d52bbc" },
 ]

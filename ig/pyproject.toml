@@ -6,7 +6,7 @@ build-backend = "uv_build"
 name = "instagram"
 version = "0.1.0"
 requires-python = ">=3.15"
-dependencies = ["uvloop>=0.22.1", "websockets>=16.0", "shadowdriver"]
+dependencies = ["uvloop>=0.22.1", "shadowdriver"]
 
 [tool.uv.sources]
 shadowdriver = { path = "../py" }
