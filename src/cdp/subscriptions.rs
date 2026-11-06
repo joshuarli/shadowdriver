@@ -550,7 +550,7 @@ pub(crate) struct SubscriptionHandle {
 /// lives behind an `Arc` precisely so several subscribers can read the same
 /// allocation.
 fn decode_event<T: CdpEvent>(method: &'static str, event: RawEvent) -> Result<T, CdpError> {
-    T::deserialize(event.params.as_ref()).map_err(|error| {
+    deser_value::from_value::<T>(event.params.as_ref()).map_err(|error| {
         CdpError::decode(method, format!("{method} payload did not decode: {error}"))
     })
 }
@@ -690,7 +690,7 @@ mod tests {
         RawEvent {
             method: Arc::from(method),
             session_id: session.map(Arc::from),
-            params: Arc::new(serde_json::json!({"frameId": "F1", "parentFrameId": "P0"})),
+            params: Arc::new(deser_value::value!({"frameId": "F1", "parentFrameId": "P0"})),
         }
     }
 
@@ -736,7 +736,7 @@ mod tests {
         let mut stream =
             subscribe_typed::<FrameAttached>(&registry, None, SubscriptionConfig::default());
         for frame in ["a", "b", "c"] {
-            let params = Arc::new(serde_json::json!({
+            let params = Arc::new(deser_value::value!({
                 "frameId": frame, "parentFrameId": "P0",
             }));
             registry.route(
@@ -934,7 +934,7 @@ mod tests {
                 method: Arc::from(FrameAttached::METHOD),
                 session_id: None,
                 // Wrong shape: `frameId` must be a string.
-                params: Arc::new(serde_json::json!({"frameId": 7, "parentFrameId": "P0"})),
+                params: Arc::new(deser_value::value!({"frameId": 7, "parentFrameId": "P0"})),
             },
             32,
         );

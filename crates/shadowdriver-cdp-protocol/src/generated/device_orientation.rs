@@ -10,7 +10,7 @@ pub mod methods {
 
     /// Clears the overridden Device Orientation.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearDeviceOrientationOverride {
     }
 
@@ -31,7 +31,7 @@ pub mod methods {
 
     /// Overrides the Device Orientation.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetDeviceOrientationOverride {
         /// Mock alpha
         pub alpha: f64,

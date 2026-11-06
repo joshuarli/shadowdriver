@@ -6,7 +6,7 @@ use std::fmt;
 #[derive(Clone, Debug)]
 pub(crate) struct Identifier {
     pub(crate) spelling: String,
-    pub(crate) serde_rename: bool,
+    pub(crate) wire_rename: bool,
 }
 
 impl Identifier {
@@ -54,7 +54,7 @@ impl Identifier {
     pub(crate) fn prefixed(prefix: &str, identifier: &Self) -> Self {
         Self {
             spelling: format!("{prefix}{}", identifier.spelling),
-            serde_rename: false,
+            wire_rename: false,
         }
     }
 
@@ -84,10 +84,10 @@ impl Identifier {
             spelling.push('_');
         }
 
-        let serde_rename = serde_camel_case(&spelling) != original || spelling != normalized;
+        let wire_rename = camel_case_wire_name(&spelling) != original || spelling != normalized;
         Self {
             spelling,
-            serde_rename,
+            wire_rename,
         }
     }
 }
@@ -150,23 +150,20 @@ impl IdentifierNamespace {
     }
 }
 
-fn serde_camel_case(field: &str) -> String {
-    let mut pascal = String::new();
-    let mut capitalize = true;
+fn camel_case_wire_name(field: &str) -> String {
+    let mut camel = String::new();
+    let mut capitalize = false;
     for ch in field.chars() {
         if ch == '_' {
             capitalize = true;
         } else if capitalize {
-            pascal.push(ch.to_ascii_uppercase());
+            camel.extend(ch.to_uppercase());
             capitalize = false;
         } else {
-            pascal.push(ch);
+            camel.push(ch);
         }
     }
-    if let Some(first) = pascal.get_mut(..1) {
-        first.make_ascii_lowercase();
-    }
-    pascal
+    camel
 }
 
 fn is_rust_2021_keyword(identifier: &str) -> bool {

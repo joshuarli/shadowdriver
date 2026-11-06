@@ -12,7 +12,8 @@ pub mod types {
     pub type CertificateId = i64;
 
     /// A description of mixed content (HTTP resources on HTTPS pages), as defined by <https://www.w3.org/TR/mixed-content/#categories>
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum MixedContentType {
         Blockable,
@@ -41,17 +42,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for MixedContentType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for MixedContentType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for MixedContentType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -59,7 +49,8 @@ pub mod types {
     }
 
     /// The security level of a page or resource.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum SecurityState {
         Unknown,
@@ -97,17 +88,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for SecurityState {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for SecurityState {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for SecurityState {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -117,19 +97,19 @@ pub mod types {
     /// Details about the security state of the page certificate.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CertificateSecurityState {
         /// Protocol name (e.g. "TLS 1.2" or "QUIC").
         pub protocol: String,
         /// Key Exchange used by the connection, or the empty string if not applicable.
         pub key_exchange: String,
         /// (EC)DH group used by the connection, if applicable.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub key_exchange_group: Option<String>,
         /// Cipher name.
         pub cipher: String,
         /// TLS MAC. Note that AEAD ciphers do not have separate MACs.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub mac: Option<String>,
         /// Page certificate.
         pub certificate: Vec<String>,
@@ -142,14 +122,14 @@ pub mod types {
         /// Certificate valid to (expiration) date
         pub valid_to: network::types::TimeSinceEpoch,
         /// The highest priority network error code, if the certificate has an error.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub certificate_network_error: Option<String>,
         /// True if the certificate uses a weak signature algorithm.
         pub certificate_has_weak_signature: bool,
         /// True if the certificate has a SHA1 signature in the chain.
         pub certificate_has_sha1_signature: bool,
         /// True if modern SSL
-        #[serde(rename = "modernSSL")]
+        #[deser(rename = "modernSSL")]
         pub modern_ssl: bool,
         /// True if the connection is using an obsolete SSL protocol.
         pub obsolete_ssl_protocol: bool,
@@ -162,7 +142,8 @@ pub mod types {
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum SafetyTipStatus {
         BadReputation,
@@ -188,17 +169,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for SafetyTipStatus {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for SafetyTipStatus {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for SafetyTipStatus {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -207,27 +177,27 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SafetyTipInfo {
         /// Describes whether the page triggers any safety tips or reputation warnings. Default is unknown.
         pub safety_tip_status: SafetyTipStatus,
         /// The URL the safety tip suggested ("Did you mean?"). Only filled in for lookalike matches.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub safe_url: Option<String>,
     }
 
     /// Security state information about the page.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct VisibleSecurityState {
         /// The security level of the page.
         pub security_state: SecurityState,
         /// Security state details about the page certificate.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub certificate_security_state: Option<CertificateSecurityState>,
         /// The type of Safety Tip triggered on the page. Note that this field will be set even if the Safety Tip UI was not actually shown.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub safety_tip_info: Option<SafetyTipInfo>,
         /// Array of security state issues ids.
         pub security_state_issue_ids: Vec<String>,
@@ -235,7 +205,7 @@ pub mod types {
 
     /// An explanation of an factor contributing to the security state.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SecurityStateExplanation {
         /// Security state representing the severity of the factor being explained.
         pub security_state: SecurityState,
@@ -250,14 +220,14 @@ pub mod types {
         /// Page certificate.
         pub certificate: Vec<String>,
         /// Recommendations to fix any issues.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub recommendations: Option<Vec<String>>,
     }
 
     /// Information about insecure content on the page.
     #[deprecated]
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct InsecureContentStatus {
         /// Always false.
         pub ran_mixed_content: bool,
@@ -278,9 +248,9 @@ pub mod types {
     /// The action to take when a certificate error occurs. continue will continue processing the request and cancel will cancel the request.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum CertificateErrorAction {
-        #[serde(rename = "continue")]
+        #[deser(rename = "continue")]
         Continue,
-        #[serde(rename = "cancel")]
+        #[deser(rename = "cancel")]
         Cancel,
     }
     impl AsRef<str> for CertificateErrorAction {
@@ -316,7 +286,7 @@ pub mod methods {
 
     /// Disables tracking security state changes.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -337,7 +307,7 @@ pub mod methods {
 
     /// Enables tracking security state changes.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
     }
 
@@ -358,7 +328,7 @@ pub mod methods {
 
     /// Enable/disable whether all certificate errors should be ignored.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetIgnoreCertificateErrors {
         /// If true, all certificate errors will be ignored.
         pub ignore: bool,
@@ -383,7 +353,7 @@ pub mod methods {
     /// Handles a certificate error that fired a certificateError event.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct HandleCertificateError {
         /// The ID of the event.
         pub event_id: i64,
@@ -411,10 +381,10 @@ pub mod methods {
     /// Enable/disable overriding certificate errors. If enabled, all certificate error events need to be handled by the DevTools client and should be answered with `handleCertificateError` commands.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetOverrideCertificateErrors {
         /// If true, certificate errors will be overridden.
-        #[serde(rename = "override")]
+        #[deser(rename = "override")]
         pub override_: bool,
     }
 
@@ -444,14 +414,14 @@ pub mod events {
     /// There is a certificate error. If overriding certificate errors is enabled, then it should be handled with the `handleCertificateError` command. Note: this event does not fire if the certificate error has been allowed internally. Only one client per target should override certificate errors at the same time.
     #[deprecated]
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CertificateError {
         /// The ID of the event.
         pub event_id: i64,
         /// The type of the error.
         pub error_type: String,
         /// The url that was requested.
-        #[serde(rename = "requestURL")]
+        #[deser(rename = "requestURL")]
         pub request_url: String,
     }
 
@@ -470,7 +440,7 @@ pub mod events {
     /// The security state of the page changed.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct VisibleSecurityStateChanged {
         /// Security state information about the page.
         pub visible_security_state: types::VisibleSecurityState,
@@ -491,7 +461,7 @@ pub mod events {
     /// The security state of the page changed. No longer being sent.
     #[deprecated]
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SecurityStateChanged {
         /// Security state.
         pub security_state: types::SecurityState,

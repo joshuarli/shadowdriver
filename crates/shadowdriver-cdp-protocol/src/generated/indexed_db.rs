@@ -10,13 +10,13 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum KeyType {
-        #[serde(rename = "number")]
+        #[deser(rename = "number")]
         Number,
-        #[serde(rename = "string")]
+        #[deser(rename = "string")]
         String,
-        #[serde(rename = "date")]
+        #[deser(rename = "date")]
         Date,
-        #[serde(rename = "array")]
+        #[deser(rename = "array")]
         Array,
     }
     impl AsRef<str> for KeyType {
@@ -47,7 +47,8 @@ pub mod types {
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum KeyPathType {
         Null,
@@ -76,17 +77,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for KeyPathType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for KeyPathType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for KeyPathType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -95,7 +85,7 @@ pub mod types {
 
     /// Database with an array of object stores.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DatabaseWithObjectStores {
         /// Database name.
         pub name: String,
@@ -107,7 +97,7 @@ pub mod types {
 
     /// Object store.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ObjectStore {
         /// Object store name.
         pub name: String,
@@ -121,7 +111,7 @@ pub mod types {
 
     /// Object store index.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ObjectStoreIndex {
         /// Index name.
         pub name: String,
@@ -135,34 +125,34 @@ pub mod types {
 
     /// Key.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Key {
         /// Key type.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: KeyType,
         /// Number value.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub number: Option<f64>,
         /// String value.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub string: Option<String>,
         /// Date value.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub date: Option<f64>,
         /// Array value.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub array: Option<Vec<Key>>,
     }
 
     /// Key range.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct KeyRange {
         /// Lower bound.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub lower: Option<Key>,
         /// Upper bound.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub upper: Option<Key>,
         /// If true lower bound is open.
         pub lower_open: bool,
@@ -172,7 +162,7 @@ pub mod types {
 
     /// Data entry.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DataEntry {
         /// Key object.
         pub key: runtime::types::RemoteObject,
@@ -184,16 +174,16 @@ pub mod types {
 
     /// Key path.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct KeyPath {
         /// Key path type.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: KeyPathType,
         /// String value.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub string: Option<String>,
         /// Array value.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub array: Option<Vec<String>>,
     }
 
@@ -205,7 +195,7 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestDataResponse {
         /// Array of object store data entries.
         pub object_store_data_entries: Vec<types::DataEntry>,
@@ -214,7 +204,7 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetMetadataResponse {
         /// the entries count
         pub entries_count: f64,
@@ -223,14 +213,14 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestDatabaseResponse {
         /// Database with an array of object stores.
         pub database_with_object_stores: types::DatabaseWithObjectStores,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestDatabaseNamesResponse {
         /// Database names for origin.
         pub database_names: Vec<String>,
@@ -246,16 +236,16 @@ pub mod methods {
 
     /// Clears all entries from an object store.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearObjectStore {
         /// At least and at most one of securityOrigin, storageKey, or storageBucket must be specified. Security origin.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub security_origin: Option<String>,
         /// Storage key.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub storage_key: Option<String>,
         /// Storage bucket. If not specified, it uses the default bucket.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub storage_bucket: Option<storage::types::StorageBucket>,
         /// Database name.
         pub database_name: String,
@@ -300,16 +290,16 @@ pub mod methods {
 
     /// Deletes a database.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DeleteDatabase {
         /// At least and at most one of securityOrigin, storageKey, or storageBucket must be specified. Security origin.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub security_origin: Option<String>,
         /// Storage key.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub storage_key: Option<String>,
         /// Storage bucket. If not specified, it uses the default bucket.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub storage_bucket: Option<storage::types::StorageBucket>,
         /// Database name.
         pub database_name: String,
@@ -351,16 +341,16 @@ pub mod methods {
 
     /// Delete a range of entries from an object store
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DeleteObjectStoreEntries {
         /// At least and at most one of securityOrigin, storageKey, or storageBucket must be specified. Security origin.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub security_origin: Option<String>,
         /// Storage key.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub storage_key: Option<String>,
         /// Storage bucket. If not specified, it uses the default bucket.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub storage_bucket: Option<storage::types::StorageBucket>,
         pub database_name: String,
         pub object_store_name: String,
@@ -406,7 +396,7 @@ pub mod methods {
 
     /// Disables events from backend.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -427,7 +417,7 @@ pub mod methods {
 
     /// Enables events from backend.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
     }
 
@@ -448,30 +438,30 @@ pub mod methods {
 
     /// Requests data from object store or index.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestData {
         /// At least and at most one of securityOrigin, storageKey, or storageBucket must be specified. Security origin.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub security_origin: Option<String>,
         /// Storage key.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub storage_key: Option<String>,
         /// Storage bucket. If not specified, it uses the default bucket.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub storage_bucket: Option<storage::types::StorageBucket>,
         /// Database name.
         pub database_name: String,
         /// Object store name.
         pub object_store_name: String,
         /// Index name. If not specified, it performs an object store data request.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub index_name: Option<String>,
         /// Number of records to skip.
         pub skip_count: i64,
         /// Number of records to fetch.
         pub page_size: i64,
         /// Key range.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub key_range: Option<types::KeyRange>,
     }
 
@@ -526,16 +516,16 @@ pub mod methods {
 
     /// Gets metadata of an object store.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetMetadata {
         /// At least and at most one of securityOrigin, storageKey, or storageBucket must be specified. Security origin.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub security_origin: Option<String>,
         /// Storage key.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub storage_key: Option<String>,
         /// Storage bucket. If not specified, it uses the default bucket.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub storage_bucket: Option<storage::types::StorageBucket>,
         /// Database name.
         pub database_name: String,
@@ -580,16 +570,16 @@ pub mod methods {
 
     /// Requests database with given name in given frame.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestDatabase {
         /// At least and at most one of securityOrigin, storageKey, or storageBucket must be specified. Security origin.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub security_origin: Option<String>,
         /// Storage key.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub storage_key: Option<String>,
         /// Storage bucket. If not specified, it uses the default bucket.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub storage_bucket: Option<storage::types::StorageBucket>,
         /// Database name.
         pub database_name: String,
@@ -631,16 +621,16 @@ pub mod methods {
 
     /// Requests database names for given security origin.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestDatabaseNames {
         /// At least and at most one of securityOrigin, storageKey, or storageBucket must be specified. Security origin.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub security_origin: Option<String>,
         /// Storage key.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub storage_key: Option<String>,
         /// Storage bucket. If not specified, it uses the default bucket.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub storage_bucket: Option<storage::types::StorageBucket>,
     }
 

@@ -12,13 +12,13 @@ pub mod types {
 
     /// DOM Storage identifier.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StorageId {
         /// Security origin for the storage.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub security_origin: Option<String>,
         /// Represents a key by which DOM Storage keys its CachedStorageAreas
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub storage_key: Option<SerializedStorageKey>,
         /// Whether the storage is local storage (not session storage).
         pub is_local_storage: bool,
@@ -35,7 +35,7 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetDomStorageItemsResponse {
         pub entries: Vec<types::Item>,
     }
@@ -49,7 +49,7 @@ pub mod methods {
     use super::responses;
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Clear {
         pub storage_id: types::StorageId,
     }
@@ -72,7 +72,7 @@ pub mod methods {
 
     /// Disables storage tracking, prevents storage events from being sent to the client.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -93,7 +93,7 @@ pub mod methods {
 
     /// Enables storage tracking, storage events will now be delivered to the client.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
     }
 
@@ -113,7 +113,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetDomStorageItems {
         pub storage_id: types::StorageId,
     }
@@ -135,7 +135,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoveDomStorageItem {
         pub storage_id: types::StorageId,
         pub key: String,
@@ -159,7 +159,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetDomStorageItem {
         pub storage_id: types::StorageId,
         pub key: String,
@@ -192,7 +192,7 @@ pub mod events {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DomStorageItemAdded {
         pub storage_id: types::StorageId,
         pub key: String,
@@ -212,7 +212,7 @@ pub mod events {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DomStorageItemRemoved {
         pub storage_id: types::StorageId,
         pub key: String,
@@ -231,7 +231,7 @@ pub mod events {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DomStorageItemUpdated {
         pub storage_id: types::StorageId,
         pub key: String,
@@ -252,7 +252,7 @@ pub mod events {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DomStorageItemsCleared {
         pub storage_id: types::StorageId,
     }

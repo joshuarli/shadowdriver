@@ -10,7 +10,7 @@ pub mod types {
 
     /// An unique ID for a graph object (AudioContext, AudioNode, AudioParam) in Web Audio API
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct GraphObjectId(pub String);
 
     impl GraphObjectId {
@@ -66,7 +66,8 @@ pub mod types {
     }
 
     /// Enum of BaseAudioContext types
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ContextType {
         Realtime,
@@ -92,17 +93,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ContextType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ContextType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ContextType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -110,7 +100,8 @@ pub mod types {
     }
 
     /// Enum of AudioContextState from the spec
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ContextState {
         Suspended,
@@ -142,17 +133,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ContextState {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ContextState {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ContextState {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -163,7 +143,8 @@ pub mod types {
     pub type NodeType = String;
 
     /// Enum of AudioNode::ChannelCountMode from the spec
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ChannelCountMode {
         ClampedMax,
@@ -192,17 +173,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ChannelCountMode {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ChannelCountMode {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ChannelCountMode {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -210,7 +180,8 @@ pub mod types {
     }
 
     /// Enum of AudioNode::ChannelInterpretation from the spec
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ChannelInterpretation {
         Discrete,
@@ -236,17 +207,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ChannelInterpretation {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ChannelInterpretation {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ChannelInterpretation {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -257,7 +217,8 @@ pub mod types {
     pub type ParamType = String;
 
     /// Enum of AudioParam::AutomationRate from the spec
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum AutomationRate {
         ARate,
@@ -283,17 +244,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for AutomationRate {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for AutomationRate {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for AutomationRate {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -302,7 +252,7 @@ pub mod types {
 
     /// Fields in AudioContext that change in real-time.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ContextRealtimeData {
         /// The current context time in second in BaseAudioContext.
         pub current_time: f64,
@@ -316,12 +266,12 @@ pub mod types {
 
     /// Protocol object for BaseAudioContext
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BaseAudioContext {
         pub context_id: GraphObjectId,
         pub context_type: ContextType,
         pub context_state: ContextState,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub realtime_data: Option<ContextRealtimeData>,
         /// Platform-dependent callback buffer size.
         pub callback_buffer_size: f64,
@@ -333,7 +283,7 @@ pub mod types {
 
     /// Protocol object for AudioListener
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AudioListener {
         pub listener_id: GraphObjectId,
         pub context_id: GraphObjectId,
@@ -341,7 +291,7 @@ pub mod types {
 
     /// Protocol object for AudioNode
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AudioNode {
         pub node_id: GraphObjectId,
         pub context_id: GraphObjectId,
@@ -355,7 +305,7 @@ pub mod types {
 
     /// Protocol object for AudioParam
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AudioParam {
         pub param_id: GraphObjectId,
         pub node_id: GraphObjectId,
@@ -375,7 +325,7 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetRealtimeDataResponse {
         pub realtime_data: types::ContextRealtimeData,
     }
@@ -390,7 +340,7 @@ pub mod methods {
 
     /// Enables the WebAudio domain and starts sending context lifetime events.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
     }
 
@@ -411,7 +361,7 @@ pub mod methods {
 
     /// Disables the WebAudio domain.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -432,7 +382,7 @@ pub mod methods {
 
     /// Fetch the realtime data from the registered contexts.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetRealtimeData {
         pub context_id: types::GraphObjectId,
     }
@@ -462,7 +412,7 @@ pub mod events {
 
     /// Notifies that a new BaseAudioContext has been created.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ContextCreated {
         pub context: types::BaseAudioContext,
     }
@@ -481,7 +431,7 @@ pub mod events {
 
     /// Notifies that an existing BaseAudioContext will be destroyed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ContextWillBeDestroyed {
         pub context_id: types::GraphObjectId,
     }
@@ -500,7 +450,7 @@ pub mod events {
 
     /// Notifies that existing BaseAudioContext has changed some properties (id stays the same)..
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ContextChanged {
         pub context: types::BaseAudioContext,
     }
@@ -519,7 +469,7 @@ pub mod events {
 
     /// Notifies that the construction of an AudioListener has finished.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AudioListenerCreated {
         pub listener: types::AudioListener,
     }
@@ -538,7 +488,7 @@ pub mod events {
 
     /// Notifies that a new AudioListener has been created.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AudioListenerWillBeDestroyed {
         pub context_id: types::GraphObjectId,
         pub listener_id: types::GraphObjectId,
@@ -558,7 +508,7 @@ pub mod events {
 
     /// Notifies that a new AudioNode has been created.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AudioNodeCreated {
         pub node: types::AudioNode,
     }
@@ -577,7 +527,7 @@ pub mod events {
 
     /// Notifies that an existing AudioNode has been destroyed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AudioNodeWillBeDestroyed {
         pub context_id: types::GraphObjectId,
         pub node_id: types::GraphObjectId,
@@ -597,7 +547,7 @@ pub mod events {
 
     /// Notifies that a new AudioParam has been created.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AudioParamCreated {
         pub param: types::AudioParam,
     }
@@ -616,7 +566,7 @@ pub mod events {
 
     /// Notifies that an existing AudioParam has been destroyed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AudioParamWillBeDestroyed {
         pub context_id: types::GraphObjectId,
         pub node_id: types::GraphObjectId,
@@ -637,7 +587,7 @@ pub mod events {
 
     /// Notifies that two AudioNodes are connected.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct NodesConnected {
         pub context_id: types::GraphObjectId,
         pub source_id: types::GraphObjectId,
@@ -660,7 +610,7 @@ pub mod events {
 
     /// Notifies that AudioNodes are disconnected. The destination can be null, and it means all the outgoing connections from the source are disconnected.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct NodesDisconnected {
         pub context_id: types::GraphObjectId,
         pub source_id: types::GraphObjectId,
@@ -683,7 +633,7 @@ pub mod events {
 
     /// Notifies that an AudioNode is connected to an AudioParam.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct NodeParamConnected {
         pub context_id: types::GraphObjectId,
         pub source_id: types::GraphObjectId,
@@ -705,7 +655,7 @@ pub mod events {
 
     /// Notifies that an AudioNode is disconnected to an AudioParam.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct NodeParamDisconnected {
         pub context_id: types::GraphObjectId,
         pub source_id: types::GraphObjectId,

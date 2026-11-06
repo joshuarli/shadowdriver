@@ -904,13 +904,13 @@ impl CrawlerTab {
             .send(&self.session.inner.conn.session(&self.context))
             .await
             .map_err(CrawlerError::from)?;
-        let cookies = serde_json::to_value(&response.cookies).map_err(|error| {
+        let cookies = deser_value::to_value(&response.cookies).map_err(|error| {
             CrawlerError::protocol(
                 ProtocolErrorKind::Decode,
                 format!("encode Network.getAllCookies response: {error}"),
             )
         })?;
-        Ok(crate::cdp::bridge::to_miniserde(&serde_json::json!({
+        Ok(crate::cdp::bridge::to_miniserde(&deser_value::value!({
             "cookies": cookies,
         })))
     }
@@ -1521,7 +1521,7 @@ impl JsonExt for json::Value {
 mod tests {
     use super::*;
     use crate::cdp::testkit::{FakePeer, Handshake};
-    use serde_json::json;
+    use deser_value::value as json;
 
     #[test]
     fn byte_range_parameters_are_stripped_from_the_segment_base() {
@@ -1605,10 +1605,10 @@ mod tests {
     }
 
     fn request_id(request: &str) -> u64 {
-        serde_json::from_str::<serde_json::Value>(request)
+        deser_json::from_str::<deser_value::Value>(request)
             .expect("command JSON")
             .get("id")
-            .and_then(serde_json::Value::as_u64)
+            .and_then(|value| value.as_u64())
             .expect("command id")
     }
 
@@ -1649,7 +1649,7 @@ mod tests {
 
         async_io::block_on(async {
             let request = peer.read_text().await;
-            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            let command: deser_value::Value = deser_json::from_str(&request).unwrap();
             assert_eq!(command["method"], "Target.getTargets");
             let targets = if reuse_startup {
                 json!([{
@@ -1667,13 +1667,13 @@ mod tests {
                 .await;
             if !reuse_startup {
                 let request = peer.read_text().await;
-                let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+                let command: deser_value::Value = deser_json::from_str(&request).unwrap();
                 assert_eq!(command["method"], "Target.createTarget");
                 peer.reply(request_id(&request), json!({"targetId": "target-a"}))
                     .await;
             }
             let request = peer.read_text().await;
-            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            let command: deser_value::Value = deser_json::from_str(&request).unwrap();
             assert_eq!(command["method"], "Target.attachToTarget");
             assert_eq!(command["params"]["targetId"], "target-a");
             peer.reply(request_id(&request), json!({"sessionId": "session-a"}))
@@ -1693,7 +1693,7 @@ mod tests {
             .take(failure_index + 1)
             {
                 let request = peer.read_text().await;
-                let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+                let command: deser_value::Value = deser_json::from_str(&request).unwrap();
                 assert_eq!(command["method"], method);
                 assert_eq!(command["sessionId"], "session-a");
                 if index == failure_index {
@@ -1709,7 +1709,7 @@ mod tests {
                 }
             }
             let request = peer.read_text().await;
-            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            let command: deser_value::Value = deser_json::from_str(&request).unwrap();
             assert_eq!(
                 command["method"], "Target.closeTarget",
                 "failed step {failure_index}"
@@ -1746,7 +1746,7 @@ mod tests {
             let cleanup = crate::rt::spawn(async move { session.close(false).await });
             async_io::block_on(async {
                 let request = peer.read_text().await;
-                let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+                let command: deser_value::Value = deser_json::from_str(&request).unwrap();
                 assert_eq!(command["method"], "Target.closeTarget");
                 assert_eq!(command["params"]["targetId"], "target-a");
                 peer.reply(request_id(&request), json!({"success": true}))
@@ -1772,19 +1772,19 @@ mod tests {
 
         async_io::block_on(async {
             let request = peer.read_text().await;
-            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            let command: deser_value::Value = deser_json::from_str(&request).unwrap();
             assert_eq!(command["method"], "Target.getTargets");
             peer.reply(request_id(&request), json!({"targetInfos": []}))
                 .await;
 
             let request = peer.read_text().await;
-            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            let command: deser_value::Value = deser_json::from_str(&request).unwrap();
             assert_eq!(command["method"], "Target.createTarget");
             peer.reply(request_id(&request), json!({"targetId": "target-native"}))
                 .await;
 
             let request = peer.read_text().await;
-            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            let command: deser_value::Value = deser_json::from_str(&request).unwrap();
             assert_eq!(command["method"], "Target.attachToTarget");
             peer.reply(request_id(&request), json!({"sessionId": "session-native"}))
                 .await;
@@ -1797,7 +1797,7 @@ mod tests {
                 "Emulation.setDeviceMetricsOverride",
             ] {
                 let request = peer.read_text().await;
-                let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+                let command: deser_value::Value = deser_json::from_str(&request).unwrap();
                 assert_eq!(command["method"], method);
                 assert_eq!(command["sessionId"], "session-native");
                 if method == "Page.addScriptToEvaluateOnNewDocument" {
@@ -2092,8 +2092,8 @@ mod tests {
 
         async_io::block_on(async {
             let command = peer.read_text().await;
-            let command_json: serde_json::Value =
-                serde_json::from_str(&command).expect("command JSON");
+            let command_json: deser_value::Value =
+                deser_json::from_str(&command).expect("command JSON");
             assert_eq!(command_json["method"], "Network.getResponseBody");
             assert_eq!(command_json["sessionId"], "session-a");
             assert_eq!(command_json["params"]["requestId"], "request-a");
@@ -2141,8 +2141,8 @@ mod tests {
             crate::rt::spawn(async move { request_tab.response_body("request-b", 5).await });
         async_io::block_on(async {
             let command = peer.read_text().await;
-            let command_json: serde_json::Value =
-                serde_json::from_str(&command).expect("command JSON");
+            let command_json: deser_value::Value =
+                deser_json::from_str(&command).expect("command JSON");
             assert_eq!(command_json["method"], "Network.getResponseBody");
             assert_eq!(command_json["params"]["requestId"], "request-b");
             peer.reply(
@@ -2178,8 +2178,8 @@ mod tests {
 
         async_io::block_on(async {
             let command = peer.read_text().await;
-            let command_json: serde_json::Value =
-                serde_json::from_str(&command).expect("command JSON");
+            let command_json: deser_value::Value =
+                deser_json::from_str(&command).expect("command JSON");
             assert_eq!(command_json["method"], "Network.getResponseBody");
             assert_eq!(command_json["params"]["requestId"], "request-a");
             peer.reply_error(
@@ -2286,7 +2286,7 @@ mod tests {
 
         async_io::block_on(async {
             let request = peer.read_text().await;
-            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            let command: deser_value::Value = deser_json::from_str(&request).unwrap();
             assert_eq!(command["method"], "Runtime.evaluate");
             peer.reply(
                 request_id(&request),
@@ -2320,13 +2320,13 @@ mod tests {
 
         async_io::block_on(async {
             let request = peer.read_text().await;
-            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            let command: deser_value::Value = deser_json::from_str(&request).unwrap();
             assert_eq!(command["method"], "Page.navigate");
             peer.reply(request_id(&request), json!({"frameId": "main"}))
                 .await;
 
             let request = peer.read_text().await;
-            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            let command: deser_value::Value = deser_json::from_str(&request).unwrap();
             assert_eq!(command["method"], "Runtime.evaluate");
             peer.reply(
                 request_id(&request),

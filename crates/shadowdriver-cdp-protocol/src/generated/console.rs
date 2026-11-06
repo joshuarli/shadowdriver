@@ -8,7 +8,8 @@ use super::*;
 pub mod types {
     use super::super::*;
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ConsoleMessageSource {
         Xml,
@@ -61,24 +62,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ConsoleMessageSource {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ConsoleMessageSource {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ConsoleMessageSource {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ConsoleMessageLevel {
         Log,
@@ -113,17 +104,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ConsoleMessageLevel {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ConsoleMessageLevel {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ConsoleMessageLevel {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -132,7 +112,7 @@ pub mod types {
 
     /// Console message.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ConsoleMessage {
         /// Message source.
         pub source: ConsoleMessageSource,
@@ -141,13 +121,13 @@ pub mod types {
         /// Message text.
         pub text: String,
         /// URL of the message origin.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub url: Option<String>,
         /// Line number in the resource that generated this message (1-based).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub line: Option<i64>,
         /// Column number in the resource that generated this message (1-based).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub column: Option<i64>,
     }
 
@@ -160,7 +140,7 @@ pub mod methods {
 
     /// Does nothing.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearMessages {
     }
 
@@ -181,7 +161,7 @@ pub mod methods {
 
     /// Disables console domain, prevents further console messages from being reported to the client.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -202,7 +182,7 @@ pub mod methods {
 
     /// Enables console domain, sends the messages collected so far to the client by means of the `messageAdded` notification.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
     }
 
@@ -230,7 +210,7 @@ pub mod events {
 
     /// Issued when new console message is added.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct MessageAdded {
         /// Console message that has been added.
         pub message: types::ConsoleMessage,

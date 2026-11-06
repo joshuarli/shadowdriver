@@ -8,7 +8,8 @@ use super::*;
 pub mod types {
     use super::super::*;
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum RequestReferrerPolicy {
         UnsafeUrl,
@@ -52,24 +53,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for RequestReferrerPolicy {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for RequestReferrerPolicy {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for RequestReferrerPolicy {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum TrustTokenParamsRefreshPolicy {
         UseCached,
@@ -95,24 +86,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for TrustTokenParamsRefreshPolicy {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for TrustTokenParamsRefreshPolicy {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for TrustTokenParamsRefreshPolicy {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum InitiatorType {
         Parser,
@@ -153,24 +134,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for InitiatorType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for InitiatorType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for InitiatorType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum AuthChallengeSource {
         Server,
@@ -196,17 +167,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for AuthChallengeSource {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for AuthChallengeSource {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for AuthChallengeSource {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -215,11 +175,11 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum AuthChallengeResponseResponse {
-        #[serde(rename = "Default")]
+        #[deser(rename = "Default")]
         Default,
-        #[serde(rename = "CancelAuth")]
+        #[deser(rename = "CancelAuth")]
         CancelAuth,
-        #[serde(rename = "ProvideCredentials")]
+        #[deser(rename = "ProvideCredentials")]
         ProvideCredentials,
     }
     impl AsRef<str> for AuthChallengeResponseResponse {
@@ -248,7 +208,8 @@ pub mod types {
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum DeviceBoundSessionWithUsageUsage {
         NotInScope,
@@ -286,24 +247,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for DeviceBoundSessionWithUsageUsage {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for DeviceBoundSessionWithUsageUsage {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for DeviceBoundSessionWithUsageUsage {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum DeviceBoundSessionUrlRuleRuleType {
         Exclude,
@@ -329,24 +280,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for DeviceBoundSessionUrlRuleRuleType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for DeviceBoundSessionUrlRuleRuleType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for DeviceBoundSessionUrlRuleRuleType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum RefreshEventDetailsRefreshResult {
         Refreshed,
@@ -387,24 +328,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for RefreshEventDetailsRefreshResult {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for RefreshEventDetailsRefreshResult {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for RefreshEventDetailsRefreshResult {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum TerminationEventDetailsDeletionReason {
         Expired,
@@ -448,24 +379,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for TerminationEventDetailsDeletionReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for TerminationEventDetailsDeletionReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for TerminationEventDetailsDeletionReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ChallengeEventDetailsChallengeResult {
         Success,
@@ -497,24 +418,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ChallengeEventDetailsChallengeResult {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ChallengeEventDetailsChallengeResult {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ChallengeEventDetailsChallengeResult {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum TrustTokenOperationDoneStatus {
         Ok,
@@ -573,17 +484,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for TrustTokenOperationDoneStatus {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for TrustTokenOperationDoneStatus {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for TrustTokenOperationDoneStatus {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -591,7 +491,8 @@ pub mod types {
     }
 
     /// Resource type as it was perceived by the rendering engine.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ResourceType {
         Document,
@@ -668,17 +569,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ResourceType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ResourceType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ResourceType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -687,7 +577,7 @@ pub mod types {
 
     /// Unique loader identifier.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct LoaderId(pub String);
 
     impl LoaderId {
@@ -744,7 +634,7 @@ pub mod types {
 
     /// Unique network request identifier. Note that this does not identify individual HTTP requests that are part of a network request.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct RequestId(pub String);
 
     impl RequestId {
@@ -801,7 +691,7 @@ pub mod types {
 
     /// Unique intercepted request identifier.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct InterceptionId(pub String);
 
     impl InterceptionId {
@@ -857,7 +747,8 @@ pub mod types {
     }
 
     /// Network level fetch failure reason.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ErrorReason {
         Failed,
@@ -919,17 +810,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ErrorReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ErrorReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ErrorReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -943,28 +823,28 @@ pub mod types {
     pub type MonotonicTime = f64;
 
     /// Request / response headers as keys / values of JSON object.
-    pub type Headers = serde_json::Value;
+    pub type Headers = deser_value::Value;
 
     /// The underlying connection technology that the browser is supposedly using.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum ConnectionType {
-        #[serde(rename = "none")]
+        #[deser(rename = "none")]
         None,
-        #[serde(rename = "cellular2g")]
+        #[deser(rename = "cellular2g")]
         Cellular2g,
-        #[serde(rename = "cellular3g")]
+        #[deser(rename = "cellular3g")]
         Cellular3g,
-        #[serde(rename = "cellular4g")]
+        #[deser(rename = "cellular4g")]
         Cellular4g,
-        #[serde(rename = "bluetooth")]
+        #[deser(rename = "bluetooth")]
         Bluetooth,
-        #[serde(rename = "ethernet")]
+        #[deser(rename = "ethernet")]
         Ethernet,
-        #[serde(rename = "wifi")]
+        #[deser(rename = "wifi")]
         Wifi,
-        #[serde(rename = "wimax")]
+        #[deser(rename = "wimax")]
         Wimax,
-        #[serde(rename = "other")]
+        #[deser(rename = "other")]
         Other,
     }
     impl AsRef<str> for ConnectionType {
@@ -1006,7 +886,8 @@ pub mod types {
     }
 
     /// Represents the cookie's 'SameSite' status: <https://tools.ietf.org/html/draft-west-first-party-cookies>
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum CookieSameSite {
         Strict,
@@ -1035,17 +916,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for CookieSameSite {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for CookieSameSite {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for CookieSameSite {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1054,7 +924,8 @@ pub mod types {
 
     /// Represents the cookie's 'Priority' status: <https://tools.ietf.org/html/draft-west-cookie-priority-00>
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum CookiePriority {
         Low,
@@ -1083,17 +954,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for CookiePriority {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for CookiePriority {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for CookiePriority {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1102,7 +962,8 @@ pub mod types {
 
     /// Represents the source scheme of the origin that originally set the cookie. A value of "Unset" allows protocol clients to emulate legacy cookie scope for the scheme. This is a temporary ability and it will be removed in the future.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum CookieSourceScheme {
         Unset,
@@ -1131,17 +992,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for CookieSourceScheme {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for CookieSourceScheme {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for CookieSourceScheme {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1150,7 +1000,7 @@ pub mod types {
 
     /// Timing information for the request.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ResourceTiming {
         /// Timing's requestTime is a baseline in seconds, while the other numbers are ticks in milliseconds relatively to this requestTime.
         pub request_time: f64,
@@ -1184,11 +1034,11 @@ pub mod types {
         pub worker_respond_with_settled: f64,
         /// Started ServiceWorker static routing source evaluation.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub worker_router_evaluation_start: Option<f64>,
         /// Started cache lookup when the source was evaluated to `cache`.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub worker_cache_lookup_start: Option<f64>,
         /// Started sending request.
         pub send_start: f64,
@@ -1208,7 +1058,8 @@ pub mod types {
     }
 
     /// Loading priority of a resource request.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ResourcePriority {
         VeryLow,
@@ -1243,17 +1094,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ResourcePriority {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ResourcePriority {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ResourcePriority {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1262,7 +1102,8 @@ pub mod types {
 
     /// The render blocking behavior of a resource request.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum RenderBlockingBehavior {
         Blocking,
@@ -1297,17 +1138,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for RenderBlockingBehavior {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for RenderBlockingBehavior {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for RenderBlockingBehavior {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1316,20 +1146,20 @@ pub mod types {
 
     /// Post data entry for HTTP request
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PostDataEntry {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub bytes: Option<String>,
     }
 
     /// HTTP request data.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Request {
         /// Request URL (without fragment).
         pub url: String,
         /// Fragment of the requested URL starting with hash, if present.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub url_fragment: Option<String>,
         /// HTTP request method.
         pub method: String,
@@ -1337,42 +1167,42 @@ pub mod types {
         pub headers: Headers,
         /// HTTP POST request data. Use postDataEntries instead.
         #[deprecated]
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub post_data: Option<String>,
         /// True when the request has POST data. Note that postData might still be omitted when this flag is true when the data is too long.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub has_post_data: Option<bool>,
         /// Request body elements (post data broken into individual entries).
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub post_data_entries: Option<Vec<PostDataEntry>>,
         /// The mixed content type of the request.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub mixed_content_type: Option<security::types::MixedContentType>,
         /// Priority of the resource request at the time request is sent.
         pub initial_priority: ResourcePriority,
         /// The referrer policy of the request, as defined in <https://www.w3.org/TR/referrer-policy/>
         pub referrer_policy: RequestReferrerPolicy,
         /// Whether is loaded via link preload.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub is_link_preload: Option<bool>,
         /// Set for requests when the TrustToken API is used. Contains the parameters passed by the developer (e.g. via "fetch") as understood by the backend.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub trust_token_params: Option<TrustTokenParams>,
         /// True if this resource request is considered to be the 'same site' as the request corresponding to the main frame.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub is_same_site: Option<bool>,
         /// True when the resource request is ad-related.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub is_ad_related: Option<bool>,
     }
 
     /// Details of a signed certificate timestamp (SCT).
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SignedCertificateTimestamp {
         /// Validation status.
         pub status: String,
@@ -1394,19 +1224,19 @@ pub mod types {
 
     /// Security details about a request.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SecurityDetails {
         /// Protocol name (e.g. "TLS 1.2" or "QUIC").
         pub protocol: String,
         /// Key Exchange used by the connection, or the empty string if not applicable.
         pub key_exchange: String,
         /// (EC)DH group used by the connection, if applicable.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub key_exchange_group: Option<String>,
         /// Cipher name.
         pub cipher: String,
         /// TLS MAC. Note that AEAD ciphers do not have separate MACs.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub mac: Option<String>,
         /// Certificate ID value.
         pub certificate_id: security::types::CertificateId,
@@ -1425,14 +1255,15 @@ pub mod types {
         /// Whether the request complied with Certificate Transparency policy
         pub certificate_transparency_compliance: CertificateTransparencyCompliance,
         /// The signature algorithm used by the server in the TLS server signature, represented as a TLS SignatureScheme code point. Omitted if not applicable or not known.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub server_signature_algorithm: Option<i64>,
         /// Whether the connection used Encrypted ClientHello
         pub encrypted_client_hello: bool,
     }
 
     /// Whether the request complied with Certificate Transparency policy.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum CertificateTransparencyCompliance {
         Unknown,
@@ -1461,17 +1292,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for CertificateTransparencyCompliance {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for CertificateTransparencyCompliance {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for CertificateTransparencyCompliance {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1479,7 +1299,8 @@ pub mod types {
     }
 
     /// The reason why request was blocked.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum BlockedReason {
         Other,
@@ -1547,17 +1368,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for BlockedReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for BlockedReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for BlockedReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1565,7 +1375,8 @@ pub mod types {
     }
 
     /// The reason why request was blocked.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum CorsError {
         DisallowedByMode,
@@ -1669,17 +1480,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for CorsError {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for CorsError {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for CorsError {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1687,14 +1487,15 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CorsErrorStatus {
         pub cors_error: CorsError,
         pub failed_parameter: String,
     }
 
     /// Source of serviceworker response.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ServiceWorkerResponseSource {
         CacheStorage,
@@ -1726,17 +1527,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ServiceWorkerResponseSource {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ServiceWorkerResponseSource {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ServiceWorkerResponseSource {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1746,18 +1536,19 @@ pub mod types {
     /// Determines what type of Trust Token operation is executed and depending on the type, some additional parameters. The values are specified in third_party/blink/renderer/core/fetch/trust_token.idl.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TrustTokenParams {
         pub operation: TrustTokenOperationType,
         /// Only set for "token-redemption" operation and determine whether to request a fresh SRR or use a still valid cached SRR.
         pub refresh_policy: TrustTokenParamsRefreshPolicy,
         /// Origins of issuers from whom to request tokens or redemption records.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub issuers: Option<Vec<String>>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum TrustTokenOperationType {
         Issuance,
@@ -1786,17 +1577,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for TrustTokenOperationType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for TrustTokenOperationType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for TrustTokenOperationType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1805,7 +1585,8 @@ pub mod types {
 
     /// The reason why Chrome uses a specific transport protocol for HTTP semantics.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum AlternateProtocolUsage {
         AlternativeJobWonWithoutRace,
@@ -1849,17 +1630,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for AlternateProtocolUsage {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for AlternateProtocolUsage {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for AlternateProtocolUsage {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1867,7 +1637,8 @@ pub mod types {
     }
 
     /// Source of service worker router.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ServiceWorkerRouterSource {
         Network,
@@ -1902,17 +1673,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ServiceWorkerRouterSource {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ServiceWorkerRouterSource {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ServiceWorkerRouterSource {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1921,22 +1681,22 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ServiceWorkerRouterInfo {
         /// ID of the rule matched. If there is a matched rule, this field will be set, otherwiser no value will be set.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub rule_id_matched: Option<i64>,
         /// The router source of the matched rule. If there is a matched rule, this field will be set, otherwise no value will be set.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub matched_source_type: Option<ServiceWorkerRouterSource>,
         /// The actual router source used.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub actual_source_type: Option<ServiceWorkerRouterSource>,
     }
 
     /// HTTP response data.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Response {
         /// Response URL. This URL can be different from CachedResource.url in case of redirect.
         pub url: String,
@@ -1948,77 +1708,77 @@ pub mod types {
         pub headers: Headers,
         /// HTTP response headers text. This has been replaced by the headers in Network.responseReceivedExtraInfo.
         #[deprecated]
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub headers_text: Option<String>,
         /// Resource mimeType as determined by the browser.
         pub mime_type: String,
         /// Resource charset as determined by the browser (if applicable).
         pub charset: String,
         /// Refined HTTP request headers that were actually transmitted over the network.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub request_headers: Option<Headers>,
         /// HTTP request headers text. This has been replaced by the headers in Network.requestWillBeSentExtraInfo.
         #[deprecated]
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub request_headers_text: Option<String>,
         /// Specifies whether physical connection was actually reused for this request.
         pub connection_reused: bool,
         /// Physical connection id that was actually used for this request.
         pub connection_id: f64,
         /// Remote IP address.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "remoteIPAddress")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "remoteIPAddress")]
         pub remote_ip_address: Option<String>,
         /// Remote port.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub remote_port: Option<i64>,
         /// Specifies that the request was served from the disk cache.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub from_disk_cache: Option<bool>,
         /// Specifies that the request was served from the ServiceWorker.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub from_service_worker: Option<bool>,
         /// Specifies that the request was served from the prefetch cache.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub from_prefetch_cache: Option<bool>,
         /// Specifies that the request was served from the prefetch cache.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub from_early_hints: Option<bool>,
         /// Information about how ServiceWorker Static Router API was used. If this field is set with `matchedSourceType` field, a matching rule is found. If this field is set without `matchedSource`, no matching rule is found. Otherwise, the API is not used.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub service_worker_router_info: Option<ServiceWorkerRouterInfo>,
         /// Total number of bytes received for this request so far.
         pub encoded_data_length: f64,
         /// Timing information for the given request.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub timing: Option<ResourceTiming>,
         /// Response source of response from ServiceWorker.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub service_worker_response_source: Option<ServiceWorkerResponseSource>,
         /// The time at which the returned response was generated.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub response_time: Option<TimeSinceEpoch>,
         /// Cache Storage Cache Name.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub cache_storage_cache_name: Option<String>,
         /// Protocol used to fetch this request.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub protocol: Option<String>,
         /// The reason why Chrome uses a specific transport protocol for HTTP semantics.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub alternate_protocol_usage: Option<AlternateProtocolUsage>,
         /// Security state of the request resource.
         pub security_state: security::types::SecurityState,
         /// Security details for the request.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub security_details: Option<SecurityDetails>,
     }
 
     /// WebSocket request data.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WebSocketRequest {
         /// HTTP request headers.
         pub headers: Headers,
@@ -2026,7 +1786,7 @@ pub mod types {
 
     /// WebSocket response data.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WebSocketResponse {
         /// HTTP response status code.
         pub status: i64,
@@ -2035,19 +1795,19 @@ pub mod types {
         /// HTTP response headers.
         pub headers: Headers,
         /// HTTP response headers text.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub headers_text: Option<String>,
         /// HTTP request headers.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub request_headers: Option<Headers>,
         /// HTTP request headers text.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub request_headers_text: Option<String>,
     }
 
     /// WebSocket message data. This represents an entire WebSocket message, not just a fragmented frame as the name suggests.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WebSocketFrame {
         /// WebSocket message opcode.
         pub opcode: f64,
@@ -2059,15 +1819,15 @@ pub mod types {
 
     /// Information about the cached resource.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CachedResource {
         /// Resource URL. This is the url of the original network request.
         pub url: String,
         /// Type of this resource.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: ResourceType,
         /// Cached response data.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub response: Option<Response>,
         /// Cached response body size.
         pub body_size: f64,
@@ -2075,32 +1835,32 @@ pub mod types {
 
     /// Information about the request initiator.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Initiator {
         /// Type of this initiator.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: InitiatorType,
         /// Initiator JavaScript stack trace, set for Script only. Requires the Debugger domain to be enabled.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub stack: Option<runtime::types::StackTrace>,
         /// Initiator URL, set for Parser type or for Script type (when script is importing module) or for SignedExchange type.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub url: Option<String>,
         /// Initiator line number, set for Parser type or for Script type (when script is importing module) (0-based).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub line_number: Option<f64>,
         /// Initiator column number, set for Parser type or for Script type (when script is importing module) (0-based).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub column_number: Option<f64>,
         /// Set if another request triggered this request (e.g. preflight).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub request_id: Option<RequestId>,
     }
 
     /// cookiePartitionKey object The representation of the components of the key that are created by the cookiePartitionKey class contained in net/cookies/cookie_partition_key.h.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CookiePartitionKey {
         /// The site of the top-level URL the browser was visiting at the start of the request to the endpoint that set the cookie.
         pub top_level_site: String,
@@ -2110,7 +1870,7 @@ pub mod types {
 
     /// Cookie object
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Cookie {
         /// Cookie name.
         pub name: String,
@@ -2131,7 +1891,7 @@ pub mod types {
         /// True in case of session cookie.
         pub session: bool,
         /// Cookie SameSite type.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub same_site: Option<CookieSameSite>,
         /// Cookie Priority
         /// **EXPERIMENTAL**
@@ -2144,17 +1904,18 @@ pub mod types {
         pub source_port: i64,
         /// Cookie partition key.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub partition_key: Option<CookiePartitionKey>,
         /// True if cookie partition key is opaque.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub partition_key_opaque: Option<bool>,
     }
 
     /// Types of reasons why a cookie may not be stored from a response.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum SetCookieBlockedReason {
         SecureOnly,
@@ -2234,17 +1995,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for SetCookieBlockedReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for SetCookieBlockedReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for SetCookieBlockedReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -2253,7 +2003,8 @@ pub mod types {
 
     /// Types of reasons why a cookie may not be sent with a request.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum CookieBlockedReason {
         SecureOnly,
@@ -2327,17 +2078,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for CookieBlockedReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for CookieBlockedReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for CookieBlockedReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -2346,7 +2086,8 @@ pub mod types {
 
     /// Types of reasons why a cookie should have been blocked by 3PCD but is exempted for the request.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum CookieExemptionReason {
         None,
@@ -2399,17 +2140,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for CookieExemptionReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for CookieExemptionReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for CookieExemptionReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -2419,21 +2149,21 @@ pub mod types {
     /// A cookie which was not stored from a response with the corresponding reason.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BlockedSetCookieWithReason {
         /// The reason(s) this cookie was blocked.
         pub blocked_reasons: Vec<SetCookieBlockedReason>,
         /// The string representing this individual cookie as it would appear in the header. This is not the entire "cookie" or "set-cookie" header which could have multiple cookies.
         pub cookie_line: String,
         /// The cookie object which represents the cookie which was not stored. It is optional because sometimes complete cookie information is not available, such as in the case of parsing errors.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub cookie: Option<Cookie>,
     }
 
     /// A cookie should have been blocked by 3PCD but is exempted and stored from a response with the corresponding reason. A cookie could only have at most one exemption reason.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ExemptedSetCookieWithReason {
         /// The reason the cookie was exempted.
         pub exemption_reason: CookieExemptionReason,
@@ -2446,71 +2176,71 @@ pub mod types {
     /// A cookie associated with the request which may or may not be sent with it. Includes the cookies itself and reasons for blocking or exemption.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AssociatedCookie {
         /// The cookie object representing the cookie which was not sent.
         pub cookie: Cookie,
         /// The reason(s) the cookie was blocked. If empty means the cookie is included.
         pub blocked_reasons: Vec<CookieBlockedReason>,
         /// The reason the cookie should have been blocked by 3PCD but is exempted. A cookie could only have at most one exemption reason.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub exemption_reason: Option<CookieExemptionReason>,
     }
 
     /// Cookie parameter object
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CookieParam {
         /// Cookie name.
         pub name: String,
         /// Cookie value.
         pub value: String,
         /// The request-URI to associate with the setting of the cookie. This value can affect the default domain, path, source port, and source scheme values of the created cookie.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub url: Option<String>,
         /// Cookie domain.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub domain: Option<String>,
         /// Cookie path.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub path: Option<String>,
         /// True if cookie is secure.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub secure: Option<bool>,
         /// True if cookie is http-only.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub http_only: Option<bool>,
         /// Cookie SameSite type.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub same_site: Option<CookieSameSite>,
         /// Cookie expiration date, session cookie if not set
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub expires: Option<TimeSinceEpoch>,
         /// Cookie Priority.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub priority: Option<CookiePriority>,
         /// Cookie source scheme type.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub source_scheme: Option<CookieSourceScheme>,
         /// Cookie source port. Valid values are {-1, \[1, 65535\]}, -1 indicates an unspecified port. An unspecified port value allows protocol clients to emulate legacy cookie scope for the port. This is a temporary ability and it will be removed in the future.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub source_port: Option<i64>,
         /// Cookie partition key. If not set, the cookie will be set as not partitioned.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub partition_key: Option<CookiePartitionKey>,
     }
 
     /// Authorization challenge for HTTP status code 401 or 407.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AuthChallenge {
         /// Source of the authentication challenge.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub source: Option<AuthChallengeSource>,
         /// Origin of the challenger.
         pub origin: String,
@@ -2523,15 +2253,15 @@ pub mod types {
     /// Response to an AuthChallenge.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AuthChallengeResponse {
         /// The decision on what to do in response to the authorization challenge. Default means deferring to the default behavior of the net stack, which will likely either the Cancel authentication or display a popup dialog box.
         pub response: AuthChallengeResponseResponse,
         /// The username to provide, possibly empty. Should only be set if response is ProvideCredentials.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub username: Option<String>,
         /// The password to provide, possibly empty. Should only be set if response is ProvideCredentials.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub password: Option<String>,
     }
 
@@ -2539,9 +2269,9 @@ pub mod types {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum InterceptionStage {
-        #[serde(rename = "Request")]
+        #[deser(rename = "Request")]
         Request,
-        #[serde(rename = "HeadersReceived")]
+        #[deser(rename = "HeadersReceived")]
         HeadersReceived,
     }
     impl AsRef<str> for InterceptionStage {
@@ -2571,23 +2301,23 @@ pub mod types {
     /// Request pattern for interception.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestPattern {
         /// Wildcards (`'*'` -\> zero or more, `'?'` -\> exactly one) are allowed. Escape character is backslash. Omitting is equivalent to `"*"`.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub url_pattern: Option<String>,
         /// If set, only requests for matching resource types will be intercepted.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub resource_type: Option<ResourceType>,
         /// Stage at which to begin intercepting requests. Default is Request.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub interception_stage: Option<InterceptionStage>,
     }
 
     /// Information about a signed exchange signature. <https://wicg.github.io/webpackage/draft-yasskin-httpbis-origin-signed-exchanges-impl.html#rfc.section.3.1>
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SignedExchangeSignature {
         /// Signed exchange signature label.
         pub label: String,
@@ -2596,10 +2326,10 @@ pub mod types {
         /// Signed exchange signature integrity.
         pub integrity: String,
         /// Signed exchange signature cert Url.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub cert_url: Option<String>,
         /// The hex string of signed exchange signature cert sha256.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub cert_sha256: Option<String>,
         /// Signed exchange signature validity Url.
         pub validity_url: String,
@@ -2608,14 +2338,14 @@ pub mod types {
         /// Signed exchange signature expires.
         pub expires: i64,
         /// The encoded certificates.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub certificates: Option<Vec<String>>,
     }
 
     /// Information about a signed exchange header. <https://wicg.github.io/webpackage/draft-yasskin-httpbis-origin-signed-exchanges-impl.html#cbor-representation>
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SignedExchangeHeader {
         /// Signed exchange request URL.
         pub request_url: String,
@@ -2631,7 +2361,8 @@ pub mod types {
 
     /// Field type for a signed exchange related error.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum SignedExchangeErrorField {
         SignatureSig,
@@ -2669,17 +2400,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for SignedExchangeErrorField {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for SignedExchangeErrorField {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for SignedExchangeErrorField {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -2689,35 +2409,35 @@ pub mod types {
     /// Information about a signed exchange response.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SignedExchangeError {
         /// Error message.
         pub message: String,
         /// The index of the signature which caused the error.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub signature_index: Option<i64>,
         /// The field which caused the error.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub error_field: Option<SignedExchangeErrorField>,
     }
 
     /// Information about a signed exchange response.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SignedExchangeInfo {
         /// The outer response of signed HTTP exchange which was received from network.
         pub outer_response: Response,
         /// Whether network response for the signed exchange was accompanied by extra headers.
         pub has_extra_info: bool,
         /// Information about the signed exchange header.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub header: Option<SignedExchangeHeader>,
         /// Security details for the signed exchange header.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub security_details: Option<SecurityDetails>,
         /// Errors occurred while handling the signed exchange.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub errors: Option<Vec<SignedExchangeError>>,
     }
 
@@ -2725,13 +2445,13 @@ pub mod types {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum ContentEncoding {
-        #[serde(rename = "deflate")]
+        #[deser(rename = "deflate")]
         Deflate,
-        #[serde(rename = "gzip")]
+        #[deser(rename = "gzip")]
         Gzip,
-        #[serde(rename = "br")]
+        #[deser(rename = "br")]
         Br,
-        #[serde(rename = "zstd")]
+        #[deser(rename = "zstd")]
         Zstd,
     }
     impl AsRef<str> for ContentEncoding {
@@ -2764,7 +2484,7 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct NetworkConditions {
         /// Only matching requests will be affected by these conditions. Patterns use the URLPattern constructor string syntax (<https://urlpattern.spec.whatwg.org/)> and must be absolute. If the pattern is empty, all requests are matched (including p2p connections).
         pub url_pattern: String,
@@ -2775,22 +2495,22 @@ pub mod types {
         /// Maximal aggregated upload throughput (bytes/sec). -1 disables upload throttling.
         pub upload_throughput: f64,
         /// Connection type if known.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub connection_type: Option<ConnectionType>,
         /// WebRTC packet loss (percent, 0-100). 0 disables packet loss emulation, 100 drops all the packets.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub packet_loss: Option<f64>,
         /// WebRTC packet queue length (packet). 0 removes any queue length limitations.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub packet_queue_length: Option<i64>,
         /// WebRTC packetReordering feature.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub packet_reordering: Option<bool>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BlockPattern {
         /// URL pattern to match. Patterns use the URLPattern constructor string syntax (<https://urlpattern.spec.whatwg.org/)> and must be absolute. Example: `*://*:*/*.css`.
         pub url_pattern: String,
@@ -2799,7 +2519,8 @@ pub mod types {
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum DirectSocketDnsQueryType {
         Ipv4,
@@ -2825,17 +2546,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for DirectSocketDnsQueryType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for DirectSocketDnsQueryType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for DirectSocketDnsQueryType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -2844,69 +2554,70 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DirectTCPSocketOptions {
         /// TCP_NODELAY option
         pub no_delay: bool,
         /// Expected to be unsigned integer.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub keep_alive_delay: Option<f64>,
         /// Expected to be unsigned integer.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub send_buffer_size: Option<f64>,
         /// Expected to be unsigned integer.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub receive_buffer_size: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub dns_query_type: Option<DirectSocketDnsQueryType>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DirectUDPSocketOptions {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub remote_addr: Option<String>,
         /// Unsigned int 16.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub remote_port: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub local_addr: Option<String>,
         /// Unsigned int 16.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub local_port: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub dns_query_type: Option<DirectSocketDnsQueryType>,
         /// Expected to be unsigned integer.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub send_buffer_size: Option<f64>,
         /// Expected to be unsigned integer.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub receive_buffer_size: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub multicast_loopback: Option<bool>,
         /// Unsigned int 8.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub multicast_time_to_live: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub multicast_allow_address_sharing: Option<bool>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DirectUDPMessage {
         pub data: String,
         /// Null for connected mode.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub remote_addr: Option<String>,
         /// Null for connected mode. Expected to be unsigned integer.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub remote_port: Option<i64>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum LocalNetworkAccessRequestPolicy {
         Allow,
@@ -2941,17 +2652,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for LocalNetworkAccessRequestPolicy {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for LocalNetworkAccessRequestPolicy {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for LocalNetworkAccessRequestPolicy {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -2959,7 +2659,8 @@ pub mod types {
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum IPAddressSpace {
         Loopback,
@@ -2991,17 +2692,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for IPAddressSpace {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for IPAddressSpace {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for IPAddressSpace {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -3010,7 +2700,7 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ConnectTiming {
         /// Timing's requestTime is a baseline in seconds, while the other numbers are ticks in milliseconds relatively to this requestTime. Matches ResourceTiming's requestTime for the same request (but not for redirected requests).
         pub request_time: f64,
@@ -3018,16 +2708,17 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClientSecurityState {
         pub initiator_is_secure_context: bool,
-        #[serde(rename = "initiatorIPAddressSpace")]
+        #[deser(rename = "initiatorIPAddressSpace")]
         pub initiator_ip_address_space: IPAddressSpace,
         pub local_network_access_request_policy: LocalNetworkAccessRequestPolicy,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum CrossOriginOpenerPolicyValue {
         SameOrigin,
@@ -3068,17 +2759,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for CrossOriginOpenerPolicyValue {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for CrossOriginOpenerPolicyValue {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for CrossOriginOpenerPolicyValue {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -3087,18 +2767,19 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CrossOriginOpenerPolicyStatus {
         pub value: CrossOriginOpenerPolicyValue,
         pub report_only_value: CrossOriginOpenerPolicyValue,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub reporting_endpoint: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub report_only_reporting_endpoint: Option<String>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum CrossOriginEmbedderPolicyValue {
         None,
@@ -3127,17 +2808,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for CrossOriginEmbedderPolicyValue {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for CrossOriginEmbedderPolicyValue {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for CrossOriginEmbedderPolicyValue {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -3146,18 +2816,19 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CrossOriginEmbedderPolicyStatus {
         pub value: CrossOriginEmbedderPolicyValue,
         pub report_only_value: CrossOriginEmbedderPolicyValue,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub reporting_endpoint: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub report_only_reporting_endpoint: Option<String>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ContentSecurityPolicySource {
         Http,
@@ -3183,17 +2854,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ContentSecurityPolicySource {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ContentSecurityPolicySource {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ContentSecurityPolicySource {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -3202,7 +2862,7 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ContentSecurityPolicyStatus {
         pub effective_directives: String,
         pub is_enforced: bool,
@@ -3211,19 +2871,20 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SecurityIsolationStatus {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub coop: Option<CrossOriginOpenerPolicyStatus>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub coep: Option<CrossOriginEmbedderPolicyStatus>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub csp: Option<Vec<ContentSecurityPolicyStatus>>,
     }
 
     /// The status of a Reporting API report.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ReportStatus {
         Queued,
@@ -3255,17 +2916,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ReportStatus {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ReportStatus {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ReportStatus {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -3274,7 +2924,7 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct ReportId(pub String);
 
     impl ReportId {
@@ -3332,7 +2982,7 @@ pub mod types {
     /// An object representing a report generated by the Reporting API.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReportingApiReport {
         pub id: ReportId,
         /// The URL of the document that triggered the report.
@@ -3340,7 +2990,7 @@ pub mod types {
         /// The name of the endpoint group that should be used to deliver the report.
         pub destination: String,
         /// The type of the report (specifies the set of data that is contained in the report body).
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: String,
         /// When the report was generated.
         pub timestamp: network::types::TimeSinceEpoch,
@@ -3348,13 +2998,13 @@ pub mod types {
         pub depth: i64,
         /// The number of delivery attempts made so far, not including an active attempt.
         pub completed_attempts: i64,
-        pub body: serde_json::Value,
+        pub body: deser_value::Value,
         pub status: ReportStatus,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReportingApiEndpoint {
         /// The URL of the endpoint to which reports may be delivered.
         pub url: String,
@@ -3365,7 +3015,7 @@ pub mod types {
     /// Unique identifier for a device bound session.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DeviceBoundSessionKey {
         /// The site the session is set up for.
         pub site: String,
@@ -3376,7 +3026,7 @@ pub mod types {
     /// How a device bound session was used during a request.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DeviceBoundSessionWithUsage {
         /// The key for the session.
         pub session_key: DeviceBoundSessionKey,
@@ -3387,7 +3037,7 @@ pub mod types {
     /// A device bound session's cookie craving.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DeviceBoundSessionCookieCraving {
         /// The name of the craving.
         pub name: String,
@@ -3400,14 +3050,14 @@ pub mod types {
         /// The `HttpOnly` attribute of the craving attributes.
         pub http_only: bool,
         /// The `SameSite` attribute of the craving attributes.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub same_site: Option<CookieSameSite>,
     }
 
     /// A device bound session's inclusion URL rule.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DeviceBoundSessionUrlRule {
         /// See comments on `net::device_bound_sessions::SessionInclusionRules::UrlRule::rule_type`.
         pub rule_type: DeviceBoundSessionUrlRuleRuleType,
@@ -3420,7 +3070,7 @@ pub mod types {
     /// A device bound session's inclusion rules.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DeviceBoundSessionInclusionRules {
         /// See comments on `net::device_bound_sessions::SessionInclusionRules::origin_`.
         pub origin: String,
@@ -3433,7 +3083,7 @@ pub mod types {
     /// A device bound session.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DeviceBoundSession {
         /// The site and session ID of the session.
         pub key: DeviceBoundSessionKey,
@@ -3446,7 +3096,7 @@ pub mod types {
         /// See comments on `net::device_bound_sessions::Session::expiry_date_`.
         pub expiry_date: network::types::TimeSinceEpoch,
         /// See comments on `net::device_bound_sessions::Session::cached_challenge__`.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub cached_challenge: Option<String>,
         /// See comments on `net::device_bound_sessions::Session::allowed_refresh_initiators_`.
         pub allowed_refresh_initiators: Vec<String>,
@@ -3455,7 +3105,7 @@ pub mod types {
     /// A unique identifier for a device bound session event.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct DeviceBoundSessionEventId(pub String);
 
     impl DeviceBoundSessionEventId {
@@ -3512,7 +3162,8 @@ pub mod types {
 
     /// A fetch result for a device bound session creation or refresh.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum DeviceBoundSessionFetchResult {
         Success,
@@ -3736,17 +3387,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for DeviceBoundSessionFetchResult {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for DeviceBoundSessionFetchResult {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for DeviceBoundSessionFetchResult {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -3756,27 +3396,27 @@ pub mod types {
     /// Session event details specific to creation.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CreationEventDetails {
         /// The result of the fetch attempt.
         pub fetch_result: DeviceBoundSessionFetchResult,
         /// The session if there was a newly created session. This is populated for all successful creation events.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub new_session: Option<DeviceBoundSession>,
     }
 
     /// Session event details specific to refresh.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RefreshEventDetails {
         /// The result of a refresh.
         pub refresh_result: RefreshEventDetailsRefreshResult,
         /// If there was a fetch attempt, the result of that.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub fetch_result: Option<DeviceBoundSessionFetchResult>,
         /// The session display if there was a newly created session. This is populated for any refresh event that modifies the session config.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub new_session: Option<DeviceBoundSession>,
         /// See comments on `net::device_bound_sessions::RefreshEventResult::was_fully_proactive_refresh`.
         pub was_fully_proactive_refresh: bool,
@@ -3785,7 +3425,7 @@ pub mod types {
     /// Session event details specific to termination.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TerminationEventDetails {
         /// The reason for a session being deleted.
         pub deletion_reason: TerminationEventDetailsDeletionReason,
@@ -3794,7 +3434,7 @@ pub mod types {
     /// Session event details specific to challenges.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ChallengeEventDetails {
         /// The result of a challenge.
         pub challenge_result: ChallengeEventDetailsChallengeResult,
@@ -3805,28 +3445,28 @@ pub mod types {
     /// An object providing the result of a network resource load.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LoadNetworkResourcePageResult {
         pub success: bool,
         /// Optional values used for error reporting.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub net_error: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub net_error_name: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub http_status_code: Option<f64>,
         /// If successful, one of the following two fields holds the result.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub stream: Option<io::types::StreamHandle>,
         /// Response headers.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub headers: Option<network::types::Headers>,
     }
 
     /// An options object that may be extended later to better support CORS, CORB and streaming.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LoadNetworkResourceOptions {
         pub disable_cache: bool,
         pub include_credentials: bool,
@@ -3840,55 +3480,55 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CanClearBrowserCacheResponse {
         /// True if browser cache can be cleared.
         pub result: bool,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CanClearBrowserCookiesResponse {
         /// True if browser cookies can be cleared.
         pub result: bool,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CanEmulateNetworkConditionsResponse {
         /// True if emulation of network conditions is supported.
         pub result: bool,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct EmulateNetworkConditionsByRuleResponse {
         /// An id for each entry in matchedNetworkConditions. The id will be included in the requestWillBeSentExtraInfo for requests affected by a rule.
         pub rule_ids: Vec<String>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetAllCookiesResponse {
         /// Array of cookie objects.
         pub cookies: Vec<types::Cookie>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetCertificateResponse {
         pub table_names: Vec<String>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetCookiesResponse {
         /// Array of cookie objects.
         pub cookies: Vec<types::Cookie>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetResponseBodyResponse {
         /// Response body.
         pub body: String,
@@ -3897,7 +3537,7 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetRequestPostDataResponse {
         /// Request body string, omitting files from multipart requests
         pub post_data: String,
@@ -3906,7 +3546,7 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetResponseBodyForInterceptionResponse {
         /// Response body.
         pub body: String,
@@ -3915,20 +3555,20 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TakeResponseBodyForInterceptionAsStreamResponse {
         pub stream: io::types::StreamHandle,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SearchInResponseBodyResponse {
         /// List of search matches.
         pub result: Vec<debugger::types::SearchMatch>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetCookieResponse {
         /// Always set to true. If an error occurs, the response indicates protocol error.
         #[deprecated]
@@ -3936,27 +3576,27 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StreamResourceContentResponse {
         /// Data that has been buffered until streaming is enabled. (Encoded as a base64 string when passed over JSON)
         pub buffered_data: String,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetSecurityIsolationStatusResponse {
         pub status: types::SecurityIsolationStatus,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FetchSchemefulSiteResponse {
         /// The corresponding schemeful site.
         pub schemeful_site: String,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LoadNetworkResourceResponse {
         pub resource: types::LoadNetworkResourcePageResult,
     }
@@ -3972,7 +3612,7 @@ pub mod methods {
     /// Sets a list of content encodings that will be accepted. Empty list means no encoding is accepted.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetAcceptedEncodings {
         /// List of accepted content encodings.
         pub encodings: Vec<types::ContentEncoding>,
@@ -3997,7 +3637,7 @@ pub mod methods {
     /// Clears accepted encodings set by setAcceptedEncodings
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearAcceptedEncodingsOverride {
     }
 
@@ -4019,7 +3659,7 @@ pub mod methods {
     /// Tells whether clearing browser cache is supported.
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CanClearBrowserCache {
     }
 
@@ -4041,7 +3681,7 @@ pub mod methods {
     /// Tells whether clearing browser cookies is supported.
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CanClearBrowserCookies {
     }
 
@@ -4063,7 +3703,7 @@ pub mod methods {
     /// Tells whether emulation of network conditions is supported.
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CanEmulateNetworkConditions {
     }
 
@@ -4084,7 +3724,7 @@ pub mod methods {
 
     /// Clears browser cache.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearBrowserCache {
     }
 
@@ -4105,7 +3745,7 @@ pub mod methods {
 
     /// Clears browser cookies.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearBrowserCookies {
     }
 
@@ -4128,29 +3768,29 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ContinueInterceptedRequest {
         pub interception_id: types::InterceptionId,
         /// If set this causes the request to fail with the given reason. Passing `Aborted` for requests marked with `isNavigationRequest` also cancels the navigation. Must not be set in response to an authChallenge.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub error_reason: Option<types::ErrorReason>,
         /// If set the requests completes using with the provided base64 encoded raw response, including HTTP status line and headers etc... Must not be set in response to an authChallenge. (Encoded as a base64 string when passed over JSON)
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub raw_response: Option<String>,
         /// If set the request url will be modified in a way that's not observable by page. Must not be set in response to an authChallenge.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub url: Option<String>,
         /// If set this allows the request method to be overridden. Must not be set in response to an authChallenge.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub method: Option<String>,
         /// If set this allows postData to be set. Must not be set in response to an authChallenge.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub post_data: Option<String>,
         /// If set this allows the request headers to be changed. Must not be set in response to an authChallenge.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub headers: Option<types::Headers>,
         /// Response to a requestIntercepted with an authChallenge. Must not be set otherwise.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub auth_challenge_response: Option<types::AuthChallengeResponse>,
     }
 
@@ -4214,22 +3854,22 @@ pub mod methods {
 
     /// Deletes browser cookies with matching name and url or domain/path/partitionKey pair.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DeleteCookies {
         /// Name of the cookies to remove.
         pub name: String,
         /// If specified, deletes all the cookies with the given name where domain and path match provided URL.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub url: Option<String>,
         /// If specified, deletes only cookies with the exact domain.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub domain: Option<String>,
         /// If specified, deletes only cookies with the exact path.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub path: Option<String>,
         /// If specified, deletes only cookies with the the given name and partitionKey where all partition key attributes match the cookie partition key attribute.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub partition_key: Option<types::CookiePartitionKey>,
     }
 
@@ -4275,7 +3915,7 @@ pub mod methods {
 
     /// Disables network tracking, prevents network events from being sent to the client.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -4297,7 +3937,7 @@ pub mod methods {
     /// Activates emulation of network conditions. This command is deprecated in favor of the emulateNetworkConditionsByRule and overrideNetworkState commands, which can be used together to the same effect.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct EmulateNetworkConditions {
         /// True to emulate internet disconnection.
         pub offline: bool,
@@ -4308,19 +3948,19 @@ pub mod methods {
         /// Maximal aggregated upload throughput (bytes/sec). -1 disables upload throttling.
         pub upload_throughput: f64,
         /// Connection type if known.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub connection_type: Option<types::ConnectionType>,
         /// WebRTC packet loss (percent, 0-100). 0 disables packet loss emulation, 100 drops all the packets.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub packet_loss: Option<f64>,
         /// WebRTC packet queue length (packet). 0 removes any queue length limitations.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub packet_queue_length: Option<i64>,
         /// WebRTC packetReordering feature.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub packet_reordering: Option<bool>,
     }
 
@@ -4370,7 +4010,7 @@ pub mod methods {
     /// Activates emulation of network conditions for individual requests using URL match patterns. Unlike the deprecated Network.emulateNetworkConditions this method does not affect `navigator` state. Use Network.overrideNetworkState to explicitly modify `navigator` behavior.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct EmulateNetworkConditionsByRule {
         /// True to emulate internet disconnection.
         pub offline: bool,
@@ -4398,7 +4038,7 @@ pub mod methods {
     /// Override the state of navigator.onLine and navigator.connection.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct OverrideNetworkState {
         /// True to emulate internet disconnection.
         pub offline: bool,
@@ -4409,7 +4049,7 @@ pub mod methods {
         /// Maximal aggregated upload throughput (bytes/sec). -1 disables upload throttling.
         pub upload_throughput: f64,
         /// Connection type if known.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub connection_type: Option<types::ConnectionType>,
     }
 
@@ -4440,26 +4080,26 @@ pub mod methods {
 
     /// Enables network tracking, network events will now be delivered to the client.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
         /// Buffer size in bytes to use when preserving network payloads (XHRs, etc).
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub max_total_buffer_size: Option<i64>,
         /// Per-resource buffer size in bytes to use when preserving network payloads (XHRs, etc).
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub max_resource_buffer_size: Option<i64>,
         /// Longest post body size (in bytes) that would be included in requestWillBeSent notification
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub max_post_data_size: Option<i64>,
         /// Whether DirectSocket chunk send/receive events should be reported.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub report_direct_socket_traffic: Option<bool>,
         /// Enable storing response bodies outside of renderer, so that these survive a cross-process navigation. Requires maxTotalBufferSize to be set. Currently defaults to false. This field is being deprecated in favor of the dedicated configureDurableMessages command, due to the possibility of deadlocks when awaiting Network.enable before issuing Runtime.runIfWaitingForDebugger.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub enable_durable_messages: Option<bool>,
     }
 
@@ -4511,13 +4151,13 @@ pub mod methods {
     /// Configures storing response bodies outside of renderer, so that these survive a cross-process navigation. If maxTotalBufferSize is not set, durable messages are disabled.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ConfigureDurableMessages {
         /// Buffer size in bytes to use when preserving network payloads (XHRs, etc).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub max_total_buffer_size: Option<i64>,
         /// Per-resource buffer size in bytes to use when preserving network payloads (XHRs, etc).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub max_resource_buffer_size: Option<i64>,
     }
 
@@ -4551,7 +4191,7 @@ pub mod methods {
     /// Returns all browser cookies. Depending on the backend support, will return detailed cookie information in the `cookies` field. Deprecated. Use Storage.getCookies instead.
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetAllCookies {
     }
 
@@ -4573,7 +4213,7 @@ pub mod methods {
     /// Returns the DER-encoded certificate.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetCertificate {
         /// Origin to get certificate for.
         pub origin: String,
@@ -4597,10 +4237,10 @@ pub mod methods {
 
     /// Returns all browser cookies for the current URL. Depending on the backend support, will return detailed cookie information in the `cookies` field.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetCookies {
         /// The list of URLs for which applicable cookies will be fetched. If not specified, it's assumed to be set to the list containing the URLs of the page and all of its subframes.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub urls: Option<Vec<String>>,
     }
 
@@ -4627,7 +4267,7 @@ pub mod methods {
 
     /// Returns content served for the given request.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetResponseBody {
         /// Identifier of the network request to get content for.
         pub request_id: types::RequestId,
@@ -4651,7 +4291,7 @@ pub mod methods {
 
     /// Returns post data sent with the request. Returns an error when no data was sent with the request.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetRequestPostData {
         /// Identifier of the network request to get content for.
         pub request_id: types::RequestId,
@@ -4676,7 +4316,7 @@ pub mod methods {
     /// Returns content served for the given currently intercepted request.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetResponseBodyForInterception {
         /// Identifier for the intercepted request to get body for.
         pub interception_id: types::InterceptionId,
@@ -4701,7 +4341,7 @@ pub mod methods {
     /// Returns a handle to the stream representing the response body. Note that after this command, the intercepted request can't be continued as is -- you either need to cancel it or to provide the response body. The stream only supports sequential read, IO.read will fail if the position is specified.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TakeResponseBodyForInterceptionAsStream {
         pub interception_id: types::InterceptionId,
     }
@@ -4725,7 +4365,7 @@ pub mod methods {
     /// This method sends a new XMLHttpRequest which is identical to the original one. The following parameters should be identical: method, url, async, request body, extra headers, withCredentials attribute, user, password.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReplayXhr {
         /// Identifier of XHR to replay.
         pub request_id: types::RequestId,
@@ -4750,17 +4390,17 @@ pub mod methods {
     /// Searches for given string in response content.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SearchInResponseBody {
         /// Identifier of the network response to search.
         pub request_id: types::RequestId,
         /// String to search for.
         pub query: String,
         /// If true, search is case sensitive.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub case_sensitive: Option<bool>,
         /// If true, treats string parameter as regex.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub is_regex: Option<bool>,
     }
 
@@ -4796,14 +4436,14 @@ pub mod methods {
     /// Blocks URLs from loading.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetBlockedUrLs {
         /// Patterns to match in the order in which they are given. These patterns also take precedence over any wildcard patterns defined in `urls`.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub url_patterns: Option<Vec<types::BlockPattern>>,
         /// URL patterns to block. Wildcards ('*') are allowed.
         #[deprecated]
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub urls: Option<Vec<String>>,
     }
 
@@ -4836,7 +4476,7 @@ pub mod methods {
 
     /// Toggles ignoring of service worker for each request.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetBypassServiceWorker {
         /// Bypass service worker and load from network.
         pub bypass: bool,
@@ -4860,7 +4500,7 @@ pub mod methods {
 
     /// Toggles ignoring cache for each request. If `true`, cache will not be used.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetCacheDisabled {
         /// Cache disabled state.
         pub cache_disabled: bool,
@@ -4884,48 +4524,48 @@ pub mod methods {
 
     /// Sets a cookie with the given cookie data; may overwrite equivalent cookies if they exist.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetCookie {
         /// Cookie name.
         pub name: String,
         /// Cookie value.
         pub value: String,
         /// The request-URI to associate with the setting of the cookie. This value can affect the default domain, path, source port, and source scheme values of the created cookie.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub url: Option<String>,
         /// Cookie domain.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub domain: Option<String>,
         /// Cookie path.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub path: Option<String>,
         /// True if cookie is secure.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub secure: Option<bool>,
         /// True if cookie is http-only.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub http_only: Option<bool>,
         /// Cookie SameSite type.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub same_site: Option<types::CookieSameSite>,
         /// Cookie expiration date, session cookie if not set
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub expires: Option<types::TimeSinceEpoch>,
         /// Cookie Priority type.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub priority: Option<types::CookiePriority>,
         /// Cookie source scheme type.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub source_scheme: Option<types::CookieSourceScheme>,
         /// Cookie source port. Valid values are {-1, \[1, 65535\]}, -1 indicates an unspecified port. An unspecified port value allows protocol clients to emulate legacy cookie scope for the port. This is a temporary ability and it will be removed in the future.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub source_port: Option<i64>,
         /// Cookie partition key. If not set, the cookie will be set as not partitioned.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub partition_key: Option<types::CookiePartitionKey>,
     }
 
@@ -5014,7 +4654,7 @@ pub mod methods {
 
     /// Sets given cookies.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetCookies {
         /// Cookies to be set.
         pub cookies: Vec<types::CookieParam>,
@@ -5038,7 +4678,7 @@ pub mod methods {
 
     /// Specifies whether to always send extra HTTP headers with the requests from this page.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetExtraHttpHeaders {
         /// Map with extra HTTP headers.
         pub headers: types::Headers,
@@ -5063,7 +4703,7 @@ pub mod methods {
     /// Specifies whether to attach a page script stack id in requests
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetAttachDebugStack {
         /// Whether to attach a page script stack for debugging purpose.
         pub enabled: bool,
@@ -5089,7 +4729,7 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetRequestInterception {
         /// Requests matching any of these patterns will be forwarded and wait for the corresponding continueInterceptedRequest call.
         pub patterns: Vec<types::RequestPattern>,
@@ -5114,19 +4754,19 @@ pub mod methods {
     /// Allows overriding user agent with the given string.
     /// Redirected by CDP to the `Emulation` domain.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetUserAgentOverride {
         /// User agent to use.
         pub user_agent: String,
         /// Browser language to emulate.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub accept_language: Option<String>,
         /// The platform navigator.platform should return.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub platform: Option<String>,
         /// To be sent in Sec-CH-UA-* headers and returned in navigator.userAgentData
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub user_agent_metadata: Option<emulation::types::UserAgentMetadata>,
     }
 
@@ -5167,7 +4807,7 @@ pub mod methods {
     /// Enables streaming of the response for the given requestId. If enabled, the dataReceived event contains the data that was received during streaming.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StreamResourceContent {
         /// Identifier of the request to stream.
         pub request_id: types::RequestId,
@@ -5192,10 +4832,10 @@ pub mod methods {
     /// Returns information about the COEP/COOP isolation status.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetSecurityIsolationStatus {
         /// If no frameId is provided, the status of the target is provided.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub frame_id: Option<page::types::FrameId>,
     }
 
@@ -5223,7 +4863,7 @@ pub mod methods {
     /// Enables tracking for the Reporting API, events generated by the Reporting API will now be delivered to the client. Enabling triggers 'reportingApiReportAdded' for all existing reports.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct EnableReportingApi {
         /// Whether to enable or disable events for the Reporting API
         pub enable: bool,
@@ -5248,7 +4888,7 @@ pub mod methods {
     /// Sets up tracking device bound sessions and fetching of initial set of sessions.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct EnableDeviceBoundSessions {
         /// Whether to enable or disable events.
         pub enable: bool,
@@ -5273,7 +4913,7 @@ pub mod methods {
     /// Fetches the schemeful site for a specific origin.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FetchSchemefulSite {
         /// The URL origin.
         pub origin: String,
@@ -5298,10 +4938,10 @@ pub mod methods {
     /// Fetches the resource and returns the content.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LoadNetworkResource {
         /// Frame id to get the resource for. Mandatory for frame targets, and should be omitted for worker targets.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub frame_id: Option<page::types::FrameId>,
         /// URL of the resource to get content for.
         pub url: String,
@@ -5335,7 +4975,7 @@ pub mod methods {
     /// Sets Controls for third-party cookie access Page reload is required before the new cookie behavior will be observed
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetCookieControls {
         /// Whether 3pc restriction is enabled.
         pub enable_third_party_cookie_restriction: bool,
@@ -5372,7 +5012,7 @@ pub mod events {
 
     /// Fired when data chunk was received over the network.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DataReceived {
         /// Request identifier.
         pub request_id: types::RequestId,
@@ -5401,7 +5041,7 @@ pub mod events {
 
     /// Fired when EventSource message is received.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct EventSourceMessageReceived {
         /// Request identifier.
         pub request_id: types::RequestId,
@@ -5429,14 +5069,14 @@ pub mod events {
 
     /// Fired when HTTP request has failed to load.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LoadingFailed {
         /// Request identifier.
         pub request_id: types::RequestId,
         /// Timestamp.
         pub timestamp: types::MonotonicTime,
         /// Resource type.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::ResourceType,
         /// Error message. List of network errors: <https://cs.chromium.org/chromium/src/net/base/net_error_list.h>
         pub error_text: String,
@@ -5462,7 +5102,7 @@ pub mod events {
 
     /// Fired when HTTP request has finished loading.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LoadingFinished {
         /// Request identifier.
         pub request_id: types::RequestId,
@@ -5488,7 +5128,7 @@ pub mod events {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestIntercepted {
         /// Each request the page makes will have a unique id, however if any redirects are encountered while processing that fetch, they will be reported with the same id as the original fetch. Likewise if HTTP authentication is needed then the same fetch id will be used.
         pub interception_id: types::InterceptionId,
@@ -5529,7 +5169,7 @@ pub mod events {
 
     /// Fired if request ended up loading from cache.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestServedFromCache {
         /// Request identifier.
         pub request_id: types::RequestId,
@@ -5549,14 +5189,14 @@ pub mod events {
 
     /// Fired when page is about to send HTTP request.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestWillBeSent {
         /// Request identifier.
         pub request_id: types::RequestId,
         /// Loader identifier. Empty string if the request is fetched from worker.
         pub loader_id: types::LoaderId,
         /// URL of the document this request is loaded for.
-        #[serde(rename = "documentURL")]
+        #[deser(rename = "documentURL")]
         pub document_url: String,
         /// Request data.
         pub request: types::Request,
@@ -5572,7 +5212,7 @@ pub mod events {
         /// Redirect response data.
         pub redirect_response: Option<types::Response>,
         /// Type of this resource.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: Option<types::ResourceType>,
         /// Frame identifier.
         pub frame_id: Option<page::types::FrameId>,
@@ -5598,7 +5238,7 @@ pub mod events {
     /// Fired when resource loading priority is changed
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ResourceChangedPriority {
         /// Request identifier.
         pub request_id: types::RequestId,
@@ -5623,7 +5263,7 @@ pub mod events {
     /// Fired when a signed exchange was received over the network
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SignedExchangeReceived {
         /// Request identifier.
         pub request_id: types::RequestId,
@@ -5645,7 +5285,7 @@ pub mod events {
 
     /// Fired when HTTP response is available.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ResponseReceived {
         /// Request identifier.
         pub request_id: types::RequestId,
@@ -5654,7 +5294,7 @@ pub mod events {
         /// Timestamp.
         pub timestamp: types::MonotonicTime,
         /// Resource type.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::ResourceType,
         /// Response data.
         pub response: types::Response,
@@ -5679,7 +5319,7 @@ pub mod events {
 
     /// Fired when WebSocket is closed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WebSocketClosed {
         /// Request identifier.
         pub request_id: types::RequestId,
@@ -5701,7 +5341,7 @@ pub mod events {
 
     /// Fired upon WebSocket creation.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WebSocketCreated {
         /// Request identifier.
         pub request_id: types::RequestId,
@@ -5725,7 +5365,7 @@ pub mod events {
 
     /// Fired when WebSocket message error occurs.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WebSocketFrameError {
         /// Request identifier.
         pub request_id: types::RequestId,
@@ -5749,7 +5389,7 @@ pub mod events {
 
     /// Fired when WebSocket message is received.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WebSocketFrameReceived {
         /// Request identifier.
         pub request_id: types::RequestId,
@@ -5773,7 +5413,7 @@ pub mod events {
 
     /// Fired when WebSocket message is sent.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WebSocketFrameSent {
         /// Request identifier.
         pub request_id: types::RequestId,
@@ -5797,7 +5437,7 @@ pub mod events {
 
     /// Fired when WebSocket handshake response becomes available.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WebSocketHandshakeResponseReceived {
         /// Request identifier.
         pub request_id: types::RequestId,
@@ -5821,7 +5461,7 @@ pub mod events {
 
     /// Fired when WebSocket is about to initiate handshake.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WebSocketWillSendHandshakeRequest {
         /// Request identifier.
         pub request_id: types::RequestId,
@@ -5847,7 +5487,7 @@ pub mod events {
 
     /// Fired upon WebTransport creation.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WebTransportCreated {
         /// WebTransport identifier.
         pub transport_id: types::RequestId,
@@ -5873,7 +5513,7 @@ pub mod events {
 
     /// Fired when WebTransport handshake is finished.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WebTransportConnectionEstablished {
         /// WebTransport identifier.
         pub transport_id: types::RequestId,
@@ -5895,7 +5535,7 @@ pub mod events {
 
     /// Fired when WebTransport is disposed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WebTransportClosed {
         /// WebTransport identifier.
         pub transport_id: types::RequestId,
@@ -5918,7 +5558,7 @@ pub mod events {
     /// Fired upon direct_socket.TCPSocket creation.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DirectTcpSocketCreated {
         pub identifier: types::RequestId,
         pub remote_addr: String,
@@ -5944,7 +5584,7 @@ pub mod events {
     /// Fired when direct_socket.TCPSocket connection is opened.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DirectTcpSocketOpened {
         pub identifier: types::RequestId,
         pub remote_addr: String,
@@ -5971,7 +5611,7 @@ pub mod events {
     /// Fired when direct_socket.TCPSocket is aborted.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DirectTcpSocketAborted {
         pub identifier: types::RequestId,
         pub error_message: String,
@@ -5993,7 +5633,7 @@ pub mod events {
     /// Fired when direct_socket.TCPSocket is closed.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DirectTcpSocketClosed {
         pub identifier: types::RequestId,
         pub timestamp: types::MonotonicTime,
@@ -6014,7 +5654,7 @@ pub mod events {
     /// Fired when data is sent to tcp direct socket stream.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DirectTcpSocketChunkSent {
         pub identifier: types::RequestId,
         pub data: String,
@@ -6036,7 +5676,7 @@ pub mod events {
     /// Fired when data is received from tcp direct socket stream.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DirectTcpSocketChunkReceived {
         pub identifier: types::RequestId,
         pub data: String,
@@ -6057,10 +5697,10 @@ pub mod events {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DirectUdpSocketJoinedMulticastGroup {
         pub identifier: types::RequestId,
-        #[serde(rename = "IPAddress")]
+        #[deser(rename = "IPAddress")]
         pub ip_address: String,
     }
 
@@ -6078,10 +5718,10 @@ pub mod events {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DirectUdpSocketLeftMulticastGroup {
         pub identifier: types::RequestId,
-        #[serde(rename = "IPAddress")]
+        #[deser(rename = "IPAddress")]
         pub ip_address: String,
     }
 
@@ -6100,7 +5740,7 @@ pub mod events {
     /// Fired upon direct_socket.UDPSocket creation.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DirectUdpSocketCreated {
         pub identifier: types::RequestId,
         pub options: types::DirectUDPSocketOptions,
@@ -6123,7 +5763,7 @@ pub mod events {
     /// Fired when direct_socket.UDPSocket connection is opened.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DirectUdpSocketOpened {
         pub identifier: types::RequestId,
         pub local_addr: String,
@@ -6150,7 +5790,7 @@ pub mod events {
     /// Fired when direct_socket.UDPSocket is aborted.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DirectUdpSocketAborted {
         pub identifier: types::RequestId,
         pub error_message: String,
@@ -6172,7 +5812,7 @@ pub mod events {
     /// Fired when direct_socket.UDPSocket is closed.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DirectUdpSocketClosed {
         pub identifier: types::RequestId,
         pub timestamp: types::MonotonicTime,
@@ -6193,7 +5833,7 @@ pub mod events {
     /// Fired when message is sent to udp direct socket stream.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DirectUdpSocketChunkSent {
         pub identifier: types::RequestId,
         pub message: types::DirectUDPMessage,
@@ -6215,7 +5855,7 @@ pub mod events {
     /// Fired when message is received from udp direct socket stream.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DirectUdpSocketChunkReceived {
         pub identifier: types::RequestId,
         pub message: types::DirectUDPMessage,
@@ -6237,7 +5877,7 @@ pub mod events {
     /// Fired when additional information about a requestWillBeSent event is available from the network stack. Not every requestWillBeSent event will have an additional requestWillBeSentExtraInfo fired for it, and there is no guarantee whether requestWillBeSent or requestWillBeSentExtraInfo will be fired first for the same request.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestWillBeSentExtraInfo {
         /// Request identifier. Used to match this information to an existing requestWillBeSent event.
         pub request_id: types::RequestId,
@@ -6273,7 +5913,7 @@ pub mod events {
     /// Fired when additional information about a responseReceived event is available from the network stack. Not every responseReceived event will have an additional responseReceivedExtraInfo for it, and responseReceivedExtraInfo may be fired before or after responseReceived.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ResponseReceivedExtraInfo {
         /// Request identifier. Used to match this information to another responseReceived event.
         pub request_id: types::RequestId,
@@ -6282,7 +5922,7 @@ pub mod events {
         /// Raw response headers as they were received over the wire. Duplicate headers in the response are represented as a single key with their values concatentated using `\n` as the separator. See also `headersText` that contains verbatim text for HTTP/1.*.
         pub headers: types::Headers,
         /// The IP address space of the resource. The address space can only be determined once the transport established the connection, so we can't send it in `requestWillBeSentExtraInfo`.
-        #[serde(rename = "resourceIPAddressSpace")]
+        #[deser(rename = "resourceIPAddressSpace")]
         pub resource_ip_address_space: types::IPAddressSpace,
         /// The status code of the response. This is useful in cases the request failed and no responseReceived event is triggered, which is the case for, e.g., CORS errors. This is also the correct status code for cached requests, where the status in responseReceived is a 200 and this will be 304.
         pub status_code: i64,
@@ -6312,7 +5952,7 @@ pub mod events {
     /// Fired when 103 Early Hints headers is received in addition to the common response. Not every responseReceived event will have an responseReceivedEarlyHints fired. Only one responseReceivedEarlyHints may be fired for eached responseReceived event.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ResponseReceivedEarlyHints {
         /// Request identifier. Used to match this information to another responseReceived event.
         pub request_id: types::RequestId,
@@ -6335,11 +5975,11 @@ pub mod events {
     /// Fired exactly once for each Trust Token operation. Depending on the type of the operation and whether the operation succeeded or failed, the event is fired before the corresponding request was sent or after the response was received.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TrustTokenOperationDone {
         /// Detailed success or error status of the operation. 'AlreadyExists' also signifies a successful operation, as the result of the operation already exists und thus, the operation was abort preemptively (e.g. a cache hit).
         pub status: types::TrustTokenOperationDoneStatus,
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::TrustTokenOperationType,
         pub request_id: types::RequestId,
         /// Top level origin. The context in which the operation was attempted.
@@ -6365,7 +6005,7 @@ pub mod events {
     /// Fired once security policy has been updated.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PolicyUpdated {
     }
 
@@ -6384,7 +6024,7 @@ pub mod events {
     /// Is sent whenever a new report is added. And after 'enableReportingApi' for all existing reports.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReportingApiReportAdded {
         pub report: types::ReportingApiReport,
     }
@@ -6403,7 +6043,7 @@ pub mod events {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReportingApiReportUpdated {
         pub report: types::ReportingApiReport,
     }
@@ -6422,7 +6062,7 @@ pub mod events {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReportingApiEndpointsChangedForOrigin {
         /// Origin of the document(s) which configured the endpoints.
         pub origin: String,
@@ -6444,7 +6084,7 @@ pub mod events {
     /// Triggered when the initial set of device bound sessions is added.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DeviceBoundSessionsAdded {
         /// The device bound sessions.
         pub sessions: Vec<types::DeviceBoundSession>,
@@ -6465,7 +6105,7 @@ pub mod events {
     /// Triggered when a device bound session event occurs.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DeviceBoundSessionEventOccurred {
         /// A unique identifier for this session event.
         pub event_id: types::DeviceBoundSessionEventId,

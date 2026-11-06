@@ -390,10 +390,10 @@ impl CdpTransportMetrics {
 
     /// The per-connection diagnostic blob embedded in render traces.
     ///
-    /// Deliberately a `serde_json` object: this is CDP-layer diagnostics, and
+    /// Deliberately a `deser_value` object: this is CDP-layer diagnostics, and
     /// the trace writer serializes the whole document.
-    pub(crate) fn evidence(&self) -> serde_json::Value {
-        serde_json::json!({
+    pub(crate) fn evidence(&self) -> deser_value::Value {
+        deser_value::value!({
             "connectionId": self.connection_id,
             "role": self.role.as_str(),
             "live": self.is_live(),

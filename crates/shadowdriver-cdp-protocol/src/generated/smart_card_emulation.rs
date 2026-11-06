@@ -11,69 +11,69 @@ pub mod types {
     /// Indicates the PC/SC error code. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__ErrorCodes.html> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/secauthn/authentication-return-values>
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum ResultCode {
-        #[serde(rename = "success")]
+        #[deser(rename = "success")]
         Success,
-        #[serde(rename = "removed-card")]
+        #[deser(rename = "removed-card")]
         RemovedCard,
-        #[serde(rename = "reset-card")]
+        #[deser(rename = "reset-card")]
         ResetCard,
-        #[serde(rename = "unpowered-card")]
+        #[deser(rename = "unpowered-card")]
         UnpoweredCard,
-        #[serde(rename = "unresponsive-card")]
+        #[deser(rename = "unresponsive-card")]
         UnresponsiveCard,
-        #[serde(rename = "unsupported-card")]
+        #[deser(rename = "unsupported-card")]
         UnsupportedCard,
-        #[serde(rename = "reader-unavailable")]
+        #[deser(rename = "reader-unavailable")]
         ReaderUnavailable,
-        #[serde(rename = "sharing-violation")]
+        #[deser(rename = "sharing-violation")]
         SharingViolation,
-        #[serde(rename = "not-transacted")]
+        #[deser(rename = "not-transacted")]
         NotTransacted,
-        #[serde(rename = "no-smartcard")]
+        #[deser(rename = "no-smartcard")]
         NoSmartcard,
-        #[serde(rename = "proto-mismatch")]
+        #[deser(rename = "proto-mismatch")]
         ProtoMismatch,
-        #[serde(rename = "system-cancelled")]
+        #[deser(rename = "system-cancelled")]
         SystemCancelled,
-        #[serde(rename = "not-ready")]
+        #[deser(rename = "not-ready")]
         NotReady,
-        #[serde(rename = "cancelled")]
+        #[deser(rename = "cancelled")]
         Cancelled,
-        #[serde(rename = "insufficient-buffer")]
+        #[deser(rename = "insufficient-buffer")]
         InsufficientBuffer,
-        #[serde(rename = "invalid-handle")]
+        #[deser(rename = "invalid-handle")]
         InvalidHandle,
-        #[serde(rename = "invalid-parameter")]
+        #[deser(rename = "invalid-parameter")]
         InvalidParameter,
-        #[serde(rename = "invalid-value")]
+        #[deser(rename = "invalid-value")]
         InvalidValue,
-        #[serde(rename = "no-memory")]
+        #[deser(rename = "no-memory")]
         NoMemory,
-        #[serde(rename = "timeout")]
+        #[deser(rename = "timeout")]
         Timeout,
-        #[serde(rename = "unknown-reader")]
+        #[deser(rename = "unknown-reader")]
         UnknownReader,
-        #[serde(rename = "unsupported-feature")]
+        #[deser(rename = "unsupported-feature")]
         UnsupportedFeature,
-        #[serde(rename = "no-readers-available")]
+        #[deser(rename = "no-readers-available")]
         NoReadersAvailable,
-        #[serde(rename = "service-stopped")]
+        #[deser(rename = "service-stopped")]
         ServiceStopped,
-        #[serde(rename = "no-service")]
+        #[deser(rename = "no-service")]
         NoService,
-        #[serde(rename = "comm-error")]
+        #[deser(rename = "comm-error")]
         CommError,
-        #[serde(rename = "internal-error")]
+        #[deser(rename = "internal-error")]
         InternalError,
-        #[serde(rename = "server-too-busy")]
+        #[deser(rename = "server-too-busy")]
         ServerTooBusy,
-        #[serde(rename = "unexpected")]
+        #[deser(rename = "unexpected")]
         Unexpected,
-        #[serde(rename = "shutdown")]
+        #[deser(rename = "shutdown")]
         Shutdown,
-        #[serde(rename = "unknown-card")]
+        #[deser(rename = "unknown-card")]
         UnknownCard,
-        #[serde(rename = "unknown")]
+        #[deser(rename = "unknown")]
         Unknown,
     }
     impl AsRef<str> for ResultCode {
@@ -161,7 +161,8 @@ pub mod types {
     }
 
     /// Maps to the |SCARD_SHARE_*| values.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ShareMode {
         Shared,
@@ -190,17 +191,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ShareMode {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ShareMode {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ShareMode {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -208,7 +198,8 @@ pub mod types {
     }
 
     /// Indicates what the reader should do with the card.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum Disposition {
         LeaveCard,
@@ -240,17 +231,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for Disposition {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for Disposition {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for Disposition {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -260,17 +240,17 @@ pub mod types {
     /// Maps to |SCARD_*| connection state values.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum ConnectionState {
-        #[serde(rename = "absent")]
+        #[deser(rename = "absent")]
         Absent,
-        #[serde(rename = "present")]
+        #[deser(rename = "present")]
         Present,
-        #[serde(rename = "swallowed")]
+        #[deser(rename = "swallowed")]
         Swallowed,
-        #[serde(rename = "powered")]
+        #[deser(rename = "powered")]
         Powered,
-        #[serde(rename = "negotiable")]
+        #[deser(rename = "negotiable")]
         Negotiable,
-        #[serde(rename = "specific")]
+        #[deser(rename = "specific")]
         Specific,
     }
     impl AsRef<str> for ConnectionState {
@@ -307,46 +287,47 @@ pub mod types {
 
     /// Maps to the |SCARD_STATE_*| flags.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReaderStateFlags {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub unaware: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub ignore: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub changed: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub unknown: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub unavailable: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub empty: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub present: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub exclusive: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub inuse: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub mute: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub unpowered: Option<bool>,
     }
 
     /// Maps to the |SCARD_PROTOCOL_*| flags.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ProtocolSet {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub t0: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub t1: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub raw: Option<bool>,
     }
 
     /// Maps to the |SCARD_PROTOCOL_*| values.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum Protocol {
         T0,
@@ -375,17 +356,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for Protocol {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for Protocol {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for Protocol {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -393,7 +363,7 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReaderStateIn {
         pub reader: String,
         pub current_state: ReaderStateFlags,
@@ -401,7 +371,7 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReaderStateOut {
         pub reader: String,
         pub event_state: ReaderStateFlags,
@@ -418,7 +388,7 @@ pub mod methods {
 
     /// Enables the |SmartCardEmulation| domain.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
     }
 
@@ -439,7 +409,7 @@ pub mod methods {
 
     /// Disables the |SmartCardEmulation| domain.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -460,7 +430,7 @@ pub mod methods {
 
     /// Reports the successful result of a |SCardEstablishContext| call. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#gaa1b8970169fd4883a6dc4a8f43f19b67> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardestablishcontext>
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReportEstablishContextResult {
         pub request_id: String,
         pub context_id: i64,
@@ -485,7 +455,7 @@ pub mod methods {
 
     /// Reports the successful result of a |SCardReleaseContext| call. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#ga6aabcba7744c5c9419fdd6404f73a934> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardreleasecontext>
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReportReleaseContextResult {
         pub request_id: String,
     }
@@ -508,7 +478,7 @@ pub mod methods {
 
     /// Reports the successful result of a |SCardListReaders| call. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#ga93b07815789b3cf2629d439ecf20f0d9> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardlistreadersa>
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReportListReadersResult {
         pub request_id: String,
         pub readers: Vec<String>,
@@ -533,7 +503,7 @@ pub mod methods {
 
     /// Reports the successful result of a |SCardGetStatusChange| call. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#ga33247d5d1257d59e55647c3bb717db24> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardgetstatuschangea>
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReportGetStatusChangeResult {
         pub request_id: String,
         pub reader_states: Vec<types::ReaderStateOut>,
@@ -558,7 +528,7 @@ pub mod methods {
 
     /// Reports the result of a |SCardBeginTransaction| call. On success, this creates a new transaction object. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#gaddb835dce01a0da1d6ca02d33ee7d861> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardbegintransaction>
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReportBeginTransactionResult {
         pub request_id: String,
         pub handle: i64,
@@ -583,7 +553,7 @@ pub mod methods {
 
     /// Reports the successful result of a call that returns only a result code. Used for: |SCardCancel|, |SCardDisconnect|, |SCardSetAttrib|, |SCardEndTransaction|. This maps to: 1. SCardCancel PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#gaacbbc0c6d6c0cbbeb4f4debf6fbeeee6> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardcancel> 2. SCardDisconnect PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#ga4be198045c73ec0deb79e66c0ca1738a> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scarddisconnect> 3. SCardSetAttrib PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#ga060f0038a4ddfd5dd2b8fadf3c3a2e4f> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardsetattrib> 4. SCardEndTransaction PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#gae8742473b404363e5c587f570d7e2f3b> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardendtransaction>
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReportPlainResult {
         pub request_id: String,
     }
@@ -606,11 +576,11 @@ pub mod methods {
 
     /// Reports the successful result of a |SCardConnect| call. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#ga4e515829752e0a8dbc4d630696a8d6a5> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardconnecta>
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReportConnectResult {
         pub request_id: String,
         pub handle: i64,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub active_protocol: Option<types::Protocol>,
     }
 
@@ -639,7 +609,7 @@ pub mod methods {
 
     /// Reports the successful result of a call that sends back data on success. Used for |SCardTransmit|, |SCardControl|, and |SCardGetAttrib|. This maps to: 1. SCardTransmit PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#ga9a2d77242a271310269065e64633ab99> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardtransmit> 2. SCardControl PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#gac3454d4657110fd7f753b2d3d8f4e32f> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardcontrol> 3. SCardGetAttrib PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#gaacfec51917255b7a25b94c5104961602> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardgetattrib>
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReportDataResult {
         pub request_id: String,
         pub data: String,
@@ -664,13 +634,13 @@ pub mod methods {
 
     /// Reports the successful result of a |SCardStatus| call. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#gae49c3c894ad7ac12a5b896bde70d0382> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardstatusa>
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReportStatusResult {
         pub request_id: String,
         pub reader_name: String,
         pub state: types::ConnectionState,
         pub atr: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub protocol: Option<types::Protocol>,
     }
 
@@ -701,7 +671,7 @@ pub mod methods {
 
     /// Reports an error result for the given request.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReportError {
         pub request_id: String,
         pub result_code: types::ResultCode,
@@ -733,7 +703,7 @@ pub mod events {
 
     /// Fired when |SCardEstablishContext| is called. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#gaa1b8970169fd4883a6dc4a8f43f19b67> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardestablishcontext>
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct EstablishContextRequested {
         pub request_id: String,
     }
@@ -752,7 +722,7 @@ pub mod events {
 
     /// Fired when |SCardReleaseContext| is called. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#ga6aabcba7744c5c9419fdd6404f73a934> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardreleasecontext>
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReleaseContextRequested {
         pub request_id: String,
         pub context_id: i64,
@@ -772,7 +742,7 @@ pub mod events {
 
     /// Fired when |SCardListReaders| is called. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#ga93b07815789b3cf2629d439ecf20f0d9> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardlistreadersa>
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ListReadersRequested {
         pub request_id: String,
         pub context_id: i64,
@@ -792,7 +762,7 @@ pub mod events {
 
     /// Fired when |SCardGetStatusChange| is called. Timeout is specified in milliseconds. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#ga33247d5d1257d59e55647c3bb717db24> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardgetstatuschangea>
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetStatusChangeRequested {
         pub request_id: String,
         pub context_id: i64,
@@ -815,7 +785,7 @@ pub mod events {
 
     /// Fired when |SCardCancel| is called. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#gaacbbc0c6d6c0cbbeb4f4debf6fbeeee6> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardcancel>
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CancelRequested {
         pub request_id: String,
         pub context_id: i64,
@@ -835,7 +805,7 @@ pub mod events {
 
     /// Fired when |SCardConnect| is called. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#ga4e515829752e0a8dbc4d630696a8d6a5> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardconnecta>
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ConnectRequested {
         pub request_id: String,
         pub context_id: i64,
@@ -858,7 +828,7 @@ pub mod events {
 
     /// Fired when |SCardDisconnect| is called. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#ga4be198045c73ec0deb79e66c0ca1738a> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scarddisconnect>
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DisconnectRequested {
         pub request_id: String,
         pub handle: i64,
@@ -879,7 +849,7 @@ pub mod events {
 
     /// Fired when |SCardTransmit| is called. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#ga9a2d77242a271310269065e64633ab99> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardtransmit>
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TransmitRequested {
         pub request_id: String,
         pub handle: i64,
@@ -901,7 +871,7 @@ pub mod events {
 
     /// Fired when |SCardControl| is called. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#gac3454d4657110fd7f753b2d3d8f4e32f> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardcontrol>
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ControlRequested {
         pub request_id: String,
         pub handle: i64,
@@ -923,7 +893,7 @@ pub mod events {
 
     /// Fired when |SCardGetAttrib| is called. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#gaacfec51917255b7a25b94c5104961602> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardgetattrib>
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetAttribRequested {
         pub request_id: String,
         pub handle: i64,
@@ -944,7 +914,7 @@ pub mod events {
 
     /// Fired when |SCardSetAttrib| is called. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#ga060f0038a4ddfd5dd2b8fadf3c3a2e4f> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardsetattrib>
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetAttribRequested {
         pub request_id: String,
         pub handle: i64,
@@ -966,7 +936,7 @@ pub mod events {
 
     /// Fired when |SCardStatus| is called. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#gae49c3c894ad7ac12a5b896bde70d0382> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardstatusa>
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StatusRequested {
         pub request_id: String,
         pub handle: i64,
@@ -986,7 +956,7 @@ pub mod events {
 
     /// Fired when |SCardBeginTransaction| is called. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#gaddb835dce01a0da1d6ca02d33ee7d861> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardbegintransaction>
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BeginTransactionRequested {
         pub request_id: String,
         pub handle: i64,
@@ -1006,7 +976,7 @@ pub mod events {
 
     /// Fired when |SCardEndTransaction| is called. This maps to: PC/SC Lite: <https://pcsclite.apdu.fr/api/group__API.html#gae8742473b404363e5c587f570d7e2f3b> Microsoft: <https://learn.microsoft.com/en-us/windows/win32/api/winscard/nf-winscard-scardendtransaction>
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct EndTransactionRequested {
         pub request_id: String,
         pub handle: i64,

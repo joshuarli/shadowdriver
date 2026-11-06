@@ -52,7 +52,7 @@ Changed for Shadowdriver:
   `crate::CdpError` from `shadowdriver-cdp-protocol`, not to cdpkit's runtime.
   Commands gain `impl Method { type Response; const METHOD; fn validate }`,
   events gain `impl Event` plus a `subscribe` helper, and every `*Id` /
-  `*Identifier` schema type becomes a `#[serde(transparent)]` newtype with
+  `*Identifier` schema type becomes a `#[deser(transparent)]` newtype with
   `Display`, `FromStr`, `AsRef<str>`, and `From` conversions.
 - **Transactional publication.**
   `crates/shadowdriver-cdp-codegen/src/update.rs` stages the protocol snapshots
@@ -84,7 +84,7 @@ cd crates/shadowdriver-cdp-codegen/protocol && shasum -a 256 -c SHA256SUMS
 ## Generated layout
 
 - `crates/shadowdriver-cdp-protocol/src/generated/mod.rs` — lint posture,
-  serde prelude, protocol revision constants, and one module per domain.
+  deser prelude, protocol revision constants, and one module per domain.
 - `crates/shadowdriver-cdp-protocol/src/generated/<domain>.rs` — types,
   commands, responses, and events for one CDP domain.
 

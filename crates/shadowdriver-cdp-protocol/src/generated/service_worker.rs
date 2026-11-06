@@ -9,7 +9,7 @@ pub mod types {
     use super::super::*;
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct RegistrationID(pub String);
 
     impl RegistrationID {
@@ -66,15 +66,16 @@ pub mod types {
 
     /// ServiceWorker registration.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ServiceWorkerRegistration {
         pub registration_id: RegistrationID,
-        #[serde(rename = "scopeURL")]
+        #[deser(rename = "scopeURL")]
         pub scope_url: String,
         pub is_deleted: bool,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ServiceWorkerVersionRunningStatus {
         Stopped,
@@ -106,24 +107,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ServiceWorkerVersionRunningStatus {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ServiceWorkerVersionRunningStatus {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ServiceWorkerVersionRunningStatus {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ServiceWorkerVersionStatus {
         New,
@@ -161,17 +152,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ServiceWorkerVersionStatus {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ServiceWorkerVersionStatus {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ServiceWorkerVersionStatus {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -180,36 +160,36 @@ pub mod types {
 
     /// ServiceWorker version.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ServiceWorkerVersion {
         pub version_id: String,
         pub registration_id: RegistrationID,
-        #[serde(rename = "scriptURL")]
+        #[deser(rename = "scriptURL")]
         pub script_url: String,
         pub running_status: ServiceWorkerVersionRunningStatus,
         pub status: ServiceWorkerVersionStatus,
         /// The Last-Modified header value of the main script.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub script_last_modified: Option<f64>,
         /// The time at which the response headers of the main script were received from the server. For cached script it is the last time the cache entry was validated.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub script_response_time: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub controlled_clients: Option<Vec<target::types::TargetID>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub target_id: Option<target::types::TargetID>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub router_rules: Option<String>,
     }
 
     /// ServiceWorker error message.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ServiceWorkerErrorMessage {
         pub error_message: String,
         pub registration_id: RegistrationID,
         pub version_id: String,
-        #[serde(rename = "sourceURL")]
+        #[deser(rename = "sourceURL")]
         pub source_url: String,
         pub line_number: i64,
         pub column_number: i64,
@@ -223,7 +203,7 @@ pub mod methods {
     use super::types;
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DeliverPushMessage {
         pub origin: String,
         pub registration_id: types::RegistrationID,
@@ -249,7 +229,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -269,7 +249,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DispatchSyncEvent {
         pub origin: String,
         pub registration_id: types::RegistrationID,
@@ -297,7 +277,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DispatchPeriodicSyncEvent {
         pub origin: String,
         pub registration_id: types::RegistrationID,
@@ -323,7 +303,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
     }
 
@@ -343,7 +323,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetForceUpdateOnPageLoad {
         pub force_update_on_page_load: bool,
     }
@@ -365,9 +345,9 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SkipWaiting {
-        #[serde(rename = "scopeURL")]
+        #[deser(rename = "scopeURL")]
         pub scope_url: String,
     }
 
@@ -388,9 +368,9 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StartWorker {
-        #[serde(rename = "scopeURL")]
+        #[deser(rename = "scopeURL")]
         pub scope_url: String,
     }
 
@@ -411,7 +391,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StopAllWorkers {
     }
 
@@ -431,7 +411,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StopWorker {
         pub version_id: String,
     }
@@ -453,9 +433,9 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Unregister {
-        #[serde(rename = "scopeURL")]
+        #[deser(rename = "scopeURL")]
         pub scope_url: String,
     }
 
@@ -476,9 +456,9 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct UpdateRegistration {
-        #[serde(rename = "scopeURL")]
+        #[deser(rename = "scopeURL")]
         pub scope_url: String,
     }
 
@@ -506,7 +486,7 @@ pub mod events {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WorkerErrorReported {
         pub error_message: types::ServiceWorkerErrorMessage,
     }
@@ -524,7 +504,7 @@ pub mod events {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WorkerRegistrationUpdated {
         pub registrations: Vec<types::ServiceWorkerRegistration>,
     }
@@ -542,7 +522,7 @@ pub mod events {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WorkerVersionUpdated {
         pub versions: Vec<types::ServiceWorkerVersion>,
     }

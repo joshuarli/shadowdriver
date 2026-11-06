@@ -10,7 +10,7 @@ pub mod types {
 
     /// Unique identifier of the Cache object.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct CacheId(pub String);
 
     impl CacheId {
@@ -66,7 +66,8 @@ pub mod types {
     }
 
     /// type of HTTP response cached
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum CachedResponseType {
         Basic,
@@ -104,17 +105,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for CachedResponseType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for CachedResponseType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for CachedResponseType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -123,10 +113,10 @@ pub mod types {
 
     /// Data entry.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DataEntry {
         /// Request URL.
-        #[serde(rename = "requestURL")]
+        #[deser(rename = "requestURL")]
         pub request_url: String,
         /// Request method.
         pub request_method: String,
@@ -146,7 +136,7 @@ pub mod types {
 
     /// Cache identifier.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Cache {
         /// An opaque unique id of the cache.
         pub cache_id: CacheId,
@@ -155,14 +145,14 @@ pub mod types {
         /// Storage key of the cache.
         pub storage_key: String,
         /// Storage bucket of the cache.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub storage_bucket: Option<storage::types::StorageBucket>,
         /// The name of the cache.
         pub cache_name: String,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Header {
         pub name: String,
         pub value: String,
@@ -170,7 +160,7 @@ pub mod types {
 
     /// Cached response
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CachedResponse {
         /// Entry content, base64-encoded. (Encoded as a base64 string when passed over JSON)
         pub body: String,
@@ -184,21 +174,21 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestCacheNamesResponse {
         /// Caches for the security origin.
         pub caches: Vec<types::Cache>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestCachedResponseResponse {
         /// Response read from the cache.
         pub response: types::CachedResponse,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestEntriesResponse {
         /// Array of object store data entries.
         pub cache_data_entries: Vec<types::DataEntry>,
@@ -216,7 +206,7 @@ pub mod methods {
 
     /// Deletes a cache.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DeleteCache {
         /// Id of cache for deletion.
         pub cache_id: types::CacheId,
@@ -240,7 +230,7 @@ pub mod methods {
 
     /// Deletes a cache entry.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DeleteEntry {
         /// Id of cache where the entry will be deleted.
         pub cache_id: types::CacheId,
@@ -267,16 +257,16 @@ pub mod methods {
 
     /// Requests cache names.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestCacheNames {
         /// At least and at most one of securityOrigin, storageKey, storageBucket must be specified. Security origin.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub security_origin: Option<String>,
         /// Storage key.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub storage_key: Option<String>,
         /// Storage bucket. If not specified, it uses the default bucket.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub storage_bucket: Option<storage::types::StorageBucket>,
     }
 
@@ -315,12 +305,12 @@ pub mod methods {
 
     /// Fetches cache entry.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestCachedResponse {
         /// Id of cache that contains the entry.
         pub cache_id: types::CacheId,
         /// URL spec of the request.
-        #[serde(rename = "requestURL")]
+        #[deser(rename = "requestURL")]
         pub request_url: String,
         /// headers of the request.
         pub request_headers: Vec<types::Header>,
@@ -346,18 +336,18 @@ pub mod methods {
 
     /// Requests data from cache.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestEntries {
         /// ID of cache to get entries from.
         pub cache_id: types::CacheId,
         /// Number of records to skip.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub skip_count: Option<i64>,
         /// Number of records to fetch.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub page_size: Option<i64>,
         /// If present, only return the entries containing this substring in the path
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub path_filter: Option<String>,
     }
 

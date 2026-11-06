@@ -10,7 +10,7 @@ pub mod types {
 
     /// Description of the protocol domain.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Domain {
         /// Domain name.
         pub name: String,
@@ -26,7 +26,7 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetDomainsResponse {
         /// List of supported domains.
         pub domains: Vec<types::Domain>,
@@ -42,7 +42,7 @@ pub mod methods {
 
     /// Returns supported domains.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetDomains {
     }
 

@@ -10,13 +10,13 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum TraceConfigRecordMode {
-        #[serde(rename = "recordUntilFull")]
+        #[deser(rename = "recordUntilFull")]
         RecordUntilFull,
-        #[serde(rename = "recordContinuously")]
+        #[deser(rename = "recordContinuously")]
         RecordContinuously,
-        #[serde(rename = "recordAsMuchAsPossible")]
+        #[deser(rename = "recordAsMuchAsPossible")]
         RecordAsMuchAsPossible,
-        #[serde(rename = "echoToConsole")]
+        #[deser(rename = "echoToConsole")]
         EchoToConsole,
     }
     impl AsRef<str> for TraceConfigRecordMode {
@@ -49,9 +49,9 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum StartTransferMode {
-        #[serde(rename = "ReportEvents")]
+        #[deser(rename = "ReportEvents")]
         ReportEvents,
-        #[serde(rename = "ReturnAsStream")]
+        #[deser(rename = "ReturnAsStream")]
         ReturnAsStream,
     }
     impl AsRef<str> for StartTransferMode {
@@ -80,50 +80,51 @@ pub mod types {
 
     /// Configuration for memory dump. Used only when "memory-infra" category is enabled.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    pub type MemoryDumpConfig = serde_json::Value;
+    pub type MemoryDumpConfig = deser_value::Value;
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TraceConfig {
         /// Controls how the trace buffer stores data. The default is `recordUntilFull`.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub record_mode: Option<TraceConfigRecordMode>,
         /// Size of the trace buffer in kilobytes. If not specified or zero is passed, a default value of 200 MB would be used.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub trace_buffer_size_in_kb: Option<f64>,
         /// Turns on JavaScript stack sampling.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub enable_sampling: Option<bool>,
         /// Turns on system tracing.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub enable_systrace: Option<bool>,
         /// Turns on argument filter.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub enable_argument_filter: Option<bool>,
         /// Included category filters.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub included_categories: Option<Vec<String>>,
         /// Excluded category filters.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub excluded_categories: Option<Vec<String>>,
         /// Configuration to synthesize the delays in tracing.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub synthetic_delays: Option<Vec<String>>,
         /// Configuration for memory dump triggers. Used only when "memory-infra" category is enabled.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub memory_dump_config: Option<MemoryDumpConfig>,
     }
 
     /// Data format of a trace. Can be either the legacy JSON format or the protocol buffer format. Note that the JSON format will be deprecated soon.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum StreamFormat {
         Json,
@@ -149,17 +150,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for StreamFormat {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for StreamFormat {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for StreamFormat {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -168,7 +158,8 @@ pub mod types {
 
     /// Compression type to use for traces returned via streams.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum StreamCompression {
         None,
@@ -194,17 +185,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for StreamCompression {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for StreamCompression {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for StreamCompression {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -215,11 +195,11 @@ pub mod types {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum MemoryDumpLevelOfDetail {
-        #[serde(rename = "background")]
+        #[deser(rename = "background")]
         Background,
-        #[serde(rename = "light")]
+        #[deser(rename = "light")]
         Light,
-        #[serde(rename = "detailed")]
+        #[deser(rename = "detailed")]
         Detailed,
     }
     impl AsRef<str> for MemoryDumpLevelOfDetail {
@@ -252,11 +232,11 @@ pub mod types {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum TracingBackend {
-        #[serde(rename = "auto")]
+        #[deser(rename = "auto")]
         Auto,
-        #[serde(rename = "chrome")]
+        #[deser(rename = "chrome")]
         Chrome,
-        #[serde(rename = "system")]
+        #[deser(rename = "system")]
         System,
     }
     impl AsRef<str> for TracingBackend {
@@ -293,21 +273,21 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetCategoriesResponse {
         /// A list of supported tracing categories.
         pub categories: Vec<String>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetTrackEventDescriptorResponse {
         /// Base64-encoded serialized perfetto.protos.TrackEventDescriptor protobuf message. (Encoded as a base64 string when passed over JSON)
         pub descriptor: String,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestMemoryDumpResponse {
         /// GUID of the resulting global memory dump.
         pub dump_guid: String,
@@ -325,7 +305,7 @@ pub mod methods {
 
     /// Stop trace events collection.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct End {
     }
 
@@ -347,7 +327,7 @@ pub mod methods {
     /// Gets supported tracing categories.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetCategories {
     }
 
@@ -369,7 +349,7 @@ pub mod methods {
     /// Return a descriptor for all available tracing categories.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetTrackEventDescriptor {
     }
 
@@ -391,7 +371,7 @@ pub mod methods {
     /// Record a clock sync marker in the trace.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RecordClockSyncMarker {
         /// The ID of this clock sync marker
         pub sync_id: String,
@@ -416,13 +396,13 @@ pub mod methods {
     /// Request a global memory dump.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestMemoryDump {
         /// Enables more deterministic results by forcing garbage collection
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub deterministic: Option<bool>,
         /// Specifies level of details in memory dump. Defaults to "detailed".
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub level_of_detail: Option<types::MemoryDumpLevelOfDetail>,
     }
 
@@ -455,41 +435,41 @@ pub mod methods {
 
     /// Start trace events collection.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Start {
         /// Category/tag filter
         /// **EXPERIMENTAL**
         #[deprecated]
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub categories: Option<String>,
         /// Tracing options
         /// **EXPERIMENTAL**
         #[deprecated]
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub options: Option<String>,
         /// If set, the agent will issue bufferUsage events at this interval, specified in milliseconds
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub buffer_usage_reporting_interval: Option<f64>,
         /// Whether to report trace events as series of dataCollected events or to save trace to a stream (defaults to `ReportEvents`).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub transfer_mode: Option<types::StartTransferMode>,
         /// Trace data format to use. This only applies when using `ReturnAsStream` transfer mode (defaults to `json`).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub stream_format: Option<types::StreamFormat>,
         /// Compression format to use. This only applies when using `ReturnAsStream` transfer mode (defaults to `none`)
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub stream_compression: Option<types::StreamCompression>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub trace_config: Option<types::TraceConfig>,
         /// Base64-encoded serialized perfetto.protos.TraceConfig protobuf message When specified, the parameters `categories`, `options`, `traceConfig` are ignored. (Encoded as a base64 string when passed over JSON)
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub perfetto_config: Option<String>,
         /// Backend type (defaults to `auto`)
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub tracing_backend: Option<types::TracingBackend>,
     }
 
@@ -571,7 +551,7 @@ pub mod events {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BufferUsage {
         /// A number in range \[0..1\] that indicates the used size of event buffer as a fraction of its total size.
         pub percent_full: Option<f64>,
@@ -596,9 +576,9 @@ pub mod events {
     /// Contains a bucket of collected trace events. When tracing is stopped collected events will be sent as a sequence of dataCollected events followed by tracingComplete event.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DataCollected {
-        pub value: Vec<serde_json::Value>,
+        pub value: Vec<deser_value::Value>,
     }
 
     impl crate::Event for DataCollected {
@@ -615,7 +595,7 @@ pub mod events {
 
     /// Signals that tracing is stopped and there is no trace buffers pending flush, all data were delivered via dataCollected events.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TracingComplete {
         /// Indicates whether some trace data is known to have been lost, e.g. because the trace ring buffer wrapped around.
         pub data_loss_occurred: bool,

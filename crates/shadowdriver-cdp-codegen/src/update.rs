@@ -141,12 +141,12 @@ fn plan_outputs(
     let browser = normalize_lf(browser);
     let js = normalize_lf(js);
     let browser_protocol: parser::Protocol =
-        serde_json::from_str(&browser).map_err(|source| UpdateError::Parse {
+        deser_json::from_str(&browser).map_err(|source| UpdateError::Parse {
             snapshot: "browser_protocol.json",
             source,
         })?;
     let js_protocol: parser::Protocol =
-        serde_json::from_str(&js).map_err(|source| UpdateError::Parse {
+        deser_json::from_str(&js).map_err(|source| UpdateError::Parse {
             snapshot: "js_protocol.json",
             source,
         })?;

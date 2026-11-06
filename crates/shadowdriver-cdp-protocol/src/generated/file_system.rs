@@ -9,19 +9,19 @@ pub mod types {
     use super::super::*;
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct File {
         pub name: String,
         /// Timestamp
         pub last_modified: network::types::TimeSinceEpoch,
         /// Size in bytes
         pub size: f64,
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: String,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Directory {
         pub name: String,
         pub nested_directories: Vec<String>,
@@ -30,12 +30,12 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BucketFileSystemLocator {
         /// Storage key
         pub storage_key: storage::types::SerializedStorageKey,
         /// Bucket name. Not passing a `bucketName` will retrieve the default Bucket. (<https://developer.mozilla.org/en-US/docs/Web/API/Storage_API#storage_buckets)>
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub bucket_name: Option<String>,
         /// Path to the directory using each path component as an array item.
         pub path_components: Vec<String>,
@@ -49,7 +49,7 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetDirectoryResponse {
         /// Returns the directory object at the path.
         pub directory: types::Directory,
@@ -64,7 +64,7 @@ pub mod methods {
     use super::responses;
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetDirectory {
         pub bucket_file_system_locator: types::BucketFileSystemLocator,
     }

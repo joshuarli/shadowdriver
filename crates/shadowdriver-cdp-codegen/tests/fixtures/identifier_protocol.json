@@ -151,7 +151,7 @@
           "type": "object",
           "properties": [
             { "name": "local", "$ref": "String" },
-            { "name": "external", "$ref": "serde_json.Value" },
+            { "name": "external", "$ref": "deser_value.Value" },
             { "name": "typesDomain", "$ref": "types.Value" }
           ]
         }
@@ -201,11 +201,11 @@
       ]
     },
     {
-      "domain": "serde",
+      "domain": "deser",
       "types": [{ "id": "Value", "type": "string" }]
     },
     {
-      "domain": "serde_json",
+      "domain": "deser_value",
       "types": [{ "id": "Value", "type": "string" }]
     },
     {

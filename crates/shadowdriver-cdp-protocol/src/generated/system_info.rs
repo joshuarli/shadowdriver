@@ -10,17 +10,17 @@ pub mod types {
 
     /// Describes a single graphics processor (GPU).
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GPUDevice {
         /// PCI ID of the GPU vendor, if available; 0 otherwise.
         pub vendor_id: f64,
         /// PCI ID of the GPU device, if available; 0 otherwise.
         pub device_id: f64,
         /// Sub sys ID of the GPU, only available on Windows.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub sub_sys_id: Option<f64>,
         /// Revision of the GPU, only available on Windows.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub revision: Option<f64>,
         /// String description of the GPU vendor, if the PCI ID is not available.
         pub vendor_string: String,
@@ -34,7 +34,7 @@ pub mod types {
 
     /// Describes the width and height dimensions of an entity.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Size {
         /// Width in pixels.
         pub width: i64,
@@ -44,7 +44,7 @@ pub mod types {
 
     /// Describes a supported video decoding profile with its associated minimum and maximum resolutions.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct VideoDecodeAcceleratorCapability {
         /// Video codec profile that is supported, e.g. VP9 Profile 2.
         pub profile: String,
@@ -56,7 +56,7 @@ pub mod types {
 
     /// Describes a supported video encoding profile with its associated maximum resolution and maximum framerate.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct VideoEncodeAcceleratorCapability {
         /// Video codec profile that is supported, e.g H264 Main.
         pub profile: String,
@@ -70,11 +70,11 @@ pub mod types {
     /// YUV subsampling type of the pixels of a given image.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum SubsamplingFormat {
-        #[serde(rename = "yuv420")]
+        #[deser(rename = "yuv420")]
         Yuv420,
-        #[serde(rename = "yuv422")]
+        #[deser(rename = "yuv422")]
         Yuv422,
-        #[serde(rename = "yuv444")]
+        #[deser(rename = "yuv444")]
         Yuv444,
     }
     impl AsRef<str> for SubsamplingFormat {
@@ -106,11 +106,11 @@ pub mod types {
     /// Image format of a given image.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum ImageType {
-        #[serde(rename = "jpeg")]
+        #[deser(rename = "jpeg")]
         Jpeg,
-        #[serde(rename = "webp")]
+        #[deser(rename = "webp")]
         Webp,
-        #[serde(rename = "unknown")]
+        #[deser(rename = "unknown")]
         Unknown,
     }
     impl AsRef<str> for ImageType {
@@ -141,16 +141,16 @@ pub mod types {
 
     /// Provides information about the GPU(s) on the system.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GPUInfo {
         /// The graphics devices on the system. Element 0 is the primary GPU.
         pub devices: Vec<GPUDevice>,
         /// An optional dictionary of additional GPU related attributes.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub aux_attributes: Option<serde_json::Value>,
+        #[deser(skip_serializing_if = Option::is_none)]
+        pub aux_attributes: Option<deser_value::Value>,
         /// An optional dictionary of graphics features and their status.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub feature_status: Option<serde_json::Value>,
+        #[deser(skip_serializing_if = Option::is_none)]
+        pub feature_status: Option<deser_value::Value>,
         /// An optional array of GPU driver bug workarounds.
         pub driver_bug_workarounds: Vec<String>,
         /// Supported accelerated video decoding capabilities.
@@ -161,10 +161,10 @@ pub mod types {
 
     /// Represents process info.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ProcessInfo {
         /// Specifies process type.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: String,
         /// Specifies process id.
         pub id: i64,
@@ -180,7 +180,7 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetInfoResponse {
         /// Information about the GPUs on the system.
         pub gpu: types::GPUInfo,
@@ -193,13 +193,13 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetFeatureStateResponse {
         pub feature_enabled: bool,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetProcessInfoResponse {
         /// An array of process info blocks.
         pub process_info: Vec<types::ProcessInfo>,
@@ -215,7 +215,7 @@ pub mod methods {
 
     /// Returns information about the system.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetInfo {
     }
 
@@ -236,7 +236,7 @@ pub mod methods {
 
     /// Returns information about the feature state.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetFeatureState {
         pub feature_state: String,
     }
@@ -259,7 +259,7 @@ pub mod methods {
 
     /// Returns information about all running processes.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetProcessInfo {
     }
 

@@ -15,12 +15,15 @@ name = "shadowdriver-cdp-codegen"
 path = "src/bin/generate.rs"
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+deser = { version = "0.10", default-features = false, features = ["derive"] }
+deser-json = { version = "0.10", default-features = false, features = ["speedups"] }
 heck = "0.5"
 thiserror = "2"
 tempfile = "=3.27.0"
 fs2 = "=0.4.3"
+
+[dev-dependencies]
+deser-value = { version = "0.10", default-features = false }
 
 [lints]
 workspace = true

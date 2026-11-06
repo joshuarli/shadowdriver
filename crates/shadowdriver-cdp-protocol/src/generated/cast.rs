@@ -9,12 +9,12 @@ pub mod types {
     use super::super::*;
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Sink {
         pub name: String,
         pub id: String,
         /// Text describing the current session. Present only if there is an active session on the sink.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub session: Option<String>,
     }
 
@@ -27,9 +27,9 @@ pub mod methods {
 
     /// Starts observing for sinks that can be used for tab mirroring, and if set, sinks compatible with |presentationUrl| as well. When sinks are found, a |sinksUpdated| event is fired. Also starts observing for issue messages. When an issue is added or removed, an |issueUpdated| event is fired.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub presentation_url: Option<String>,
     }
 
@@ -56,7 +56,7 @@ pub mod methods {
 
     /// Stops observing for sinks and issues.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -77,7 +77,7 @@ pub mod methods {
 
     /// Sets a sink to be used when the web page requests the browser to choose a sink via Presentation API, Remote Playback API, or Cast SDK.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetSinkToUse {
         pub sink_name: String,
     }
@@ -100,7 +100,7 @@ pub mod methods {
 
     /// Starts mirroring the desktop to the sink.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StartDesktopMirroring {
         pub sink_name: String,
     }
@@ -123,7 +123,7 @@ pub mod methods {
 
     /// Starts mirroring the tab to the sink.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StartTabMirroring {
         pub sink_name: String,
     }
@@ -146,7 +146,7 @@ pub mod methods {
 
     /// Stops the active Cast session on the sink.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StopCasting {
         pub sink_name: String,
     }
@@ -176,7 +176,7 @@ pub mod events {
 
     /// This is fired whenever the list of available sinks changes. A sink is a device or a software surface that you can cast to.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SinksUpdated {
         pub sinks: Vec<types::Sink>,
     }
@@ -195,7 +195,7 @@ pub mod events {
 
     /// This is fired whenever the outstanding issue/error message changes. |issueMessage| is empty if there is no issue.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct IssueUpdated {
         pub issue_message: String,
     }

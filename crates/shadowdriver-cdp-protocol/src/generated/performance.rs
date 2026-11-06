@@ -10,9 +10,9 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum EnableTimeDomain {
-        #[serde(rename = "timeTicks")]
+        #[deser(rename = "timeTicks")]
         TimeTicks,
-        #[serde(rename = "threadTicks")]
+        #[deser(rename = "threadTicks")]
         ThreadTicks,
     }
     impl AsRef<str> for EnableTimeDomain {
@@ -41,9 +41,9 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum SetTimeDomainTimeDomain {
-        #[serde(rename = "timeTicks")]
+        #[deser(rename = "timeTicks")]
         TimeTicks,
-        #[serde(rename = "threadTicks")]
+        #[deser(rename = "threadTicks")]
         ThreadTicks,
     }
     impl AsRef<str> for SetTimeDomainTimeDomain {
@@ -72,7 +72,7 @@ pub mod types {
 
     /// Run-time execution metric.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Metric {
         /// Metric name.
         pub name: String,
@@ -88,7 +88,7 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetMetricsResponse {
         /// Current values for run-time metrics.
         pub metrics: Vec<types::Metric>,
@@ -104,7 +104,7 @@ pub mod methods {
 
     /// Disable collecting and reporting metrics.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -125,10 +125,10 @@ pub mod methods {
 
     /// Enable collecting and reporting metrics.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
         /// Time domain to use for collecting and reporting duration metrics.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub time_domain: Option<types::EnableTimeDomain>,
     }
 
@@ -157,7 +157,7 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetTimeDomain {
         /// Time domain
         pub time_domain: types::SetTimeDomainTimeDomain,
@@ -181,7 +181,7 @@ pub mod methods {
 
     /// Retrieve current values of run-time metrics.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetMetrics {
     }
 
@@ -209,7 +209,7 @@ pub mod events {
 
     /// Current values of the metrics.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Metrics {
         /// Current values of the metrics.
         pub metrics: Vec<types::Metric>,

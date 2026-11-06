@@ -10,7 +10,7 @@ pub mod types {
 
     /// Unique id
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct RuleSetId(pub String);
 
     impl RuleSetId {
@@ -67,7 +67,7 @@ pub mod types {
 
     /// Corresponds to SpeculationRuleSet
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RuleSet {
         pub id: RuleSetId,
         /// Identifies a document which the rule set is associated with.
@@ -75,25 +75,26 @@ pub mod types {
         /// Source text of JSON representing the rule set. If it comes from `\<script\>` tag, it is the textContent of the node. Note that it is a JSON for valid case. See also: - <https://wicg.github.io/nav-speculation/speculation-rules.html> - <https://github.com/WICG/nav-speculation/blob/main/triggers.md>
         pub source_text: String,
         /// A speculation rule set is either added through an inline `\<script\>` tag or through an external resource via the 'Speculation-Rules' HTTP header. For the first case, we include the BackendNodeId of the relevant `\<script\>` tag. For the second case, we include the external URL where the rule set was loaded from, and also RequestId if Network domain is enabled. See also: - <https://wicg.github.io/nav-speculation/speculation-rules.html#speculation-rules-script> - <https://wicg.github.io/nav-speculation/speculation-rules.html#speculation-rules-header>
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub backend_node_id: Option<dom::types::BackendNodeId>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub url: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub request_id: Option<network::types::RequestId>,
         /// Error information `errorMessage` is null iff `errorType` is null.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub error_type: Option<RuleSetErrorType>,
         /// TODO(<https://crbug.com/1425354):> Replace this property with structured error.
         #[deprecated]
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub error_message: Option<String>,
         /// For more details, see: <https://github.com/WICG/nav-speculation/blob/main/speculation-rules-tags.md>
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub tag: Option<String>,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum RuleSetErrorType {
         SourceIsNotJsonObject,
@@ -122,17 +123,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for RuleSetErrorType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for RuleSetErrorType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for RuleSetErrorType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -140,7 +130,8 @@ pub mod types {
     }
 
     /// The type of preloading attempted. It corresponds to mojom::SpeculationAction (although PrefetchWithSubresources is omitted as it isn't being used by clients).
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum SpeculationAction {
         Prefetch,
@@ -169,17 +160,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for SpeculationAction {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for SpeculationAction {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for SpeculationAction {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -187,7 +167,8 @@ pub mod types {
     }
 
     /// Corresponds to mojom::SpeculationTargetHint. See <https://github.com/WICG/nav-speculation/blob/main/triggers.md#window-name-targeting-hints>
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum SpeculationTargetHint {
         Blank,
@@ -213,17 +194,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for SpeculationTargetHint {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for SpeculationTargetHint {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for SpeculationTargetHint {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -232,18 +202,18 @@ pub mod types {
 
     /// A key that identifies a preloading attempt. The url used is the url specified by the trigger (i.e. the initial URL), and not the final url that is navigated to. For example, prerendering allows same-origin main frame navigations during the attempt, but the attempt is still keyed with the initial URL.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PreloadingAttemptKey {
         pub loader_id: network::types::LoaderId,
         pub action: SpeculationAction,
         pub url: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub target_hint: Option<SpeculationTargetHint>,
     }
 
     /// Lists sources for a preloading attempt, specifically the ids of rule sets that had a speculation rule that triggered the attempt, and the BackendNodeIds of \<a href\> or \<area href\> elements that triggered the attempt (in the case of attempts triggered by a document rule). It is possible for multiple rule sets and links to trigger a single attempt.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PreloadingAttemptSource {
         pub key: PreloadingAttemptKey,
         pub rule_set_ids: Vec<RuleSetId>,
@@ -252,7 +222,7 @@ pub mod types {
 
     /// Chrome manages different types of preloads together using a concept of preloading pipeline. For example, if a site uses a SpeculationRules for prerender, Chrome first starts a prefetch and then upgrades it to prerender. CDP events for them are emitted separately but they share `PreloadPipelineId`.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct PreloadPipelineId(pub String);
 
     impl PreloadPipelineId {
@@ -308,7 +278,8 @@ pub mod types {
     }
 
     /// List of FinalStatus reasons for Prerender2.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum PrerenderFinalStatus {
         Activated,
@@ -550,17 +521,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for PrerenderFinalStatus {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for PrerenderFinalStatus {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for PrerenderFinalStatus {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -568,7 +528,8 @@ pub mod types {
     }
 
     /// Preloading status values, see also PreloadingTriggeringOutcome. This status is shared by prefetchStatusUpdated and prerenderStatusUpdated.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum PreloadingStatus {
         Pending,
@@ -606,17 +567,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for PreloadingStatus {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for PreloadingStatus {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for PreloadingStatus {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -624,7 +574,8 @@ pub mod types {
     }
 
     /// TODO(<https://crbug.com/1384419):> revisit the list of PrefetchStatus and filter out the ones that aren't necessary to the developers.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum PrefetchStatus {
         PrefetchAllowed,
@@ -746,17 +697,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for PrefetchStatus {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for PrefetchStatus {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for PrefetchStatus {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -765,12 +705,12 @@ pub mod types {
 
     /// Information of headers to be displayed when the header mismatch occurred.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PrerenderMismatchedHeaders {
         pub header_name: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub initial_value: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub activation_value: Option<String>,
     }
 
@@ -782,7 +722,7 @@ pub mod methods {
     use super::types;
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
     }
 
@@ -802,7 +742,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -830,7 +770,7 @@ pub mod events {
 
     /// Upsert. Currently, it is only emitted when a rule set added.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RuleSetUpdated {
         pub rule_set: types::RuleSet,
     }
@@ -848,7 +788,7 @@ pub mod events {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RuleSetRemoved {
         pub id: types::RuleSetId,
     }
@@ -867,7 +807,7 @@ pub mod events {
 
     /// Fired when a preload enabled state is updated.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PreloadEnabledStateUpdated {
         pub disabled_by_preference: bool,
         pub disabled_by_data_saver: bool,
@@ -890,7 +830,7 @@ pub mod events {
 
     /// Fired when a prefetch attempt is updated.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PrefetchStatusUpdated {
         pub key: types::PreloadingAttemptKey,
         pub pipeline_id: types::PreloadPipelineId,
@@ -916,7 +856,7 @@ pub mod events {
 
     /// Fired when a prerender attempt is updated.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PrerenderStatusUpdated {
         pub key: types::PreloadingAttemptKey,
         pub pipeline_id: types::PreloadPipelineId,
@@ -941,7 +881,7 @@ pub mod events {
 
     /// Send a list of sources for all preloading attempts in a document.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PreloadingAttemptSourcesUpdated {
         pub loader_id: network::types::LoaderId,
         pub preloading_attempt_sources: Vec<types::PreloadingAttemptSource>,

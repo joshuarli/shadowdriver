@@ -36,7 +36,7 @@ use crate::rt::sync::oneshot;
 
 /// A registered command awaiting its response.
 pub(crate) struct PendingEntry {
-    tx: oneshot::Sender<Result<serde_json::Value, CdpError>>,
+    tx: oneshot::Sender<Result<deser_value::Value, CdpError>>,
     pub(crate) class: CommandClass,
     pub(crate) method: Arc<str>,
     pub(crate) session_id: Option<Arc<str>>,
@@ -44,7 +44,7 @@ pub(crate) struct PendingEntry {
 
 impl PendingEntry {
     /// Complete the command. Returns false when the caller had already gone.
-    fn complete(self, outcome: Result<serde_json::Value, CdpError>) -> bool {
+    fn complete(self, outcome: Result<deser_value::Value, CdpError>) -> bool {
         self.tx.send(outcome).is_ok()
     }
 }
@@ -156,7 +156,7 @@ impl PendingRegistry {
     pub(crate) fn complete(
         &self,
         id: u64,
-        outcome: Result<serde_json::Value, CdpError>,
+        outcome: Result<deser_value::Value, CdpError>,
     ) -> Option<CommandClass> {
         match self.take(id) {
             Some(entry) => {
@@ -304,7 +304,7 @@ impl PendingGuard {
         method: Arc<str>,
         class: CommandClass,
         session_id: Option<Arc<str>>,
-    ) -> Result<(Self, oneshot::Receiver<Result<serde_json::Value, CdpError>>), CdpError> {
+    ) -> Result<(Self, oneshot::Receiver<Result<deser_value::Value, CdpError>>), CdpError> {
         let (tx, rx) = oneshot::channel();
         let entry = PendingEntry {
             tx,
@@ -327,7 +327,7 @@ impl PendingGuard {
     }
 
     /// Complete this command with `outcome`.
-    pub(crate) fn settle(&mut self, outcome: Result<serde_json::Value, CdpError>) {
+    pub(crate) fn settle(&mut self, outcome: Result<deser_value::Value, CdpError>) {
         if self.settled {
             return;
         }
@@ -430,7 +430,7 @@ mod tests {
 
         assert_eq!(registry.len(), 0);
         assert!(
-            registry.complete(1, Ok(serde_json::Value::Null)).is_none(),
+            registry.complete(1, Ok(deser_value::Value::null())).is_none(),
             "a reply for a cancelled command must not be delivered"
         );
         let outcome = async_io::block_on(rx)
@@ -446,9 +446,9 @@ mod tests {
             PendingGuard::register(&registry, 2, method(), CommandClass::Other, None)
                 .expect("registration");
 
-        guard.settle(Ok(serde_json::json!({"frameId": "A"})));
+        guard.settle(Ok(deser_value::value!({"frameId": "A"})));
         assert_eq!(registry.len(), 0);
-        assert!(registry.complete(2, Ok(serde_json::Value::Null)).is_none());
+        assert!(registry.complete(2, Ok(deser_value::Value::null())).is_none());
 
         // Dropping after settling must not cancel anything.
         drop(guard);
@@ -456,7 +456,7 @@ mod tests {
         let value = async_io::block_on(rx)
             .expect("the receiver is open")
             .expect("the settled value");
-        assert_eq!(value, serde_json::json!({"frameId": "A"}));
+        assert_eq!(value, deser_value::value!({"frameId": "A"}));
     }
 
     #[test]
@@ -467,7 +467,7 @@ mod tests {
                 .expect("registration");
 
         guard.settle(Err(CdpError::protocol("bad", Some(-32602), None)));
-        guard.settle(Ok(serde_json::Value::Null));
+        guard.settle(Ok(deser_value::Value::null()));
         drop(guard);
 
         let outcome = async_io::block_on(rx).expect("value").expect_err("error");

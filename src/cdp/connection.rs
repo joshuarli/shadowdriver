@@ -75,9 +75,7 @@ use event_listener::Event;
 use fastwebsockets::{FragmentCollectorRead, Frame, OpCode, Payload, Role, WebSocketWrite};
 use futures_lite::StreamExt;
 use futures_lite::io::AsyncWriteExt;
-use rustc_hash::{FxHashMap, FxHashSet};
-use serde::Deserialize;
-use serde::de::{IgnoredAny, MapAccess, Visitor};
+use rustc_hash::FxHashMap;
 use shadowdriver_cdp_protocol::{
     CdpError, CdpErrorKind, Event as CdpEvent, EventStream, Method as CdpMethod,
     RawEvent as CdpRawEvent, RawEventStream,
@@ -545,11 +543,11 @@ impl Inner {
     async fn dispatch(
         &self,
         method: &str,
-        params: Option<serde_json::Value>,
+        params: Option<deser_value::Value>,
         class: CommandClass,
         session_id: Option<Arc<str>>,
         deadline: Deadline,
-    ) -> Result<serde_json::Value, CdpError> {
+    ) -> Result<deser_value::Value, CdpError> {
         let _admission = self
             .admission
             .lock()
@@ -677,25 +675,18 @@ impl Inner {
     /// that subscriber alone.
     fn dispatch_text(&self, payload: &[u8], bytes: usize) -> Result<(), CdpError> {
         let started = Instant::now();
-        serde_json::from_slice::<UniqueEnvelopeObject>(payload).map_err(|error| {
-            self.metrics.record_decode_failure();
-            CdpError::new(
-                CdpErrorKind::Transport,
-                format!("inbound CDP envelope has duplicate or invalid keys: {error}"),
-            )
-        })?;
-        let value: serde_json::Value = match serde_json::from_slice(payload) {
+        let value: deser_value::Value = match deser_json::from_slice(payload) {
             Ok(value) => value,
             Err(error) => {
                 self.metrics.record_decode_failure();
                 return Err(CdpError::new(
                     CdpErrorKind::Transport,
-                    format!("inbound CDP message was not JSON: {error}"),
+                    format!("inbound CDP message was not valid JSON with unique keys: {error}"),
                 ));
             }
         };
         self.metrics.record_json_parse(started);
-        let Some(envelope) = value.as_object() else {
+        let Some(envelope) = value.as_map() else {
             self.metrics.record_decode_failure();
             return Err(CdpError::new(
                 CdpErrorKind::Transport,
@@ -711,11 +702,11 @@ impl Inner {
             }
             let id = envelope
                 .get("id")
-                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| value.as_u64())
                 .ok_or_else(|| malformed_envelope("response id must be an unsigned integer"))?;
             let session_id = envelope_session_id(envelope)?;
             let outcome = match (envelope.get("result"), envelope.get("error")) {
-                (Some(result), None) if result.is_object() => Ok(result.clone()),
+                (Some(result), None) if result.is_map() => Ok(result.clone()),
                 (None, Some(error)) => Err(protocol_error(error)?),
                 (Some(_), Some(_)) => {
                     return Err(malformed_envelope(
@@ -752,7 +743,7 @@ impl Inner {
             return Ok(());
         }
 
-        if let Some(method) = envelope.get("method").and_then(serde_json::Value::as_str) {
+        if let Some(method) = envelope.get("method").and_then(|value| value.as_str()) {
             if method.is_empty() {
                 return Err(malformed_envelope("event method must not be empty"));
             }
@@ -761,9 +752,9 @@ impl Inner {
             }
             let session_id = envelope_session_id(envelope)?;
             let params = match envelope.get("params") {
-                Some(params) if params.is_object() => Arc::new(params.clone()),
+                Some(params) if params.is_map() => Arc::new(params.clone()),
                 Some(_) => return Err(malformed_envelope("event params must be an object")),
-                None => Arc::new(serde_json::Value::Object(serde_json::Map::new())),
+                None => Arc::new(deser_value::Value::from(deser_value::Map::new())),
             };
             let event = CdpRawEvent {
                 method: Arc::from(method),
@@ -781,7 +772,7 @@ impl Inner {
                 && let Some(detached_session) = event
                     .params
                     .get("sessionId")
-                    .and_then(serde_json::Value::as_str)
+                    .and_then(|value| value.as_str())
                     .filter(|session_id| !session_id.is_empty())
             {
                 self.detach_session(detached_session);
@@ -850,11 +841,11 @@ fn attach_method(error: CdpError, method: &str) -> CdpError {
 }
 
 /// Parse a protocol error object into the shared taxonomy.
-fn protocol_error(error: &serde_json::Value) -> Result<CdpError, CdpError> {
-    let Some(object) = error.as_object() else {
+fn protocol_error(error: &deser_value::Value) -> Result<CdpError, CdpError> {
+    let Some(object) = error.as_map() else {
         return Err(malformed_envelope("response error must be an object"));
     };
-    let Some(message) = object.get("message").and_then(serde_json::Value::as_str) else {
+    let Some(message) = object.get("message").and_then(|value| value.as_str()) else {
         return Err(malformed_envelope(
             "response error message must be a string",
         ));
@@ -864,22 +855,20 @@ fn protocol_error(error: &serde_json::Value) -> Result<CdpError, CdpError> {
             "response error message must not be empty",
         ));
     }
-    let Some(code) = object.get("code").and_then(serde_json::Value::as_i64) else {
+    let Some(code) = object.get("code").and_then(|value| value.as_i64()) else {
         return Err(malformed_envelope("response error code must be an integer"));
     };
     let data = error.get("data").cloned();
     Ok(CdpError::protocol(message, Some(code), data))
 }
 
-fn envelope_session_id(
-    envelope: &serde_json::Map<String, serde_json::Value>,
-) -> Result<Option<Arc<str>>, CdpError> {
+fn envelope_session_id(envelope: &deser_value::Map) -> Result<Option<Arc<str>>, CdpError> {
     match envelope.get("sessionId") {
         None => Ok(None),
-        Some(serde_json::Value::String(session_id)) if !session_id.is_empty() => {
-            Ok(Some(Arc::from(session_id.as_str())))
-        }
-        Some(_) => Err(malformed_envelope("sessionId must be a non-empty string")),
+        Some(session_id) => match session_id.as_str() {
+            Some(session_id) if !session_id.is_empty() => Ok(Some(Arc::from(session_id))),
+            _ => Err(malformed_envelope("sessionId must be a non-empty string")),
+        },
     }
 }
 
@@ -890,48 +879,6 @@ fn malformed_envelope(message: impl Into<String>) -> CdpError {
     )
 }
 
-/// A first parsing pass which rejects duplicate top-level discriminator keys.
-/// `serde_json::Value` intentionally preserves only the last duplicate object
-/// key, which would otherwise let an ambiguous response change meaning between
-/// parsers. CDP envelopes are objects, so this narrow validation does not
-/// restrict unknown legal fields nested inside `params`, `result`, or `data`.
-struct UniqueEnvelopeObject;
-
-impl<'de> Deserialize<'de> for UniqueEnvelopeObject {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        deserializer.deserialize_map(UniqueEnvelopeVisitor)
-    }
-}
-
-struct UniqueEnvelopeVisitor;
-
-impl<'de> Visitor<'de> for UniqueEnvelopeVisitor {
-    type Value = UniqueEnvelopeObject;
-
-    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("a JSON object with unique top-level keys")
-    }
-
-    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
-    where
-        A: MapAccess<'de>,
-    {
-        let mut keys = FxHashSet::default();
-        while let Some(key) = map.next_key::<String>()? {
-            if !keys.insert(key.clone()) {
-                return Err(serde::de::Error::custom(format!(
-                    "duplicate top-level key {key:?}"
-                )));
-            }
-            map.next_value::<IgnoredAny>()?;
-        }
-        Ok(UniqueEnvelopeObject)
-    }
-}
-
 /// Build the request envelope: `{id, method, params?, sessionId?}`.
 ///
 /// The session id is a sibling of `id` and `method`, which is what flat target
@@ -939,19 +886,19 @@ impl<'de> Visitor<'de> for UniqueEnvelopeVisitor {
 fn encode_command(
     id: u64,
     method: &str,
-    params: Option<&serde_json::Value>,
+    params: Option<&deser_value::Value>,
     session_id: Option<&str>,
 ) -> Result<String, CdpError> {
-    let mut envelope = serde_json::Map::with_capacity(4);
-    envelope.insert("id".to_string(), serde_json::Value::from(id));
-    envelope.insert("method".to_string(), serde_json::Value::from(method));
+    let mut envelope = deser_value::Map::with_capacity(4);
+    envelope.insert("id", id);
+    envelope.insert("method", method);
     if let Some(params) = params {
-        envelope.insert("params".to_string(), params.clone());
+        envelope.insert("params", params.clone());
     }
     if let Some(session_id) = session_id {
-        envelope.insert("sessionId".to_string(), serde_json::Value::from(session_id));
+        envelope.insert("sessionId", session_id);
     }
-    serde_json::to_string(&serde_json::Value::Object(envelope))
+    deser_json::to_string(&deser_value::Value::from(envelope))
         .map_err(|error| CdpError::decode(method, format!("could not encode {method}: {error}")))
 }
 
@@ -1083,9 +1030,9 @@ impl Connection {
     pub async fn send_raw(
         &self,
         method: &str,
-        params: Option<serde_json::Value>,
+        params: Option<deser_value::Value>,
         budget: Duration,
-    ) -> Result<serde_json::Value, CdpError> {
+    ) -> Result<deser_value::Value, CdpError> {
         let deadline = Deadline::after(budget.max(crate::cdp::MIN_COMMAND_BUDGET));
         self.inner
             .dispatch(
@@ -1144,7 +1091,7 @@ impl Connection {
             if event.method.as_ref() != E::METHOD {
                 return Ok(());
             }
-            let payload = E::deserialize(event.params.as_ref()).map_err(|error| {
+            let payload = deser_value::from_value::<E>(event.params.as_ref()).map_err(|error| {
                 CdpError::decode(
                     E::METHOD,
                     format!("critical CDP event payload did not match its generated type: {error}"),
@@ -1353,9 +1300,9 @@ impl Session {
     pub async fn send_raw(
         &self,
         method: &str,
-        params: Option<serde_json::Value>,
+        params: Option<deser_value::Value>,
         budget: Duration,
-    ) -> Result<serde_json::Value, CdpError> {
+    ) -> Result<deser_value::Value, CdpError> {
         if let Some(reason) = self.inner.terminal_reason() {
             return Err(reason);
         }
@@ -1449,7 +1396,7 @@ async fn send_typed<M: CdpMethod>(
     session_id: Option<Arc<str>>,
 ) -> Result<M::Response, CdpError> {
     command.validate()?;
-    let params = serde_json::to_value(&command).map_err(|error| {
+    let params = deser_value::to_value(&command).map_err(|error| {
         CdpError::decode(M::METHOD, format!("could not encode parameters: {error}"))
     })?;
     let result = inner
@@ -1470,11 +1417,11 @@ async fn send_typed<M: CdpMethod>(
 /// `EmptyResponse`, so Chromium's empty object is decoded directly. A missing
 /// or `null` result never reaches this function because envelope validation
 /// rejects it before pending-response correlation.
-fn decode_response<M: CdpMethod>(result: serde_json::Value) -> Result<M::Response, CdpError> {
-    M::Response::deserialize(result).map_err(decode_error::<M>)
+fn decode_response<M: CdpMethod>(result: deser_value::Value) -> Result<M::Response, CdpError> {
+    deser_value::from_value(&result).map_err(decode_error::<M>)
 }
 
-fn decode_error<M: CdpMethod>(error: serde_json::Error) -> CdpError {
+fn decode_error<M: CdpMethod>(error: deser::Error) -> CdpError {
     CdpError::decode(
         M::METHOD,
         format!(
@@ -1762,13 +1709,15 @@ mod tests {
     }
 
     /// An event frame carrying `method` and `params`.
-    fn event_bytes(method: &str, params: serde_json::Value) -> Vec<u8> {
-        let message = serde_json::json!({ "method": method, "params": params }).to_string();
+    fn event_bytes(method: &str, params: deser_value::Value) -> Vec<u8> {
+        let message =
+            deser_json::to_string(&deser_value::value!({ "method": method, "params": params }))
+                .expect("test frame must serialize");
         testkit::encode_frame(TEXT, message.as_bytes())
     }
 
-    fn decode_request(text: &str) -> serde_json::Value {
-        serde_json::from_str(text).expect("a request is JSON")
+    fn decode_request(text: &str) -> deser_value::Value {
+        deser_json::from_str(text).expect("a request is JSON")
     }
 
     /// Assert the peer observes the socket closing.
@@ -1828,7 +1777,7 @@ mod tests {
     fn a_message_that_shares_the_upgrade_segment_is_not_lost() {
         let first = event_bytes(
             "Target.targetCreated",
-            serde_json::json!({ "targetInfo": { "targetId": "T1" } }),
+            deser_value::value!({ "targetInfo": { "targetId": "T1" } }),
         );
         let peer = FakePeer::start(Handshake::ValidWithLeftover(first));
         let connection = connected(&peer);
@@ -1840,7 +1789,7 @@ mod tests {
         let request = decode_request(&async_io::block_on(peer.read_text()));
         assert_eq!(request["method"], "Browser.getVersion");
         let id = request["id"].as_u64().expect("the request carries an id");
-        async_io::block_on(peer.reply(id, serde_json::json!({ "product": "fake" })));
+        async_io::block_on(peer.reply(id, deser_value::value!({ "product": "fake" })));
         let result = async_io::block_on(command).expect("the reply correlates");
         assert_eq!(result["product"], "fake");
 
@@ -1970,7 +1919,7 @@ mod tests {
         for index in 0..3 {
             bytes.extend_from_slice(&event_bytes(
                 "Target.targetCreated",
-                serde_json::json!({ "targetInfo": { "targetId": format!("T{index}") } }),
+                deser_value::value!({ "targetInfo": { "targetId": format!("T{index}") } }),
             ));
         }
         async_io::block_on(peer.send(PeerDirective::WriteRaw(bytes)));
@@ -2026,12 +1975,12 @@ mod tests {
 
         let mut first = Box::pin(connection.send_raw(
             "Runtime.evaluate",
-            Some(serde_json::json!({ "expression": "1" })),
+            Some(deser_value::value!({ "expression": "1" })),
             BUDGET,
         ));
         let mut second = Box::pin(connection.send_raw(
             "Runtime.evaluate",
-            Some(serde_json::json!({ "expression": "2" })),
+            Some(deser_value::value!({ "expression": "2" })),
             BUDGET,
         ));
         assert!(poll_once_pending(first.as_mut()));
@@ -2045,11 +1994,11 @@ mod tests {
         // Answer the second command first.
         async_io::block_on(peer.reply(
             two["id"].as_u64().expect("id"),
-            serde_json::json!({ "result": { "value": "two" } }),
+            deser_value::value!({ "result": { "value": "two" } }),
         ));
         async_io::block_on(peer.reply(
             one["id"].as_u64().expect("id"),
-            serde_json::json!({ "result": { "value": "one" } }),
+            deser_value::value!({ "result": { "value": "one" } }),
         ));
 
         let second_result = async_io::block_on(second).expect("the second reply");
@@ -2069,7 +2018,7 @@ mod tests {
         let peer = FakePeer::start(Handshake::Valid);
         let connection = connected(&peer);
 
-        async_io::block_on(peer.reply(4242, serde_json::json!({ "ok": true })));
+        async_io::block_on(peer.reply(4242, deser_value::value!({ "ok": true })));
         assert!(
             wait_until(Duration::from_secs(5), || counter(
                 &connection,
@@ -2084,7 +2033,7 @@ mod tests {
         let request = decode_request(&async_io::block_on(peer.read_text()));
         async_io::block_on(peer.reply(
             request["id"].as_u64().expect("id"),
-            serde_json::json!({ "product": "fake" }),
+            deser_value::value!({ "product": "fake" }),
         ));
         let result = async_io::block_on(command).expect("a fresh command still correlates");
         assert_eq!(result["product"], "fake");
@@ -2102,7 +2051,7 @@ mod tests {
         assert!(poll_once_pending(command.as_mut()));
         let request = decode_request(&async_io::block_on(peer.read_text()));
         assert_eq!(request["method"], "Page.enable");
-        async_io::block_on(peer.reply(request["id"].as_u64().expect("id"), serde_json::json!({})));
+        async_io::block_on(peer.reply(request["id"].as_u64().expect("id"), deser_value::value!({})));
 
         async_io::block_on(command).expect("an empty object must decode into EmptyResponse");
     }
@@ -2116,7 +2065,7 @@ mod tests {
         assert!(poll_once_pending(command.as_mut()));
         let request = decode_request(&async_io::block_on(peer.read_text()));
         let id = request["id"].as_u64().expect("id");
-        async_io::block_on(peer.send_json(serde_json::json!({
+        async_io::block_on(peer.send_json(deser_value::value!({
             "id": id,
             "error": {
                 "code": -32_000,
@@ -2131,7 +2080,7 @@ mod tests {
         assert_eq!(error.message(), "Cannot find context");
         assert_eq!(
             error.data(),
-            Some(&serde_json::Value::from("execution context was destroyed"))
+            Some(&deser_value::Value::from("execution context was destroyed"))
         );
         assert_eq!(error.method(), Some("Runtime.evaluate"));
         // A protocol error is a real answer: it counts as completed, not lost.
@@ -2158,7 +2107,7 @@ mod tests {
         assert_eq!(connection.in_flight(), 0);
 
         // The abandoned reply arrives late and is counted, not delivered.
-        async_io::block_on(peer.reply(abandoned_id, serde_json::json!({ "stale": true })));
+        async_io::block_on(peer.reply(abandoned_id, deser_value::value!({ "stale": true })));
 
         let mut fresh = Box::pin(connection.send_raw("Browser.getVersion", None, BUDGET));
         assert!(poll_once_pending(fresh.as_mut()));
@@ -2166,7 +2115,7 @@ mod tests {
         assert!(request["id"].as_u64().expect("id") > abandoned_id);
         async_io::block_on(peer.reply(
             request["id"].as_u64().expect("id"),
-            serde_json::json!({ "product": "fake" }),
+            deser_value::value!({ "product": "fake" }),
         ));
         let result = async_io::block_on(fresh).expect("the fresh command gets its own reply");
         assert_eq!(result["product"], "fake");
@@ -2186,14 +2135,35 @@ mod tests {
 
         async_io::block_on(
             peer.send_text(
-                &serde_json::json!({
-                    "id": request["id"],
-                })
-                .to_string(),
+                &deser_json::to_string(&deser_value::value!({
+                    "id": request["id"].clone(),
+                }))
+                .expect("test frame must serialize"),
             ),
         );
 
         let error = async_io::block_on(command).expect_err("missing result is malformed");
+        assert_eq!(error.kind(), CdpErrorKind::Transport, "{error}");
+        assert_eq!(
+            async_io::block_on(connection.closed()).kind(),
+            CdpErrorKind::Transport
+        );
+    }
+
+    #[test]
+    fn a_response_with_a_duplicate_envelope_key_terminates_the_connection() {
+        let peer = FakePeer::start(Handshake::Valid);
+        let connection = connected(&peer);
+        let mut command = Box::pin(connection.send_raw("Browser.getVersion", None, BUDGET));
+        assert!(poll_once_pending(command.as_mut()));
+        let request = decode_request(&async_io::block_on(peer.read_text()));
+        let id = request["id"].as_u64().expect("id");
+
+        async_io::block_on(peer.send_text(&format!(
+            r#"{{"id":{id},"result":{{"first":1}},"result":{{"second":2}}}}"#
+        )));
+
+        let error = async_io::block_on(command).expect_err("duplicate keys are ambiguous");
         assert_eq!(error.kind(), CdpErrorKind::Transport, "{error}");
         assert_eq!(
             async_io::block_on(connection.closed()).kind(),
@@ -2210,7 +2180,7 @@ mod tests {
         let request = decode_request(&async_io::block_on(peer.read_text()));
         async_io::block_on(peer.reply(
             request["id"].as_u64().expect("id"),
-            serde_json::json!({ "product": "fake" }),
+            deser_value::value!({ "product": "fake" }),
         ));
         async_io::block_on(command).expect("response succeeds");
 
@@ -2229,7 +2199,7 @@ mod tests {
         let session = connection.session("SESSION-A");
         let mut scoped = Box::pin(session.send_raw(
             "Runtime.evaluate",
-            Some(serde_json::json!({ "expression": "1" })),
+            Some(deser_value::value!({ "expression": "1" })),
             BUDGET,
         ));
         assert!(poll_once_pending(scoped.as_mut()));
@@ -2238,7 +2208,7 @@ mod tests {
         assert_eq!(request["method"], "Runtime.evaluate");
         async_io::block_on(peer.reply(
             request["id"].as_u64().expect("id"),
-            serde_json::json!({ "result": {} }),
+            deser_value::value!({ "result": {} }),
         ));
         async_io::block_on(scoped).expect("the session command is answered");
 
@@ -2247,10 +2217,10 @@ mod tests {
         let mut browser = Box::pin(connection.send_raw("Target.getTargets", None, BUDGET));
         assert!(poll_once_pending(browser.as_mut()));
         let request = decode_request(&async_io::block_on(peer.read_text()));
-        assert!(request.get("sessionId").is_none(), "{request}");
+        assert!(request.get("sessionId").is_none(), "{request:?}");
         async_io::block_on(peer.reply(
             request["id"].as_u64().expect("id"),
-            serde_json::json!({ "targetInfos": [] }),
+            deser_value::value!({ "targetInfos": [] }),
         ));
         async_io::block_on(browser).expect("the browser command is answered");
     }
@@ -2276,14 +2246,14 @@ mod tests {
         // proves the cancellation left nothing behind.
         async_io::block_on(peer.reply(
             request["id"].as_u64().expect("id"),
-            serde_json::json!({ "result": {} }),
+            deser_value::value!({ "result": {} }),
         ));
         let mut next = Box::pin(connection.send_raw("Browser.getVersion", None, BUDGET));
         assert!(poll_once_pending(next.as_mut()));
         let request = decode_request(&async_io::block_on(peer.read_text()));
         async_io::block_on(peer.reply(
             request["id"].as_u64().expect("id"),
-            serde_json::json!({ "product": "fake" }),
+            deser_value::value!({ "product": "fake" }),
         ));
         async_io::block_on(next).expect("a later command still completes");
     }
@@ -2303,7 +2273,7 @@ mod tests {
             blocking_session
                 .send_raw(
                     "Test.blocking",
-                    Some(serde_json::json!({ "blob": blob })),
+                    Some(deser_value::value!({ "blob": blob })),
                     Duration::from_secs(30),
                 )
                 .await
@@ -2369,7 +2339,7 @@ mod tests {
         let started = Instant::now();
         let error = async_io::block_on(connection.send_raw(
             "Test.blocking",
-            Some(serde_json::json!({ "blob": blob })),
+            Some(deser_value::value!({ "blob": blob })),
             Duration::from_millis(250),
         ))
         .expect_err("a frame that cannot be written must not be awaited forever");
@@ -2401,7 +2371,7 @@ mod tests {
         async_io::block_on(peer.send_event(
             "SomeFutureDomain.thingHappened",
             Some("SESSION-9"),
-            serde_json::json!({ "nested": { "value": 7 } }),
+            deser_value::value!({ "nested": { "value": 7 } }),
         ));
 
         let event = async_io::block_on(observer.next())
@@ -2439,11 +2409,11 @@ mod tests {
 
         let mut bytes = event_bytes(
             page::events::FrameAttached::METHOD,
-            serde_json::json!({ "frameId": "F", "parentFrameId": "P" }),
+            deser_value::value!({ "frameId": "F", "parentFrameId": "P" }),
         );
         bytes.extend_from_slice(&event_bytes(
             page::events::FrameDetached::METHOD,
-            serde_json::json!({ "frameId": "F", "reason": "remove" }),
+            deser_value::value!({ "frameId": "F", "reason": "remove" }),
         ));
         async_io::block_on(peer.send(PeerDirective::WriteRaw(bytes)));
 
@@ -2472,12 +2442,12 @@ mod tests {
         async_io::block_on(peer.send_event(
             page::events::FrameAttached::METHOD,
             Some("SESSION-B"),
-            serde_json::json!({ "frameId": "F-B", "parentFrameId": "P", "stack": null }),
+            deser_value::value!({ "frameId": "F-B", "parentFrameId": "P", "stack": null }),
         ));
         async_io::block_on(peer.send_event(
             page::events::FrameAttached::METHOD,
             Some("SESSION-A"),
-            serde_json::json!({ "frameId": "F-A", "parentFrameId": "P", "stack": null }),
+            deser_value::value!({ "frameId": "F-A", "parentFrameId": "P", "stack": null }),
         ));
 
         let event = async_io::block_on(attached.next())
@@ -2521,7 +2491,7 @@ mod tests {
         for index in 0..8 {
             flood.extend_from_slice(&event_bytes(
                 page::events::FrameAttached::METHOD,
-                serde_json::json!({
+                deser_value::value!({
                     "frameId": format!("F{index}"),
                     "parentFrameId": "P",
                     "stack": null,
@@ -2531,7 +2501,7 @@ mod tests {
         async_io::block_on(peer.send(PeerDirective::WriteRaw(flood)));
         async_io::block_on(peer.reply(
             request["id"].as_u64().expect("id"),
-            serde_json::json!({ "product": "fake" }),
+            deser_value::value!({ "product": "fake" }),
         ));
 
         async_io::block_on(command).expect("the reply is correlated past the full queue");
@@ -2556,7 +2526,7 @@ mod tests {
         let request = decode_request(&async_io::block_on(peer.read_text()));
         async_io::block_on(peer.reply(
             request["id"].as_u64().expect("id"),
-            serde_json::json!({ "product": "fake" }),
+            deser_value::value!({ "product": "fake" }),
         ));
         async_io::block_on(next).expect("the connection is still healthy");
         assert!(!connection.is_closed());
@@ -2620,7 +2590,7 @@ mod tests {
         assert_eq!(request["sessionId"], "SESSION-A");
         async_io::block_on(peer.reply(
             request["id"].as_u64().expect("id"),
-            serde_json::json!({ "product": "fake" }),
+            deser_value::value!({ "product": "fake" }),
         ));
         async_io::block_on(command).expect("the transport outlived the connection handle");
 
@@ -2663,7 +2633,7 @@ mod tests {
         assert_eq!(request["sessionId"], "SESSION-B");
         async_io::block_on(peer.reply(
             request["id"].as_u64().expect("id"),
-            serde_json::json!({ "result": {} }),
+            deser_value::value!({ "result": {} }),
         ));
         async_io::block_on(command).expect("the other session is healthy");
         assert!(!connection.is_closed());
@@ -2684,7 +2654,7 @@ mod tests {
         async_io::block_on(peer.send_event(
             "Target.detachedFromTarget",
             None,
-            serde_json::json!({ "sessionId": "SESSION-A", "targetId": "TARGET-A" }),
+            deser_value::value!({ "sessionId": "SESSION-A", "targetId": "TARGET-A" }),
         ));
         let error = async_io::block_on(command).expect_err("wire detach ends pending work");
         assert_eq!(error.kind(), CdpErrorKind::SessionClosed, "{error}");
@@ -2699,7 +2669,7 @@ mod tests {
         assert_eq!(request["sessionId"], "SESSION-B");
         async_io::block_on(peer.reply(
             request["id"].as_u64().expect("id"),
-            serde_json::json!({ "result": {} }),
+            deser_value::value!({ "result": {} }),
         ));
         async_io::block_on(live_command).expect("unrelated sessions remain usable");
     }

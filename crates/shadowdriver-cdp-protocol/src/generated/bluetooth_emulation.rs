@@ -11,11 +11,11 @@ pub mod types {
     /// Indicates the various states of Central.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum CentralState {
-        #[serde(rename = "absent")]
+        #[deser(rename = "absent")]
         Absent,
-        #[serde(rename = "powered-off")]
+        #[deser(rename = "powered-off")]
         PoweredOff,
-        #[serde(rename = "powered-on")]
+        #[deser(rename = "powered-on")]
         PoweredOn,
     }
     impl AsRef<str> for CentralState {
@@ -45,7 +45,8 @@ pub mod types {
     }
 
     /// Indicates the various types of GATT event.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum GATTOperationType {
         Connection,
@@ -71,17 +72,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for GATTOperationType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for GATTOperationType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for GATTOperationType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -89,7 +79,8 @@ pub mod types {
     }
 
     /// Indicates the various types of characteristic write.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum CharacteristicWriteType {
         WriteDefaultDeprecated,
@@ -118,17 +109,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for CharacteristicWriteType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for CharacteristicWriteType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for CharacteristicWriteType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -136,7 +116,8 @@ pub mod types {
     }
 
     /// Indicates the various types of characteristic operation.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum CharacteristicOperationType {
         Read,
@@ -168,17 +149,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for CharacteristicOperationType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for CharacteristicOperationType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for CharacteristicOperationType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -186,7 +156,8 @@ pub mod types {
     }
 
     /// Indicates the various types of descriptor operation.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum DescriptorOperationType {
         Read,
@@ -212,17 +183,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for DescriptorOperationType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for DescriptorOperationType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for DescriptorOperationType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -231,7 +191,7 @@ pub mod types {
 
     /// Stores the manufacturer data
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ManufacturerData {
         /// Company identifier <https://bitbucket.org/bluetooth-SIG/public/src/main/assigned_numbers/company_identifiers/company_identifiers.yaml> <https://usb.org/developers>
         pub key: i64,
@@ -241,26 +201,26 @@ pub mod types {
 
     /// Stores the byte data of the advertisement packet sent by a Bluetooth device.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ScanRecord {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub name: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub uuids: Option<Vec<String>>,
         /// Stores the external appearance description of the device.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub appearance: Option<i64>,
         /// Stores the transmission power of a broadcasting device.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub tx_power: Option<i64>,
         /// Key is the company identifier and the value is an array of bytes of manufacturer specific data.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub manufacturer_data: Option<Vec<ManufacturerData>>,
     }
 
     /// Stores the advertisement packet information that is sent by a Bluetooth device.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ScanEntry {
         pub device_address: String,
         pub rssi: i64,
@@ -269,23 +229,23 @@ pub mod types {
 
     /// Describes the properties of a characteristic. This follows Bluetooth Core Specification BT 4.2 Vol 3 Part G 3.3.1. Characteristic Properties.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CharacteristicProperties {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub broadcast: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub read: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub write_without_response: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub write: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub notify: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub indicate: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub authenticated_signed_writes: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub extended_properties: Option<bool>,
     }
 
@@ -297,21 +257,21 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddServiceResponse {
         /// An identifier that uniquely represents this service.
         pub service_id: String,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddCharacteristicResponse {
         /// An identifier that uniquely represents this characteristic.
         pub characteristic_id: String,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddDescriptorResponse {
         /// An identifier that uniquely represents this descriptor.
         pub descriptor_id: String,
@@ -327,7 +287,7 @@ pub mod methods {
 
     /// Enable the BluetoothEmulation domain.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
         /// State of the simulated central.
         pub state: types::CentralState,
@@ -354,7 +314,7 @@ pub mod methods {
 
     /// Set the state of the simulated central.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetSimulatedCentralState {
         /// State of the simulated central.
         pub state: types::CentralState,
@@ -378,7 +338,7 @@ pub mod methods {
 
     /// Disable the BluetoothEmulation domain.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -399,7 +359,7 @@ pub mod methods {
 
     /// Simulates a peripheral with |address|, |name| and |knownServiceUuids| that has already been connected to the system.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SimulatePreconnectedPeripheral {
         pub address: String,
         pub name: String,
@@ -428,7 +388,7 @@ pub mod methods {
 
     /// Simulates an advertisement packet described in |entry| being received by the central.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SimulateAdvertisement {
         pub entry: types::ScanEntry,
     }
@@ -451,10 +411,10 @@ pub mod methods {
 
     /// Simulates the response code from the peripheral with |address| for a GATT operation of |type|. The |code| value follows the HCI Error Codes from Bluetooth Core Specification Vol 2 Part D 1.3 List Of Error Codes.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SimulateGattOperationResponse {
         pub address: String,
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::GATTOperationType,
         pub code: i64,
     }
@@ -479,13 +439,13 @@ pub mod methods {
 
     /// Simulates the response from the characteristic with |characteristicId| for a characteristic operation of |type|. The |code| value follows the Error Codes from Bluetooth Core Specification Vol 3 Part F 3.4.1.1 Error Response. The |data| is expected to exist when simulating a successful read operation response.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SimulateCharacteristicOperationResponse {
         pub characteristic_id: String,
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::CharacteristicOperationType,
         pub code: i64,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub data: Option<String>,
     }
 
@@ -515,13 +475,13 @@ pub mod methods {
 
     /// Simulates the response from the descriptor with |descriptorId| for a descriptor operation of |type|. The |code| value follows the Error Codes from Bluetooth Core Specification Vol 3 Part F 3.4.1.1 Error Response. The |data| is expected to exist when simulating a successful read operation response.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SimulateDescriptorOperationResponse {
         pub descriptor_id: String,
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::DescriptorOperationType,
         pub code: i64,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub data: Option<String>,
     }
 
@@ -551,7 +511,7 @@ pub mod methods {
 
     /// Adds a service with |serviceUuid| to the peripheral with |address|.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddService {
         pub address: String,
         pub service_uuid: String,
@@ -576,7 +536,7 @@ pub mod methods {
 
     /// Removes the service respresented by |serviceId| from the simulated central.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoveService {
         pub service_id: String,
     }
@@ -599,7 +559,7 @@ pub mod methods {
 
     /// Adds a characteristic with |characteristicUuid| and |properties| to the service represented by |serviceId|.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddCharacteristic {
         pub service_id: String,
         pub characteristic_uuid: String,
@@ -626,7 +586,7 @@ pub mod methods {
 
     /// Removes the characteristic respresented by |characteristicId| from the simulated central.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoveCharacteristic {
         pub characteristic_id: String,
     }
@@ -649,7 +609,7 @@ pub mod methods {
 
     /// Adds a descriptor with |descriptorUuid| to the characteristic respresented by |characteristicId|.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddDescriptor {
         pub characteristic_id: String,
         pub descriptor_uuid: String,
@@ -674,7 +634,7 @@ pub mod methods {
 
     /// Removes the descriptor with |descriptorId| from the simulated central.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoveDescriptor {
         pub descriptor_id: String,
     }
@@ -697,7 +657,7 @@ pub mod methods {
 
     /// Simulates a GATT disconnection from the peripheral with |address|.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SimulateGattDisconnection {
         pub address: String,
     }
@@ -727,10 +687,10 @@ pub mod events {
 
     /// Event for when a GATT operation of |type| to the peripheral with |address| happened.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GattOperationReceived {
         pub address: String,
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::GATTOperationType,
     }
 
@@ -748,10 +708,10 @@ pub mod events {
 
     /// Event for when a characteristic operation of |type| to the characteristic respresented by |characteristicId| happened. |data| and |writeType| is expected to exist when |type| is write.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CharacteristicOperationReceived {
         pub characteristic_id: String,
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::CharacteristicOperationType,
         pub data: Option<String>,
         pub write_type: Option<types::CharacteristicWriteType>,
@@ -771,10 +731,10 @@ pub mod events {
 
     /// Event for when a descriptor operation of |type| to the descriptor respresented by |descriptorId| happened. |data| is expected to exist when |type| is write.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DescriptorOperationReceived {
         pub descriptor_id: String,
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::DescriptorOperationType,
         pub data: Option<String>,
     }

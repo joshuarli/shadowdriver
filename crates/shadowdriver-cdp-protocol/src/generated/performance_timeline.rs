@@ -10,34 +10,34 @@ pub mod types {
 
     /// See <https://github.com/WICG/LargestContentfulPaint> and largest_contentful_paint.idl
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LargestContentfulPaint {
         pub render_time: network::types::TimeSinceEpoch,
         pub load_time: network::types::TimeSinceEpoch,
         /// The number of pixels being painted.
         pub size: f64,
         /// The id attribute of the element, if available.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub element_id: Option<String>,
         /// The URL of the image (may be trimmed).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub url: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub node_id: Option<dom::types::BackendNodeId>,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LayoutShiftAttribution {
         pub previous_rect: dom::types::Rect,
         pub current_rect: dom::types::Rect,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub node_id: Option<dom::types::BackendNodeId>,
     }
 
     /// See <https://wicg.github.io/layout-instability/#sec-layout-shift> and layout_shift.idl
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LayoutShift {
         /// Score increment produced by this event.
         pub value: f64,
@@ -47,23 +47,23 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TimelineEvent {
         /// Identifies the frame that this event is related to. Empty for non-frame targets.
         pub frame_id: page::types::FrameId,
         /// The event type, as specified in <https://w3c.github.io/performance-timeline/#dom-performanceentry-entrytype> This determines which of the optional "details" fields is present.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: String,
         /// Name may be empty depending on the type.
         pub name: String,
         /// Time in seconds since Epoch, monotonically increasing within document lifetime.
         pub time: network::types::TimeSinceEpoch,
         /// Event duration, if applicable.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub duration: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub lcp_details: Option<LargestContentfulPaint>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub layout_shift_details: Option<LayoutShift>,
     }
 
@@ -76,7 +76,7 @@ pub mod methods {
 
     /// Previously buffered events would be reported before method returns. See also: timelineEventAdded
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
         /// The types of event to report, as specified in <https://w3c.github.io/performance-timeline/#dom-performanceentry-entrytype> The specified filter overrides any previous filters, passing empty filter disables recording. Note that not all types exposed to the web platform are currently supported.
         pub event_types: Vec<String>,
@@ -107,7 +107,7 @@ pub mod events {
 
     /// Sent when a performance timeline event is added. See reportPerformanceTimeline method.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TimelineEventAdded {
         pub event: types::TimelineEvent,
     }

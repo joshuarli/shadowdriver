@@ -8,7 +8,8 @@ use super::*;
 pub mod types {
     use super::super::*;
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum PlayerMessageLevel {
         Error,
@@ -40,17 +41,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for PlayerMessageLevel {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for PlayerMessageLevel {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for PlayerMessageLevel {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -59,7 +49,7 @@ pub mod types {
 
     /// Players will get an ID that is unique within the agent context.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct PlayerId(pub String);
 
     impl PlayerId {
@@ -118,7 +108,7 @@ pub mod types {
 
     /// Have one type per entry in MediaLogRecord::Type Corresponds to kMessage
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PlayerMessage {
         /// Keep in sync with MediaLogMessageLevel We are currently keeping the message level 'error' separate from the PlayerError type because right now they represent different things, this one being a DVLOG(ERROR) style log message that gets printed based on what log level is selected in the UI, and the other is a representation of a media::PipelineStatus object. Soon however we're going to be moving away from using PipelineStatus for errors and introducing a new error type which should hopefully let us integrate the error log level into the PlayerError type.
         pub level: PlayerMessageLevel,
@@ -127,7 +117,7 @@ pub mod types {
 
     /// Corresponds to kMediaPropertyChange
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PlayerProperty {
         pub name: String,
         pub value: String,
@@ -135,7 +125,7 @@ pub mod types {
 
     /// Corresponds to kMediaEventTriggered
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PlayerEvent {
         pub timestamp: Timestamp,
         pub value: String,
@@ -143,7 +133,7 @@ pub mod types {
 
     /// Represents logged source line numbers reported in an error. NOTE: file and line are from chromium c++ implementation code, not js.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PlayerErrorSourceLocation {
         pub file: String,
         pub line: i64,
@@ -151,7 +141,7 @@ pub mod types {
 
     /// Corresponds to kMediaError
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PlayerError {
         pub error_type: String,
         /// Code is the numeric enum entry for a specific set of error codes, such as PipelineStatusCodes in media/base/pipeline_status.h
@@ -161,14 +151,14 @@ pub mod types {
         /// Errors potentially have a root cause error, ie, a DecoderError might be caused by an WindowsError
         pub cause: Vec<PlayerError>,
         /// Extra data attached to an error, such as an HRESULT, Video Codec, etc.
-        pub data: serde_json::Value,
+        pub data: deser_value::Value,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Player {
         pub player_id: PlayerId,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub dom_node_id: Option<dom::types::BackendNodeId>,
     }
 
@@ -181,7 +171,7 @@ pub mod methods {
 
     /// Enables the Media domain
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
     }
 
@@ -202,7 +192,7 @@ pub mod methods {
 
     /// Disables the Media domain.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -230,7 +220,7 @@ pub mod events {
 
     /// This can be called multiple times, and can be used to set / override / remove player properties. A null propValue indicates removal.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PlayerPropertiesChanged {
         pub player_id: types::PlayerId,
         pub properties: Vec<types::PlayerProperty>,
@@ -250,7 +240,7 @@ pub mod events {
 
     /// Send events as a list, allowing them to be batched on the browser for less congestion. If batched, events must ALWAYS be in chronological order.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PlayerEventsAdded {
         pub player_id: types::PlayerId,
         pub events: Vec<types::PlayerEvent>,
@@ -270,7 +260,7 @@ pub mod events {
 
     /// Send a list of any messages that need to be delivered.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PlayerMessagesLogged {
         pub player_id: types::PlayerId,
         pub messages: Vec<types::PlayerMessage>,
@@ -290,7 +280,7 @@ pub mod events {
 
     /// Send a list of any errors that need to be delivered.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PlayerErrorsRaised {
         pub player_id: types::PlayerId,
         pub errors: Vec<types::PlayerError>,
@@ -310,7 +300,7 @@ pub mod events {
 
     /// Called whenever a player is created, or when a new agent joins and receives a list of active players. If an agent is restored, it will receive one event for each active player.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PlayerCreated {
         pub player: types::Player,
     }

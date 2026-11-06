@@ -29,9 +29,9 @@ use std::task::{Context, Poll};
 
 /// A CDP command: its parameters serialize into the `params` object of a
 /// request, and its associated response type deserializes the `result` object.
-pub trait Method: serde::Serialize + Send {
+pub trait Method: deser::Serialize + Send {
     /// Response payload for this method.
-    type Response: serde::de::DeserializeOwned;
+    type Response: deser::de::DeserializeOwned;
 
     /// Wire method name, for example `Page.navigate`.
     const METHOD: &'static str;
@@ -51,11 +51,11 @@ pub trait Method: serde::Serialize + Send {
 /// This distinct type deliberately rejects a missing or `null` result, so the
 /// transport cannot turn a malformed response envelope into a successful unit
 /// value. Unknown fields remain accepted for forward compatibility.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, deser::Deserialize)]
 pub struct EmptyResponse {}
 
 /// A CDP event: its payload type and wire method name.
-pub trait Event: serde::de::DeserializeOwned + Send + 'static {
+pub trait Event: deser::de::DeserializeOwned + Send + 'static {
     /// Wire method name, for example `Page.loadEventFired`.
     const METHOD: &'static str;
 }
@@ -111,7 +111,7 @@ impl<T> futures_lite::Stream for EventStream<T> {
 pub struct RawEvent {
     pub method: Arc<str>,
     pub session_id: Option<Arc<str>>,
-    pub params: Arc<serde_json::Value>,
+    pub params: Arc<deser_value::Value>,
 }
 
 /// A stream of raw inbound CDP events matching an observer's pattern.
@@ -141,10 +141,11 @@ mod tests {
 
     #[test]
     fn empty_responses_require_an_object_result() {
-        assert!(serde_json::from_value::<EmptyResponse>(serde_json::json!({})).is_ok());
+        assert!(deser_value::from_value::<EmptyResponse>(&deser_value::value!({})).is_ok());
         assert!(
-            serde_json::from_value::<EmptyResponse>(serde_json::json!({ "future": true })).is_ok()
+            deser_value::from_value::<EmptyResponse>(&deser_value::value!({ "future": true }))
+                .is_ok()
         );
-        assert!(serde_json::from_value::<EmptyResponse>(serde_json::Value::Null).is_err());
+        assert!(deser_value::from_value::<EmptyResponse>(&deser_value::Value::null()).is_err());
     }
 }

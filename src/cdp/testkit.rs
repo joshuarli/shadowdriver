@@ -214,19 +214,20 @@ impl FakePeer {
     }
 
     /// Send a JSON text frame.
-    pub(crate) async fn send_json(&self, value: serde_json::Value) {
-        self.send_text(value.to_string()).await;
+    pub(crate) async fn send_json(&self, value: deser_value::Value) {
+        self.send_text(deser_json::to_string(&value).expect("test frame must serialize"))
+            .await;
     }
 
     /// Answer a command with a result.
-    pub(crate) async fn reply(&self, id: u64, result: serde_json::Value) {
-        self.send_json(serde_json::json!({ "id": id, "result": result }))
+    pub(crate) async fn reply(&self, id: u64, result: deser_value::Value) {
+        self.send_json(deser_value::value!({ "id": id, "result": result }))
             .await;
     }
 
     /// Answer a command with a protocol error.
     pub(crate) async fn reply_error(&self, id: u64, code: i64, message: &str) {
-        self.send_json(serde_json::json!({
+        self.send_json(deser_value::value!({
             "id": id,
             "error": { "code": code, "message": message },
         }))
@@ -238,11 +239,11 @@ impl FakePeer {
         &self,
         method: &str,
         session_id: Option<&str>,
-        params: serde_json::Value,
+        params: deser_value::Value,
     ) {
-        let mut message = serde_json::json!({ "method": method, "params": params });
+        let mut message = deser_value::value!({ "method": method, "params": params });
         if let Some(session_id) = session_id {
-            message["sessionId"] = serde_json::Value::from(session_id);
+            message["sessionId"] = deser_value::Value::from(session_id);
         }
         self.send_json(message).await;
     }

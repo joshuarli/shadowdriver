@@ -100,7 +100,7 @@ fn browser_native_identity() -> Result<(), Box<dyn std::error::Error>> {
             shadowdriver::RenderRequest::new(server.url("/"), pool.default_render_policy());
         options.policy.settle = Duration::ZERO;
         let result = pool.render_with(options).await?;
-        let identity: serde_json::Value = serde_json::from_str(&result.title)?;
+        let identity: deser_value::Value = deser_json::from_str(&result.title)?;
         let request = server
             .requests()
             .into_iter()
@@ -119,7 +119,7 @@ fn browser_native_identity() -> Result<(), Box<dyn std::error::Error>> {
             Some(header_user_agent.as_str())
         );
         assert_ne!(identity["userAgent"], "shadowdriver-emulated-agent/1.0");
-        assert!(identity["webdriver"].is_boolean());
+        assert!(identity["webdriver"].as_bool().is_some());
         assert_eq!(identity["documentStart"], "document-start");
         assert_eq!(result.readiness.visual_layout_width, 1920);
         let provenance = pool

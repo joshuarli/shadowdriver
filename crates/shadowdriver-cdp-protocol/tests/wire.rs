@@ -1,13 +1,13 @@
-use serde::Serialize;
-use serde::de::DeserializeOwned;
+use deser::Serialize;
+use deser::de::DeserializeOwned;
 use shadowdriver_cdp_protocol::{network, page, runtime, target};
 
 fn decode<T: DeserializeOwned>(json: &str) -> T {
-    serde_json::from_str(json).unwrap_or_else(|error| panic!("{error}: {json}"))
+    deser_json::from_str(json).unwrap_or_else(|error| panic!("{error}: {json}"))
 }
 
 fn encode<T: Serialize>(value: &T) -> String {
-    serde_json::to_string(value).expect("value must serialize")
+    deser_json::to_string(value).expect("value must serialize")
 }
 
 const TARGET_INFO: &str = r#"{"targetId":"T1","type":"page","title":"Example","url":"https://example.com/","attached":true,"canAccessOpener":false,"browserContextId":"C1","futureField":{"ignored":[1,2]}}"#;
@@ -35,14 +35,14 @@ fn structs_encode_camel_case_and_omit_unset_optionals() {
 
 #[test]
 fn a_missing_required_field_is_rejected() {
-    let error = serde_json::from_str::<target::types::TargetInfo>(r#"{"targetId":"T1"}"#);
+    let error = deser_json::from_str::<target::types::TargetInfo>(r#"{"targetId":"T1"}"#);
     assert!(error.is_err());
 }
 
 #[test]
 fn a_wrongly_typed_field_is_rejected() {
     let json = TARGET_INFO.replace(r#""attached":true"#, r#""attached":"yes""#);
-    assert!(serde_json::from_str::<target::types::TargetInfo>(&json).is_err());
+    assert!(deser_json::from_str::<target::types::TargetInfo>(&json).is_err());
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn closed_enums_use_their_wire_names() {
     let state: target::types::WindowState = decode(r#""fullscreen""#);
     assert_eq!(state, target::types::WindowState::Fullscreen);
     assert_eq!(encode(&state), r#""fullscreen""#);
-    assert!(serde_json::from_str::<target::types::WindowState>(r#""sideways""#).is_err());
+    assert!(deser_json::from_str::<target::types::WindowState>(r#""sideways""#).is_err());
 }
 
 #[test]
@@ -85,11 +85,11 @@ fn arbitrary_json_values_survive_decode_and_encode() {
     assert_eq!(value["a"][3].as_str(), Some("x"));
     assert!(value["a"][4].is_null());
     assert_eq!(value["a"][5].as_bool(), Some(true));
-    assert!(value["b"]["c"].as_object().is_some_and(|map| map.is_empty()));
+    assert!(value["b"]["c"].as_map().is_some_and(|map| map.is_empty()));
 
-    let reparsed: serde_json::Value =
-        serde_json::from_str(&encode(&object)).expect("encoded object is JSON");
-    let original: serde_json::Value = serde_json::from_str(json).expect("fixture is JSON");
+    let reparsed: deser_value::Value =
+        deser_json::from_str(&encode(&object)).expect("encoded object is JSON");
+    let original: deser_value::Value = deser_json::from_str(json).expect("fixture is JSON");
     assert_eq!(reparsed, original);
 }
 
@@ -164,7 +164,7 @@ fn numeric_fields_keep_their_integer_or_float_kind() {
     );
 
     let fractional_size = cookies_json_with(r#""size":3.5"#);
-    assert!(serde_json::from_str::<network::types::Cookie>(&fractional_size).is_err());
+    assert!(deser_json::from_str::<network::types::Cookie>(&fractional_size).is_err());
 }
 
 fn cookies_json_with(size: &str) -> String {

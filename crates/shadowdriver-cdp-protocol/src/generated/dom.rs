@@ -10,9 +10,9 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum EnableIncludeWhitespace {
-        #[serde(rename = "none")]
+        #[deser(rename = "none")]
         None,
-        #[serde(rename = "all")]
+        #[deser(rename = "all")]
         All,
     }
     impl AsRef<str> for EnableIncludeWhitespace {
@@ -41,11 +41,11 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum GetElementByRelationRelation {
-        #[serde(rename = "PopoverTarget")]
+        #[deser(rename = "PopoverTarget")]
         PopoverTarget,
-        #[serde(rename = "InterestTarget")]
+        #[deser(rename = "InterestTarget")]
         InterestTarget,
-        #[serde(rename = "CommandFor")]
+        #[deser(rename = "CommandFor")]
         CommandFor,
     }
     impl AsRef<str> for GetElementByRelationRelation {
@@ -82,7 +82,7 @@ pub mod types {
 
     /// Unique identifier for a CSS stylesheet.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct StyleSheetId(pub String);
 
     impl StyleSheetId {
@@ -139,7 +139,7 @@ pub mod types {
 
     /// Backend node with a friendly name.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BackendNode {
         /// `Node`'s nodeType.
         pub node_type: i64,
@@ -149,7 +149,8 @@ pub mod types {
     }
 
     /// Pseudo element type.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum PseudoType {
         FirstLine,
@@ -289,17 +290,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for PseudoType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for PseudoType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for PseudoType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -307,7 +297,8 @@ pub mod types {
     }
 
     /// Shadow root type.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ShadowRootType {
         UserAgent,
@@ -336,17 +327,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ShadowRootType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ShadowRootType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ShadowRootType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -354,7 +334,8 @@ pub mod types {
     }
 
     /// Document compatibility mode.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum CompatibilityMode {
         QuirksMode,
@@ -383,17 +364,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for CompatibilityMode {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for CompatibilityMode {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for CompatibilityMode {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -401,7 +371,8 @@ pub mod types {
     }
 
     /// ContainerSelector physical axes
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum PhysicalAxes {
         Horizontal,
@@ -430,17 +401,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for PhysicalAxes {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for PhysicalAxes {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for PhysicalAxes {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -448,7 +408,8 @@ pub mod types {
     }
 
     /// ContainerSelector logical axes
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum LogicalAxes {
         Inline,
@@ -477,17 +438,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for LogicalAxes {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for LogicalAxes {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for LogicalAxes {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -495,7 +445,8 @@ pub mod types {
     }
 
     /// Physical scroll orientation
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ScrollOrientation {
         Horizontal,
@@ -521,17 +472,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ScrollOrientation {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ScrollOrientation {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ScrollOrientation {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -540,12 +480,12 @@ pub mod types {
 
     /// DOM interaction is implemented in terms of mirror objects that represent the actual DOM nodes. DOMNode is a base node mirror type.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Node {
         /// Node identifier that is passed into the rest of the DOM messages as the `nodeId`. Backend will only push node with given `id` once. It is aware of all requested nodes and will only fire DOM events for nodes known to the client.
         pub node_id: NodeId,
         /// The id of the parent node if any.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub parent_id: Option<NodeId>,
         /// The BackendNodeId for this node.
         pub backend_node_id: BackendNodeId,
@@ -558,93 +498,93 @@ pub mod types {
         /// `Node`'s nodeValue.
         pub node_value: String,
         /// Child count for `Container` nodes.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub child_node_count: Option<i64>,
         /// Child nodes of this node when requested with children.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub children: Option<Vec<Node>>,
         /// Attributes of the `Element` node in the form of flat array `\[name1, value1, name2, value2\]`.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub attributes: Option<Vec<String>>,
         /// Document URL that `Document` or `FrameOwner` node points to.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "documentURL")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "documentURL")]
         pub document_url: Option<String>,
         /// Base URL that `Document` or `FrameOwner` node uses for URL completion.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "baseURL")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "baseURL")]
         pub base_url: Option<String>,
         /// `DocumentType`'s publicId.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub public_id: Option<String>,
         /// `DocumentType`'s systemId.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub system_id: Option<String>,
         /// `DocumentType`'s internalSubset.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub internal_subset: Option<String>,
         /// `Document`'s XML version in case of XML documents.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub xml_version: Option<String>,
         /// `Attr`'s name.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub name: Option<String>,
         /// `Attr`'s value.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub value: Option<String>,
         /// Pseudo element type for this node.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub pseudo_type: Option<PseudoType>,
         /// Pseudo element identifier for this node. Only present if there is a valid pseudoType.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub pseudo_identifier: Option<String>,
         /// Shadow root type.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub shadow_root_type: Option<ShadowRootType>,
         /// Frame ID for frame owner elements.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub frame_id: Option<page::types::FrameId>,
         /// Content document for frame owner elements.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub content_document: Option<Box<Node>>,
         /// Shadow root list for given element host.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub shadow_roots: Option<Vec<Node>>,
         /// Content document fragment for template elements.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub template_content: Option<Box<Node>>,
         /// Pseudo elements associated with this node.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub pseudo_elements: Option<Vec<Node>>,
         /// Deprecated, as the HTML Imports API has been removed (crbug.com/937746). This property used to return the imported document for the HTMLImport links. The property is always undefined now.
         #[deprecated]
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub imported_document: Option<Box<Node>>,
         /// Distributed nodes for given insertion point.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub distributed_nodes: Option<Vec<BackendNode>>,
         /// Whether the node is SVG.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "isSVG")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "isSVG")]
         pub is_svg: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub compatibility_mode: Option<CompatibilityMode>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub assigned_slot: Option<BackendNode>,
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub is_scrollable: Option<bool>,
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub affected_by_starting_styles: Option<bool>,
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub adopted_style_sheets: Option<Vec<StyleSheetId>>,
     }
 
     /// A structure to hold the top-level node of a detached tree and an array of its retained descendants.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DetachedElementInfo {
         pub tree_node: Node,
         pub retained_node_ids: Vec<NodeId>,
@@ -652,7 +592,7 @@ pub mod types {
 
     /// A structure holding an RGBA color.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RGBA {
         /// The red component, in the \[0-255\] range.
         pub r: i64,
@@ -661,7 +601,7 @@ pub mod types {
         /// The blue component, in the \[0-255\] range.
         pub b: i64,
         /// The alpha component, in the \[0-1\] range (default: 1).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub a: Option<f64>,
     }
 
@@ -670,7 +610,7 @@ pub mod types {
 
     /// Box model.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BoxModel {
         /// Content box
         pub content: Quad,
@@ -685,25 +625,25 @@ pub mod types {
         /// Node height
         pub height: i64,
         /// Shape outside coordinates
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub shape_outside: Option<ShapeOutsideInfo>,
     }
 
     /// CSS Shape Outside details.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ShapeOutsideInfo {
         /// Shape bounds
         pub bounds: Quad,
         /// Shape coordinate details
-        pub shape: Vec<serde_json::Value>,
+        pub shape: Vec<deser_value::Value>,
         /// Margin shape bounds
-        pub margin_shape: Vec<serde_json::Value>,
+        pub margin_shape: Vec<deser_value::Value>,
     }
 
     /// Rectangle.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Rect {
         /// X coordinate
         pub x: f64,
@@ -716,7 +656,7 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CSSComputedStyleProperty {
         /// Computed style property name.
         pub name: String,
@@ -732,70 +672,70 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CollectClassNamesFromSubtreeResponse {
         /// Class name list.
         pub class_names: Vec<String>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CopyToResponse {
         /// Id of the node clone.
         pub node_id: types::NodeId,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DescribeNodeResponse {
         /// Node description.
         pub node: types::Node,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetAttributesResponse {
         /// An interleaved array of node attribute names and values.
         pub attributes: Vec<String>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetBoxModelResponse {
         /// Box model for the node.
         pub model: types::BoxModel,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetContentQuadsResponse {
         /// Quads that describe node layout relative to viewport.
         pub quads: Vec<types::Quad>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetDocumentResponse {
         /// Resulting node.
         pub root: types::Node,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetFlattenedDocumentResponse {
         /// Resulting node.
         pub nodes: Vec<types::Node>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetNodesForSubtreeByStyleResponse {
         /// Resulting nodes.
         pub node_ids: Vec<types::NodeId>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetNodeForLocationResponse {
         /// Resulting node.
         pub backend_node_id: types::BackendNodeId,
@@ -806,36 +746,36 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetOuterHtmlResponse {
         /// Outer HTML markup.
-        #[serde(rename = "outerHTML")]
+        #[deser(rename = "outerHTML")]
         pub outer_html: String,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetRelayoutBoundaryResponse {
         /// Relayout boundary node id for the given node.
         pub node_id: types::NodeId,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetSearchResultsResponse {
         /// Ids of the search result nodes.
         pub node_ids: Vec<types::NodeId>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct MoveToResponse {
         /// New id of the moved node.
         pub node_id: types::NodeId,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PerformSearchResponse {
         /// Unique search session identifier.
         pub search_id: String,
@@ -844,90 +784,90 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PushNodeByPathToFrontendResponse {
         /// Id of the node for given path.
         pub node_id: types::NodeId,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PushNodesByBackendIdsToFrontendResponse {
         /// The array of ids of pushed nodes that correspond to the backend ids specified in backendNodeIds.
         pub node_ids: Vec<types::NodeId>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct QuerySelectorResponse {
         /// Query selector result.
         pub node_id: types::NodeId,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct QuerySelectorAllResponse {
         /// Query selector result.
         pub node_ids: Vec<types::NodeId>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetTopLayerElementsResponse {
         /// NodeIds of top layer elements
         pub node_ids: Vec<types::NodeId>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetElementByRelationResponse {
         /// NodeId of the element matching the queried relation.
         pub node_id: types::NodeId,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestNodeResponse {
         /// Node id for given object.
         pub node_id: types::NodeId,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ResolveNodeResponse {
         /// JavaScript object wrapper for given node.
         pub object: runtime::types::RemoteObject,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetNodeStackTracesResponse {
         /// Creation stack trace, if available.
         pub creation: Option<runtime::types::StackTrace>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetFileInfoResponse {
         pub path: String,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetDetachedDomNodesResponse {
         /// The list of detached nodes
         pub detached_nodes: Vec<types::DetachedElementInfo>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetNodeNameResponse {
         /// New node's id.
         pub node_id: types::NodeId,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetFrameOwnerResponse {
         /// Resulting node.
         pub backend_node_id: types::BackendNodeId,
@@ -936,28 +876,28 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetContainerForNodeResponse {
         /// The container node for the given node, or null if not found.
         pub node_id: Option<types::NodeId>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetQueryingDescendantsForContainerResponse {
         /// Descendant nodes with container queries against the given container.
         pub node_ids: Vec<types::NodeId>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetAnchorElementResponse {
         /// The anchor element of the given anchor query.
         pub node_id: types::NodeId,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ForceShowPopoverResponse {
         /// List of popovers that were closed in order to respect popover stacking order.
         pub node_ids: Vec<types::NodeId>,
@@ -974,7 +914,7 @@ pub mod methods {
     /// Collects class names for the node with given id and all of it's child nodes.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CollectClassNamesFromSubtree {
         /// Id of the node to collect class names.
         pub node_id: types::NodeId,
@@ -999,14 +939,14 @@ pub mod methods {
     /// Creates a deep copy of the specified node and places it into the target container before the given anchor.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CopyTo {
         /// Id of the node to copy.
         pub node_id: types::NodeId,
         /// Id of the element to drop the copy into.
         pub target_node_id: types::NodeId,
         /// Drop the copy before this node (if absent, the copy becomes the last child of `targetNodeId`).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub insert_before_node_id: Option<types::NodeId>,
     }
 
@@ -1035,22 +975,22 @@ pub mod methods {
 
     /// Describes node given its id, does not require domain to be enabled. Does not start tracking any objects, can be used for automation.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DescribeNode {
         /// Identifier of the node.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub node_id: Option<types::NodeId>,
         /// Identifier of the backend node.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub backend_node_id: Option<types::BackendNodeId>,
         /// JavaScript object id of the node wrapper.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub object_id: Option<runtime::types::RemoteObjectId>,
         /// The maximum depth at which children should be retrieved, defaults to 1. Use -1 for the entire subtree or provide an integer larger than 0.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub depth: Option<i64>,
         /// Whether or not iframes and shadow roots should be traversed when returning the subtree (default is false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub pierce: Option<bool>,
     }
 
@@ -1101,19 +1041,19 @@ pub mod methods {
 
     /// Scrolls the specified rect of the given node into view if not already visible. Note: exactly one between nodeId, backendNodeId and objectId should be passed to identify the node.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ScrollIntoViewIfNeeded {
         /// Identifier of the node.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub node_id: Option<types::NodeId>,
         /// Identifier of the backend node.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub backend_node_id: Option<types::BackendNodeId>,
         /// JavaScript object id of the node wrapper.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub object_id: Option<runtime::types::RemoteObjectId>,
         /// The rect to be scrolled into view, relative to the node's border box, in CSS pixels. When omitted, center of the node will be used, similar to Element.scrollIntoView.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub rect: Option<types::Rect>,
     }
 
@@ -1158,7 +1098,7 @@ pub mod methods {
 
     /// Disables DOM agent for the given page.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -1180,7 +1120,7 @@ pub mod methods {
     /// Discards search results from the session with the given id. `getSearchResults` should no longer be called for that search.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DiscardSearchResults {
         /// Unique search session identifier.
         pub search_id: String,
@@ -1204,11 +1144,11 @@ pub mod methods {
 
     /// Enables DOM agent for the given page.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
         /// Whether to include whitespaces in the children array of returned Nodes.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub include_whitespace: Option<types::EnableIncludeWhitespace>,
     }
 
@@ -1235,16 +1175,16 @@ pub mod methods {
 
     /// Focuses the given element.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Focus {
         /// Identifier of the node.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub node_id: Option<types::NodeId>,
         /// Identifier of the backend node.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub backend_node_id: Option<types::BackendNodeId>,
         /// JavaScript object id of the node wrapper.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub object_id: Option<runtime::types::RemoteObjectId>,
     }
 
@@ -1283,7 +1223,7 @@ pub mod methods {
 
     /// Returns attributes for the specified node.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetAttributes {
         /// Id of the node to retrieve attributes for.
         pub node_id: types::NodeId,
@@ -1307,16 +1247,16 @@ pub mod methods {
 
     /// Returns boxes for the given node.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetBoxModel {
         /// Identifier of the node.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub node_id: Option<types::NodeId>,
         /// Identifier of the backend node.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub backend_node_id: Option<types::BackendNodeId>,
         /// JavaScript object id of the node wrapper.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub object_id: Option<runtime::types::RemoteObjectId>,
     }
 
@@ -1356,16 +1296,16 @@ pub mod methods {
     /// Returns quads that describe node position on the page. This method might return multiple quads for inline nodes.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetContentQuads {
         /// Identifier of the node.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub node_id: Option<types::NodeId>,
         /// Identifier of the backend node.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub backend_node_id: Option<types::BackendNodeId>,
         /// JavaScript object id of the node wrapper.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub object_id: Option<runtime::types::RemoteObjectId>,
     }
 
@@ -1404,13 +1344,13 @@ pub mod methods {
 
     /// Returns the root DOM node (and optionally the subtree) to the caller. Implicitly enables the DOM domain events for the current target.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetDocument {
         /// The maximum depth at which children should be retrieved, defaults to 1. Use -1 for the entire subtree or provide an integer larger than 0.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub depth: Option<i64>,
         /// Whether or not iframes and shadow roots should be traversed when returning the subtree (default is false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub pierce: Option<bool>,
     }
 
@@ -1444,13 +1384,13 @@ pub mod methods {
     /// Returns the root DOM node (and optionally the subtree) to the caller. Deprecated, as it is not designed to work well with the rest of the DOM agent. Use DOMSnapshot.captureSnapshot instead.
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetFlattenedDocument {
         /// The maximum depth at which children should be retrieved, defaults to 1. Use -1 for the entire subtree or provide an integer larger than 0.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub depth: Option<i64>,
         /// Whether or not iframes and shadow roots should be traversed when returning the subtree (default is false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub pierce: Option<bool>,
     }
 
@@ -1484,14 +1424,14 @@ pub mod methods {
     /// Finds nodes with a given computed style in a subtree.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetNodesForSubtreeByStyle {
         /// Node ID pointing to the root of a subtree.
         pub node_id: types::NodeId,
         /// The style to filter nodes by (includes nodes if any of properties matches).
         pub computed_styles: Vec<types::CSSComputedStyleProperty>,
         /// Whether or not iframes and shadow roots in the same target should be traversed when returning the results (default is false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub pierce: Option<bool>,
     }
 
@@ -1520,18 +1460,18 @@ pub mod methods {
 
     /// Returns node id at given location. Depending on whether DOM domain is enabled, nodeId is either returned or not.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetNodeForLocation {
         /// X coordinate.
         pub x: i64,
         /// Y coordinate.
         pub y: i64,
         /// False to skip to the nearest non-UA shadow root ancestor (default: false).
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "includeUserAgentShadowDOM")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "includeUserAgentShadowDOM")]
         pub include_user_agent_shadow_dom: Option<bool>,
         /// Whether to ignore pointer-events: none on elements and hit test them.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub ignore_pointer_events_none: Option<bool>,
     }
 
@@ -1566,21 +1506,21 @@ pub mod methods {
 
     /// Returns node's HTML markup.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetOuterHtml {
         /// Identifier of the node.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub node_id: Option<types::NodeId>,
         /// Identifier of the backend node.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub backend_node_id: Option<types::BackendNodeId>,
         /// JavaScript object id of the node wrapper.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub object_id: Option<runtime::types::RemoteObjectId>,
         /// Include all shadow roots. Equals to false if not specified.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "includeShadowDOM")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "includeShadowDOM")]
         pub include_shadow_dom: Option<bool>,
     }
 
@@ -1626,7 +1566,7 @@ pub mod methods {
     /// Returns the id of the nearest ancestor that is a relayout boundary.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetRelayoutBoundary {
         /// Id of the node.
         pub node_id: types::NodeId,
@@ -1651,7 +1591,7 @@ pub mod methods {
     /// Returns search results from given `fromIndex` to given `toIndex` from the search with the given identifier.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetSearchResults {
         /// Unique search session identifier.
         pub search_id: String,
@@ -1682,7 +1622,7 @@ pub mod methods {
     /// Hides any highlight.
     /// Redirected by CDP to the `Overlay` domain.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct HideHighlight {
     }
 
@@ -1704,7 +1644,7 @@ pub mod methods {
     /// Highlights DOM node.
     /// Redirected by CDP to the `Overlay` domain.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct HighlightNode {
     }
 
@@ -1726,7 +1666,7 @@ pub mod methods {
     /// Highlights given rectangle.
     /// Redirected by CDP to the `Overlay` domain.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct HighlightRect {
     }
 
@@ -1748,7 +1688,7 @@ pub mod methods {
     /// Marks last undoable state.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct MarkUndoableState {
     }
 
@@ -1769,14 +1709,14 @@ pub mod methods {
 
     /// Moves node into the new container, places it before the given anchor.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct MoveTo {
         /// Id of the node to move.
         pub node_id: types::NodeId,
         /// Id of the element to drop the moved node into.
         pub target_node_id: types::NodeId,
         /// Drop node before this one (if absent, the moved node becomes the last child of `targetNodeId`).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub insert_before_node_id: Option<types::NodeId>,
     }
 
@@ -1806,13 +1746,13 @@ pub mod methods {
     /// Searches for a given string in the DOM tree. Use `getSearchResults` to access search results or `cancelSearch` to end this search session.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PerformSearch {
         /// Plain text or query selector or XPath search query.
         pub query: String,
         /// True to search in user agent shadow DOM.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "includeUserAgentShadowDOM")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "includeUserAgentShadowDOM")]
         pub include_user_agent_shadow_dom: Option<bool>,
     }
 
@@ -1841,7 +1781,7 @@ pub mod methods {
     /// Requests that the node is sent to the caller given its path. // FIXME, use XPath
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PushNodeByPathToFrontend {
         /// Path to node in the proprietary format.
         pub path: String,
@@ -1866,7 +1806,7 @@ pub mod methods {
     /// Requests that a batch of nodes is sent to the caller given their backend node ids.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PushNodesByBackendIdsToFrontend {
         /// The array of backend node ids.
         pub backend_node_ids: Vec<types::BackendNodeId>,
@@ -1890,7 +1830,7 @@ pub mod methods {
 
     /// Executes `querySelector` on a given node.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct QuerySelector {
         /// Id of the node to query upon.
         pub node_id: types::NodeId,
@@ -1917,7 +1857,7 @@ pub mod methods {
 
     /// Executes `querySelectorAll` on a given node.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct QuerySelectorAll {
         /// Id of the node to query upon.
         pub node_id: types::NodeId,
@@ -1945,7 +1885,7 @@ pub mod methods {
     /// Returns NodeIds of current top layer elements. Top layer is rendered closest to the user within a viewport, therefore its elements always appear on top of all other content.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetTopLayerElements {
     }
 
@@ -1967,7 +1907,7 @@ pub mod methods {
     /// Returns the NodeId of the matched element according to certain relations.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetElementByRelation {
         /// Id of the node from which to query the relation.
         pub node_id: types::NodeId,
@@ -1995,7 +1935,7 @@ pub mod methods {
     /// Re-does the last undone action.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Redo {
     }
 
@@ -2016,7 +1956,7 @@ pub mod methods {
 
     /// Removes attribute with given name from an element with given id.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoveAttribute {
         /// Id of the element to remove attribute from.
         pub node_id: types::NodeId,
@@ -2043,7 +1983,7 @@ pub mod methods {
 
     /// Removes node with given id.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoveNode {
         /// Id of the node to remove.
         pub node_id: types::NodeId,
@@ -2067,15 +2007,15 @@ pub mod methods {
 
     /// Requests that children of the node with given id are returned to the caller in form of `setChildNodes` events where not only immediate children are retrieved, but all children down to the specified depth.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestChildNodes {
         /// Id of the node to get children for.
         pub node_id: types::NodeId,
         /// The maximum depth at which children should be retrieved, defaults to 1. Use -1 for the entire subtree or provide an integer larger than 0.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub depth: Option<i64>,
         /// Whether or not iframes and shadow roots should be traversed when returning the sub-tree (default is false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub pierce: Option<bool>,
     }
 
@@ -2109,7 +2049,7 @@ pub mod methods {
 
     /// Requests that the node is sent to the caller given the JavaScript node object reference. All nodes that form the path from the node to the root are also sent to the client as a series of `setChildNodes` notifications.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RequestNode {
         /// JavaScript object id to convert into node.
         pub object_id: runtime::types::RemoteObjectId,
@@ -2133,19 +2073,19 @@ pub mod methods {
 
     /// Resolves the JavaScript node object for a given NodeId or BackendNodeId.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ResolveNode {
         /// Id of the node to resolve.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub node_id: Option<types::NodeId>,
         /// Backend identifier of the node to resolve.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub backend_node_id: Option<dom::types::BackendNodeId>,
         /// Symbolic group name that can be used to release multiple objects.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub object_group: Option<String>,
         /// Execution context in which to resolve the node.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub execution_context_id: Option<runtime::types::ExecutionContextId>,
     }
 
@@ -2190,7 +2130,7 @@ pub mod methods {
 
     /// Sets attribute for an element with given id.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetAttributeValue {
         /// Id of the element to set attribute for.
         pub node_id: types::NodeId,
@@ -2220,14 +2160,14 @@ pub mod methods {
 
     /// Sets attributes on element with given id. This method is useful when user edits some existing attribute value and types in several attribute name/value pairs.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetAttributesAsText {
         /// Id of the element to set attributes for.
         pub node_id: types::NodeId,
         /// Text with a number of attributes. Will parse this text using HTML parser.
         pub text: String,
         /// Attribute name to replace with new attributes derived from text in case text parsed successfully.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub name: Option<String>,
     }
 
@@ -2256,18 +2196,18 @@ pub mod methods {
 
     /// Sets files for the given file input element.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetFileInputFiles {
         /// Array of file paths to set.
         pub files: Vec<String>,
         /// Identifier of the node.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub node_id: Option<types::NodeId>,
         /// Identifier of the backend node.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub backend_node_id: Option<types::BackendNodeId>,
         /// JavaScript object id of the node wrapper.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub object_id: Option<runtime::types::RemoteObjectId>,
     }
 
@@ -2308,7 +2248,7 @@ pub mod methods {
     /// Sets if stack traces should be captured for Nodes. See `Node.getNodeStackTraces`. Default is disabled.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetNodeStackTracesEnabled {
         /// Enable or disable.
         pub enable: bool,
@@ -2333,7 +2273,7 @@ pub mod methods {
     /// Gets stack traces associated with a Node. As of now, only provides stack trace for Node creation.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetNodeStackTraces {
         /// Id of the node to get stack traces for.
         pub node_id: types::NodeId,
@@ -2358,7 +2298,7 @@ pub mod methods {
     /// Returns file information for the given File wrapper.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetFileInfo {
         /// JavaScript object id of the node wrapper.
         pub object_id: runtime::types::RemoteObjectId,
@@ -2383,7 +2323,7 @@ pub mod methods {
     /// Returns list of detached nodes
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetDetachedDomNodes {
     }
 
@@ -2405,7 +2345,7 @@ pub mod methods {
     /// Enables console to refer to the node with given id via $x (see Command Line API for more details $x functions).
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetInspectedNode {
         /// DOM node id to be accessible by means of $x command line API.
         pub node_id: types::NodeId,
@@ -2429,7 +2369,7 @@ pub mod methods {
 
     /// Sets node name for a node with given id.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetNodeName {
         /// Id of the node to set name for.
         pub node_id: types::NodeId,
@@ -2456,7 +2396,7 @@ pub mod methods {
 
     /// Sets node value for a node with given id.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetNodeValue {
         /// Id of the node to set value for.
         pub node_id: types::NodeId,
@@ -2483,12 +2423,12 @@ pub mod methods {
 
     /// Sets node HTML markup, returns new node id.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetOuterHtml {
         /// Id of the node to set markup for.
         pub node_id: types::NodeId,
         /// Outer HTML markup to set.
-        #[serde(rename = "outerHTML")]
+        #[deser(rename = "outerHTML")]
         pub outer_html: String,
     }
 
@@ -2512,7 +2452,7 @@ pub mod methods {
     /// Undoes the last performed action.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Undo {
     }
 
@@ -2534,7 +2474,7 @@ pub mod methods {
     /// Returns iframe node that owns iframe with the given domain.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetFrameOwner {
         pub frame_id: page::types::FrameId,
     }
@@ -2558,18 +2498,18 @@ pub mod methods {
     /// Returns the query container of the given node based on container query conditions: containerName, physical and logical axes, and whether it queries scroll-state or anchored elements. If no axes are provided and queriesScrollState is false, the style container is returned, which is the direct parent or the closest element with a matching container-name.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetContainerForNode {
         pub node_id: types::NodeId,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub container_name: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub physical_axes: Option<types::PhysicalAxes>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub logical_axes: Option<types::LogicalAxes>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub queries_scroll_state: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub queries_anchored: Option<bool>,
     }
 
@@ -2622,7 +2562,7 @@ pub mod methods {
     /// Returns the descendants of a container query container that have container queries against this container.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetQueryingDescendantsForContainer {
         /// Id of the container node to find querying descendants from.
         pub node_id: types::NodeId,
@@ -2647,12 +2587,12 @@ pub mod methods {
     /// Returns the target anchor element of the given anchor query according to <https://www.w3.org/TR/css-anchor-position-1/#target.>
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetAnchorElement {
         /// Id of the positioned element from which to find the anchor.
         pub node_id: types::NodeId,
         /// An optional anchor specifier, as defined in <https://www.w3.org/TR/css-anchor-position-1/#anchor-specifier.> If not provided, it will return the implicit anchor element for the given positioned element.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub anchor_specifier: Option<String>,
     }
 
@@ -2681,7 +2621,7 @@ pub mod methods {
     /// When enabling, this API force-opens the popover identified by nodeId and keeps it open until disabled.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ForceShowPopover {
         /// Id of the popover HTMLElement
         pub node_id: types::NodeId,
@@ -2715,7 +2655,7 @@ pub mod events {
 
     /// Fired when `Element`'s attribute is modified.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributeModified {
         /// Id of the node that has changed.
         pub node_id: types::NodeId,
@@ -2740,7 +2680,7 @@ pub mod events {
     /// Fired when `Element`'s adoptedStyleSheets are modified.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AdoptedStyleSheetsModified {
         /// Id of the node that has changed.
         pub node_id: types::NodeId,
@@ -2763,7 +2703,7 @@ pub mod events {
 
     /// Fired when `Element`'s attribute is removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributeRemoved {
         /// Id of the node that has changed.
         pub node_id: types::NodeId,
@@ -2785,7 +2725,7 @@ pub mod events {
 
     /// Mirrors `DOMCharacterDataModified` event.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CharacterDataModified {
         /// Id of the node that has changed.
         pub node_id: types::NodeId,
@@ -2807,7 +2747,7 @@ pub mod events {
 
     /// Fired when `Container`'s child node count has changed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ChildNodeCountUpdated {
         /// Id of the node that has changed.
         pub node_id: types::NodeId,
@@ -2829,7 +2769,7 @@ pub mod events {
 
     /// Mirrors `DOMNodeInserted` event.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ChildNodeInserted {
         /// Id of the node that has changed.
         pub parent_node_id: types::NodeId,
@@ -2853,7 +2793,7 @@ pub mod events {
 
     /// Mirrors `DOMNodeRemoved` event.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ChildNodeRemoved {
         /// Parent id.
         pub parent_node_id: types::NodeId,
@@ -2876,7 +2816,7 @@ pub mod events {
     /// Called when distribution is changed.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DistributedNodesUpdated {
         /// Insertion point where distributed nodes were updated.
         pub insertion_point_id: types::NodeId,
@@ -2898,7 +2838,7 @@ pub mod events {
 
     /// Fired when `Document` has been totally updated. Node ids are no longer valid.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DocumentUpdated {
     }
 
@@ -2917,7 +2857,7 @@ pub mod events {
     /// Fired when `Element`'s inline style is modified via a CSS property modification.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct InlineStyleInvalidated {
         /// Ids of the nodes for which the inline styles have been invalidated.
         pub node_ids: Vec<types::NodeId>,
@@ -2938,7 +2878,7 @@ pub mod events {
     /// Called when a pseudo element is added to an element.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PseudoElementAdded {
         /// Pseudo element's parent element id.
         pub parent_id: types::NodeId,
@@ -2961,7 +2901,7 @@ pub mod events {
     /// Called when top layer elements are changed.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TopLayerElementsUpdated {
     }
 
@@ -2980,7 +2920,7 @@ pub mod events {
     /// Fired when a node's scrollability state changes.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ScrollableFlagUpdated {
         /// The id of the node.
         pub node_id: dom::types::NodeId,
@@ -3003,7 +2943,7 @@ pub mod events {
     /// Fired when a node's starting styles changes.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AffectedByStartingStylesFlagUpdated {
         /// The id of the node.
         pub node_id: dom::types::NodeId,
@@ -3026,7 +2966,7 @@ pub mod events {
     /// Called when a pseudo element is removed from an element.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PseudoElementRemoved {
         /// Pseudo element's parent element id.
         pub parent_id: types::NodeId,
@@ -3048,7 +2988,7 @@ pub mod events {
 
     /// Fired when backend wants to provide client with the missing DOM structure. This happens upon most of the calls requesting node ids.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetChildNodes {
         /// Parent node id to populate with children.
         pub parent_id: types::NodeId,
@@ -3071,7 +3011,7 @@ pub mod events {
     /// Called when shadow root is popped from the element.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ShadowRootPopped {
         /// Host element id.
         pub host_id: types::NodeId,
@@ -3094,7 +3034,7 @@ pub mod events {
     /// Called when shadow root is pushed into the element.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ShadowRootPushed {
         /// Host element id.
         pub host_id: types::NodeId,
