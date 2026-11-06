@@ -10,11 +10,11 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum GetEncodedResponseEncoding {
-        #[serde(rename = "webp")]
+        #[deser(rename = "webp")]
         Webp,
-        #[serde(rename = "jpeg")]
+        #[deser(rename = "jpeg")]
         Jpeg,
-        #[serde(rename = "png")]
+        #[deser(rename = "png")]
         Png,
     }
     impl AsRef<str> for GetEncodedResponseEncoding {
@@ -45,7 +45,7 @@ pub mod types {
 
     /// Information about a cookie that is affected by an inspector issue.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AffectedCookie {
         /// The following three properties uniquely identify a cookie
         pub name: String,
@@ -55,22 +55,23 @@ pub mod types {
 
     /// Information about a request that is affected by an inspector issue.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AffectedRequest {
         /// The unique request id.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub request_id: Option<network::types::RequestId>,
         pub url: String,
     }
 
     /// Information about the frame affected by an inspector issue.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AffectedFrame {
         pub frame_id: page::types::FrameId,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum CookieExclusionReason {
         ExcludeSameSiteUnspecifiedTreatedAsLax,
@@ -117,24 +118,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for CookieExclusionReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for CookieExclusionReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for CookieExclusionReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum CookieWarningReason {
         WarnSameSiteUnspecifiedCrossSiteContext,
@@ -196,24 +187,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for CookieWarningReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for CookieWarningReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for CookieWarningReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum CookieOperation {
         SetCookie,
@@ -239,17 +220,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for CookieOperation {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for CookieOperation {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for CookieOperation {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -257,7 +227,8 @@ pub mod types {
     }
 
     /// Represents the category of insight that a cookie issue falls under.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum InsightType {
         GitHubResource,
@@ -286,17 +257,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for InsightType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for InsightType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for InsightType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -305,40 +265,41 @@ pub mod types {
 
     /// Information about the suggested solution to a cookie issue.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CookieIssueInsight {
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: InsightType,
         /// Link to table entry in third-party cookie migration readiness list.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub table_entry_url: Option<String>,
     }
 
     /// This information is currently necessary, as the front-end has a difficult time finding a specific cookie. With this, we can convey specific error information without the cookie.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CookieIssueDetails {
         /// If AffectedCookie is not set then rawCookieLine contains the raw Set-Cookie header string. This hints at a problem where the cookie line is syntactically or semantically malformed in a way that no valid cookie could be created.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub cookie: Option<AffectedCookie>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub raw_cookie_line: Option<String>,
         pub cookie_warning_reasons: Vec<CookieWarningReason>,
         pub cookie_exclusion_reasons: Vec<CookieExclusionReason>,
         /// Optionally identifies the site-for-cookies and the cookie url, which may be used by the front-end as additional context.
         pub operation: CookieOperation,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub site_for_cookies: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub cookie_url: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub request: Option<AffectedRequest>,
         /// The recommended solution to the issue.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub insight: Option<CookieIssueInsight>,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum MixedContentResolutionStatus {
         MixedContentBlocked,
@@ -367,24 +328,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for MixedContentResolutionStatus {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for MixedContentResolutionStatus {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for MixedContentResolutionStatus {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum MixedContentResourceType {
         AttributionSrc,
@@ -491,17 +442,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for MixedContentResourceType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for MixedContentResourceType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for MixedContentResourceType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -509,29 +449,30 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct MixedContentIssueDetails {
         /// The type of resource causing the mixed content issue (css, js, iframe, form,...). Marked as optional because it is mapped to from blink::mojom::RequestContextType, which will be replaced by network::mojom::RequestDestination
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub resource_type: Option<MixedContentResourceType>,
         /// The way the mixed content issue is being resolved.
         pub resolution_status: MixedContentResolutionStatus,
         /// The unsafe http url causing the mixed content issue.
-        #[serde(rename = "insecureURL")]
+        #[deser(rename = "insecureURL")]
         pub insecure_url: String,
         /// The url responsible for the call to an unsafe url.
-        #[serde(rename = "mainResourceURL")]
+        #[deser(rename = "mainResourceURL")]
         pub main_resource_url: String,
         /// The mixed content request. Does not always exist (e.g. for unsafe form submission urls).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub request: Option<AffectedRequest>,
         /// Optional because not every mixed content issue is necessarily linked to a frame.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub frame: Option<AffectedFrame>,
     }
 
     /// Enum indicating the reason a response has been blocked. These reasons are refinements of the net error BLOCKED_BY_RESPONSE.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum BlockedByResponseReason {
         CoepFrameResourceNeedsCoepHeader,
@@ -575,17 +516,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for BlockedByResponseReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for BlockedByResponseReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for BlockedByResponseReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -594,17 +524,18 @@ pub mod types {
 
     /// Details for a request that has been blocked with the BLOCKED_BY_RESPONSE code. Currently only used for COEP/COOP, but may be extended to include some CSP errors in the future.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BlockedByResponseIssueDetails {
         pub request: AffectedRequest,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub parent_frame: Option<AffectedFrame>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub blocked_frame: Option<AffectedFrame>,
         pub reason: BlockedByResponseReason,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum HeavyAdResolutionStatus {
         HeavyAdBlocked,
@@ -630,24 +561,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for HeavyAdResolutionStatus {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for HeavyAdResolutionStatus {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for HeavyAdResolutionStatus {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum HeavyAdReason {
         NetworkTotalLimit,
@@ -676,17 +597,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for HeavyAdReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for HeavyAdReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for HeavyAdReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -694,7 +604,7 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct HeavyAdIssueDetails {
         /// The resolution status, either blocking the content or warning.
         pub resolution: HeavyAdResolutionStatus,
@@ -704,7 +614,8 @@ pub mod types {
         pub frame: AffectedFrame,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ContentSecurityPolicyViolationType {
         KInlineViolation,
@@ -745,17 +656,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ContentSecurityPolicyViolationType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ContentSecurityPolicyViolationType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ContentSecurityPolicyViolationType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -763,9 +663,9 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SourceCodeLocation {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub script_id: Option<runtime::types::ScriptId>,
         pub url: String,
         pub line_number: i64,
@@ -773,25 +673,26 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ContentSecurityPolicyIssueDetails {
         /// The url not included in allowed sources.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "blockedURL")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "blockedURL")]
         pub blocked_url: Option<String>,
         /// Specific directive that is violated, causing the CSP issue.
         pub violated_directive: String,
         pub is_report_only: bool,
         pub content_security_policy_violation_type: ContentSecurityPolicyViolationType,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub frame_ancestor: Option<AffectedFrame>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub source_code_location: Option<SourceCodeLocation>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub violating_node_id: Option<dom::types::BackendNodeId>,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum SharedArrayBufferIssueType {
         TransferIssue,
@@ -817,17 +718,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for SharedArrayBufferIssueType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for SharedArrayBufferIssueType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for SharedArrayBufferIssueType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -836,23 +726,23 @@ pub mod types {
 
     /// Details for a issue arising from an SAB being instantiated in, or transferred to a context that is not cross-origin isolated.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SharedArrayBufferIssueDetails {
         pub source_code_location: SourceCodeLocation,
         pub is_warning: bool,
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: SharedArrayBufferIssueType,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LowTextContrastIssueDetails {
         pub violating_node_id: dom::types::BackendNodeId,
         pub violating_node_selector: String,
         pub contrast_ratio: f64,
-        #[serde(rename = "thresholdAA")]
+        #[deser(rename = "thresholdAA")]
         pub threshold_aa: f64,
-        #[serde(rename = "thresholdAAA")]
+        #[deser(rename = "thresholdAAA")]
         pub threshold_aaa: f64,
         pub font_size: String,
         pub font_weight: String,
@@ -860,23 +750,24 @@ pub mod types {
 
     /// Details for a CORS related issue, e.g. a warning or error related to CORS RFC1918 enforcement.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CorsIssueDetails {
         pub cors_error_status: network::types::CorsErrorStatus,
         pub is_warning: bool,
         pub request: AffectedRequest,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub location: Option<SourceCodeLocation>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub initiator_origin: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "resourceIPAddressSpace")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "resourceIPAddressSpace")]
         pub resource_ip_address_space: Option<network::types::IPAddressSpace>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub client_security_state: Option<network::types::ClientSecurityState>,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum AttributionReportingIssueType {
         PermissionPolicyDisabled,
@@ -959,24 +850,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for AttributionReportingIssueType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for AttributionReportingIssueType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for AttributionReportingIssueType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum SharedDictionaryError {
         UseErrorCrossOriginNoCorsRequest,
@@ -1071,24 +952,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for SharedDictionaryError {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for SharedDictionaryError {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for SharedDictionaryError {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum SRIMessageSignatureError {
         MissingSignatureHeader,
@@ -1171,24 +1042,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for SRIMessageSignatureError {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for SRIMessageSignatureError {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for SRIMessageSignatureError {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum UnencodedDigestError {
         MalformedDictionary,
@@ -1220,17 +1081,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for UnencodedDigestError {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for UnencodedDigestError {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for UnencodedDigestError {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1239,20 +1089,20 @@ pub mod types {
 
     /// Details for issues around "Attribution Reporting API" usage. Explainer: <https://github.com/WICG/attribution-reporting-api>
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingIssueDetails {
         pub violation_type: AttributionReportingIssueType,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub request: Option<AffectedRequest>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub violating_node_id: Option<dom::types::BackendNodeId>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub invalid_parameter: Option<String>,
     }
 
     /// Details for issues about documents in Quirks Mode or Limited Quirks Mode that affects page layouting.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct QuirksModeIssueDetails {
         /// If false, it means the document's mode is "quirks" instead of "limited-quirks".
         pub is_limited_quirks_mode: bool,
@@ -1264,22 +1114,22 @@ pub mod types {
 
     #[deprecated]
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct NavigatorUserAgentIssueDetails {
         pub url: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub location: Option<SourceCodeLocation>,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SharedDictionaryIssueDetails {
         pub shared_dictionary_error: SharedDictionaryError,
         pub request: AffectedRequest,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SRIMessageSignatureIssueDetails {
         pub error: SRIMessageSignatureError,
         pub signature_base: String,
@@ -1288,13 +1138,14 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct UnencodedDigestIssueDetails {
         pub error: UnencodedDigestError,
         pub request: AffectedRequest,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum GenericIssueErrorType {
         FormLabelForNameError,
@@ -1359,17 +1210,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for GenericIssueErrorType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for GenericIssueErrorType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for GenericIssueErrorType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1378,42 +1218,42 @@ pub mod types {
 
     /// Depending on the concrete errorType, different properties are set.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GenericIssueDetails {
         /// Issues with the same errorType are aggregated in the frontend.
         pub error_type: GenericIssueErrorType,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub frame_id: Option<page::types::FrameId>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub violating_node_id: Option<dom::types::BackendNodeId>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub violating_node_attribute: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub request: Option<AffectedRequest>,
     }
 
     /// This issue tracks information needed to print a deprecation message. <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/frame/third_party/blink/renderer/core/frame/deprecation/README.md>
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DeprecationIssueDetails {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub affected_frame: Option<AffectedFrame>,
         pub source_code_location: SourceCodeLocation,
         /// One of the deprecation names from third_party/blink/renderer/core/frame/deprecation/deprecation.json5
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: String,
     }
 
     /// This issue warns about sites in the redirect chain of a finished navigation that may be flagged as trackers and have their state cleared if they don't receive a user interaction. Note that in this context 'site' means eTLD+1. For example, if the URL `<https://example.test:80/bounce`> was in the redirect chain, the site reported would be `example.test`.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BounceTrackingIssueDetails {
         pub tracking_sites: Vec<String>,
     }
 
     /// This issue warns about third-party sites that are accessing cookies on the current page, and have been permitted due to having a global metadata grant. Note that in this context 'site' means eTLD+1. For example, if the URL `<https://example.test:80/web_page`> was accessing cookies, the site reported would be `example.test`.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CookieDeprecationMetadataIssueDetails {
         pub allowed_sites: Vec<String>,
         pub opt_out_percentage: f64,
@@ -1421,7 +1261,8 @@ pub mod types {
         pub operation: CookieOperation,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ClientHintIssueReason {
         MetaTagAllowListInvalidOrigin,
@@ -1447,17 +1288,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ClientHintIssueReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ClientHintIssueReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ClientHintIssueReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1465,13 +1295,14 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FederatedAuthRequestIssueDetails {
         pub federated_auth_request_issue_reason: FederatedAuthRequestIssueReason,
     }
 
     /// Represents the failure reason when a federated authentication reason fails. Should be updated alongside RequestIdTokenStatus in third_party/blink/public/mojom/devtools/inspector_issue.mojom to include all cases except for success.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum FederatedAuthRequestIssueReason {
         ShouldEmbargo,
@@ -1635,17 +1466,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for FederatedAuthRequestIssueReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for FederatedAuthRequestIssueReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for FederatedAuthRequestIssueReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1653,13 +1473,14 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FederatedAuthUserInfoRequestIssueDetails {
         pub federated_auth_user_info_request_issue_reason: FederatedAuthUserInfoRequestIssueReason,
     }
 
     /// Represents the failure reason when a getUserInfo() call fails. Should be updated alongside FederatedAuthUserInfoRequestResult in third_party/blink/public/mojom/devtools/inspector_issue.mojom.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum FederatedAuthUserInfoRequestIssueReason {
         NotSameOrigin,
@@ -1706,17 +1527,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for FederatedAuthUserInfoRequestIssueReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for FederatedAuthUserInfoRequestIssueReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for FederatedAuthUserInfoRequestIssueReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1725,24 +1535,25 @@ pub mod types {
 
     /// This issue tracks client hints related issues. It's used to deprecate old features, encourage the use of new ones, and provide general guidance.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClientHintIssueDetails {
         pub source_code_location: SourceCodeLocation,
         pub client_hint_issue_reason: ClientHintIssueReason,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FailedRequestInfo {
         /// The URL that failed to load.
         pub url: String,
         /// The failure message for the failed request.
         pub failure_message: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub request_id: Option<network::types::RequestId>,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum PartitioningBlobURLInfo {
         BlockedCrossPartitionFetching,
@@ -1768,17 +1579,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for PartitioningBlobURLInfo {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for PartitioningBlobURLInfo {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for PartitioningBlobURLInfo {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1786,16 +1586,17 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PartitioningBlobURLIssueDetails {
         /// The BlobURL that failed to load.
         pub url: String,
         /// Additional information about the Partitioning Blob URL issue.
-        #[serde(rename = "partitioningBlobURLInfo")]
+        #[deser(rename = "partitioningBlobURLInfo")]
         pub partitioning_blob_url_info: PartitioningBlobURLInfo,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ElementAccessibilityIssueReason {
         DisallowedSelectChild,
@@ -1833,17 +1634,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ElementAccessibilityIssueReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ElementAccessibilityIssueReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ElementAccessibilityIssueReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1852,14 +1642,15 @@ pub mod types {
 
     /// This issue warns about errors in the select or summary element content model.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ElementAccessibilityIssueDetails {
         pub node_id: dom::types::BackendNodeId,
         pub element_accessibility_issue_reason: ElementAccessibilityIssueReason,
         pub has_disallowed_attributes: bool,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum StyleSheetLoadingIssueReason {
         LateImportRule,
@@ -1885,17 +1676,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for StyleSheetLoadingIssueReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for StyleSheetLoadingIssueReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for StyleSheetLoadingIssueReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1904,18 +1684,19 @@ pub mod types {
 
     /// This issue warns when a referenced stylesheet couldn't be loaded.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StylesheetLoadingIssueDetails {
         /// Source code position that referenced the failing stylesheet.
         pub source_code_location: SourceCodeLocation,
         /// Reason why the stylesheet couldn't be loaded.
         pub style_sheet_loading_issue_reason: StyleSheetLoadingIssueReason,
         /// Contains additional info when the failure was due to a request.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub failed_request_info: Option<FailedRequestInfo>,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum PropertyRuleIssueReason {
         InvalidSyntax,
@@ -1947,17 +1728,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for PropertyRuleIssueReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for PropertyRuleIssueReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for PropertyRuleIssueReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1966,18 +1736,19 @@ pub mod types {
 
     /// This issue warns about errors in property rules that lead to property registrations being ignored.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PropertyRuleIssueDetails {
         /// Source code position of the property rule.
         pub source_code_location: SourceCodeLocation,
         /// Reason why the property rule was discarded.
         pub property_rule_issue_reason: PropertyRuleIssueReason,
         /// The value of the property rule property that failed to parse
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub property_value: Option<String>,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum UserReidentificationIssueType {
         BlockedFrameNavigation,
@@ -2006,17 +1777,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for UserReidentificationIssueType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for UserReidentificationIssueType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for UserReidentificationIssueType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -2025,19 +1785,20 @@ pub mod types {
 
     /// This issue warns about uses of APIs that may be considered misuse to re-identify users.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct UserReidentificationIssueDetails {
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: UserReidentificationIssueType,
         /// Applies to BlockedFrameNavigation and BlockedSubresource issue types.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub request: Option<AffectedRequest>,
         /// Applies to NoisedCanvasReadback issue type.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub source_code_location: Option<SourceCodeLocation>,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum PermissionElementIssueType {
         InvalidType,
@@ -2120,17 +1881,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for PermissionElementIssueType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for PermissionElementIssueType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for PermissionElementIssueType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -2139,35 +1889,36 @@ pub mod types {
 
     /// This issue warns about improper usage of the \<permission\> element.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PermissionElementIssueDetails {
         pub issue_type: PermissionElementIssueType,
         /// The value of the type attribute.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "type")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "type")]
         pub type_: Option<String>,
         /// The node ID of the \<permission\> element.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub node_id: Option<dom::types::BackendNodeId>,
         /// True if the issue is a warning, false if it is an error.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub is_warning: Option<bool>,
         /// Fields for message construction: Used for messages that reference a specific permission name
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub permission_name: Option<String>,
         /// Used for messages about occlusion
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub occluder_node_info: Option<String>,
         /// Used for messages about occluder's parent
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub occluder_parent_node_info: Option<String>,
         /// Used for messages about activation disabled reason
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub disable_reason: Option<String>,
     }
 
     /// A unique identifier for the type of issue. Each type may use one of the optional fields in InspectorIssueDetails to convey more specific information about the kind of issue.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum InspectorIssueCode {
         CookieIssue,
@@ -2268,17 +2019,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for InspectorIssueCode {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for InspectorIssueCode {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for InspectorIssueCode {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -2287,69 +2027,69 @@ pub mod types {
 
     /// This struct holds a list of optional fields with additional information specific to the kind of issue. When adding a new issue code, please also add a new optional field to this type.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct InspectorIssueDetails {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub cookie_issue_details: Option<CookieIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub mixed_content_issue_details: Option<MixedContentIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub blocked_by_response_issue_details: Option<BlockedByResponseIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub heavy_ad_issue_details: Option<HeavyAdIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub content_security_policy_issue_details: Option<ContentSecurityPolicyIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub shared_array_buffer_issue_details: Option<SharedArrayBufferIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub low_text_contrast_issue_details: Option<LowTextContrastIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub cors_issue_details: Option<CorsIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub attribution_reporting_issue_details: Option<AttributionReportingIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub quirks_mode_issue_details: Option<QuirksModeIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "partitioningBlobURLIssueDetails")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "partitioningBlobURLIssueDetails")]
         pub partitioning_blob_url_issue_details: Option<PartitioningBlobURLIssueDetails>,
         #[deprecated]
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub navigator_user_agent_issue_details: Option<NavigatorUserAgentIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub generic_issue_details: Option<GenericIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub deprecation_issue_details: Option<DeprecationIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub client_hint_issue_details: Option<ClientHintIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub federated_auth_request_issue_details: Option<FederatedAuthRequestIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub bounce_tracking_issue_details: Option<BounceTrackingIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub cookie_deprecation_metadata_issue_details: Option<CookieDeprecationMetadataIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub stylesheet_loading_issue_details: Option<StylesheetLoadingIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub property_rule_issue_details: Option<PropertyRuleIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub federated_auth_user_info_request_issue_details: Option<FederatedAuthUserInfoRequestIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub shared_dictionary_issue_details: Option<SharedDictionaryIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub element_accessibility_issue_details: Option<ElementAccessibilityIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub sri_message_signature_issue_details: Option<SRIMessageSignatureIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub unencoded_digest_issue_details: Option<UnencodedDigestIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub user_reidentification_issue_details: Option<UserReidentificationIssueDetails>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub permission_element_issue_details: Option<PermissionElementIssueDetails>,
     }
 
     /// A unique id for a DevTools inspector issue. Allows other entities (e.g. exceptions, CDP message, console messages, etc.) to reference an issue.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct IssueId(pub String);
 
     impl IssueId {
@@ -2406,12 +2146,12 @@ pub mod types {
 
     /// An inspector issue reported from the back-end.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct InspectorIssue {
         pub code: InspectorIssueCode,
         pub details: InspectorIssueDetails,
         /// A unique id for this issue. May be omitted if no other entity (e.g. exception, CDP message, etc.) is referencing this issue.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub issue_id: Option<IssueId>,
     }
 
@@ -2423,7 +2163,7 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetEncodedResponseResponse {
         /// The encoded body as a base64 string. Omitted if sizeOnly is true. (Encoded as a base64 string when passed over JSON)
         pub body: Option<String>,
@@ -2434,7 +2174,7 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CheckFormsIssuesResponse {
         pub form_issues: Vec<types::GenericIssueDetails>,
     }
@@ -2449,17 +2189,17 @@ pub mod methods {
 
     /// Returns the response body and size if it were re-encoded with the specified settings. Only applies to images.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetEncodedResponse {
         /// Identifier of the network request to get content for.
         pub request_id: network::types::RequestId,
         /// The encoding to use.
         pub encoding: types::GetEncodedResponseEncoding,
         /// The quality of the encoding (0-1). (defaults to 1)
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub quality: Option<f64>,
         /// Whether to only return the size information (defaults to false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub size_only: Option<bool>,
     }
 
@@ -2494,7 +2234,7 @@ pub mod methods {
 
     /// Disables issues domain, prevents further issues from being reported to the client.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -2515,7 +2255,7 @@ pub mod methods {
 
     /// Enables issues domain, sends the issues collected so far to the client by means of the `issueAdded` event.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
     }
 
@@ -2536,11 +2276,11 @@ pub mod methods {
 
     /// Runs the contrast check for the target page. Found issues are reported using Audits.issueAdded event.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CheckContrast {
         /// Whether to report WCAG AAA level issues. Default is false.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "reportAAA")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "reportAAA")]
         pub report_aaa: Option<bool>,
     }
 
@@ -2567,7 +2307,7 @@ pub mod methods {
 
     /// Runs the form issues check for the target page. Found issues are reported using Audits.issueAdded event.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CheckFormsIssues {
     }
 
@@ -2594,7 +2334,7 @@ pub mod events {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct IssueAdded {
         pub issue: types::InspectorIssue,
     }

@@ -11,9 +11,9 @@ pub mod types {
     /// Memory pressure level.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum PressureLevel {
-        #[serde(rename = "moderate")]
+        #[deser(rename = "moderate")]
         Moderate,
-        #[serde(rename = "critical")]
+        #[deser(rename = "critical")]
         Critical,
     }
     impl AsRef<str> for PressureLevel {
@@ -42,7 +42,7 @@ pub mod types {
 
     /// Heap profile sample.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SamplingProfileNode {
         /// Size of the sampled allocation.
         pub size: f64,
@@ -54,7 +54,7 @@ pub mod types {
 
     /// Array of heap profile samples.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SamplingProfile {
         pub samples: Vec<SamplingProfileNode>,
         pub modules: Vec<Module>,
@@ -62,7 +62,7 @@ pub mod types {
 
     /// Executable module information
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Module {
         /// Name of the module.
         pub name: String,
@@ -76,7 +76,7 @@ pub mod types {
 
     /// DOM object counter data.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DOMCounter {
         /// Object name. Note: object names should be presumed volatile and clients should not expect the returned names to be consistent across runs.
         pub name: String,
@@ -92,7 +92,7 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetDomCountersResponse {
         pub documents: i64,
         pub nodes: i64,
@@ -100,26 +100,26 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetDomCountersForLeakDetectionResponse {
         /// DOM object counters.
         pub counters: Vec<types::DOMCounter>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetAllTimeSamplingProfileResponse {
         pub profile: types::SamplingProfile,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetBrowserSamplingProfileResponse {
         pub profile: types::SamplingProfile,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetSamplingProfileResponse {
         pub profile: types::SamplingProfile,
     }
@@ -134,7 +134,7 @@ pub mod methods {
 
     /// Retruns current DOM object counters.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetDomCounters {
     }
 
@@ -155,7 +155,7 @@ pub mod methods {
 
     /// Retruns DOM object counters after preparing renderer for leak detection.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetDomCountersForLeakDetection {
     }
 
@@ -176,7 +176,7 @@ pub mod methods {
 
     /// Prepares for leak detection by terminating workers, stopping spellcheckers, dropping non-essential internal caches, running garbage collections, etc.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PrepareForLeakDetection {
     }
 
@@ -197,7 +197,7 @@ pub mod methods {
 
     /// Simulate OomIntervention by purging V8 memory.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ForciblyPurgeJavaScriptMemory {
     }
 
@@ -218,7 +218,7 @@ pub mod methods {
 
     /// Enable/disable suppressing memory pressure notifications in all processes.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetPressureNotificationsSuppressed {
         /// If true, memory pressure notifications will be suppressed.
         pub suppressed: bool,
@@ -242,7 +242,7 @@ pub mod methods {
 
     /// Simulate a memory pressure notification in all processes.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SimulatePressureNotification {
         /// Memory pressure level of the notification.
         pub level: types::PressureLevel,
@@ -266,13 +266,13 @@ pub mod methods {
 
     /// Start collecting native memory profile.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StartSampling {
         /// Average number of bytes between samples.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub sampling_interval: Option<i64>,
         /// Do not randomize intervals between samples.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub suppress_randomness: Option<bool>,
     }
 
@@ -305,7 +305,7 @@ pub mod methods {
 
     /// Stop collecting native memory profile.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StopSampling {
     }
 
@@ -326,7 +326,7 @@ pub mod methods {
 
     /// Retrieve native memory allocations profile collected since renderer process startup.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetAllTimeSamplingProfile {
     }
 
@@ -347,7 +347,7 @@ pub mod methods {
 
     /// Retrieve native memory allocations profile collected since browser process startup.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetBrowserSamplingProfile {
     }
 
@@ -368,7 +368,7 @@ pub mod methods {
 
     /// Retrieve native memory allocations profile collected since last `startSampling` call.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetSamplingProfile {
     }
 

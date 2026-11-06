@@ -10,7 +10,7 @@ pub mod methods {
 
     /// Disables inspector domain notifications.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -31,7 +31,7 @@ pub mod methods {
 
     /// Enables inspector domain notifications.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
     }
 
@@ -58,7 +58,7 @@ pub mod events {
 
     /// Fired when remote debugging connection is about to be terminated. Contains detach reason.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Detached {
         /// The reason why connection has been terminated.
         pub reason: String,
@@ -78,7 +78,7 @@ pub mod events {
 
     /// Fired when debugging target has crashed
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TargetCrashed {
     }
 
@@ -96,7 +96,7 @@ pub mod events {
 
     /// Fired when debugging target has reloaded after crash
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TargetReloadedAfterCrash {
     }
 
@@ -115,7 +115,7 @@ pub mod events {
     /// Fired on worker targets when main worker script and any imported scripts have been evaluated.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WorkerScriptLoaded {
     }
 

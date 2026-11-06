@@ -192,7 +192,7 @@ SHA-256, and caches the unpacked extension under
 | `src/cdp/pending.rs` | Sharded pending-request registry, absolute-deadline waiters, cancellation-safe cleanup. |
 | `src/cdp/subscriptions.rs` | Typed and raw event subscriptions, bounded per-subscriber queues, overflow accounting. |
 | `src/cdp/metrics.rs` | Bounded connection/command telemetry (`CdpMetricsRegistry`, `CdpTransportMetrics`). |
-| `src/cdp/bridge.rs` | Structural `serde_json` ↔ `miniserde::json` conversion at the boundary between the typed transport and the still-`miniserde`-based render/crawler payloads. |
+| `src/cdp/bridge.rs` | Structural `deser_value` ↔ `miniserde::json` conversion at the boundary between the typed transport and the still-`miniserde`-based render/crawler payloads. |
 | `src/cdp/testkit.rs` (test-only) | `FakePeer`: a real RFC 6455 server for transport tests, with no browser required. |
 | `crates/shadowdriver-cdp-codegen/` | Maintainer-only generator (`publish = false`); offline `generate`/`check`/`update`. See [CDP protocol generation](cdp-protocol.md) for upstream provenance. |
 | `crates/shadowdriver-cdp-protocol/` | Generated, runtime-neutral CDP bindings (`Method`, `Event`, `Sender`, `CdpError`) plus `src/generated/<domain>.rs` per CDP domain. |

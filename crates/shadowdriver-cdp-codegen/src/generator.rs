@@ -40,7 +40,7 @@ const GENERATED_ITEM_NAMES: &[&str] = &[
     "Sync",
     "Vec",
 ];
-const GENERATED_PATH_ROOTS: &[&str] = &["responses", "serde", "serde_json", "std", "types"];
+const GENERATED_PATH_ROOTS: &[&str] = &["deser", "deser_value", "responses", "std", "types"];
 
 /// Test-only single-module view of the emission: the module root followed by
 /// every domain wrapped in its own `pub mod <name> { ... }` block, in emission
@@ -79,7 +79,7 @@ fn generate_module_root(protocols: &[Protocol]) -> String {
     // helpers), so the mirror must not warn about itself. The `#[deprecated]`
     // markers still surface to crates that name these items.
     module_root.push_str("#![allow(dead_code, unused_imports, deprecated, clippy::all)]\n\n");
-    module_root.push_str("use serde::{Deserialize, Serialize};\n");
+    module_root.push_str("use deser::{Deserialize, Serialize};\n");
     module_root.push_str("use crate::Method;\n\n");
 
     if let Some(protocol) = protocols.first() {
@@ -121,7 +121,7 @@ fn generate_domain_bodies(protocols: &[Protocol]) -> Result<Vec<(String, String)
                 .get(&domain.domain)
                 .expect("every domain must have a reserved name")
                 .clone(),
-            serde_rename: false,
+            wire_rename: false,
         };
         let body = generate_domain(
             domain,
@@ -361,7 +361,7 @@ fn generate_domain(
                     .get(&format!("{}.{}", domain.domain, type_def.id))
                     .expect("every type must have a reserved name")
                     .clone(),
-                serde_rename: false,
+                wire_rename: false,
             };
             output.push_str(&generate_type(
                 type_def,
@@ -499,7 +499,10 @@ fn generate_type(
             })
             .collect::<Result<Vec<_>, _>>()?;
         if is_open {
-            output.push_str("        #[derive(Debug, Clone, PartialEq, Eq, Hash)]\n");
+            output.push_str(
+                "        #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]\n",
+            );
+            output.push_str("        #[deser(as = deser::adapters::DisplayFromStr)]\n");
             output.push_str("        #[non_exhaustive]\n");
         } else {
             output.push_str(
@@ -510,7 +513,7 @@ fn generate_type(
         for (variant, variant_name) in &variants {
             if !is_open {
                 output.push_str(&format!(
-                    "            #[serde(rename = {})]\n",
+                    "            #[deser(rename = {})]\n",
                     rust_string_literal(variant)
                 ));
             }
@@ -565,10 +568,6 @@ fn generate_type(
         output.push_str("            }\n");
         output.push_str("        }\n");
 
-        if is_open {
-            output.push_str(&generate_open_enum_serde(type_name));
-        }
-
         // Display impl delegates to AsRef<str>
         output.push_str(&format!(
             "        impl std::fmt::Display for {} {{\n",
@@ -593,7 +592,7 @@ fn generate_type(
             })
             .collect::<Result<Vec<_>, _>>()?;
         output.push_str("        #[derive(Debug, Clone, Serialize, Deserialize)]\n");
-        output.push_str("        #[serde(rename_all = \"camelCase\")]\n");
+        output.push_str("        #[deser(rename_all = \"camelCase\")]\n");
         output.push_str(&format!("        pub struct {} {{\n", type_name));
         for (prop, field_name) in fields {
             if let Some(desc) = &prop.description {
@@ -607,11 +606,11 @@ fn generate_type(
             }
             if prop.optional {
                 output
-                    .push_str("            #[serde(skip_serializing_if = \"Option::is_none\")]\n");
+                    .push_str("            #[deser(skip_serializing_if = Option::is_none)]\n");
             }
-            if field_name.serde_rename {
+            if field_name.wire_rename {
                 output.push_str(&format!(
-                    "            #[serde(rename = {})]\n",
+                    "            #[deser(rename = {})]\n",
                     rust_string_literal(&prop.name)
                 ));
             }
@@ -662,7 +661,7 @@ fn generate_type(
                 "integer" => "i64".to_string(),
                 "number" => "f64".to_string(),
                 "boolean" => "bool".to_string(),
-                "object" | "any" => "serde_json::Value".to_string(),
+                "object" | "any" => "deser_value::Value".to_string(),
                 "array" => {
                     let items = type_def.items.as_deref().ok_or_else(|| {
                         GeneratorError::InvalidArrayItems {
@@ -714,7 +713,7 @@ fn is_protocol_identifier(type_id: &str) -> bool {
 
 fn generate_identifier_newtype(type_name: &Identifier, rust_type: &str) -> String {
     let template = r#"#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
+#[deser(transparent)]
 pub struct {name}(pub {base});
 
 impl {name} {
@@ -876,7 +875,7 @@ fn generate_inline_type_ref(
                     reason: "missing generated inline enum name".to_string(),
                 })?
                 .clone(),
-            serde_rename: false,
+            wire_rename: false,
         };
         output.push_str(&generate_enum_definition(
             &type_name,
@@ -917,7 +916,10 @@ fn generate_enum_definition(
         .collect::<Result<Vec<_>, _>>()?;
     let mut output = String::new();
     if is_open {
-        output.push_str("        #[derive(Debug, Clone, PartialEq, Eq, Hash)]\n");
+        output.push_str(
+            "        #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]\n",
+        );
+        output.push_str("        #[deser(as = deser::adapters::DisplayFromStr)]\n");
         output.push_str("        #[non_exhaustive]\n");
     } else {
         output.push_str(
@@ -930,7 +932,7 @@ fn generate_enum_definition(
             output.push_str(&format!("            {variant},\n"));
         } else {
             output.push_str(&format!(
-                "            #[serde(rename = {})]\n            {variant},\n",
+                "            #[deser(rename = {})]\n            {variant},\n",
                 rust_string_literal(value)
             ));
         }
@@ -965,7 +967,7 @@ fn generate_response(
         .collect::<Result<Vec<_>, _>>()?;
 
     output.push_str("        #[derive(Debug, Clone, Deserialize)]\n");
-    output.push_str("        #[serde(rename_all = \"camelCase\")]\n");
+    output.push_str("        #[deser(rename_all = \"camelCase\")]\n");
     output.push_str(&format!("        pub struct {} {{\n", struct_name));
     for (ret, field_name) in fields {
         if let Some(desc) = &ret.description {
@@ -977,9 +979,9 @@ fn generate_response(
         if ret.deprecated {
             output.push_str("            #[deprecated]\n");
         }
-        if field_name.serde_rename {
+        if field_name.wire_rename {
             output.push_str(&format!(
-                "            #[serde(rename = {})]\n",
+                "            #[deser(rename = {})]\n",
                 rust_string_literal(&ret.name)
             ));
         }
@@ -1084,7 +1086,7 @@ fn generate_command(
     } else {
         output.push_str("        #[derive(Debug, Clone, Serialize)]\n");
     }
-    output.push_str("        #[serde(rename_all = \"camelCase\")]\n");
+    output.push_str("        #[deser(rename_all = \"camelCase\")]\n");
     output.push_str(&format!("        pub struct {} {{\n", struct_name));
 
     for (param, field_name) in &fields {
@@ -1098,11 +1100,11 @@ fn generate_command(
             output.push_str("            #[deprecated]\n");
         }
         if param.optional {
-            output.push_str("            #[serde(skip_serializing_if = \"Option::is_none\")]\n");
+            output.push_str("            #[deser(skip_serializing_if = Option::is_none)]\n");
         }
-        if field_name.serde_rename {
+        if field_name.wire_rename {
             output.push_str(&format!(
-                "            #[serde(rename = {})]\n",
+                "            #[deser(rename = {})]\n",
                 rust_string_literal(&param.name)
             ));
         }
@@ -1306,7 +1308,7 @@ fn generate_event(
         output.push_str("        #[deprecated]\n");
     }
     output.push_str("        #[derive(Debug, Clone, Deserialize)]\n");
-    output.push_str("        #[serde(rename_all = \"camelCase\")]\n");
+    output.push_str("        #[deser(rename_all = \"camelCase\")]\n");
     output.push_str(&format!("        pub struct {} {{\n", struct_name));
 
     for (param, field_name) in fields {
@@ -1319,9 +1321,9 @@ fn generate_event(
         if param.deprecated {
             output.push_str("            #[deprecated]\n");
         }
-        if field_name.serde_rename {
+        if field_name.wire_rename {
             output.push_str(&format!(
-                "            #[serde(rename = {})]\n",
+                "            #[deser(rename = {})]\n",
                 rust_string_literal(&param.name)
             ));
         }
@@ -1456,7 +1458,7 @@ fn type_ref_rust_type(
             "integer" => Ok("i64".to_string()),
             "number" => Ok("f64".to_string()),
             "boolean" => Ok("bool".to_string()),
-            "object" | "any" => Ok("serde_json::Value".to_string()),
+            "object" | "any" => Ok("deser_value::Value".to_string()),
             "array" => {
                 let items = items
                     .as_deref()
@@ -1552,19 +1554,10 @@ fn generate_enum_impls(
         "                    _ => Err(s.to_string()),\n"
     });
     output.push_str("                }\n            }\n        }\n");
-    if is_open {
-        output.push_str(&generate_open_enum_serde(type_name));
-    }
     output.push_str(&format!(
         "        impl std::fmt::Display for {type_name} {{\n            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{\n                f.write_str(self.as_ref())\n            }}\n        }}\n"
     ));
     output
-}
-
-fn generate_open_enum_serde(type_name: &Identifier) -> String {
-    format!(
-        "        impl Serialize for {type_name} {{\n            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {{\n                serializer.serialize_str(self.as_ref())\n            }}\n        }}\n        impl<'de> Deserialize<'de> for {type_name} {{\n            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {{\n                let value = String::deserialize(deserializer)?;\n                Ok(value.parse().expect(\"open enum parsing is infallible\"))\n            }}\n        }}\n"
-    )
 }
 
 fn item_namespace(name: impl Into<String>) -> IdentifierNamespace {

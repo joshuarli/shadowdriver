@@ -8,7 +8,8 @@ use super::*;
 pub mod types {
     use super::super::*;
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum LogEntrySource {
         Xml,
@@ -67,24 +68,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for LogEntrySource {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for LogEntrySource {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for LogEntrySource {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum LogEntryLevel {
         Verbose,
@@ -116,24 +107,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for LogEntryLevel {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for LogEntryLevel {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for LogEntryLevel {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum LogEntryCategory {
         Cors,
@@ -156,17 +137,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for LogEntryCategory {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for LogEntryCategory {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for LogEntryCategory {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -175,19 +145,19 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum ViolationSettingName {
-        #[serde(rename = "longTask")]
+        #[deser(rename = "longTask")]
         LongTask,
-        #[serde(rename = "longLayout")]
+        #[deser(rename = "longLayout")]
         LongLayout,
-        #[serde(rename = "blockedEvent")]
+        #[deser(rename = "blockedEvent")]
         BlockedEvent,
-        #[serde(rename = "blockedParser")]
+        #[deser(rename = "blockedParser")]
         BlockedParser,
-        #[serde(rename = "discouragedAPIUse")]
+        #[deser(rename = "discouragedAPIUse")]
         DiscouragedApiUse,
-        #[serde(rename = "handler")]
+        #[deser(rename = "handler")]
         Handler,
-        #[serde(rename = "recurringHandler")]
+        #[deser(rename = "recurringHandler")]
         RecurringHandler,
     }
     impl AsRef<str> for ViolationSettingName {
@@ -226,7 +196,7 @@ pub mod types {
 
     /// Log entry.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LogEntry {
         /// Log entry source.
         pub source: LogEntrySource,
@@ -234,33 +204,33 @@ pub mod types {
         pub level: LogEntryLevel,
         /// Logged text.
         pub text: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub category: Option<LogEntryCategory>,
         /// Timestamp when this entry was added.
         pub timestamp: runtime::types::Timestamp,
         /// URL of the resource if known.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub url: Option<String>,
         /// Line number in the resource.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub line_number: Option<i64>,
         /// JavaScript stack trace.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub stack_trace: Option<runtime::types::StackTrace>,
         /// Identifier of the network request associated with this entry.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub network_request_id: Option<network::types::RequestId>,
         /// Identifier of the worker associated with this entry.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub worker_id: Option<String>,
         /// Call arguments.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub args: Option<Vec<runtime::types::RemoteObject>>,
     }
 
     /// Violation configuration setting.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ViolationSetting {
         /// Violation type.
         pub name: ViolationSettingName,
@@ -277,7 +247,7 @@ pub mod methods {
 
     /// Clears the log.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Clear {
     }
 
@@ -298,7 +268,7 @@ pub mod methods {
 
     /// Disables log domain, prevents further log entries from being reported to the client.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -319,7 +289,7 @@ pub mod methods {
 
     /// Enables log domain, sends the entries collected so far to the client by means of the `entryAdded` notification.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
     }
 
@@ -340,7 +310,7 @@ pub mod methods {
 
     /// start violation reporting.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StartViolationsReport {
         /// Configuration for violations.
         pub config: Vec<types::ViolationSetting>,
@@ -364,7 +334,7 @@ pub mod methods {
 
     /// Stop violation reporting.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StopViolationsReport {
     }
 
@@ -392,7 +362,7 @@ pub mod events {
 
     /// Issued when new message was logged.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct EntryAdded {
         /// The entry.
         pub entry: types::LogEntry,

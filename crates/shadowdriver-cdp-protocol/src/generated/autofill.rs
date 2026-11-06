@@ -9,7 +9,7 @@ pub mod types {
     use super::super::*;
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CreditCard {
         /// 16-digit credit card number.
         pub number: String,
@@ -24,7 +24,7 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddressField {
         /// address field name, for example GIVEN_NAME. The full list of supported field names: <https://source.chromium.org/chromium/chromium/src/+/main:components/autofill/core/browser/field_types.cc;l=38>
         pub name: String,
@@ -34,13 +34,13 @@ pub mod types {
 
     /// A list of address fields.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddressFields {
         pub fields: Vec<AddressField>,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Address {
         /// fields and values defining an address.
         pub fields: Vec<AddressField>,
@@ -48,14 +48,15 @@ pub mod types {
 
     /// Defines how an address can be displayed like in chrome://settings/addresses. Address UI is a two dimensional array, each inner array is an "address information line", and when rendered in a UI surface should be displayed as such. The following address UI for instance: \[\[{name: "GIVE_NAME", value: "Jon"}, {name: "FAMILY_NAME", value: "Doe"}\], \[{name: "CITY", value: "Munich"}, {name: "ZIP", value: "81456"}\]\] should allow the receiver to render: Jon Doe Munich 81456
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddressUI {
         /// A two dimension array containing the representation of values from an address profile.
         pub address_fields: Vec<AddressFields>,
     }
 
     /// Specified whether a filled field was done so by using the html autocomplete attribute or autofill heuristics.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum FillingStrategy {
         AutocompleteAttribute,
@@ -81,17 +82,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for FillingStrategy {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for FillingStrategy {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for FillingStrategy {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -99,7 +89,7 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FilledField {
         /// The type of the field, e.g text, password etc.
         pub html_type: String,
@@ -128,18 +118,18 @@ pub mod methods {
 
     /// Trigger autofill on a form identified by the fieldId. If the field and related form cannot be autofilled, returns an error.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Trigger {
         /// Identifies a field that serves as an anchor for autofill.
         pub field_id: dom::types::BackendNodeId,
         /// Identifies the frame that field belongs to.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub frame_id: Option<page::types::FrameId>,
         /// Credit card information to fill out the form. Credit card data is not saved. Mutually exclusive with `address`.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub card: Option<types::CreditCard>,
         /// Address to fill out the form. Address data is not saved. Mutually exclusive with `card`.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub address: Option<types::Address>,
     }
 
@@ -179,7 +169,7 @@ pub mod methods {
 
     /// Set addresses so that developers can verify their forms implementation.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetAddresses {
         pub addresses: Vec<types::Address>,
     }
@@ -202,7 +192,7 @@ pub mod methods {
 
     /// Disables autofill domain notifications.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -223,7 +213,7 @@ pub mod methods {
 
     /// Enables autofill domain notifications.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
     }
 
@@ -251,7 +241,7 @@ pub mod events {
 
     /// Emitted when an address form is filled.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddressFormFilled {
         /// Information about the fields that were filled
         pub filled_fields: Vec<types::FilledField>,

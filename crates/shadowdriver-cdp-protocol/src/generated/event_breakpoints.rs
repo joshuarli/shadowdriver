@@ -10,7 +10,7 @@ pub mod methods {
 
     /// Sets breakpoint on particular native event.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetInstrumentationBreakpoint {
         /// Instrumentation name to stop on.
         pub event_name: String,
@@ -34,7 +34,7 @@ pub mod methods {
 
     /// Removes breakpoint on particular native event.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoveInstrumentationBreakpoint {
         /// Instrumentation name to stop on.
         pub event_name: String,
@@ -58,7 +58,7 @@ pub mod methods {
 
     /// Removes all breakpoints
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 

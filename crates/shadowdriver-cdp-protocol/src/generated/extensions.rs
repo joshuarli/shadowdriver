@@ -11,13 +11,13 @@ pub mod types {
     /// Storage areas.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum StorageArea {
-        #[serde(rename = "session")]
+        #[deser(rename = "session")]
         Session,
-        #[serde(rename = "local")]
+        #[deser(rename = "local")]
         Local,
-        #[serde(rename = "sync")]
+        #[deser(rename = "sync")]
         Sync,
-        #[serde(rename = "managed")]
+        #[deser(rename = "managed")]
         Managed,
     }
     impl AsRef<str> for StorageArea {
@@ -56,16 +56,16 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LoadUnpackedResponse {
         /// Extension id.
         pub id: String,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetStorageItemsResponse {
-        pub data: serde_json::Value,
+        pub data: deser_value::Value,
     }
 
 }
@@ -78,7 +78,7 @@ pub mod methods {
 
     /// Runs an extension default action. Available if the client is connected using the --remote-debugging-pipe flag and the --enable-unsafe-extension-debugging flag is set.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TriggerAction {
         /// Extension id.
         pub id: String,
@@ -105,12 +105,12 @@ pub mod methods {
 
     /// Installs an unpacked extension from the filesystem similar to --load-extension CLI flags. Returns extension ID once the extension has been installed. Available if the client is connected using the --remote-debugging-pipe flag and the --enable-unsafe-extension-debugging flag is set.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LoadUnpacked {
         /// Absolute file path.
         pub path: String,
         /// Enable the extension in incognito
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub enable_in_incognito: Option<bool>,
     }
 
@@ -138,7 +138,7 @@ pub mod methods {
 
     /// Uninstalls an unpacked extension (others not supported) from the profile. Available if the client is connected using the --remote-debugging-pipe flag and the --enable-unsafe-extension-debugging.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Uninstall {
         /// Extension id.
         pub id: String,
@@ -162,14 +162,14 @@ pub mod methods {
 
     /// Gets data from extension storage in the given `storageArea`. If `keys` is specified, these are used to filter the result.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetStorageItems {
         /// ID of extension.
         pub id: String,
         /// StorageArea to retrieve data from.
         pub storage_area: types::StorageArea,
         /// Keys to retrieve.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub keys: Option<Vec<String>>,
     }
 
@@ -198,7 +198,7 @@ pub mod methods {
 
     /// Removes `keys` from extension storage in the given `storageArea`.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoveStorageItems {
         /// ID of extension.
         pub id: String,
@@ -228,7 +228,7 @@ pub mod methods {
 
     /// Clears extension storage in the given `storageArea`.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearStorageItems {
         /// ID of extension.
         pub id: String,
@@ -255,18 +255,18 @@ pub mod methods {
 
     /// Sets `values` in extension storage in the given `storageArea`. The provided `values` will be merged with existing values in the storage area.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetStorageItems {
         /// ID of extension.
         pub id: String,
         /// StorageArea to set data in.
         pub storage_area: types::StorageArea,
         /// Values to set.
-        pub values: serde_json::Value,
+        pub values: deser_value::Value,
     }
 
     impl SetStorageItems {
-        pub fn new(id: impl Into<String>, storage_area: types::StorageArea, values: serde_json::Value) -> Self {
+        pub fn new(id: impl Into<String>, storage_area: types::StorageArea, values: deser_value::Value) -> Self {
             Self {
                 id: id.into(),
                 storage_area,

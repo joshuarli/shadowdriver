@@ -10,11 +10,11 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum SerializationOptionsSerialization {
-        #[serde(rename = "deep")]
+        #[deser(rename = "deep")]
         Deep,
-        #[serde(rename = "json")]
+        #[deser(rename = "json")]
         Json,
-        #[serde(rename = "idOnly")]
+        #[deser(rename = "idOnly")]
         IdOnly,
     }
     impl AsRef<str> for SerializationOptionsSerialization {
@@ -43,7 +43,8 @@ pub mod types {
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum DeepSerializedValueType {
         Undefined,
@@ -135,24 +136,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for DeepSerializedValueType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for DeepSerializedValueType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for DeepSerializedValueType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum RemoteObjectType {
         Object,
@@ -196,24 +187,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for RemoteObjectType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for RemoteObjectType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for RemoteObjectType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum RemoteObjectSubtype {
         Array,
@@ -293,24 +274,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for RemoteObjectSubtype {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for RemoteObjectSubtype {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for RemoteObjectSubtype {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ObjectPreviewType {
         Object,
@@ -354,24 +325,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ObjectPreviewType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ObjectPreviewType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ObjectPreviewType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ObjectPreviewSubtype {
         Array,
@@ -451,24 +412,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ObjectPreviewSubtype {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ObjectPreviewSubtype {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ObjectPreviewSubtype {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum PropertyPreviewType {
         Object,
@@ -515,24 +466,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for PropertyPreviewType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for PropertyPreviewType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for PropertyPreviewType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum PropertyPreviewSubtype {
         Array,
@@ -612,24 +553,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for PropertyPreviewSubtype {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for PropertyPreviewSubtype {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for PropertyPreviewSubtype {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ConsoleApiCalledType {
         Log,
@@ -703,17 +634,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ConsoleApiCalledType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ConsoleApiCalledType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ConsoleApiCalledType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -722,7 +642,7 @@ pub mod types {
 
     /// Unique script identifier.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct ScriptId(pub String);
 
     impl ScriptId {
@@ -779,35 +699,35 @@ pub mod types {
 
     /// Represents options for serialization. Overrides `generatePreview` and `returnByValue`.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SerializationOptions {
         pub serialization: SerializationOptionsSerialization,
         /// Deep serialization depth. Default is full depth. Respected only in `deep` serialization mode.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub max_depth: Option<i64>,
         /// Embedder-specific parameters. For example if connected to V8 in Chrome these control DOM serialization via `maxNodeDepth: integer` and `includeShadowTree: "none" | "open" | "all"`. Values can be only of type string or integer.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub additional_parameters: Option<serde_json::Value>,
+        #[deser(skip_serializing_if = Option::is_none)]
+        pub additional_parameters: Option<deser_value::Value>,
     }
 
     /// Represents deep serialized value.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DeepSerializedValue {
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: DeepSerializedValueType,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub value: Option<serde_json::Value>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        pub value: Option<deser_value::Value>,
+        #[deser(skip_serializing_if = Option::is_none)]
         pub object_id: Option<String>,
         /// Set if value reference met more then once during serialization. In such case, value is provided only to one of the serialized values. Unique per value in the scope of one CDP call.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub weak_local_object_reference: Option<i64>,
     }
 
     /// Unique object identifier.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct RemoteObjectId(pub String);
 
     impl RemoteObjectId {
@@ -867,102 +787,102 @@ pub mod types {
 
     /// Mirror object referencing original JavaScript object.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoteObject {
         /// Object type.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: RemoteObjectType,
         /// Object subtype hint. Specified for `object` type values only. NOTE: If you change anything here, make sure to also update `subtype` in `ObjectPreview` and `PropertyPreview` below.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub subtype: Option<RemoteObjectSubtype>,
         /// Object class (constructor) name. Specified for `object` type values only.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub class_name: Option<String>,
         /// Remote object value in case of primitive values or JSON values (if it was requested).
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub value: Option<serde_json::Value>,
+        #[deser(skip_serializing_if = Option::is_none)]
+        pub value: Option<deser_value::Value>,
         /// Primitive value which can not be JSON-stringified does not have `value`, but gets this property.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub unserializable_value: Option<UnserializableValue>,
         /// String representation of the object.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub description: Option<String>,
         /// Deep serialized value.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub deep_serialized_value: Option<DeepSerializedValue>,
         /// Unique object identifier (for non-primitive values).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub object_id: Option<RemoteObjectId>,
         /// Preview containing abbreviated property values. Specified for `object` type values only.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub preview: Option<ObjectPreview>,
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub custom_preview: Option<CustomPreview>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CustomPreview {
         /// The JSON-stringified result of formatter.header(object, config) call. It contains json ML array that represents RemoteObject.
         pub header: String,
         /// If formatter returns true as a result of formatter.hasBody call then bodyGetterId will contain RemoteObjectId for the function that returns result of formatter.body(object, config) call. The result value is json ML array.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub body_getter_id: Option<RemoteObjectId>,
     }
 
     /// Object containing abbreviated remote object value.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ObjectPreview {
         /// Object type.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: ObjectPreviewType,
         /// Object subtype hint. Specified for `object` type values only.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub subtype: Option<ObjectPreviewSubtype>,
         /// String representation of the object.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub description: Option<String>,
         /// True iff some of the properties or entries of the original object did not fit.
         pub overflow: bool,
         /// List of the properties.
         pub properties: Vec<PropertyPreview>,
         /// List of the entries. Specified for `map` and `set` subtype values only.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub entries: Option<Vec<EntryPreview>>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PropertyPreview {
         /// Property name.
         pub name: String,
         /// Object type. Accessor means that the property itself is an accessor property.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: PropertyPreviewType,
         /// User-friendly property value string.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub value: Option<String>,
         /// Nested value preview.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub value_preview: Option<Box<ObjectPreview>>,
         /// Object subtype hint. Specified for `object` type values only.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub subtype: Option<PropertyPreviewSubtype>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct EntryPreview {
         /// Preview of the key. Specified for map-like collection entries.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub key: Option<Box<ObjectPreview>>,
         /// Preview of the value.
         pub value: Box<ObjectPreview>,
@@ -970,78 +890,78 @@ pub mod types {
 
     /// Object property descriptor.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PropertyDescriptor {
         /// Property name or symbol description.
         pub name: String,
         /// The value associated with the property.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub value: Option<RemoteObject>,
         /// True if the value associated with the property may be changed (data descriptors only).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub writable: Option<bool>,
         /// A function which serves as a getter for the property, or `undefined` if there is no getter (accessor descriptors only).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub get: Option<RemoteObject>,
         /// A function which serves as a setter for the property, or `undefined` if there is no setter (accessor descriptors only).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub set: Option<RemoteObject>,
         /// True if the type of this property descriptor may be changed and if the property may be deleted from the corresponding object.
         pub configurable: bool,
         /// True if this property shows up during enumeration of the properties on the corresponding object.
         pub enumerable: bool,
         /// True if the result was thrown during the evaluation.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub was_thrown: Option<bool>,
         /// True if the property is owned for the object.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub is_own: Option<bool>,
         /// Property symbol object, if the property is of the `symbol` type.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub symbol: Option<RemoteObject>,
     }
 
     /// Object internal property descriptor. This property isn't normally visible in JavaScript code.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct InternalPropertyDescriptor {
         /// Conventional property name.
         pub name: String,
         /// The value associated with the property.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub value: Option<RemoteObject>,
     }
 
     /// Object private field descriptor.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PrivatePropertyDescriptor {
         /// Private property name.
         pub name: String,
         /// The value associated with the private property.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub value: Option<RemoteObject>,
         /// A function which serves as a getter for the private property, or `undefined` if there is no getter (accessor descriptors only).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub get: Option<RemoteObject>,
         /// A function which serves as a setter for the private property, or `undefined` if there is no setter (accessor descriptors only).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub set: Option<RemoteObject>,
     }
 
     /// Represents function call argument. Either remote object id `objectId`, primitive `value`, unserializable primitive value or neither of (for undefined) them should be specified.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CallArgument {
         /// Primitive value or serializable javascript object.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub value: Option<serde_json::Value>,
+        #[deser(skip_serializing_if = Option::is_none)]
+        pub value: Option<deser_value::Value>,
         /// Primitive value which can not be JSON-stringified.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub unserializable_value: Option<UnserializableValue>,
         /// Remote object handle.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub object_id: Option<RemoteObjectId>,
     }
 
@@ -1050,7 +970,7 @@ pub mod types {
 
     /// Description of an isolated world.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ExecutionContextDescription {
         /// Unique id of the execution context. It can be used to specify in which execution context script evaluation should be performed.
         pub id: ExecutionContextId,
@@ -1062,13 +982,13 @@ pub mod types {
         /// **EXPERIMENTAL**
         pub unique_id: String,
         /// Embedder-specific auxiliary data likely matching {isDefault: boolean, type: 'default'|'isolated'|'worker', frameId: string}
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub aux_data: Option<serde_json::Value>,
+        #[deser(skip_serializing_if = Option::is_none)]
+        pub aux_data: Option<deser_value::Value>,
     }
 
     /// Detailed information about exception (or error) that was thrown during script compilation or execution.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ExceptionDetails {
         /// Exception id.
         pub exception_id: i64,
@@ -1079,24 +999,24 @@ pub mod types {
         /// Column number of the exception location (0-based).
         pub column_number: i64,
         /// Script ID of the exception location.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub script_id: Option<ScriptId>,
         /// URL of the exception location, to be used when the script was not reported.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub url: Option<String>,
         /// JavaScript stack trace if available.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub stack_trace: Option<StackTrace>,
         /// Exception object if available.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub exception: Option<RemoteObject>,
         /// Identifier of the context where exception happened.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub execution_context_id: Option<ExecutionContextId>,
         /// Dictionary with entries of meta data that the client associated with this exception, such as information about associated network requests, etc.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub exception_meta_data: Option<serde_json::Value>,
+        #[deser(skip_serializing_if = Option::is_none)]
+        pub exception_meta_data: Option<deser_value::Value>,
     }
 
     /// Number of milliseconds since epoch.
@@ -1107,7 +1027,7 @@ pub mod types {
 
     /// Stack entry for runtime errors and assertions.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CallFrame {
         /// JavaScript function name.
         pub function_name: String,
@@ -1123,26 +1043,26 @@ pub mod types {
 
     /// Call frames for assertions or error messages.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StackTrace {
         /// String label of this stack trace. For async traces this may be a name of the function that initiated the async call.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub description: Option<String>,
         /// JavaScript function name.
         pub call_frames: Vec<CallFrame>,
         /// Asynchronous JavaScript stack trace that preceded this stack, if available.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub parent: Option<Box<StackTrace>>,
         /// Asynchronous JavaScript stack trace that preceded this stack, if available.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub parent_id: Option<StackTraceId>,
     }
 
     /// Unique identifier of current debugger.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct UniqueDebuggerId(pub String);
 
     impl UniqueDebuggerId {
@@ -1200,10 +1120,10 @@ pub mod types {
     /// If `debuggerId` is set stack trace comes from another debugger and can be resolved there. This allows to track cross-debugger calls. See `Runtime.StackTrace` and `Debugger.paused` for usages.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StackTraceId {
         pub id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub debugger_id: Option<UniqueDebuggerId>,
     }
 
@@ -1215,7 +1135,7 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AwaitPromiseResponse {
         /// Promise result. Will contain rejected value if promise was rejected.
         pub result: types::RemoteObject,
@@ -1224,7 +1144,7 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CallFunctionOnResponse {
         /// Call result.
         pub result: types::RemoteObject,
@@ -1233,7 +1153,7 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CompileScriptResponse {
         /// Id of the script.
         pub script_id: Option<types::ScriptId>,
@@ -1242,7 +1162,7 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct EvaluateResponse {
         /// Evaluation result.
         pub result: types::RemoteObject,
@@ -1251,14 +1171,14 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetIsolateIdResponse {
         /// The isolate id.
         pub id: String,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetHeapUsageResponse {
         /// Used JavaScript heap size in bytes.
         pub used_size: f64,
@@ -1271,7 +1191,7 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetPropertiesResponse {
         /// Object properties.
         pub result: Vec<types::PropertyDescriptor>,
@@ -1285,20 +1205,20 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GlobalLexicalScopeNamesResponse {
         pub names: Vec<String>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct QueryObjectsResponse {
         /// Array with objects.
         pub objects: types::RemoteObject,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RunScriptResponse {
         /// Run result.
         pub result: types::RemoteObject,
@@ -1307,7 +1227,7 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetExceptionDetailsResponse {
         pub exception_details: Option<types::ExceptionDetails>,
     }
@@ -1322,15 +1242,15 @@ pub mod methods {
 
     /// Add handler to promise with given promise object id.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AwaitPromise {
         /// Identifier of the promise.
         pub promise_object_id: types::RemoteObjectId,
         /// Whether the result is expected to be a JSON object that should be sent by value.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub return_by_value: Option<bool>,
         /// Whether preview should be generated for the result.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub generate_preview: Option<bool>,
     }
 
@@ -1364,49 +1284,49 @@ pub mod methods {
 
     /// Calls function with given declaration on the given object. Object group of the result is inherited from the target object.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CallFunctionOn {
         /// Declaration of the function to call.
         pub function_declaration: String,
         /// Identifier of the object to call function on. Either objectId or executionContextId should be specified.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub object_id: Option<types::RemoteObjectId>,
         /// Call arguments. All call arguments must belong to the same JavaScript world as the target object.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub arguments: Option<Vec<types::CallArgument>>,
         /// In silent mode exceptions thrown during evaluation are not reported and do not pause execution. Overrides `setPauseOnException` state.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub silent: Option<bool>,
         /// Whether the result is expected to be a JSON object which should be sent by value. Can be overriden by `serializationOptions`.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub return_by_value: Option<bool>,
         /// Whether preview should be generated for the result.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub generate_preview: Option<bool>,
         /// Whether execution should be treated as initiated by user in the UI.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub user_gesture: Option<bool>,
         /// Whether execution should `await` for resulting value and return once awaited promise is resolved.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub await_promise: Option<bool>,
         /// Specifies execution context which global object will be used to call function on. Either executionContextId or objectId should be specified.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub execution_context_id: Option<types::ExecutionContextId>,
         /// Symbolic group name that can be used to release multiple objects. If objectGroup is not specified and objectId is, objectGroup will be inherited from object.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub object_group: Option<String>,
         /// Whether to throw an exception if side effect cannot be ruled out during evaluation.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub throw_on_side_effect: Option<bool>,
         /// An alternative way to specify the execution context to call function on. Compared to contextId that may be reused across processes, this is guaranteed to be system-unique, so it can be used to prevent accidental function call in context different than intended (e.g. as a result of navigation across process boundaries). This is mutually exclusive with `executionContextId`.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub unique_context_id: Option<String>,
         /// Specifies the result serialization. If provided, overrides `generatePreview` and `returnByValue`.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub serialization_options: Option<types::SerializationOptions>,
     }
 
@@ -1500,17 +1420,17 @@ pub mod methods {
 
     /// Compiles expression.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CompileScript {
         /// Expression to compile.
         pub expression: String,
         /// Source url to be set for the script.
-        #[serde(rename = "sourceURL")]
+        #[deser(rename = "sourceURL")]
         pub source_url: String,
         /// Specifies whether the compiled script should be persisted.
         pub persist_script: bool,
         /// Specifies in which execution context to perform script run. If the parameter is omitted the evaluation will be performed in the context of the inspected page.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub execution_context_id: Option<types::ExecutionContextId>,
     }
 
@@ -1540,7 +1460,7 @@ pub mod methods {
 
     /// Disables reporting of execution contexts creation.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -1561,7 +1481,7 @@ pub mod methods {
 
     /// Discards collected exceptions and console API calls.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DiscardConsoleEntries {
     }
 
@@ -1582,7 +1502,7 @@ pub mod methods {
 
     /// Enables reporting of execution contexts creation by means of `executionContextCreated` event. When the reporting gets enabled the event will be sent immediately for each existing execution context.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
     }
 
@@ -1603,64 +1523,64 @@ pub mod methods {
 
     /// Evaluates expression on global object.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Evaluate {
         /// Expression to evaluate.
         pub expression: String,
         /// Symbolic group name that can be used to release multiple objects.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub object_group: Option<String>,
         /// Determines whether Command Line API should be available during the evaluation.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "includeCommandLineAPI")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "includeCommandLineAPI")]
         pub include_command_line_api: Option<bool>,
         /// In silent mode exceptions thrown during evaluation are not reported and do not pause execution. Overrides `setPauseOnException` state.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub silent: Option<bool>,
         /// Specifies in which execution context to perform evaluation. If the parameter is omitted the evaluation will be performed in the context of the inspected page. This is mutually exclusive with `uniqueContextId`, which offers an alternative way to identify the execution context that is more reliable in a multi-process environment.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub context_id: Option<types::ExecutionContextId>,
         /// Whether the result is expected to be a JSON object that should be sent by value.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub return_by_value: Option<bool>,
         /// Whether preview should be generated for the result.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub generate_preview: Option<bool>,
         /// Whether execution should be treated as initiated by user in the UI.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub user_gesture: Option<bool>,
         /// Whether execution should `await` for resulting value and return once awaited promise is resolved.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub await_promise: Option<bool>,
         /// Whether to throw an exception if side effect cannot be ruled out during evaluation. This implies `disableBreaks` below.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub throw_on_side_effect: Option<bool>,
         /// Terminate execution after timing out (number of milliseconds).
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub timeout: Option<types::TimeDelta>,
         /// Disable breakpoints during execution.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub disable_breaks: Option<bool>,
         /// Setting this flag to true enables `let` re-declaration and top-level `await`. Note that `let` variables can only be re-declared if they originate from `replMode` themselves.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub repl_mode: Option<bool>,
         /// The Content Security Policy (CSP) for the target might block 'unsafe-eval' which includes eval(), Function(), setTimeout() and setInterval() when called with non-callable arguments. This flag bypasses CSP for this evaluation and allows unsafe-eval. Defaults to true.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "allowUnsafeEvalBlockedByCSP")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "allowUnsafeEvalBlockedByCSP")]
         pub allow_unsafe_eval_blocked_by_csp: Option<bool>,
         /// An alternative way to specify the execution context to evaluate in. Compared to contextId that may be reused across processes, this is guaranteed to be system-unique, so it can be used to prevent accidental evaluation of the expression in context different than intended (e.g. as a result of navigation across process boundaries). This is mutually exclusive with `contextId`.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub unique_context_id: Option<String>,
         /// Specifies the result serialization. If provided, overrides `generatePreview` and `returnByValue`.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub serialization_options: Option<types::SerializationOptions>,
     }
 
@@ -1773,7 +1693,7 @@ pub mod methods {
     /// Returns the isolate id.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetIsolateId {
     }
 
@@ -1795,7 +1715,7 @@ pub mod methods {
     /// Returns the JavaScript heap usage. It is the total usage of the corresponding isolate not scoped to a particular Runtime.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetHeapUsage {
     }
 
@@ -1816,24 +1736,24 @@ pub mod methods {
 
     /// Returns properties of a given object. Object group of the result is inherited from the target object.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetProperties {
         /// Identifier of the object to return properties for.
         pub object_id: types::RemoteObjectId,
         /// If true, returns properties belonging only to the element itself, not to its prototype chain.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub own_properties: Option<bool>,
         /// If true, returns accessor properties (with getter/setter) only; internal properties are not returned either.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub accessor_properties_only: Option<bool>,
         /// Whether preview should be generated for the results.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub generate_preview: Option<bool>,
         /// If true, returns non-indexed properties only.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub non_indexed_properties_only: Option<bool>,
     }
 
@@ -1879,10 +1799,10 @@ pub mod methods {
 
     /// Returns all let, const and class variables from global scope.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GlobalLexicalScopeNames {
         /// Specifies in which execution context to lookup global scope variables.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub execution_context_id: Option<types::ExecutionContextId>,
     }
 
@@ -1908,12 +1828,12 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct QueryObjects {
         /// Identifier of the prototype to return objects for.
         pub prototype_object_id: types::RemoteObjectId,
         /// Symbolic group name that can be used to release the results.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub object_group: Option<String>,
     }
 
@@ -1941,7 +1861,7 @@ pub mod methods {
 
     /// Releases remote object with given id.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReleaseObject {
         /// Identifier of the object to release.
         pub object_id: types::RemoteObjectId,
@@ -1965,7 +1885,7 @@ pub mod methods {
 
     /// Releases all remote objects that belong to a given group.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReleaseObjectGroup {
         /// Symbolic object group name.
         pub object_group: String,
@@ -1989,7 +1909,7 @@ pub mod methods {
 
     /// Tells inspected instance to run if it was waiting for debugger to attach.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RunIfWaitingForDebugger {
     }
 
@@ -2010,31 +1930,31 @@ pub mod methods {
 
     /// Runs script with given id in a given context.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RunScript {
         /// Id of the script to run.
         pub script_id: types::ScriptId,
         /// Specifies in which execution context to perform script run. If the parameter is omitted the evaluation will be performed in the context of the inspected page.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub execution_context_id: Option<types::ExecutionContextId>,
         /// Symbolic group name that can be used to release multiple objects.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub object_group: Option<String>,
         /// In silent mode exceptions thrown during evaluation are not reported and do not pause execution. Overrides `setPauseOnException` state.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub silent: Option<bool>,
         /// Determines whether Command Line API should be available during the evaluation.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "includeCommandLineAPI")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "includeCommandLineAPI")]
         pub include_command_line_api: Option<bool>,
         /// Whether the result is expected to be a JSON object which should be sent by value.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub return_by_value: Option<bool>,
         /// Whether preview should be generated for the result.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub generate_preview: Option<bool>,
         /// Whether execution should `await` for resulting value and return once awaited promise is resolved.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub await_promise: Option<bool>,
     }
 
@@ -2099,7 +2019,7 @@ pub mod methods {
     /// Enables or disables async call stacks tracking.
     /// Redirected by CDP to the `Debugger` domain.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetAsyncCallStackDepth {
         /// Maximum depth of async call stacks. Setting to `0` will effectively disable collecting async call stacks (default).
         pub max_depth: i64,
@@ -2123,7 +2043,7 @@ pub mod methods {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetCustomObjectFormatterEnabled {
         pub enabled: bool,
     }
@@ -2146,7 +2066,7 @@ pub mod methods {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetMaxCallStackSizeToCapture {
         pub size: i64,
     }
@@ -2170,7 +2090,7 @@ pub mod methods {
     /// Terminate current or next JavaScript execution. Will cancel the termination when the outer-most script execution ends.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TerminateExecution {
     }
 
@@ -2191,16 +2111,16 @@ pub mod methods {
 
     /// If executionContextId is empty, adds binding with the given name on the global objects of all inspected contexts, including those created later, bindings survive reloads. Binding function takes exactly one argument, this argument should be string, in case of any other input, function throws an exception. Each binding function call produces Runtime.bindingCalled notification.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddBinding {
         pub name: String,
         /// If specified, the binding would only be exposed to the specified execution context. If omitted and `executionContextName` is not set, the binding is exposed to all execution contexts of the target. This parameter is mutually exclusive with `executionContextName`. Deprecated in favor of `executionContextName` due to an unclear use case and bugs in implementation (crbug.com/1169639). `executionContextId` will be removed in the future.
         /// **EXPERIMENTAL**
         #[deprecated]
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub execution_context_id: Option<types::ExecutionContextId>,
         /// If specified, the binding is exposed to the executionContext with matching name, even for contexts created after the binding is added. See also `ExecutionContext.name` and `worldName` parameter to `Page.addScriptToEvaluateOnNewDocument`. This parameter is mutually exclusive with `executionContextId`.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub execution_context_name: Option<String>,
     }
 
@@ -2234,7 +2154,7 @@ pub mod methods {
 
     /// This method does not remove binding function from global object but unsubscribes current runtime agent from Runtime.bindingCalled notifications.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoveBinding {
         pub name: String,
     }
@@ -2258,7 +2178,7 @@ pub mod methods {
     /// This method tries to lookup and populate exception details for a JavaScript Error object. Note that the stackTrace portion of the resulting exceptionDetails will only be populated if the Runtime domain was enabled at the time when the Error was thrown.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetExceptionDetails {
         /// The error object for which to resolve the exception details.
         pub error_object_id: types::RemoteObjectId,
@@ -2290,7 +2210,7 @@ pub mod events {
     /// Notification is issued every time when binding is called.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BindingCalled {
         pub name: String,
         pub payload: String,
@@ -2312,10 +2232,10 @@ pub mod events {
 
     /// Issued when console API was called.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ConsoleApiCalled {
         /// Type of the call.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::ConsoleApiCalledType,
         /// Call arguments.
         pub args: Vec<types::RemoteObject>,
@@ -2344,7 +2264,7 @@ pub mod events {
 
     /// Issued when unhandled exception was revoked.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ExceptionRevoked {
         /// Reason describing why exception was revoked.
         pub reason: String,
@@ -2366,7 +2286,7 @@ pub mod events {
 
     /// Issued when exception was thrown and unhandled.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ExceptionThrown {
         /// Timestamp of the exception.
         pub timestamp: types::Timestamp,
@@ -2387,7 +2307,7 @@ pub mod events {
 
     /// Issued when new execution context is created.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ExecutionContextCreated {
         /// A newly created execution context.
         pub context: types::ExecutionContextDescription,
@@ -2407,7 +2327,7 @@ pub mod events {
 
     /// Issued when execution context is destroyed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ExecutionContextDestroyed {
         /// Id of the destroyed context
         #[deprecated]
@@ -2431,7 +2351,7 @@ pub mod events {
 
     /// Issued when all executionContexts were cleared in browser
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ExecutionContextsCleared {
     }
 
@@ -2449,10 +2369,10 @@ pub mod events {
 
     /// Issued when object should be inspected (for example, as a result of inspect() command line API call).
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct InspectRequested {
         pub object: types::RemoteObject,
-        pub hints: serde_json::Value,
+        pub hints: deser_value::Value,
         /// Identifier of the context where the call was made.
         /// **EXPERIMENTAL**
         pub execution_context_id: Option<types::ExecutionContextId>,

@@ -8,7 +8,8 @@ use super::*;
 pub mod types {
     use super::super::*;
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum AnimationType {
         CssTransition,
@@ -37,17 +38,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for AnimationType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for AnimationType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for AnimationType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -56,7 +46,7 @@ pub mod types {
 
     /// Animation instance.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Animation {
         /// `Animation`'s id.
         pub id: String,
@@ -73,34 +63,34 @@ pub mod types {
         /// `Animation`'s current time.
         pub current_time: f64,
         /// Animation type of `Animation`.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: AnimationType,
         /// `Animation`'s source animation node.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub source: Option<AnimationEffect>,
         /// A unique ID for `Animation` representing the sources that triggered this CSS animation/transition.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub css_id: Option<String>,
         /// View or scroll timeline
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub view_or_scroll_timeline: Option<ViewOrScrollTimeline>,
     }
 
     /// Timeline instance
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ViewOrScrollTimeline {
         /// Scroll container node
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub source_node_id: Option<dom::types::BackendNodeId>,
         /// Represents the starting scroll position of the timeline as a length offset in pixels from scroll origin.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub start_offset: Option<f64>,
         /// Represents the ending scroll position of the timeline as a length offset in pixels from scroll origin.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub end_offset: Option<f64>,
         /// The element whose principal box's visibility in the scrollport defined the progress of the timeline. Does not exist for animations with ScrollTimeline
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub subject_node_id: Option<dom::types::BackendNodeId>,
         /// Orientation of the scroll
         pub axis: dom::types::ScrollOrientation,
@@ -108,7 +98,7 @@ pub mod types {
 
     /// AnimationEffect instance
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AnimationEffect {
         /// `AnimationEffect`'s delay.
         pub delay: f64,
@@ -117,7 +107,7 @@ pub mod types {
         /// `AnimationEffect`'s iteration start.
         pub iteration_start: f64,
         /// `AnimationEffect`'s iterations. Omitted if the value is infinite.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub iterations: Option<f64>,
         /// `AnimationEffect`'s iteration duration. Milliseconds for time based animations and percentage \[0 - 100\] for scroll driven animations (i.e. when viewOrScrollTimeline exists).
         pub duration: f64,
@@ -126,10 +116,10 @@ pub mod types {
         /// `AnimationEffect`'s fill mode.
         pub fill: String,
         /// `AnimationEffect`'s target node.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub backend_node_id: Option<dom::types::BackendNodeId>,
         /// `AnimationEffect`'s keyframes.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub keyframes_rule: Option<KeyframesRule>,
         /// `AnimationEffect`'s timing function.
         pub easing: String,
@@ -137,10 +127,10 @@ pub mod types {
 
     /// Keyframes Rule
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct KeyframesRule {
         /// CSS keyframed animation's name.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub name: Option<String>,
         /// List of animation keyframes.
         pub keyframes: Vec<KeyframeStyle>,
@@ -148,7 +138,7 @@ pub mod types {
 
     /// Keyframe Style
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct KeyframeStyle {
         /// Keyframe's time offset.
         pub offset: String,
@@ -164,21 +154,21 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetCurrentTimeResponse {
         /// Current time of the page.
         pub current_time: f64,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetPlaybackRateResponse {
         /// Playback rate for animations on page.
         pub playback_rate: f64,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ResolveAnimationResponse {
         /// Corresponding remote object.
         pub remote_object: runtime::types::RemoteObject,
@@ -194,7 +184,7 @@ pub mod methods {
 
     /// Disables animation domain notifications.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -215,7 +205,7 @@ pub mod methods {
 
     /// Enables animation domain notifications.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
     }
 
@@ -236,7 +226,7 @@ pub mod methods {
 
     /// Returns the current time of the an animation.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetCurrentTime {
         /// Id of animation.
         pub id: String,
@@ -260,7 +250,7 @@ pub mod methods {
 
     /// Gets the playback rate of the document timeline.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetPlaybackRate {
     }
 
@@ -281,7 +271,7 @@ pub mod methods {
 
     /// Releases a set of animations to no longer be manipulated.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReleaseAnimations {
         /// List of animation ids to seek.
         pub animations: Vec<String>,
@@ -305,7 +295,7 @@ pub mod methods {
 
     /// Gets the remote object of the Animation.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ResolveAnimation {
         /// Animation id.
         pub animation_id: String,
@@ -329,7 +319,7 @@ pub mod methods {
 
     /// Seek a set of animations to a particular time within each animation.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SeekAnimations {
         /// List of animation ids to seek.
         pub animations: Vec<String>,
@@ -356,7 +346,7 @@ pub mod methods {
 
     /// Sets the paused state of a set of animations.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetPaused {
         /// Animations to set the pause state of.
         pub animations: Vec<String>,
@@ -383,7 +373,7 @@ pub mod methods {
 
     /// Sets the playback rate of the document timeline.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetPlaybackRate {
         /// Playback rate for animations on page
         pub playback_rate: f64,
@@ -407,7 +397,7 @@ pub mod methods {
 
     /// Sets the timing of an animation node.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetTiming {
         /// Animation id.
         pub animation_id: String,
@@ -444,7 +434,7 @@ pub mod events {
 
     /// Event for when an animation has been cancelled.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AnimationCanceled {
         /// Id of the animation that was cancelled.
         pub id: String,
@@ -464,7 +454,7 @@ pub mod events {
 
     /// Event for each animation that has been created.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AnimationCreated {
         /// Id of the animation that was created.
         pub id: String,
@@ -484,7 +474,7 @@ pub mod events {
 
     /// Event for animation that has been started.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AnimationStarted {
         /// Animation that was started.
         pub animation: types::Animation,
@@ -504,7 +494,7 @@ pub mod events {
 
     /// Event for animation that has been updated.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AnimationUpdated {
         /// Animation that was updated.
         pub animation: types::Animation,

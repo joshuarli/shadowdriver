@@ -19,7 +19,7 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReadResponse {
         /// Set if the data is base64-encoded
         pub base64_encoded: Option<bool>,
@@ -30,7 +30,7 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ResolveBlobResponse {
         /// UUID of the specified Blob.
         pub uuid: String,
@@ -46,7 +46,7 @@ pub mod methods {
 
     /// Close the stream, discard any temporary backing storage.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Close {
         /// Handle of the stream to close.
         pub handle: types::StreamHandle,
@@ -70,15 +70,15 @@ pub mod methods {
 
     /// Read a chunk of the stream
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Read {
         /// Handle of the stream to read.
         pub handle: types::StreamHandle,
         /// Seek to the specified offset before reading (if not specified, proceed with offset following the last read). Some types of streams may only support sequential reads.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub offset: Option<i64>,
         /// Maximum number of bytes to read (left upon the agent discretion if not specified).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub size: Option<i64>,
     }
 
@@ -112,7 +112,7 @@ pub mod methods {
 
     /// Return UUID of Blob object specified by a remote object id.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ResolveBlob {
         /// Object id of a Blob object wrapper.
         pub object_id: runtime::types::RemoteObjectId,

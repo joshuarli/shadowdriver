@@ -8,7 +8,8 @@ use super::*;
 pub mod types {
     use super::super::*;
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ScrollRectType {
         RepaintsOnScroll,
@@ -37,17 +38,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ScrollRectType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ScrollRectType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ScrollRectType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -56,7 +46,7 @@ pub mod types {
 
     /// Unique Layer identifier.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct LayerId(pub String);
 
     impl LayerId {
@@ -113,7 +103,7 @@ pub mod types {
 
     /// Unique snapshot identifier.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct SnapshotId(pub String);
 
     impl SnapshotId {
@@ -170,34 +160,34 @@ pub mod types {
 
     /// Rectangle where scrolling happens on the main thread.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ScrollRect {
         /// Rectangle itself.
         pub rect: dom::types::Rect,
         /// Reason for rectangle to force scrolling on the main thread
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: ScrollRectType,
     }
 
     /// Sticky position constraints.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StickyPositionConstraint {
         /// Layout rectangle of the sticky element before being shifted
         pub sticky_box_rect: dom::types::Rect,
         /// Layout rectangle of the containing block of the sticky element
         pub containing_block_rect: dom::types::Rect,
         /// The nearest sticky layer that shifts the sticky box
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub nearest_layer_shifting_sticky_box: Option<LayerId>,
         /// The nearest sticky layer that shifts the containing block
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub nearest_layer_shifting_containing_block: Option<LayerId>,
     }
 
     /// Serialized fragment of layer picture along with its offset within the layer.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PictureTile {
         /// Offset from owning layer left boundary
         pub x: f64,
@@ -209,15 +199,15 @@ pub mod types {
 
     /// Information about a compositing layer.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Layer {
         /// The unique id for this layer.
         pub layer_id: LayerId,
         /// The id of parent (not present for root).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub parent_layer_id: Option<LayerId>,
         /// The backend id for the node associated with this layer.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub backend_node_id: Option<dom::types::BackendNodeId>,
         /// Offset from parent layer, X coordinate.
         pub offset_x: f64,
@@ -228,29 +218,29 @@ pub mod types {
         /// Layer height.
         pub height: f64,
         /// Transformation matrix for layer, default is identity matrix
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub transform: Option<Vec<f64>>,
         /// Transform anchor point X, absent if no transform specified
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub anchor_x: Option<f64>,
         /// Transform anchor point Y, absent if no transform specified
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub anchor_y: Option<f64>,
         /// Transform anchor point Z, absent if no transform specified
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub anchor_z: Option<f64>,
         /// Indicates how many time this layer has painted.
         pub paint_count: i64,
         /// Indicates whether this layer hosts any content, rather than being used for transform/scrolling purposes only.
         pub draws_content: bool,
         /// Set if layer is not visible.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub invisible: Option<bool>,
         /// Rectangles scrolling on main thread only.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub scroll_rects: Option<Vec<ScrollRect>>,
         /// Sticky position constraint information
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub sticky_position_constraint: Option<StickyPositionConstraint>,
     }
 
@@ -265,7 +255,7 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CompositingReasonsResponse {
         /// A list of strings specifying reasons for the given layer to become composited.
         pub compositing_reasons: Vec<String>,
@@ -274,39 +264,39 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LoadSnapshotResponse {
         /// The id of the snapshot.
         pub snapshot_id: types::SnapshotId,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct MakeSnapshotResponse {
         /// The id of the layer snapshot.
         pub snapshot_id: types::SnapshotId,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ProfileSnapshotResponse {
         /// The array of paint profiles, one per run.
         pub timings: Vec<types::PaintProfile>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReplaySnapshotResponse {
         /// A data: URL for resulting image.
-        #[serde(rename = "dataURL")]
+        #[deser(rename = "dataURL")]
         pub data_url: String,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SnapshotCommandLogResponse {
         /// The array of canvas function calls.
-        pub command_log: Vec<serde_json::Value>,
+        pub command_log: Vec<deser_value::Value>,
     }
 
 }
@@ -319,7 +309,7 @@ pub mod methods {
 
     /// Provides the reasons why the given layer was composited.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CompositingReasons {
         /// The id of the layer for which we want to get the reasons it was composited.
         pub layer_id: types::LayerId,
@@ -343,7 +333,7 @@ pub mod methods {
 
     /// Disables compositing tree inspection.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -364,7 +354,7 @@ pub mod methods {
 
     /// Enables compositing tree inspection.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
     }
 
@@ -385,7 +375,7 @@ pub mod methods {
 
     /// Returns the snapshot identifier.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LoadSnapshot {
         /// An array of tiles composing the snapshot.
         pub tiles: Vec<types::PictureTile>,
@@ -409,7 +399,7 @@ pub mod methods {
 
     /// Returns the layer snapshot identifier.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct MakeSnapshot {
         /// The id of the layer.
         pub layer_id: types::LayerId,
@@ -432,18 +422,18 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ProfileSnapshot {
         /// The id of the layer snapshot.
         pub snapshot_id: types::SnapshotId,
         /// The maximum number of times to replay the snapshot (1, if not specified).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub min_repeat_count: Option<i64>,
         /// The minimum duration (in seconds) to replay the snapshot.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub min_duration: Option<f64>,
         /// The clip rectangle to apply when replaying the snapshot.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub clip_rect: Option<dom::types::Rect>,
     }
 
@@ -483,7 +473,7 @@ pub mod methods {
 
     /// Releases layer snapshot captured by the back-end.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReleaseSnapshot {
         /// The id of the layer snapshot.
         pub snapshot_id: types::SnapshotId,
@@ -507,18 +497,18 @@ pub mod methods {
 
     /// Replays the layer snapshot and returns the resulting bitmap.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReplaySnapshot {
         /// The id of the layer snapshot.
         pub snapshot_id: types::SnapshotId,
         /// The first step to replay from (replay from the very start if not specified).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub from_step: Option<i64>,
         /// The last step to replay to (replay till the end if not specified).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub to_step: Option<i64>,
         /// The scale to apply while replaying (defaults to 1).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub scale: Option<f64>,
     }
 
@@ -558,7 +548,7 @@ pub mod methods {
 
     /// Replays the layer snapshot and returns canvas log.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SnapshotCommandLog {
         /// The id of the layer snapshot.
         pub snapshot_id: types::SnapshotId,
@@ -588,7 +578,7 @@ pub mod events {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LayerPainted {
         /// The id of the painted layer.
         pub layer_id: types::LayerId,
@@ -609,7 +599,7 @@ pub mod events {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LayerTreeDidChange {
         /// Layer tree, absent if not in the compositing mode.
         pub layers: Option<Vec<types::Layer>>,

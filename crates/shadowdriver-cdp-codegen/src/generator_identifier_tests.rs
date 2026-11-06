@@ -7,7 +7,7 @@ use std::{
 };
 
 fn fixture() -> Protocol {
-    serde_json::from_str(include_str!("../tests/fixtures/identifier_protocol.json"))
+    deser_json::from_str(include_str!("../tests/fixtures/identifier_protocol.json"))
         .expect("identifier fixture must parse")
 }
 
@@ -86,7 +86,7 @@ fn adversarial_names_generate_legal_deterministic_identifiers() {
         "naïve-value",
     ] {
         assert!(
-            generated.contains(&format!("#[serde(rename = \"{wire_name}\")]")),
+            generated.contains(&format!("#[deser(rename = \"{wire_name}\")]")),
             "wire name {wire_name:?} must be preserved\n{generated}"
         );
     }
@@ -203,8 +203,8 @@ fn degenerate_names_report_post_normalization_collisions() {
 fn generated_items_cannot_shadow_fixed_rust_names_or_path_roots() {
     let generated = generator::generate_code(&[protocol_with_domains(&[
         "Shadowing",
-        "serde",
-        "serde_json",
+        "deser",
+        "deser_value",
         "std",
         "types",
         "responses",
@@ -216,8 +216,8 @@ fn generated_items_cannot_shadow_fixed_rust_names_or_path_roots() {
     compile_generated_fixture(&generated);
 
     for expected in [
-        "pub mod serde_ {",
-        "pub mod serde_json_ {",
+        "pub mod deser_ {",
+        "pub mod deser_value_ {",
         "pub mod std_ {",
         "pub mod types_ {",
         "pub mod responses_ {",
@@ -229,7 +229,7 @@ fn generated_items_cannot_shadow_fixed_rust_names_or_path_roots() {
         "pub struct Event_ {",
         "pub struct EventStreamResult {",
         "pub local: String_,",
-        "pub external: serde_json_::types::Value,",
+        "pub external: deser_value_::types::Value,",
         "pub types_domain: types_::types::Value,",
         "pub methods_domain: methods::types::Value,",
         "pub responses_domain: responses_::types::Value,",
@@ -267,16 +267,16 @@ fn protocol_string_literals_compile_and_round_trip_wire_values() {
 }
 
 #[test]
-fn generated_source_failure_does_not_retry_serde_candidates() {
+fn generated_source_failure_does_not_retry_deser_candidates() {
     let deps = crate::test_support::dependency_directories();
-    let mut serde_rlibs = find_rlibs(&deps, "libserde-");
-    let unused_candidate = deps[0].join("libserde-zzzz-unused-candidate.rlib");
-    serde_rlibs.push(unused_candidate.clone());
+    let mut deser_rlibs = find_rlibs(&deps, "libdeser-");
+    let unused_candidate = deps[0].join("libdeser-zzzz-unused-candidate.rlib");
+    deser_rlibs.push(unused_candidate.clone());
 
-    let failure = compile_source_with_serde_candidates(
+    let failure = compile_source_with_deser_candidates(
         "compile_error!(\"generated source sentinel\");",
         &deps,
-        &serde_rlibs,
+        &deser_rlibs,
     )
     .expect_err("intentionally invalid generated source must fail");
 
@@ -292,12 +292,12 @@ fn generated_source_failure_does_not_retry_serde_candidates() {
 
 fn compile_generated_fixture(generated: &str) {
     let deps = crate::test_support::dependency_directories();
-    let serde_rlibs = find_rlibs(&deps, "libserde-");
+    let deser_rlibs = find_rlibs(&deps, "libdeser-");
     let source = format!(
         r#"
 #![allow(async_fn_in_trait)]
 
-pub trait Method: serde::Serialize {{
+pub trait Method: deser::Serialize {{
     type Response;
     const METHOD: &'static str;
 }}
@@ -309,10 +309,10 @@ pub trait Sender {{
 
 pub struct CdpError;
 pub struct EventStream<T>(std::marker::PhantomData<T>);
-#[derive(serde::Deserialize)]
+#[derive(deser::Deserialize)]
 pub struct EmptyResponse {{}}
 
-pub trait Event: serde::de::DeserializeOwned + 'static {{
+pub trait Event: deser::de::DeserializeOwned + 'static {{
     const METHOD: &'static str;
 }}
 
@@ -321,19 +321,19 @@ mod generated {{
 }}
 "#
     );
-    compile_source_with_serde_candidates(&source, &deps, &serde_rlibs)
+    compile_source_with_deser_candidates(&source, &deps, &deser_rlibs)
         .unwrap_or_else(|failure| panic!("{failure}"));
 }
 
 fn run_generated_wire_fixture(generated: &str) {
     let deps = crate::test_support::dependency_directories();
-    let serde_rlibs = find_rlibs(&deps, "libserde-");
-    let serde_json_rlibs = find_rlibs(&deps, "libserde_json-");
+    let deser_rlibs = find_rlibs(&deps, "libdeser-");
+    let deser_value_rlibs = find_rlibs(&deps, "libdeser_value-");
     let source = format!(
         r#"
 #![allow(async_fn_in_trait)]
 
-pub trait Method: serde::Serialize {{
+pub trait Method: deser::Serialize {{
     type Response;
     const METHOD: &'static str;
 }}
@@ -346,10 +346,10 @@ pub trait Sender {{
 #[derive(Debug)]
 pub struct CdpError;
 pub struct EventStream<T>(std::marker::PhantomData<T>);
-#[derive(serde::Deserialize)]
+#[derive(deser::Deserialize)]
 pub struct EmptyResponse {{}}
 
-pub trait Event: serde::de::DeserializeOwned + 'static {{
+pub trait Event: deser::de::DeserializeOwned + 'static {{
     const METHOD: &'static str;
 }}
 
@@ -394,30 +394,30 @@ fn main() {{
 
     let field_wire_name = "wire\"\\value";
     let control_wire_value = "control\n\r\t\0\u{{1}}雪";
-    let input = serde_json::json!({{
+    let input = deser_value::value!({{
         field_wire_name: "payload",
         control_wire_value: control_wire_value,
     }});
-    let decoded: WireValues = serde_json::from_value(input.clone()).unwrap();
+    let decoded: WireValues = deser_value::from_value(&input).unwrap();
     assert_eq!(decoded.wire_value, "payload");
     assert_eq!(decoded.control__.as_deref(), Some(control_wire_value));
-    assert_eq!(serde_json::to_value(decoded).unwrap(), input);
+    assert_eq!(deser_value::to_value(&decoded).unwrap(), input);
 
     let enum_wire_value = "enum\"\\value";
     let decoded_enum: EscapedEnum =
-        serde_json::from_value(serde_json::Value::String(enum_wire_value.to_string())).unwrap();
+        deser_value::from_value(&deser_value::Value::from(enum_wire_value.to_string())).unwrap();
     assert_eq!(decoded_enum.as_ref(), enum_wire_value);
     assert_eq!(
-        serde_json::to_value(decoded_enum).unwrap(),
-        serde_json::Value::String(enum_wire_value.to_string())
+        deser_value::to_value(&decoded_enum).unwrap(),
+        deser_value::Value::from(enum_wire_value.to_string())
     );
 
     let decoded_control_enum: EscapedEnum =
-        serde_json::from_value(serde_json::Value::String(control_wire_value.to_string())).unwrap();
+        deser_value::from_value(&deser_value::Value::from(control_wire_value.to_string())).unwrap();
     assert_eq!(decoded_control_enum.as_ref(), control_wire_value);
     assert_eq!(
-        serde_json::to_value(decoded_control_enum).unwrap(),
-        serde_json::Value::String(control_wire_value.to_string())
+        deser_value::to_value(&decoded_control_enum).unwrap(),
+        deser_value::Value::from(control_wire_value.to_string())
     );
 
     assert_eq!(
@@ -429,11 +429,11 @@ fn main() {{
         "EscapedLiterals.controlCommand\n\r\t\0\u{{1}}雪"
     );
 
-    let escaped_event_input = serde_json::json!({{ "event\"\\value": "payload" }});
-    let escaped_event: EscapedEventValue = serde_json::from_value(escaped_event_input).unwrap();
+    let escaped_event_input = deser_value::value!({{ "event\"\\value": "payload" }});
+    let escaped_event: EscapedEventValue = deser_value::from_value(&escaped_event_input).unwrap();
     assert_eq!(escaped_event.event_value, "payload");
-    let control_event_input = serde_json::json!({{ control_wire_value: control_wire_value }});
-    let control_event: ControlEvent_ = serde_json::from_value(control_event_input).unwrap();
+    let control_event_input = deser_value::value!({{ control_wire_value: control_wire_value }});
+    let control_event: ControlEvent_ = deser_value::from_value(&control_event_input).unwrap();
     assert_eq!(control_event.control__, control_wire_value);
 
     let sender = RecordingSender(std::sync::Mutex::new(Vec::new()));
@@ -449,19 +449,19 @@ fn main() {{
 }}
 "#
     );
-    compile_and_run_with_serde_json(&source, &deps, &serde_rlibs, &serde_json_rlibs)
+    compile_and_run_with_deser_value(&source, &deps, &deser_rlibs, &deser_value_rlibs)
         .unwrap_or_else(|failure| panic!("{failure}"));
 }
 
-fn compile_and_run_with_serde_json(
+fn compile_and_run_with_deser_value(
     source: &str,
     deps: &[PathBuf],
-    serde_rlibs: &[PathBuf],
-    serde_json_rlibs: &[PathBuf],
+    deser_rlibs: &[PathBuf],
+    deser_value_rlibs: &[PathBuf],
 ) -> Result<(), String> {
     let compile_dir = tempfile::tempdir().expect("compile directory must be created");
-    let (serde_rlib, serde_json_rlib) =
-        select_serde_json_rlibs(deps, serde_rlibs, serde_json_rlibs, compile_dir.path())?;
+    let (deser_rlib, deser_value_rlib) =
+        select_deser_value_rlibs(deps, deser_rlibs, deser_value_rlibs, compile_dir.path())?;
     let source_path = compile_dir.path().join("generated_wire.rs");
     fs::write(&source_path, source).expect("generated wire fixture must be written");
     let executable = compile_dir.path().join("generated_wire.exe");
@@ -469,15 +469,15 @@ fn compile_and_run_with_serde_json(
         &source_path,
         "generated_wire",
         deps,
-        &serde_rlib,
-        &serde_json_rlib,
+        &deser_rlib,
+        &deser_value_rlib,
         &executable,
     );
     if !output.status.success() {
         return Err(format!(
-            "generated wire source failed to compile\nserde: {}\nserde_json: {}\nstatus: {}\nstdout:\n{}\nstderr:\n{}",
-            serde_rlib.display(),
-            serde_json_rlib.display(),
+            "generated wire source failed to compile\ndeser: {}\ndeser_value: {}\nstatus: {}\nstdout:\n{}\nstderr:\n{}",
+            deser_rlib.display(),
+            deser_value_rlib.display(),
             output.status,
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
@@ -499,51 +499,51 @@ fn compile_and_run_with_serde_json(
     }
 }
 
-fn select_serde_json_rlibs(
+fn select_deser_value_rlibs(
     deps: &[PathBuf],
-    serde_rlibs: &[PathBuf],
-    serde_json_rlibs: &[PathBuf],
+    deser_rlibs: &[PathBuf],
+    deser_value_rlibs: &[PathBuf],
     compile_dir: &Path,
 ) -> Result<(PathBuf, PathBuf), String> {
-    let probe_source = compile_dir.join("serde_json_probe.rs");
+    let probe_source = compile_dir.join("deser_value_probe.rs");
     fs::write(
         &probe_source,
-        "extern crate serde;\nextern crate serde_json;\nfn main() {}\n",
+        "extern crate deser;\nextern crate deser_value;\nfn same_core<T: deser::Deserialize<'static>>() {}\nfn main() { same_core::<deser_value::Value>(); }\n",
     )
-    .expect("serde_json compatibility probe must be written");
+    .expect("deser_value compatibility probe must be written");
     let mut failures = Vec::new();
 
-    for (index, (serde_rlib, serde_json_rlib)) in serde_rlibs
+    for (index, (deser_rlib, deser_value_rlib)) in deser_rlibs
         .iter()
-        .flat_map(|serde_rlib| {
-            serde_json_rlibs
+        .flat_map(|deser_rlib| {
+            deser_value_rlibs
                 .iter()
-                .map(move |serde_json_rlib| (serde_rlib, serde_json_rlib))
+                .map(move |deser_value_rlib| (deser_rlib, deser_value_rlib))
         })
         .enumerate()
     {
         let output = compile_rust_binary(
             &probe_source,
-            "serde_json_probe",
+            "deser_value_probe",
             deps,
-            serde_rlib,
-            serde_json_rlib,
-            &compile_dir.join(format!("serde_json_probe_{index}.exe")),
+            deser_rlib,
+            deser_value_rlib,
+            &compile_dir.join(format!("deser_value_probe_{index}.exe")),
         );
         if output.status.success() {
-            return Ok((serde_rlib.clone(), serde_json_rlib.clone()));
+            return Ok((deser_rlib.clone(), deser_value_rlib.clone()));
         }
         failures.push(format!(
-            "serde={} serde_json={} status={} stderr={}",
-            serde_rlib.display(),
-            serde_json_rlib.display(),
+            "deser={} deser_value={} status={} stderr={}",
+            deser_rlib.display(),
+            deser_value_rlib.display(),
             output.status,
             String::from_utf8_lossy(&output.stderr)
         ));
     }
 
     Err(format!(
-        "serde/serde_json compatibility probe failed for every candidate:\n{}",
+        "deser/deser_value compatibility probe failed for every candidate:\n{}",
         failures.join("\n")
     ))
 }
@@ -552,8 +552,8 @@ fn compile_rust_binary(
     source_path: &Path,
     crate_name: &str,
     deps: &[PathBuf],
-    serde_rlib: &Path,
-    serde_json_rlib: &Path,
+    deser_rlib: &Path,
+    deser_value_rlib: &Path,
     output_path: &Path,
 ) -> Output {
     Command::new("rustc")
@@ -563,21 +563,21 @@ fn compile_rust_binary(
         .arg(crate_name)
         .arg(source_path)
         .args(dependency_search_arguments(deps))
-        .args(extern_arguments("serde", serde_rlib))
-        .args(extern_arguments("serde_json", serde_json_rlib))
+        .args(extern_arguments("deser", deser_rlib))
+        .args(extern_arguments("deser_value", deser_value_rlib))
         .arg("-o")
         .arg(output_path)
         .output()
-        .expect("rustc must run for serde_json fixture")
+        .expect("rustc must run for deser_value fixture")
 }
 
-fn compile_source_with_serde_candidates(
+fn compile_source_with_deser_candidates(
     source: &str,
     deps: &[PathBuf],
-    serde_rlibs: &[PathBuf],
+    deser_rlibs: &[PathBuf],
 ) -> Result<(), String> {
     let compile_dir = tempfile::tempdir().expect("compile directory must be created");
-    let selected_rlib = select_serde_rlib(deps, serde_rlibs, compile_dir.path())?;
+    let selected_rlib = select_deser_rlib(deps, deser_rlibs, compile_dir.path())?;
     let source_path = compile_dir.path().join("generated.rs");
     fs::write(&source_path, source).expect("generated compile fixture must be written");
 
@@ -604,16 +604,16 @@ fn compile_source_with_serde_candidates(
     ))
 }
 
-fn select_serde_rlib(
+fn select_deser_rlib(
     deps: &[PathBuf],
-    serde_rlibs: &[PathBuf],
+    deser_rlibs: &[PathBuf],
     compile_dir: &Path,
 ) -> Result<PathBuf, String> {
-    let probe_source = compile_dir.join("serde_probe.rs");
-    fs::write(&probe_source, "extern crate serde;\n")
-        .expect("serde compatibility probe must be written");
+    let probe_source = compile_dir.join("deser_probe.rs");
+    fs::write(&probe_source, "extern crate deser;\n")
+        .expect("deser compatibility probe must be written");
 
-    let mut candidates = serde_rlibs.to_vec();
+    let mut candidates = deser_rlibs.to_vec();
     candidates.sort();
     let mut failures = Vec::new();
 
@@ -622,10 +622,10 @@ fn select_serde_rlib(
         fs::create_dir(&probe_dir).expect("probe output directory must be created");
         let output = compile_rust_source(
             &probe_source,
-            "serde_probe",
+            "deser_probe",
             deps,
             candidate,
-            &probe_dir.join("serde_probe.rmeta"),
+            &probe_dir.join("deser_probe.rmeta"),
             true,
         );
 
@@ -635,14 +635,14 @@ fn select_serde_rlib(
 
         fs::remove_dir_all(&probe_dir).expect("failed probe output must be removed");
         failures.push(format_compile_failure(
-            "serde compatibility probe failed",
+            "deser compatibility probe failed",
             candidate,
             &output,
         ));
     }
 
     Err(format!(
-        "serde compatibility probe failed for every candidate:\n\n{}",
+        "deser compatibility probe failed for every candidate:\n\n{}",
         failures.join("\n\n")
     ))
 }
@@ -651,7 +651,7 @@ fn compile_rust_source(
     source_path: &Path,
     crate_name: &str,
     deps: &[PathBuf],
-    serde_rlib: &Path,
+    deser_rlib: &Path,
     output_path: &Path,
     metadata_only: bool,
 ) -> Output {
@@ -667,17 +667,17 @@ fn compile_rust_source(
     command
         .arg(source_path)
         .args(dependency_search_arguments(deps))
-        .args(extern_arguments("serde", serde_rlib))
+        .args(extern_arguments("deser", deser_rlib))
         .arg("-o")
         .arg(output_path)
         .output()
         .expect("rustc must run for compile fixture")
 }
 
-fn format_compile_failure(context: &str, serde_rlib: &Path, output: &Output) -> String {
+fn format_compile_failure(context: &str, deser_rlib: &Path, output: &Output) -> String {
     format!(
         "{context}\ncandidate: {}\nstatus: {}\nstdout:\n{}\nstderr:\n{}",
-        serde_rlib.display(),
+        deser_rlib.display(),
         output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)

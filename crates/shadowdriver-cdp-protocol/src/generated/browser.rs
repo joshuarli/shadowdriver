@@ -10,13 +10,13 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum SetDownloadBehaviorBehavior {
-        #[serde(rename = "deny")]
+        #[deser(rename = "deny")]
         Deny,
-        #[serde(rename = "allow")]
+        #[deser(rename = "allow")]
         Allow,
-        #[serde(rename = "allowAndName")]
+        #[deser(rename = "allowAndName")]
         AllowAndName,
-        #[serde(rename = "default")]
+        #[deser(rename = "default")]
         Default,
     }
     impl AsRef<str> for SetDownloadBehaviorBehavior {
@@ -47,7 +47,8 @@ pub mod types {
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum DownloadProgressState {
         InProgress,
@@ -76,17 +77,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for DownloadProgressState {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for DownloadProgressState {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for DownloadProgressState {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -95,7 +85,7 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct BrowserContextID(pub String);
 
     impl BrowserContextID {
@@ -155,7 +145,8 @@ pub mod types {
 
     /// The state of the browser window.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum WindowState {
         Normal,
@@ -187,17 +178,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for WindowState {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for WindowState {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for WindowState {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -207,105 +187,105 @@ pub mod types {
     /// Browser window bounds information
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Bounds {
         /// The offset from the left edge of the screen to the window in pixels.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub left: Option<i64>,
         /// The offset from the top edge of the screen to the window in pixels.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub top: Option<i64>,
         /// The window width in pixels.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub width: Option<i64>,
         /// The window height in pixels.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub height: Option<i64>,
         /// The window state. Default to normal.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub window_state: Option<WindowState>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum PermissionType {
-        #[serde(rename = "ar")]
+        #[deser(rename = "ar")]
         Ar,
-        #[serde(rename = "audioCapture")]
+        #[deser(rename = "audioCapture")]
         AudioCapture,
-        #[serde(rename = "automaticFullscreen")]
+        #[deser(rename = "automaticFullscreen")]
         AutomaticFullscreen,
-        #[serde(rename = "backgroundFetch")]
+        #[deser(rename = "backgroundFetch")]
         BackgroundFetch,
-        #[serde(rename = "backgroundSync")]
+        #[deser(rename = "backgroundSync")]
         BackgroundSync,
-        #[serde(rename = "cameraPanTiltZoom")]
+        #[deser(rename = "cameraPanTiltZoom")]
         CameraPanTiltZoom,
-        #[serde(rename = "capturedSurfaceControl")]
+        #[deser(rename = "capturedSurfaceControl")]
         CapturedSurfaceControl,
-        #[serde(rename = "clipboardReadWrite")]
+        #[deser(rename = "clipboardReadWrite")]
         ClipboardReadWrite,
-        #[serde(rename = "clipboardSanitizedWrite")]
+        #[deser(rename = "clipboardSanitizedWrite")]
         ClipboardSanitizedWrite,
-        #[serde(rename = "displayCapture")]
+        #[deser(rename = "displayCapture")]
         DisplayCapture,
-        #[serde(rename = "durableStorage")]
+        #[deser(rename = "durableStorage")]
         DurableStorage,
-        #[serde(rename = "geolocation")]
+        #[deser(rename = "geolocation")]
         Geolocation,
-        #[serde(rename = "handTracking")]
+        #[deser(rename = "handTracking")]
         HandTracking,
-        #[serde(rename = "idleDetection")]
+        #[deser(rename = "idleDetection")]
         IdleDetection,
-        #[serde(rename = "keyboardLock")]
+        #[deser(rename = "keyboardLock")]
         KeyboardLock,
-        #[serde(rename = "localFonts")]
+        #[deser(rename = "localFonts")]
         LocalFonts,
-        #[serde(rename = "localNetwork")]
+        #[deser(rename = "localNetwork")]
         LocalNetwork,
-        #[serde(rename = "localNetworkAccess")]
+        #[deser(rename = "localNetworkAccess")]
         LocalNetworkAccess,
-        #[serde(rename = "loopbackNetwork")]
+        #[deser(rename = "loopbackNetwork")]
         LoopbackNetwork,
-        #[serde(rename = "midi")]
+        #[deser(rename = "midi")]
         Midi,
-        #[serde(rename = "midiSysex")]
+        #[deser(rename = "midiSysex")]
         MidiSysex,
-        #[serde(rename = "nfc")]
+        #[deser(rename = "nfc")]
         Nfc,
-        #[serde(rename = "notifications")]
+        #[deser(rename = "notifications")]
         Notifications,
-        #[serde(rename = "paymentHandler")]
+        #[deser(rename = "paymentHandler")]
         PaymentHandler,
-        #[serde(rename = "periodicBackgroundSync")]
+        #[deser(rename = "periodicBackgroundSync")]
         PeriodicBackgroundSync,
-        #[serde(rename = "pointerLock")]
+        #[deser(rename = "pointerLock")]
         PointerLock,
-        #[serde(rename = "protectedMediaIdentifier")]
+        #[deser(rename = "protectedMediaIdentifier")]
         ProtectedMediaIdentifier,
-        #[serde(rename = "sensors")]
+        #[deser(rename = "sensors")]
         Sensors,
-        #[serde(rename = "smartCard")]
+        #[deser(rename = "smartCard")]
         SmartCard,
-        #[serde(rename = "speakerSelection")]
+        #[deser(rename = "speakerSelection")]
         SpeakerSelection,
-        #[serde(rename = "storageAccess")]
+        #[deser(rename = "storageAccess")]
         StorageAccess,
-        #[serde(rename = "topLevelStorageAccess")]
+        #[deser(rename = "topLevelStorageAccess")]
         TopLevelStorageAccess,
-        #[serde(rename = "videoCapture")]
+        #[deser(rename = "videoCapture")]
         VideoCapture,
-        #[serde(rename = "vr")]
+        #[deser(rename = "vr")]
         Vr,
-        #[serde(rename = "wakeLockScreen")]
+        #[deser(rename = "wakeLockScreen")]
         WakeLockScreen,
-        #[serde(rename = "wakeLockSystem")]
+        #[deser(rename = "wakeLockSystem")]
         WakeLockSystem,
-        #[serde(rename = "webAppInstallation")]
+        #[deser(rename = "webAppInstallation")]
         WebAppInstallation,
-        #[serde(rename = "webPrinting")]
+        #[deser(rename = "webPrinting")]
         WebPrinting,
-        #[serde(rename = "windowManagement")]
+        #[deser(rename = "windowManagement")]
         WindowManagement,
     }
     impl AsRef<str> for PermissionType {
@@ -409,11 +389,11 @@ pub mod types {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum PermissionSetting {
-        #[serde(rename = "granted")]
+        #[deser(rename = "granted")]
         Granted,
-        #[serde(rename = "denied")]
+        #[deser(rename = "denied")]
         Denied,
-        #[serde(rename = "prompt")]
+        #[deser(rename = "prompt")]
         Prompt,
     }
     impl AsRef<str> for PermissionSetting {
@@ -445,24 +425,24 @@ pub mod types {
     /// Definition of PermissionDescriptor defined in the Permissions API: <https://w3c.github.io/permissions/#dom-permissiondescriptor.>
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PermissionDescriptor {
         /// Name of permission. See <https://cs.chromium.org/chromium/src/third_party/blink/renderer/modules/permissions/permission_descriptor.idl> for valid permission names.
         pub name: String,
         /// For "midi" permission, may also specify sysex control.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub sysex: Option<bool>,
         /// For "push" permission, may specify userVisibleOnly. Note that userVisibleOnly = true is the only currently supported type.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub user_visible_only: Option<bool>,
         /// For "clipboard" permission, may specify allowWithoutSanitization.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub allow_without_sanitization: Option<bool>,
         /// For "fullscreen" permission, must specify allowWithoutGesture:true.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub allow_without_gesture: Option<bool>,
         /// For "camera" permission, may specify panTiltZoom.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub pan_tilt_zoom: Option<bool>,
     }
 
@@ -470,11 +450,11 @@ pub mod types {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum BrowserCommandId {
-        #[serde(rename = "openTabSearch")]
+        #[deser(rename = "openTabSearch")]
         OpenTabSearch,
-        #[serde(rename = "closeTabSearch")]
+        #[deser(rename = "closeTabSearch")]
         CloseTabSearch,
-        #[serde(rename = "openGlic")]
+        #[deser(rename = "openGlic")]
         OpenGlic,
     }
     impl AsRef<str> for BrowserCommandId {
@@ -506,7 +486,7 @@ pub mod types {
     /// Chrome histogram bucket.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Bucket {
         /// Minimum value (inclusive).
         pub low: i64,
@@ -519,7 +499,7 @@ pub mod types {
     /// Chrome histogram.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Histogram {
         /// Name.
         pub name: String,
@@ -534,9 +514,9 @@ pub mod types {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum PrivacySandboxAPI {
-        #[serde(rename = "BiddingAndAuctionServices")]
+        #[deser(rename = "BiddingAndAuctionServices")]
         BiddingAndAuctionServices,
-        #[serde(rename = "TrustedKeyValue")]
+        #[deser(rename = "TrustedKeyValue")]
         TrustedKeyValue,
     }
     impl AsRef<str> for PrivacySandboxAPI {
@@ -571,7 +551,7 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetVersionResponse {
         /// Protocol version.
         pub protocol_version: String,
@@ -586,35 +566,35 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetBrowserCommandLineResponse {
         /// Commandline parameters
         pub arguments: Vec<String>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetHistogramsResponse {
         /// Histograms.
         pub histograms: Vec<types::Histogram>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetHistogramResponse {
         /// Histogram.
         pub histogram: types::Histogram,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetWindowBoundsResponse {
         /// Bounds information of the window. When window state is 'minimized', the restored window position and size are returned.
         pub bounds: types::Bounds,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetWindowForTargetResponse {
         /// Browser window id.
         pub window_id: types::WindowID,
@@ -633,20 +613,20 @@ pub mod methods {
     /// Set permission settings for given embedding and embedded origins.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetPermission {
         /// Descriptor of permission to override.
         pub permission: types::PermissionDescriptor,
         /// Setting of the permission.
         pub setting: types::PermissionSetting,
         /// Embedding origin the permission applies to, all origins if not specified.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub origin: Option<String>,
         /// Embedded origin the permission applies to. It is ignored unless the embedding origin is present and valid. If the embedding origin is provided but the embedded origin isn't, the embedding origin is used as the embedded origin.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub embedded_origin: Option<String>,
         /// Context to override. When omitted, default browser context is used.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub browser_context_id: Option<types::BrowserContextID>,
     }
 
@@ -689,14 +669,14 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GrantPermissions {
         pub permissions: Vec<types::PermissionType>,
         /// Origin the permission applies to, all origins if not specified.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub origin: Option<String>,
         /// BrowserContext to override permissions. When omitted, default browser context is used.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub browser_context_id: Option<types::BrowserContextID>,
     }
 
@@ -730,10 +710,10 @@ pub mod methods {
 
     /// Reset all permission management for all origins.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ResetPermissions {
         /// BrowserContext to reset permissions. When omitted, default browser context is used.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub browser_context_id: Option<types::BrowserContextID>,
     }
 
@@ -761,18 +741,18 @@ pub mod methods {
     /// Set the behavior when downloading a file.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetDownloadBehavior {
         /// Whether to allow all or deny all download requests, or use default Chrome behavior if available (otherwise deny). |allowAndName| allows download and names files according to their download guids.
         pub behavior: types::SetDownloadBehaviorBehavior,
         /// BrowserContext to set download behavior. When omitted, default browser context is used.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub browser_context_id: Option<types::BrowserContextID>,
         /// The default path to save downloaded files to. This is required if behavior is set to 'allow' or 'allowAndName'.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub download_path: Option<String>,
         /// Whether to emit download events (defaults to false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub events_enabled: Option<bool>,
     }
 
@@ -813,12 +793,12 @@ pub mod methods {
     /// Cancel a download if in progress
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CancelDownload {
         /// Global unique identifier of the download.
         pub guid: String,
         /// BrowserContext to perform the action in. When omitted, default browser context is used.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub browser_context_id: Option<types::BrowserContextID>,
     }
 
@@ -846,7 +826,7 @@ pub mod methods {
 
     /// Close browser gracefully.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Close {
     }
 
@@ -868,7 +848,7 @@ pub mod methods {
     /// Crashes browser on the main thread.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Crash {
     }
 
@@ -890,7 +870,7 @@ pub mod methods {
     /// Crashes GPU process.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CrashGpuProcess {
     }
 
@@ -911,7 +891,7 @@ pub mod methods {
 
     /// Returns version information.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetVersion {
     }
 
@@ -933,7 +913,7 @@ pub mod methods {
     /// Returns the command line switches for the browser process if, and only if --enable-automation is on the commandline.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetBrowserCommandLine {
     }
 
@@ -955,13 +935,13 @@ pub mod methods {
     /// Get Chrome histograms.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetHistograms {
         /// Requested substring in name. Only histograms which have query as a substring in their name are extracted. An empty or absent query returns all histograms.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub query: Option<String>,
         /// If true, retrieve delta since last delta call.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub delta: Option<bool>,
     }
 
@@ -995,12 +975,12 @@ pub mod methods {
     /// Get a Chrome histogram by name.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetHistogram {
         /// Requested histogram name.
         pub name: String,
         /// If true, retrieve delta since last delta call.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub delta: Option<bool>,
     }
 
@@ -1029,7 +1009,7 @@ pub mod methods {
     /// Get position and size of the browser window.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetWindowBounds {
         /// Browser window id.
         pub window_id: types::WindowID,
@@ -1054,10 +1034,10 @@ pub mod methods {
     /// Get the browser window that contains the devtools target.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetWindowForTarget {
         /// Devtools agent host id. If called as a part of the session, associated targetId is used.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub target_id: Option<target::types::TargetID>,
     }
 
@@ -1085,7 +1065,7 @@ pub mod methods {
     /// Set position and/or size of the browser window.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetWindowBounds {
         /// Browser window id.
         pub window_id: types::WindowID,
@@ -1113,15 +1093,15 @@ pub mod methods {
     /// Set size of the browser contents resizing browser window as necessary.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetContentsSize {
         /// Browser window id.
         pub window_id: types::WindowID,
         /// The window contents width in DIP. Assumes current width if omitted. Must be specified if 'height' is omitted.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub width: Option<i64>,
         /// The window contents height in DIP. Assumes current height if omitted. Must be specified if 'width' is omitted.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub height: Option<i64>,
     }
 
@@ -1156,12 +1136,12 @@ pub mod methods {
     /// Set dock tile details, platform-specific.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetDockTile {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub badge_label: Option<String>,
         /// Png encoded image. (Encoded as a base64 string when passed over JSON)
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub image: Option<String>,
     }
 
@@ -1195,7 +1175,7 @@ pub mod methods {
     /// Invoke custom browser commands used by telemetry.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ExecuteBrowserCommand {
         pub command_id: types::BrowserCommandId,
     }
@@ -1218,7 +1198,7 @@ pub mod methods {
 
     /// Allows a site to use privacy sandbox features that require enrollment without the site actually being enrolled. Only supported on page targets.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddPrivacySandboxEnrollmentOverride {
         pub url: String,
     }
@@ -1241,13 +1221,13 @@ pub mod methods {
 
     /// Configures encryption keys used with a given privacy sandbox API to talk to a trusted coordinator. Since this is intended for test automation only, coordinatorOrigin must be a .test domain. No existing coordinator configuration for the origin may exist.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddPrivacySandboxCoordinatorKeyConfig {
         pub api: types::PrivacySandboxAPI,
         pub coordinator_origin: String,
         pub key_config: String,
         /// BrowserContext to perform the action in. When omitted, default browser context is used.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub browser_context_id: Option<types::BrowserContextID>,
     }
 
@@ -1285,7 +1265,7 @@ pub mod events {
     /// Fired when page is about to start a download.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DownloadWillBegin {
         /// Id of the frame that caused the download to begin.
         pub frame_id: page::types::FrameId,
@@ -1312,7 +1292,7 @@ pub mod events {
     /// Fired when download makes progress. Last call has |done| == true.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DownloadProgress {
         /// Global unique identifier of the download.
         pub guid: String,

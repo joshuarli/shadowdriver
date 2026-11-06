@@ -8,7 +8,8 @@ use super::*;
 pub mod types {
     use super::super::*;
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ScopeType {
         Global,
@@ -58,24 +59,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ScopeType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ScopeType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ScopeType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum BreakLocationType {
         DebuggerStatement,
@@ -104,24 +95,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for BreakLocationType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for BreakLocationType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for BreakLocationType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum DebugSymbolsType {
         SourceMap,
@@ -150,17 +131,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for DebugSymbolsType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for DebugSymbolsType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for DebugSymbolsType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -169,9 +139,9 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum ContinueToLocationTargetCallFrames {
-        #[serde(rename = "any")]
+        #[deser(rename = "any")]
         Any,
-        #[serde(rename = "current")]
+        #[deser(rename = "current")]
         Current,
     }
     impl AsRef<str> for ContinueToLocationTargetCallFrames {
@@ -200,7 +170,7 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum RestartFrameMode {
-        #[serde(rename = "StepInto")]
+        #[deser(rename = "StepInto")]
         StepInto,
     }
     impl AsRef<str> for RestartFrameMode {
@@ -227,9 +197,9 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum SetInstrumentationBreakpointInstrumentation {
-        #[serde(rename = "beforeScriptExecution")]
+        #[deser(rename = "beforeScriptExecution")]
         BeforeScriptExecution,
-        #[serde(rename = "beforeScriptWithSourceMapExecution")]
+        #[deser(rename = "beforeScriptWithSourceMapExecution")]
         BeforeScriptWithSourceMapExecution,
     }
     impl AsRef<str> for SetInstrumentationBreakpointInstrumentation {
@@ -258,13 +228,13 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum SetPauseOnExceptionsState {
-        #[serde(rename = "none")]
+        #[deser(rename = "none")]
         None,
-        #[serde(rename = "caught")]
+        #[deser(rename = "caught")]
         Caught,
-        #[serde(rename = "uncaught")]
+        #[deser(rename = "uncaught")]
         Uncaught,
-        #[serde(rename = "all")]
+        #[deser(rename = "all")]
         All,
     }
     impl AsRef<str> for SetPauseOnExceptionsState {
@@ -295,7 +265,8 @@ pub mod types {
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum SetScriptSourceStatus {
         Ok,
@@ -330,24 +301,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for SetScriptSourceStatus {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for SetScriptSourceStatus {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for SetScriptSourceStatus {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum PausedReason {
         Ambiguous,
@@ -406,17 +367,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for PausedReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for PausedReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for PausedReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -425,7 +375,7 @@ pub mod types {
 
     /// Breakpoint identifier.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct BreakpointId(pub String);
 
     impl BreakpointId {
@@ -482,7 +432,7 @@ pub mod types {
 
     /// Call frame identifier.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct CallFrameId(pub String);
 
     impl CallFrameId {
@@ -539,21 +489,21 @@ pub mod types {
 
     /// Location in the source code.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Location {
         /// Script identifier as reported in the `Debugger.scriptParsed`.
         pub script_id: runtime::types::ScriptId,
         /// Line number in the script (0-based).
         pub line_number: i64,
         /// Column number in the script (0-based).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub column_number: Option<i64>,
     }
 
     /// Location in the source code.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ScriptPosition {
         pub line_number: i64,
         pub column_number: i64,
@@ -562,7 +512,7 @@ pub mod types {
     /// Location range within one script.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LocationRange {
         pub script_id: runtime::types::ScriptId,
         pub start: ScriptPosition,
@@ -571,14 +521,14 @@ pub mod types {
 
     /// JavaScript call frame. Array of call frames form the call stack.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CallFrame {
         /// Call frame identifier. This identifier is only valid while the virtual machine is paused.
         pub call_frame_id: CallFrameId,
         /// Name of the JavaScript function called on this call frame.
         pub function_name: String,
         /// Location in the source code.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub function_location: Option<Location>,
         /// Location in the source code.
         pub location: Location,
@@ -590,36 +540,36 @@ pub mod types {
         /// `this` object for this call frame.
         pub this: runtime::types::RemoteObject,
         /// The value being returned, if the function is at return point.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub return_value: Option<runtime::types::RemoteObject>,
         /// Valid only while the VM is paused and indicates whether this frame can be restarted or not. Note that a `true` value here does not guarantee that Debugger#restartFrame with this CallFrameId will be successful, but it is very likely.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub can_be_restarted: Option<bool>,
     }
 
     /// Scope description.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Scope {
         /// Scope type.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: ScopeType,
         /// Object representing the scope. For `global` and `with` scopes it represents the actual object; for the rest of the scopes, it is artificial transient object enumerating scope variables as its properties.
         pub object: runtime::types::RemoteObject,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub name: Option<String>,
         /// Location in the source code where scope starts
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub start_location: Option<Location>,
         /// Location in the source code where scope ends
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub end_location: Option<Location>,
     }
 
     /// Search match for resource.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SearchMatch {
         /// Line number in resource content.
         pub line_number: f64,
@@ -628,23 +578,23 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BreakLocation {
         /// Script identifier as reported in the `Debugger.scriptParsed`.
         pub script_id: runtime::types::ScriptId,
         /// Line number in the script (0-based).
         pub line_number: i64,
         /// Column number in the script (0-based).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub column_number: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "type")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "type")]
         pub type_: Option<BreakLocationType>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WasmDisassemblyChunk {
         /// The next chunk of disassembled lines.
         pub lines: Vec<String>,
@@ -653,7 +603,8 @@ pub mod types {
     }
 
     /// Enum of possible script languages.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ScriptLanguage {
         JavaScript,
@@ -679,17 +630,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ScriptLanguage {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ScriptLanguage {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ScriptLanguage {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -698,19 +638,19 @@ pub mod types {
 
     /// Debug symbols available for a wasm script.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DebugSymbols {
         /// Type of the debug symbols.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: DebugSymbolsType,
         /// URL of the external symbol source.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "externalURL")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "externalURL")]
         pub external_url: Option<String>,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ResolvedBreakpoint {
         /// Breakpoint unique identifier.
         pub breakpoint_id: BreakpointId,
@@ -726,7 +666,7 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct EnableResponse {
         /// Unique identifier of the debugger.
         /// **EXPERIMENTAL**
@@ -734,7 +674,7 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct EvaluateOnCallFrameResponse {
         /// Object wrapper for the evaluation result.
         pub result: runtime::types::RemoteObject,
@@ -743,14 +683,14 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetPossibleBreakpointsResponse {
         /// List of the possible breakpoint locations.
         pub locations: Vec<types::BreakLocation>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetScriptSourceResponse {
         /// Script source (empty in case of Wasm bytecode).
         pub script_source: String,
@@ -759,7 +699,7 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DisassembleWasmModuleResponse {
         /// For large modules, return a stream from which additional chunks of disassembly can be read successively.
         pub stream_id: Option<String>,
@@ -772,27 +712,27 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct NextWasmDisassemblyChunkResponse {
         /// The next chunk of disassembly.
         pub chunk: types::WasmDisassemblyChunk,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetWasmBytecodeResponse {
         /// Script source. (Encoded as a base64 string when passed over JSON)
         pub bytecode: String,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetStackTraceResponse {
         pub stack_trace: runtime::types::StackTrace,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RestartFrameResponse {
         /// New stack trace.
         #[deprecated]
@@ -806,14 +746,14 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SearchInContentResponse {
         /// List of search matches.
         pub result: Vec<types::SearchMatch>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetBreakpointResponse {
         /// Id of the created breakpoint for further reference.
         pub breakpoint_id: types::BreakpointId,
@@ -822,14 +762,14 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetInstrumentationBreakpointResponse {
         /// Id of the created breakpoint for further reference.
         pub breakpoint_id: types::BreakpointId,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetBreakpointByUrlResponse {
         /// Id of the created breakpoint for further reference.
         pub breakpoint_id: types::BreakpointId,
@@ -838,14 +778,14 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetBreakpointOnFunctionCallResponse {
         /// Id of the created breakpoint for further reference.
         pub breakpoint_id: types::BreakpointId,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetScriptSourceResponse {
         /// New stack trace in case editing has happened while VM was stopped.
         #[deprecated]
@@ -876,11 +816,11 @@ pub mod methods {
 
     /// Continues execution until specific location is reached.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ContinueToLocation {
         /// Location to continue to.
         pub location: types::Location,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub target_call_frames: Option<types::ContinueToLocationTargetCallFrames>,
     }
 
@@ -908,7 +848,7 @@ pub mod methods {
 
     /// Disables debugger for given page.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -929,11 +869,11 @@ pub mod methods {
 
     /// Enables debugger for the given page. Clients should not assume that the debugging has been enabled until the result for this command is received.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
         /// The maximum size in bytes of collected scripts (not referenced by other heap objects) the debugger can hold. Puts no limit if parameter is omitted.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub max_scripts_cache_size: Option<f64>,
     }
 
@@ -960,35 +900,35 @@ pub mod methods {
 
     /// Evaluates expression on a given call frame.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct EvaluateOnCallFrame {
         /// Call frame identifier to evaluate on.
         pub call_frame_id: types::CallFrameId,
         /// Expression to evaluate.
         pub expression: String,
         /// String object group name to put result into (allows rapid releasing resulting object handles using `releaseObjectGroup`).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub object_group: Option<String>,
         /// Specifies whether command line API should be available to the evaluated expression, defaults to false.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "includeCommandLineAPI")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "includeCommandLineAPI")]
         pub include_command_line_api: Option<bool>,
         /// In silent mode exceptions thrown during evaluation are not reported and do not pause execution. Overrides `setPauseOnException` state.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub silent: Option<bool>,
         /// Whether the result is expected to be a JSON object that should be sent by value.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub return_by_value: Option<bool>,
         /// Whether preview should be generated for the result.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub generate_preview: Option<bool>,
         /// Whether to throw an exception if side effect cannot be ruled out during evaluation.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub throw_on_side_effect: Option<bool>,
         /// Terminate execution after timing out (number of milliseconds).
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub timeout: Option<runtime::types::TimeDelta>,
     }
 
@@ -1053,15 +993,15 @@ pub mod methods {
 
     /// Returns possible locations for breakpoint. scriptId in start and end range locations should be the same.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetPossibleBreakpoints {
         /// Start of range to search possible breakpoint locations in.
         pub start: types::Location,
         /// End of range to search possible breakpoint locations in (excluding). When not specified, end of scripts is used as end of range.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub end: Option<types::Location>,
         /// Only consider locations which are in the same (non-nested) function as start.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub restrict_to_function: Option<bool>,
     }
 
@@ -1095,7 +1035,7 @@ pub mod methods {
 
     /// Returns source for the script with given id.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetScriptSource {
         /// Id of the script to get source for.
         pub script_id: runtime::types::ScriptId,
@@ -1119,7 +1059,7 @@ pub mod methods {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DisassembleWasmModule {
         /// Id of the script to disassemble
         pub script_id: runtime::types::ScriptId,
@@ -1144,7 +1084,7 @@ pub mod methods {
     /// Disassemble the next chunk of lines for the module corresponding to the stream. If disassembly is complete, this API will invalidate the streamId and return an empty chunk. Any subsequent calls for the now invalid stream will return errors.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct NextWasmDisassemblyChunk {
         pub stream_id: String,
     }
@@ -1168,7 +1108,7 @@ pub mod methods {
     /// This command is deprecated. Use getScriptSource instead.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetWasmBytecode {
         /// Id of the Wasm script to get source for.
         pub script_id: runtime::types::ScriptId,
@@ -1193,7 +1133,7 @@ pub mod methods {
     /// Returns stack trace with given `stackTraceId`.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetStackTrace {
         pub stack_trace_id: runtime::types::StackTraceId,
     }
@@ -1216,7 +1156,7 @@ pub mod methods {
 
     /// Stops on the next JavaScript statement.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Pause {
     }
 
@@ -1238,7 +1178,7 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PauseOnAsyncCall {
         /// Debugger will pause when async call with given stack trace is started.
         pub parent_stack_trace_id: runtime::types::StackTraceId,
@@ -1262,7 +1202,7 @@ pub mod methods {
 
     /// Removes JavaScript breakpoint.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoveBreakpoint {
         pub breakpoint_id: types::BreakpointId,
     }
@@ -1285,13 +1225,13 @@ pub mod methods {
 
     /// Restarts particular call frame from the beginning. The old, deprecated behavior of `restartFrame` is to stay paused and allow further CDP commands after a restart was scheduled. This can cause problems with restarting, so we now continue execution immediatly after it has been scheduled until we reach the beginning of the restarted frame. To stay back-wards compatible, `restartFrame` now expects a `mode` parameter to be present. If the `mode` parameter is missing, `restartFrame` errors out. The various return values are deprecated and `callFrames` is always empty. Use the call frames from the `Debugger#paused` events instead, that fires once V8 pauses at the beginning of the restarted function.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RestartFrame {
         /// Call frame identifier to evaluate on.
         pub call_frame_id: types::CallFrameId,
         /// The `mode` parameter must be present and set to 'StepInto', otherwise `restartFrame` will error out.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub mode: Option<types::RestartFrameMode>,
     }
 
@@ -1319,10 +1259,10 @@ pub mod methods {
 
     /// Resumes JavaScript execution.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Resume {
         /// Set to true to terminate execution upon resuming execution. In contrast to Runtime.terminateExecution, this will allows to execute further JavaScript (i.e. via evaluation) until execution of the paused code is actually resumed, at which point termination is triggered. If execution is currently not paused, this parameter has no effect.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub terminate_on_resume: Option<bool>,
     }
 
@@ -1349,17 +1289,17 @@ pub mod methods {
 
     /// Searches for given string in script content.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SearchInContent {
         /// Id of the script to search in.
         pub script_id: runtime::types::ScriptId,
         /// String to search for.
         pub query: String,
         /// If true, search is case sensitive.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub case_sensitive: Option<bool>,
         /// If true, treats string parameter as regex.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub is_regex: Option<bool>,
     }
 
@@ -1394,7 +1334,7 @@ pub mod methods {
 
     /// Enables or disables async call stacks tracking.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetAsyncCallStackDepth {
         /// Maximum depth of async call stacks. Setting to `0` will effectively disable collecting async call stacks (default).
         pub max_depth: i64,
@@ -1419,7 +1359,7 @@ pub mod methods {
     /// Replace previous blackbox execution contexts with passed ones. Forces backend to skip stepping/pausing in scripts in these execution contexts. VM will try to leave blackboxed script by performing 'step in' several times, finally resorting to 'step out' if unsuccessful.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetBlackboxExecutionContexts {
         /// Array of execution context unique ids for the debugger to ignore.
         pub unique_ids: Vec<String>,
@@ -1444,12 +1384,12 @@ pub mod methods {
     /// Replace previous blackbox patterns with passed ones. Forces backend to skip stepping/pausing in scripts with url matching one of the patterns. VM will try to leave blackboxed script by performing 'step in' several times, finally resorting to 'step out' if unsuccessful.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetBlackboxPatterns {
         /// Array of regexps that will be used to check script url for blackbox state.
         pub patterns: Vec<String>,
         /// If true, also ignore scripts with no source url.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub skip_anonymous: Option<bool>,
     }
 
@@ -1478,7 +1418,7 @@ pub mod methods {
     /// Makes backend skip steps in the script in blackboxed ranges. VM will try leave blacklisted scripts by performing 'step in' several times, finally resorting to 'step out' if unsuccessful. Positions array contains positions where blackbox state is changed. First interval isn't blackboxed. Array should be sorted.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetBlackboxedRanges {
         /// Id of the script.
         pub script_id: runtime::types::ScriptId,
@@ -1504,12 +1444,12 @@ pub mod methods {
 
     /// Sets JavaScript breakpoint at a given location.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetBreakpoint {
         /// Location to set breakpoint in.
         pub location: types::Location,
         /// Expression to use as a breakpoint condition. When specified, debugger will only stop on the breakpoint if this expression evaluates to true.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub condition: Option<String>,
     }
 
@@ -1537,7 +1477,7 @@ pub mod methods {
 
     /// Sets instrumentation breakpoint.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetInstrumentationBreakpoint {
         /// Instrumentation name.
         pub instrumentation: types::SetInstrumentationBreakpointInstrumentation,
@@ -1561,24 +1501,24 @@ pub mod methods {
 
     /// Sets JavaScript breakpoint at given location specified either by URL or URL regex. Once this command is issued, all existing parsed scripts will have breakpoints resolved and returned in `locations` property. Further matching script parsing will result in subsequent `breakpointResolved` events issued. This logical breakpoint will survive page reloads.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetBreakpointByUrl {
         /// Line number to set breakpoint at.
         pub line_number: i64,
         /// URL of the resources to set breakpoint on.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub url: Option<String>,
         /// Regex pattern for the URLs of the resources to set breakpoints on. Either `url` or `urlRegex` must be specified.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub url_regex: Option<String>,
         /// Script hash of the resources to set breakpoint on.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub script_hash: Option<String>,
         /// Offset in the line to set breakpoint at.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub column_number: Option<i64>,
         /// Expression to use as a breakpoint condition. When specified, debugger will only stop on the breakpoint if this expression evaluates to true.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub condition: Option<String>,
     }
 
@@ -1631,12 +1571,12 @@ pub mod methods {
     /// Sets JavaScript breakpoint before each call to the given function. If another function was created from the same source as a given one, calling it will also trigger the breakpoint.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetBreakpointOnFunctionCall {
         /// Function object id.
         pub object_id: runtime::types::RemoteObjectId,
         /// Expression to use as a breakpoint condition. When specified, debugger will stop on the breakpoint if this expression evaluates to true.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub condition: Option<String>,
     }
 
@@ -1664,7 +1604,7 @@ pub mod methods {
 
     /// Activates / deactivates all breakpoints on the page.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetBreakpointsActive {
         /// New value for breakpoints active state.
         pub active: bool,
@@ -1688,7 +1628,7 @@ pub mod methods {
 
     /// Defines pause on exceptions state. Can be set to stop on all exceptions, uncaught exceptions, or caught exceptions, no exceptions. Initial pause on exceptions state is `none`.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetPauseOnExceptions {
         /// Pause on exceptions mode.
         pub state: types::SetPauseOnExceptionsState,
@@ -1713,7 +1653,7 @@ pub mod methods {
     /// Changes return value in top frame. Available only at return break position.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetReturnValue {
         /// New return value.
         pub new_value: runtime::types::CallArgument,
@@ -1737,18 +1677,18 @@ pub mod methods {
 
     /// Edits JavaScript source live. In general, functions that are currently on the stack can not be edited with a single exception: If the edited function is the top-most stack frame and that is the only activation of that function on the stack. In this case the live edit will be successful and a `Debugger.restartFrame` for the top-most function is automatically triggered.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetScriptSource {
         /// Id of the script to edit.
         pub script_id: runtime::types::ScriptId,
         /// New content of the script.
         pub script_source: String,
         /// If true the change will not actually be applied. Dry run may be used to get result description without actually modifying the code.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub dry_run: Option<bool>,
         /// If true, then `scriptSource` is allowed to change the function on top of the stack as long as the top-most stack frame is the only activation of that function.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub allow_top_frame_editing: Option<bool>,
     }
 
@@ -1783,7 +1723,7 @@ pub mod methods {
 
     /// Makes page not interrupt on any pauses (breakpoint, exception, dom exception etc).
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetSkipAllPauses {
         /// New value for skip pauses state.
         pub skip: bool,
@@ -1807,7 +1747,7 @@ pub mod methods {
 
     /// Changes value of variable in a callframe. Object-based scopes are not supported and must be mutated manually.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetVariableValue {
         /// 0-based number of scope as was listed in scope chain. Only 'local', 'closure' and 'catch' scope types are allowed. Other scopes could be manipulated manually.
         pub scope_number: i64,
@@ -1840,15 +1780,15 @@ pub mod methods {
 
     /// Steps into the function call.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StepInto {
         /// Debugger will pause on the execution of the first async task which was scheduled before next pause.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub break_on_async_call: Option<bool>,
         /// The skipList specifies location ranges that should be skipped on step into.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub skip_list: Option<Vec<types::LocationRange>>,
     }
 
@@ -1881,7 +1821,7 @@ pub mod methods {
 
     /// Steps out of the function call.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StepOut {
     }
 
@@ -1902,11 +1842,11 @@ pub mod methods {
 
     /// Steps over the statement.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StepOver {
         /// The skipList specifies location ranges that should be skipped on step over.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub skip_list: Option<Vec<types::LocationRange>>,
     }
 
@@ -1941,7 +1881,7 @@ pub mod events {
     /// Fired when breakpoint is resolved to an actual script and location. Deprecated in favor of `resolvedBreakpoints` in the `scriptParsed` event.
     #[deprecated]
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BreakpointResolved {
         /// Breakpoint unique identifier.
         pub breakpoint_id: types::BreakpointId,
@@ -1963,14 +1903,14 @@ pub mod events {
 
     /// Fired when the virtual machine stopped on breakpoint or exception or any other stop criteria.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Paused {
         /// Call stack the virtual machine stopped on.
         pub call_frames: Vec<types::CallFrame>,
         /// Pause reason.
         pub reason: types::PausedReason,
         /// Object containing break-specific auxiliary properties.
-        pub data: Option<serde_json::Value>,
+        pub data: Option<deser_value::Value>,
         /// Hit breakpoints IDs
         pub hit_breakpoints: Option<Vec<String>>,
         /// Async stack trace, if any.
@@ -1998,7 +1938,7 @@ pub mod events {
 
     /// Fired when the virtual machine resumed execution.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Resumed {
     }
 
@@ -2016,7 +1956,7 @@ pub mod events {
 
     /// Fired when virtual machine fails to parse the script.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ScriptFailedToParse {
         /// Identifier of the script parsed.
         pub script_id: runtime::types::ScriptId,
@@ -2037,12 +1977,12 @@ pub mod events {
         /// For Wasm modules, the content of the `build_id` custom section. For JavaScript the `debugId` magic comment.
         pub build_id: String,
         /// Embedder-specific auxiliary data likely matching {isDefault: boolean, type: 'default'|'isolated'|'worker', frameId: string}
-        pub execution_context_aux_data: Option<serde_json::Value>,
+        pub execution_context_aux_data: Option<deser_value::Value>,
         /// URL of source map associated with script (if any).
-        #[serde(rename = "sourceMapURL")]
+        #[deser(rename = "sourceMapURL")]
         pub source_map_url: Option<String>,
         /// True, if this script has sourceURL.
-        #[serde(rename = "hasSourceURL")]
+        #[deser(rename = "hasSourceURL")]
         pub has_source_url: Option<bool>,
         /// True, if this script is ES6 module.
         pub is_module: Option<bool>,
@@ -2076,7 +2016,7 @@ pub mod events {
 
     /// Fired when virtual machine parses script. This event is also fired for all known and uncollected scripts upon enabling debugger.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ScriptParsed {
         /// Identifier of the script parsed.
         pub script_id: runtime::types::ScriptId,
@@ -2097,15 +2037,15 @@ pub mod events {
         /// For Wasm modules, the content of the `build_id` custom section. For JavaScript the `debugId` magic comment.
         pub build_id: String,
         /// Embedder-specific auxiliary data likely matching {isDefault: boolean, type: 'default'|'isolated'|'worker', frameId: string}
-        pub execution_context_aux_data: Option<serde_json::Value>,
+        pub execution_context_aux_data: Option<deser_value::Value>,
         /// True, if this script is generated as a result of the live edit operation.
         /// **EXPERIMENTAL**
         pub is_live_edit: Option<bool>,
         /// URL of source map associated with script (if any).
-        #[serde(rename = "sourceMapURL")]
+        #[deser(rename = "sourceMapURL")]
         pub source_map_url: Option<String>,
         /// True, if this script has sourceURL.
-        #[serde(rename = "hasSourceURL")]
+        #[deser(rename = "hasSourceURL")]
         pub has_source_url: Option<bool>,
         /// True, if this script is ES6 module.
         pub is_module: Option<bool>,

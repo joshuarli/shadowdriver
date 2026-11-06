@@ -1,13 +1,13 @@
 use crate::{error::GeneratorError, generator, parser::Protocol};
-use serde_json::{Value, json};
+use deser_value::{Value, value};
 use std::{fs, process::Command};
 
 fn fixture_value() -> Value {
-    serde_json::from_str(include_str!("../tests/fixtures/semantic_protocol.json")).unwrap()
+    deser_json::from_str(include_str!("../tests/fixtures/semantic_protocol.json")).unwrap()
 }
 
 fn parse(value: Value) -> Protocol {
-    serde_json::from_value(value).unwrap()
+    deser_value::from_value(&value).unwrap()
 }
 
 fn generate(protocols: Vec<Value>) -> Result<String, GeneratorError> {
@@ -20,13 +20,13 @@ fn alpha_domain(value: &mut Value) -> &mut Value {
 }
 
 fn assert_protocol_parse_rejected(value: Value, case: &str) {
-    let result = serde_json::from_value::<Protocol>(value);
+    let result = deser_value::from_value::<Protocol>(&value);
     assert!(result.is_err(), "{case} unexpectedly parsed");
 }
 
 #[test]
 fn parser_rejects_unknown_and_ambiguous_schema_shapes() {
-    let base = json!({
+    let base = value!({
         "version": { "major": "1", "minor": "3" },
         "domains": [{
             "domain": "Alpha",
@@ -39,19 +39,19 @@ fn parser_rejects_unknown_and_ambiguous_schema_shapes() {
     });
 
     let mut unknown_protocol_field = base.clone();
-    unknown_protocol_field["unexpected"] = json!(true);
+    unknown_protocol_field["unexpected"] = value!(true);
     assert_protocol_parse_rejected(unknown_protocol_field, "unknown protocol field");
 
     let mut unknown_property_field = base.clone();
-    unknown_property_field["domains"][0]["types"][0]["properties"][0]["unexpected"] = json!(true);
+    unknown_property_field["domains"][0]["types"][0]["properties"][0]["unexpected"] = value!(true);
     assert_protocol_parse_rejected(unknown_property_field, "unknown property field");
 
     let mut type_and_ref = base.clone();
-    type_and_ref["domains"][0]["types"][0]["properties"][0]["$ref"] = json!("Carrier");
+    type_and_ref["domains"][0]["types"][0]["properties"][0]["$ref"] = value!("Carrier");
     assert_protocol_parse_rejected(type_and_ref, "property with type and $ref");
 
     let mut nested_type_and_ref = base.clone();
-    nested_type_and_ref["domains"][0]["types"][0]["properties"][0] = json!({
+    nested_type_and_ref["domains"][0]["types"][0]["properties"][0] = value!({
         "name": "values",
         "type": "array",
         "items": { "type": "string", "$ref": "Carrier" }
@@ -59,7 +59,7 @@ fn parser_rejects_unknown_and_ambiguous_schema_shapes() {
     assert_protocol_parse_rejected(nested_type_and_ref, "array items with type and $ref");
 
     let mut decorated_ref = base;
-    decorated_ref["domains"][0]["types"][0]["properties"][0] = json!({
+    decorated_ref["domains"][0]["types"][0]["properties"][0] = value!({
         "name": "value",
         "$ref": "Carrier",
         "enum": ["invalid-on-ref"]
@@ -71,7 +71,7 @@ fn parser_rejects_unknown_and_ambiguous_schema_shapes() {
 fn requires_exact_protocol_version_match() {
     let browser = fixture_value();
     let mut javascript = fixture_value();
-    javascript["version"]["minor"] = json!("4");
+    javascript["version"]["minor"] = value!("4");
 
     let error = generate(vec![browser, javascript]).unwrap_err();
     assert!(error.to_string().contains("version mismatch"), "{error}");
@@ -79,11 +79,11 @@ fn requires_exact_protocol_version_match() {
 
 #[test]
 fn compares_protocol_major_and_minor_as_independent_components() {
-    let browser = json!({
+    let browser = value!({
         "version": { "major": "1.2", "minor": "3" },
         "domains": []
     });
-    let javascript = json!({
+    let javascript = value!({
         "version": { "major": "1", "minor": "2.3" },
         "domains": []
     });
@@ -100,15 +100,15 @@ fn accepts_only_supported_primitives_and_preserves_their_types() {
         "pub count: i64",
         "pub ratio: f64",
         "pub enabled: bool",
-        "pub metadata: serde_json::Value",
-        "pub anything: serde_json::Value",
+        "pub metadata: deser_value::Value",
+        "pub anything: deser_value::Value",
         "pub labels: Vec<String>",
     ] {
         assert!(output.contains(expected), "missing `{expected}`");
     }
 
     let mut invalid = fixture_value();
-    alpha_domain(&mut invalid)["types"][4]["properties"][0]["type"] = json!("uint64");
+    alpha_domain(&mut invalid)["types"][4]["properties"][0]["type"] = value!("uint64");
     let error = generate(vec![invalid]).unwrap_err();
     assert!(
         error.to_string().contains("unsupported primitive"),
@@ -117,7 +117,7 @@ fn accepts_only_supported_primitives_and_preserves_their_types() {
 
     let mut missing_schema = fixture_value();
     alpha_domain(&mut missing_schema)["types"][0]
-        .as_object_mut()
+        .as_map_mut()
         .unwrap()
         .remove("type");
     let error = generate(vec![missing_schema]).unwrap_err();
@@ -129,7 +129,7 @@ fn accepts_only_supported_primitives_and_preserves_their_types() {
 
 #[test]
 fn generated_doc_comments_escape_rustdoc_syntax() {
-    let protocol = json!({
+    let protocol = value!({
         "version": { "major": "1", "minor": "3" },
         "domains": [{
             "domain": "Docs",
@@ -153,14 +153,14 @@ fn generated_doc_comments_escape_rustdoc_syntax() {
 fn rejects_arrays_without_exactly_one_valid_items_schema() {
     let mut missing = fixture_value();
     alpha_domain(&mut missing)["types"][4]["properties"][6]
-        .as_object_mut()
+        .as_map_mut()
         .unwrap()
         .remove("items");
     let error = generate(vec![missing]).unwrap_err();
     assert!(error.to_string().contains("array items"), "{error}");
 
     let mut stray = fixture_value();
-    alpha_domain(&mut stray)["types"][4]["properties"][0]["items"] = json!({ "type": "string" });
+    alpha_domain(&mut stray)["types"][4]["properties"][0]["items"] = value!({ "type": "string" });
     let error = generate(vec![stray]).unwrap_err();
     assert!(error.to_string().contains("array items"), "{error}");
 }
@@ -170,7 +170,7 @@ fn validates_local_cross_domain_array_and_cyclic_references() {
     generate(vec![fixture_value()]).expect("resolved cycles and arrays must be accepted");
 
     let mut local = fixture_value();
-    alpha_domain(&mut local)["types"][5]["properties"][0]["$ref"] = json!("Missing");
+    alpha_domain(&mut local)["types"][5]["properties"][0]["$ref"] = value!("Missing");
     let error = generate(vec![local]).unwrap_err();
     assert!(
         error.to_string().contains("unresolved reference"),
@@ -178,7 +178,7 @@ fn validates_local_cross_domain_array_and_cyclic_references() {
     );
 
     let mut cross = fixture_value();
-    alpha_domain(&mut cross)["types"][5]["properties"][1]["$ref"] = json!("Missing.Type");
+    alpha_domain(&mut cross)["types"][5]["properties"][1]["$ref"] = value!("Missing.Type");
     let error = generate(vec![cross]).unwrap_err();
     assert!(
         error.to_string().contains("unresolved reference"),
@@ -188,7 +188,7 @@ fn validates_local_cross_domain_array_and_cyclic_references() {
 
 #[test]
 fn named_array_alias_edges_propagate_output_direction_and_recursion() {
-    let protocol = json!({
+    let protocol = value!({
         "version": { "major": "1", "minor": "3" },
         "domains": [{
             "domain": "Alpha",
@@ -221,9 +221,9 @@ fn named_array_alias_edges_propagate_output_direction_and_recursion() {
     );
 
     let browser: Protocol =
-        serde_json::from_str(include_str!("../protocol/browser_protocol.json")).unwrap();
+        deser_json::from_str(include_str!("../protocol/browser_protocol.json")).unwrap();
     let javascript: Protocol =
-        serde_json::from_str(include_str!("../protocol/js_protocol.json")).unwrap();
+        deser_json::from_str(include_str!("../protocol/js_protocol.json")).unwrap();
     let snapshot = generator::generate_code(&[browser, javascript]).unwrap();
     assert!(
         snapshot.contains("pub type ArrayOfStrings = Vec<StringIndex>"),
@@ -236,7 +236,7 @@ fn rejects_duplicate_declarations_and_generated_namespace_collisions() {
     let mut duplicate_domain = fixture_value();
     let duplicate = duplicate_domain["domains"][0].clone();
     duplicate_domain["domains"]
-        .as_array_mut()
+        .as_seq_mut()
         .unwrap()
         .push(duplicate);
     assert!(
@@ -249,7 +249,7 @@ fn rejects_duplicate_declarations_and_generated_namespace_collisions() {
     let mut duplicate_type = fixture_value();
     let duplicate = alpha_domain(&mut duplicate_type)["types"][0].clone();
     alpha_domain(&mut duplicate_type)["types"]
-        .as_array_mut()
+        .as_seq_mut()
         .unwrap()
         .push(duplicate);
     assert!(
@@ -260,14 +260,14 @@ fn rejects_duplicate_declarations_and_generated_namespace_collisions() {
     );
 
     let mut domain_collision = fixture_value();
-    domain_collision["domains"] = json!([
+    domain_collision["domains"] = value!([
         { "domain": "Foo-Bar" },
         { "domain": "foo_bar" }
     ]);
     assert!(generate(vec![domain_collision]).is_err());
 
     let mut inline_collision = fixture_value();
-    alpha_domain(&mut inline_collision)["commands"][0]["parameters"] = json!([
+    alpha_domain(&mut inline_collision)["commands"][0]["parameters"] = value!([
         { "name": "foo-bar", "type": "string", "enum": ["a"] },
         { "name": "foo_bar", "type": "string", "enum": ["b"] }
     ]);
@@ -292,7 +292,7 @@ fn generates_inline_enums_in_every_property_position() {
 
 #[test]
 fn generates_nested_inline_enums_in_every_schema_position() {
-    let protocol = json!({
+    let protocol = value!({
         "version": { "major": "1", "minor": "3" },
         "domains": [{
             "domain": "Alpha",
@@ -386,7 +386,7 @@ fn generates_nested_inline_enums_in_every_schema_position() {
 fn generator_has_no_silent_alias_type_fallbacks() {
     let source = include_str!("../src/generator.rs");
     for fallback in [
-        "\"Vec<serde_json::Value>\".to_string()",
+        "\"Vec<deser_value::Value>\".to_string()",
         "_ => \"String\".to_string()",
         "} else {\n            \"String\".to_string()\n        };",
     ] {
@@ -421,9 +421,9 @@ fn fixed_point_direction_makes_only_received_enums_open() {
 #[test]
 fn checked_in_protocol_snapshots_pass_semantic_generation() {
     let browser: Protocol =
-        serde_json::from_str(include_str!("../protocol/browser_protocol.json")).unwrap();
+        deser_json::from_str(include_str!("../protocol/browser_protocol.json")).unwrap();
     let javascript: Protocol =
-        serde_json::from_str(include_str!("../protocol/js_protocol.json")).unwrap();
+        deser_json::from_str(include_str!("../protocol/js_protocol.json")).unwrap();
 
     let output = generator::generate_code(&[browser, javascript]).unwrap();
     assert!(output.starts_with("// Auto-generated from Chrome DevTools Protocol"));
@@ -431,7 +431,7 @@ fn checked_in_protocol_snapshots_pass_semantic_generation() {
 
 #[test]
 fn preserves_domain_and_command_metadata_in_generated_docs() {
-    let protocol = json!({
+    let protocol = value!({
         "version": { "major": "1", "minor": "3" },
         "domains": [{
             "domain": "Alpha",
@@ -516,7 +516,7 @@ fn compile_and_run_roundtrip(generated: &str) {
 #![allow(dead_code, unused_imports, async_fn_in_trait)]
 pub struct CdpError;
 pub struct EventStream<T>(std::marker::PhantomData<T>);
-pub trait Event: serde::de::DeserializeOwned + 'static {{
+pub trait Event: deser::de::DeserializeOwned + 'static {{
     const METHOD: &'static str;
 }}
 pub trait Method: Sized {{
@@ -533,9 +533,9 @@ mod generated {{
 }}
 fn main() {{
     let value: generated::alpha::types::SharedMode =
-        serde_json::from_str("\"future-value\"").unwrap();
+        deser_json::from_str("\"future-value\"").unwrap();
     assert_eq!(value.as_ref(), "future-value");
-    assert_eq!(serde_json::to_string(&value).unwrap(), "\"future-value\"");
+    assert_eq!(deser_json::to_string(&value).unwrap(), "\"future-value\"");
 }}
 "#
     );
@@ -544,8 +544,9 @@ fn main() {{
     let source_path = directory.path().join("roundtrip.rs");
     fs::write(&source_path, source).unwrap();
     let deps = crate::test_support::dependency_directories();
-    let serde = crate::test_support::find_rlibs(&deps, "libserde-");
-    let serde_json = crate::test_support::find_rlibs(&deps, "libserde_json-");
+    let deser = crate::test_support::find_rlibs(&deps, "libdeser-");
+    let deser_json = crate::test_support::find_rlibs(&deps, "libdeser_json-");
+    let deser_value = crate::test_support::find_rlibs(&deps, "libdeser_value-");
     let executable = directory.path().join(if cfg!(windows) {
         "roundtrip.exe"
     } else {
@@ -553,31 +554,37 @@ fn main() {{
     });
 
     let mut failures = Vec::new();
-    for serde_rlib in &serde {
-        for serde_json_rlib in &serde_json {
-            let output = Command::new("rustc")
-                .arg("--edition=2021")
-                .arg(&source_path)
-                .args(crate::test_support::dependency_search_arguments(&deps))
-                .args(crate::test_support::extern_arguments("serde", serde_rlib))
-                .args(crate::test_support::extern_arguments(
-                    "serde_json",
-                    serde_json_rlib,
-                ))
-                .arg("-o")
-                .arg(&executable)
-                .output()
-                .unwrap();
-            if output.status.success() {
-                let run = Command::new(&executable).output().unwrap();
-                assert!(
-                    run.status.success(),
-                    "roundtrip executable failed:\n{}",
-                    String::from_utf8_lossy(&run.stderr)
-                );
-                return;
+    for deser_rlib in &deser {
+        for deser_json_rlib in &deser_json {
+            for deser_value_rlib in &deser_value {
+                let output = Command::new("rustc")
+                    .arg("--edition=2021")
+                    .arg(&source_path)
+                    .args(crate::test_support::dependency_search_arguments(&deps))
+                    .args(crate::test_support::extern_arguments("deser", deser_rlib))
+                    .args(crate::test_support::extern_arguments(
+                        "deser_json",
+                        deser_json_rlib,
+                    ))
+                    .args(crate::test_support::extern_arguments(
+                        "deser_value",
+                        deser_value_rlib,
+                    ))
+                    .arg("-o")
+                    .arg(&executable)
+                    .output()
+                    .unwrap();
+                if output.status.success() {
+                    let run = Command::new(&executable).output().unwrap();
+                    assert!(
+                        run.status.success(),
+                        "roundtrip executable failed:\n{}",
+                        String::from_utf8_lossy(&run.stderr)
+                    );
+                    return;
+                }
+                failures.push(String::from_utf8_lossy(&output.stderr).into_owned());
             }
-            failures.push(String::from_utf8_lossy(&output.stderr).into_owned());
         }
     }
     panic!(

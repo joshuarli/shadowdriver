@@ -9,7 +9,7 @@ pub mod types {
     use super::super::*;
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct TargetID(pub String);
 
     impl TargetID {
@@ -66,7 +66,7 @@ pub mod types {
 
     /// Unique identifier of attached debugging session.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct SessionID(pub String);
 
     impl SessionID {
@@ -122,50 +122,50 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TargetInfo {
         pub target_id: TargetID,
         /// List of types: <https://source.chromium.org/chromium/chromium/src/+/main:content/browser/devtools/devtools_agent_host_impl.cc?ss=chromium&q=f:devtools%20-f:out%20%22::kTypeTab%5B%5D%22>
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: String,
         pub title: String,
         pub url: String,
         /// Whether the target has an attached client.
         pub attached: bool,
         /// Opener target Id
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub opener_id: Option<TargetID>,
         /// Whether the target has access to the originating window.
         /// **EXPERIMENTAL**
         pub can_access_opener: bool,
         /// Frame id of originating window (is only set if target has an opener).
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub opener_frame_id: Option<page::types::FrameId>,
         /// Id of the parent frame, only present for the "iframe" targets.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub parent_frame_id: Option<page::types::FrameId>,
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub browser_context_id: Option<browser::types::BrowserContextID>,
         /// Provides additional details for specific target types. For example, for the type of "page", this may be set to "prerender".
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub subtype: Option<String>,
     }
 
     /// A filter used by target query/discovery/auto-attach operations.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FilterEntry {
         /// If set, causes exclusion of matching targets from the list.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub exclude: Option<bool>,
         /// If not present, matches any type.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "type")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "type")]
         pub type_: Option<String>,
     }
 
@@ -175,7 +175,7 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoteLocation {
         pub host: String,
         pub port: i64,
@@ -185,13 +185,13 @@ pub mod types {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum WindowState {
-        #[serde(rename = "normal")]
+        #[deser(rename = "normal")]
         Normal,
-        #[serde(rename = "minimized")]
+        #[deser(rename = "minimized")]
         Minimized,
-        #[serde(rename = "maximized")]
+        #[deser(rename = "maximized")]
         Maximized,
-        #[serde(rename = "fullscreen")]
+        #[deser(rename = "fullscreen")]
         Fullscreen,
     }
     impl AsRef<str> for WindowState {
@@ -230,21 +230,21 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttachToTargetResponse {
         /// Id assigned to the session.
         pub session_id: types::SessionID,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttachToBrowserTargetResponse {
         /// Id assigned to the session.
         pub session_id: types::SessionID,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CloseTargetResponse {
         /// Always set to true. If an error occurs, the response indicates protocol error.
         #[deprecated]
@@ -252,14 +252,14 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CreateBrowserContextResponse {
         /// The id of the context created.
         pub browser_context_id: browser::types::BrowserContextID,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetBrowserContextsResponse {
         /// An array of browser context ids.
         pub browser_context_ids: Vec<browser::types::BrowserContextID>,
@@ -269,34 +269,34 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CreateTargetResponse {
         /// The id of the page opened.
         pub target_id: types::TargetID,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetTargetInfoResponse {
         pub target_info: types::TargetInfo,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetTargetsResponse {
         /// The list of targets.
         pub target_infos: Vec<types::TargetInfo>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetDevToolsTargetResponse {
         /// The targetId of DevTools page target if exists.
         pub target_id: Option<types::TargetID>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct OpenDevToolsResponse {
         /// The targetId of DevTools page target.
         pub target_id: types::TargetID,
@@ -312,7 +312,7 @@ pub mod methods {
 
     /// Activates (focuses) the target.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ActivateTarget {
         pub target_id: types::TargetID,
     }
@@ -335,11 +335,11 @@ pub mod methods {
 
     /// Attaches to the target with given id.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttachToTarget {
         pub target_id: types::TargetID,
         /// Enables "flat" access to the session via specifying sessionId attribute in the commands. We plan to make this the default, deprecate non-flattened mode, and eventually retire it. See crbug.com/991325.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub flatten: Option<bool>,
     }
 
@@ -377,7 +377,7 @@ pub mod methods {
     /// Attaches to the browser target, only uses flat sessionId mode.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttachToBrowserTarget {
     }
 
@@ -398,7 +398,7 @@ pub mod methods {
 
     /// Closes the target. If the target is a page that gets closed too.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CloseTarget {
         pub target_id: types::TargetID,
     }
@@ -422,14 +422,14 @@ pub mod methods {
     /// Inject object to the target's main frame that provides a communication channel with browser target. Injected object will be available as `window\[bindingName\]`. The object has the following API: - `binding.send(json)` - a method to send messages over the remote debugging protocol - `binding.onmessage = json =\> handleMessage(json)` - a callback that will be called for the protocol notifications and command responses.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ExposeDevToolsProtocol {
         pub target_id: types::TargetID,
         /// Binding name, 'cdp' if not specified.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub binding_name: Option<String>,
         /// If true, inherits the current root session's permissions (default: false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub inherit_permissions: Option<bool>,
     }
 
@@ -463,23 +463,23 @@ pub mod methods {
 
     /// Creates a new empty BrowserContext. Similar to an incognito profile but you can have more than one.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CreateBrowserContext {
         /// If specified, disposes this context when debugging session disconnects.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub dispose_on_detach: Option<bool>,
         /// Proxy server, similar to the one passed to --proxy-server
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub proxy_server: Option<String>,
         /// Proxy bypass list, similar to the one passed to --proxy-bypass-list
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub proxy_bypass_list: Option<String>,
         /// An optional list of origins to grant unlimited cross-origin access to. Parts of the URL other than those constituting origin are ignored.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub origins_with_universal_network_access: Option<Vec<String>>,
     }
 
@@ -524,7 +524,7 @@ pub mod methods {
 
     /// Returns all browser contexts created with `Target.createBrowserContext` method.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetBrowserContexts {
     }
 
@@ -545,52 +545,52 @@ pub mod methods {
 
     /// Creates a new page.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CreateTarget {
         /// The initial URL the page will be navigated to. An empty string indicates about:blank.
         pub url: String,
         /// Frame left origin in DIP (requires newWindow to be true or headless shell).
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub left: Option<i64>,
         /// Frame top origin in DIP (requires newWindow to be true or headless shell).
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub top: Option<i64>,
         /// Frame width in DIP (requires newWindow to be true or headless shell).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub width: Option<i64>,
         /// Frame height in DIP (requires newWindow to be true or headless shell).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub height: Option<i64>,
         /// Frame window state (requires newWindow to be true or headless shell). Default is normal.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub window_state: Option<types::WindowState>,
         /// The browser context to create the page in.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub browser_context_id: Option<browser::types::BrowserContextID>,
         /// Whether BeginFrames for this target will be controlled via DevTools (headless shell only, not supported on MacOS yet, false by default).
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub enable_begin_frame_control: Option<bool>,
         /// Whether to create a new Window or Tab (false by default, not supported by headless shell).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub new_window: Option<bool>,
         /// Whether to create the target in background or foreground (false by default, not supported by headless shell).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub background: Option<bool>,
         /// Whether to create the target of type "tab".
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub for_tab: Option<bool>,
         /// Whether to create a hidden target. The hidden target is observable via protocol, but not present in the tab UI strip. Cannot be created with `forTab: true`, `newWindow: true` or `background: false`. The life-time of the tab is limited to the life-time of the session.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub hidden: Option<bool>,
         /// If specified, the option is used to determine if the new target should be focused or not. By default, the focus behavior depends on the value of the background field. For example, background=false and focus=false will result in the target tab being opened but the browser window remain unchanged (if it was in the background, it will remain in the background) and background=false with focus=undefined will result in the window being focused. Using background: true and focus: true is not supported and will result in an error.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub focus: Option<bool>,
     }
 
@@ -684,14 +684,14 @@ pub mod methods {
 
     /// Detaches session with given id.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DetachFromTarget {
         /// Session to detach.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub session_id: Option<types::SessionID>,
         /// Deprecated.
         #[deprecated]
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub target_id: Option<types::TargetID>,
     }
 
@@ -724,7 +724,7 @@ pub mod methods {
 
     /// Deletes a BrowserContext. All the belonging pages will be closed without calling their beforeunload hooks.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DisposeBrowserContext {
         pub browser_context_id: browser::types::BrowserContextID,
     }
@@ -748,9 +748,9 @@ pub mod methods {
     /// Returns information about a target.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetTargetInfo {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub target_id: Option<types::TargetID>,
     }
 
@@ -777,11 +777,11 @@ pub mod methods {
 
     /// Retrieves a list of available targets.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetTargets {
         /// Only targets matching filter will be reported. If filter is not specified and target discovery is currently enabled, a filter used for target discovery is used for consistency.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub filter: Option<types::TargetFilter>,
     }
 
@@ -809,15 +809,15 @@ pub mod methods {
     /// Sends protocol message over session with given id. Consider using flat mode instead; see commands attachToTarget, setAutoAttach, and crbug.com/991325.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SendMessageToTarget {
         pub message: String,
         /// Identifier of the session.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub session_id: Option<types::SessionID>,
         /// Deprecated.
         #[deprecated]
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub target_id: Option<types::TargetID>,
     }
 
@@ -851,7 +851,7 @@ pub mod methods {
 
     /// Controls whether to automatically attach to new targets which are considered to be directly related to this one (for example, iframes or workers). When turned on, attaches to all existing related targets as well. When turned off, automatically detaches from all currently attached targets. This also clears all targets added by `autoAttachRelated` from the list of targets to watch for creation of related targets. You might want to call this recursively for auto-attached targets to attach to all available targets.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetAutoAttach {
         /// Whether to auto-attach to related targets.
         pub auto_attach: bool,
@@ -859,11 +859,11 @@ pub mod methods {
         pub wait_for_debugger_on_start: bool,
         /// Enables "flat" access to the session via specifying sessionId attribute in the commands. We plan to make this the default, deprecate non-flattened mode, and eventually retire it. See crbug.com/991325.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub flatten: Option<bool>,
         /// Only targets matching filter will be attached.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub filter: Option<types::TargetFilter>,
     }
 
@@ -908,14 +908,14 @@ pub mod methods {
     /// Adds the specified target to the list of targets that will be monitored for any related target creation (such as child frames, child workers and new versions of service worker) and reported through `attachedToTarget`. The specified target is also auto-attached. This cancels the effect of any previous `setAutoAttach` and is also cancelled by subsequent `setAutoAttach`. Only available at the Browser target.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AutoAttachRelated {
         pub target_id: types::TargetID,
         /// Whether to pause new targets when attaching to them. Use `Runtime.runIfWaitingForDebugger` to run paused targets.
         pub wait_for_debugger_on_start: bool,
         /// Only targets matching filter will be attached.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub filter: Option<types::TargetFilter>,
     }
 
@@ -944,13 +944,13 @@ pub mod methods {
 
     /// Controls whether to discover available targets and notify via `targetCreated/targetInfoChanged/targetDestroyed` events.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetDiscoverTargets {
         /// Whether to discover available targets.
         pub discover: bool,
         /// Only targets matching filter will be attached. If `discover` is false, `filter` must be omitted or empty.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub filter: Option<types::TargetFilter>,
     }
 
@@ -979,7 +979,7 @@ pub mod methods {
     /// Enables target discovery for the specified locations, when `setDiscoverTargets` was set to `true`.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetRemoteLocations {
         /// List of remote locations.
         pub locations: Vec<types::RemoteLocation>,
@@ -1004,7 +1004,7 @@ pub mod methods {
     /// Gets the targetId of the DevTools page target opened for the given target (if any).
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetDevToolsTarget {
         /// Page or tab target ID.
         pub target_id: types::TargetID,
@@ -1029,12 +1029,12 @@ pub mod methods {
     /// Opens a DevTools window for the target.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct OpenDevTools {
         /// This can be the page or tab target ID.
         pub target_id: types::TargetID,
         /// The id of the panel we want DevTools to open initially. Currently supported panels are elements, console, network, sources, resources and performance.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub panel_id: Option<String>,
     }
 
@@ -1070,7 +1070,7 @@ pub mod events {
     /// Issued when attached to target because of auto-attach or `attachToTarget` command.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttachedToTarget {
         /// Identifier assigned to the session used to send/receive messages.
         pub session_id: types::SessionID,
@@ -1093,7 +1093,7 @@ pub mod events {
     /// Issued when detached from target for any reason (including `detachFromTarget` command). Can be issued multiple times per target if multiple sessions have been attached to it.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DetachedFromTarget {
         /// Detached session identifier.
         pub session_id: types::SessionID,
@@ -1116,7 +1116,7 @@ pub mod events {
 
     /// Notifies about a new protocol message received from the session (as reported in `attachedToTarget` event).
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReceivedMessageFromTarget {
         /// Identifier of a session which sends a message.
         pub session_id: types::SessionID,
@@ -1140,7 +1140,7 @@ pub mod events {
 
     /// Issued when a possible inspection target is created.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TargetCreated {
         pub target_info: types::TargetInfo,
     }
@@ -1159,7 +1159,7 @@ pub mod events {
 
     /// Issued when a target is destroyed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TargetDestroyed {
         pub target_id: types::TargetID,
     }
@@ -1178,7 +1178,7 @@ pub mod events {
 
     /// Issued when a target has crashed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TargetCrashed {
         pub target_id: types::TargetID,
         /// Termination status type.
@@ -1201,7 +1201,7 @@ pub mod events {
 
     /// Issued when some information about a target has changed. This only happens between `targetCreated` and `targetDestroyed`.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TargetInfoChanged {
         pub target_info: types::TargetInfo,
     }

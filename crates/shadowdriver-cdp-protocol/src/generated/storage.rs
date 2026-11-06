@@ -11,7 +11,8 @@ pub mod types {
     pub type SerializedStorageKey = String;
 
     /// Enum of possible storage types.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum StorageType {
         Cookies,
@@ -70,17 +71,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for StorageType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for StorageType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for StorageType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -89,7 +79,7 @@ pub mod types {
 
     /// Usage for a storage type.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct UsageForType {
         /// Name of storage type.
         pub storage_type: StorageType,
@@ -100,7 +90,7 @@ pub mod types {
     /// Pair of issuer origin and number of available (signed, but not used) Trust Tokens from that issuer.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TrustTokens {
         pub issuer_origin: String,
         pub count: f64,
@@ -108,7 +98,7 @@ pub mod types {
 
     /// Protected audience interest group auction identifier.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct InterestGroupAuctionId(pub String);
 
     impl InterestGroupAuctionId {
@@ -164,7 +154,8 @@ pub mod types {
     }
 
     /// Enum of interest group access types.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum InterestGroupAccessType {
         Join,
@@ -217,17 +208,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for InterestGroupAccessType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for InterestGroupAccessType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for InterestGroupAccessType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -235,7 +215,8 @@ pub mod types {
     }
 
     /// Enum of auction events.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum InterestGroupAuctionEventType {
         Started,
@@ -261,17 +242,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for InterestGroupAuctionEventType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for InterestGroupAuctionEventType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for InterestGroupAuctionEventType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -279,7 +249,8 @@ pub mod types {
     }
 
     /// Enum of network fetches auctions can do.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum InterestGroupAuctionFetchType {
         BidderJs,
@@ -314,17 +285,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for InterestGroupAuctionFetchType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for InterestGroupAuctionFetchType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for InterestGroupAuctionFetchType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -332,7 +292,8 @@ pub mod types {
     }
 
     /// Enum of shared storage access scopes.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum SharedStorageAccessScope {
         Window,
@@ -364,17 +325,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for SharedStorageAccessScope {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for SharedStorageAccessScope {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for SharedStorageAccessScope {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -382,7 +332,8 @@ pub mod types {
     }
 
     /// Enum of shared storage access methods.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum SharedStorageAccessMethod {
         AddModule,
@@ -447,17 +398,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for SharedStorageAccessMethod {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for SharedStorageAccessMethod {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for SharedStorageAccessMethod {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -466,7 +406,7 @@ pub mod types {
 
     /// Struct for a single key-value pair in an origin's shared storage.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SharedStorageEntry {
         pub key: String,
         pub value: String,
@@ -474,7 +414,7 @@ pub mod types {
 
     /// Details for an origin's shared storage.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SharedStorageMetadata {
         /// Time when the origin's shared storage was last created.
         pub creation_time: network::types::TimeSinceEpoch,
@@ -488,24 +428,24 @@ pub mod types {
 
     /// Represents a dictionary object passed in as privateAggregationConfig to run or selectURL.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SharedStoragePrivateAggregationConfig {
         /// The chosen aggregation service deployment.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub aggregation_coordinator_origin: Option<String>,
         /// The context ID provided.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub context_id: Option<String>,
         /// Configures the maximum size allowed for filtering IDs.
         pub filtering_id_max_bytes: i64,
         /// The limit on the number of contributions in the final report.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub max_contributions: Option<i64>,
     }
 
     /// Pair of reporting metadata details for a candidate URL for `selectURL()`.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SharedStorageReportingMetadata {
         pub event_type: String,
         pub reporting_url: String,
@@ -513,7 +453,7 @@ pub mod types {
 
     /// Bundles a candidate URL with its reporting metadata.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SharedStorageUrlWithMetadata {
         /// Spec of candidate URL.
         pub url: String,
@@ -523,62 +463,63 @@ pub mod types {
 
     /// Bundles the parameters for shared storage access events whose presence/absence can vary according to SharedStorageAccessType.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SharedStorageAccessParams {
         /// Spec of the module script URL. Present only for SharedStorageAccessMethods: addModule and createWorklet.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub script_source_url: Option<String>,
         /// String denoting "context-origin", "script-origin", or a custom origin to be used as the worklet's data origin. Present only for SharedStorageAccessMethod: createWorklet.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub data_origin: Option<String>,
         /// Name of the registered operation to be run. Present only for SharedStorageAccessMethods: run and selectURL.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub operation_name: Option<String>,
         /// ID of the operation call. Present only for SharedStorageAccessMethods: run and selectURL.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub operation_id: Option<String>,
         /// Whether or not to keep the worket alive for future run or selectURL calls. Present only for SharedStorageAccessMethods: run and selectURL.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub keep_alive: Option<bool>,
         /// Configures the private aggregation options. Present only for SharedStorageAccessMethods: run and selectURL.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub private_aggregation_config: Option<SharedStoragePrivateAggregationConfig>,
         /// The operation's serialized data in bytes (converted to a string). Present only for SharedStorageAccessMethods: run and selectURL. TODO(crbug.com/401011862): Consider updating this parameter to binary.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub serialized_data: Option<String>,
         /// Array of candidate URLs' specs, along with any associated metadata. Present only for SharedStorageAccessMethod: selectURL.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub urls_with_metadata: Option<Vec<SharedStorageUrlWithMetadata>>,
         /// Spec of the URN:UUID generated for a selectURL call. Present only for SharedStorageAccessMethod: selectURL.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub urn_uuid: Option<String>,
         /// Key for a specific entry in an origin's shared storage. Present only for SharedStorageAccessMethods: set, append, delete, and get.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub key: Option<String>,
         /// Value for a specific entry in an origin's shared storage. Present only for SharedStorageAccessMethods: set and append.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub value: Option<String>,
         /// Whether or not to set an entry for a key if that key is already present. Present only for SharedStorageAccessMethod: set.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub ignore_if_present: Option<bool>,
         /// A number denoting the (0-based) order of the worklet's creation relative to all other shared storage worklets created by documents using the current storage partition. Present only for SharedStorageAccessMethods: addModule, createWorklet.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub worklet_ordinal: Option<i64>,
         /// Hex representation of the DevTools token used as the TargetID for the associated shared storage worklet. Present only for SharedStorageAccessMethods: addModule, createWorklet, run, selectURL, and any other SharedStorageAccessMethod when the SharedStorageAccessScope is sharedStorageWorklet.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub worklet_target_id: Option<target::types::TargetID>,
         /// Name of the lock to be acquired, if present. Optionally present only for SharedStorageAccessMethods: batchUpdate, set, append, delete, and clear.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub with_lock: Option<String>,
         /// If the method has been called as part of a batchUpdate, then this number identifies the batch to which it belongs. Optionally present only for SharedStorageAccessMethods: batchUpdate (required), set, append, delete, and clear.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub batch_update_id: Option<String>,
         /// Number of modifier methods sent in batch. Present only for SharedStorageAccessMethod: batchUpdate.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub batch_size: Option<i64>,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum StorageBucketsDurability {
         Relaxed,
@@ -604,17 +545,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for StorageBucketsDurability {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for StorageBucketsDurability {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for StorageBucketsDurability {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -622,16 +552,16 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StorageBucket {
         pub storage_key: SerializedStorageKey,
         /// If not specified, it is the default bucket of the storageKey.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub name: Option<String>,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StorageBucketInfo {
         pub bucket: StorageBucket,
         pub id: String,
@@ -643,7 +573,8 @@ pub mod types {
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum AttributionReportingSourceType {
         Navigation,
@@ -669,17 +600,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for AttributionReportingSourceType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for AttributionReportingSourceType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for AttributionReportingSourceType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -697,7 +617,7 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingFilterDataEntry {
         pub key: String,
         pub values: Vec<String>,
@@ -705,17 +625,17 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingFilterConfig {
         pub filter_values: Vec<AttributionReportingFilterDataEntry>,
         /// duration in seconds
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub lookback_window: Option<i64>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingFilterPair {
         pub filters: Vec<AttributionReportingFilterConfig>,
         pub not_filters: Vec<AttributionReportingFilterConfig>,
@@ -723,7 +643,7 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingAggregationKeysEntry {
         pub key: String,
         pub value: UnsignedInt128AsBase16,
@@ -731,7 +651,7 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingEventReportWindows {
         /// duration in seconds
         pub start: i64,
@@ -740,7 +660,8 @@ pub mod types {
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum AttributionReportingTriggerDataMatching {
         Exact,
@@ -766,17 +687,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for AttributionReportingTriggerDataMatching {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for AttributionReportingTriggerDataMatching {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for AttributionReportingTriggerDataMatching {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -785,7 +695,7 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingAggregatableDebugReportingData {
         pub key_piece: UnsignedInt128AsBase16,
         /// number instead of integer because not all uint32 can be represented by int
@@ -795,20 +705,20 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingAggregatableDebugReportingConfig {
         /// number instead of integer because not all uint32 can be represented by int, only present for source registrations
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub budget: Option<f64>,
         pub key_piece: UnsignedInt128AsBase16,
         pub debug_data: Vec<AttributionReportingAggregatableDebugReportingData>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub aggregation_coordinator_origin: Option<String>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionScopesData {
         pub values: Vec<String>,
         /// number instead of integer because not all uint32 can be represented by int
@@ -818,7 +728,7 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingNamedBudgetDef {
         pub name: String,
         pub budget: i64,
@@ -826,7 +736,7 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingSourceRegistration {
         pub time: network::types::TimeSinceEpoch,
         /// duration in seconds
@@ -836,7 +746,7 @@ pub mod types {
         pub event_report_windows: AttributionReportingEventReportWindows,
         /// duration in seconds
         pub aggregatable_report_window: i64,
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: AttributionReportingSourceType,
         pub source_origin: String,
         pub reporting_origin: String,
@@ -845,12 +755,12 @@ pub mod types {
         pub priority: SignedInt64AsBase10,
         pub filter_data: Vec<AttributionReportingFilterDataEntry>,
         pub aggregation_keys: Vec<AttributionReportingAggregationKeysEntry>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub debug_key: Option<UnsignedInt64AsBase10>,
         pub trigger_data_matching: AttributionReportingTriggerDataMatching,
         pub destination_limit_priority: SignedInt64AsBase10,
         pub aggregatable_debug_reporting_config: AttributionReportingAggregatableDebugReportingConfig,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub scopes_data: Option<AttributionScopesData>,
         pub max_event_level_reports: i64,
         pub named_budgets: Vec<AttributionReportingNamedBudgetDef>,
@@ -859,7 +769,8 @@ pub mod types {
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum AttributionReportingSourceRegistrationResult {
         Success,
@@ -927,17 +838,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for AttributionReportingSourceRegistrationResult {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for AttributionReportingSourceRegistrationResult {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for AttributionReportingSourceRegistrationResult {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -945,7 +845,8 @@ pub mod types {
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum AttributionReportingSourceRegistrationTimeConfig {
         Include,
@@ -971,17 +872,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for AttributionReportingSourceRegistrationTimeConfig {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for AttributionReportingSourceRegistrationTimeConfig {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for AttributionReportingSourceRegistrationTimeConfig {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -990,7 +880,7 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingAggregatableValueDictEntry {
         pub key: String,
         /// number instead of integer because not all uint32 can be represented by int
@@ -1000,7 +890,7 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingAggregatableValueEntry {
         pub values: Vec<AttributionReportingAggregatableValueDictEntry>,
         pub filters: AttributionReportingFilterPair,
@@ -1008,18 +898,18 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingEventTriggerData {
         pub data: UnsignedInt64AsBase10,
         pub priority: SignedInt64AsBase10,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub dedup_key: Option<UnsignedInt64AsBase10>,
         pub filters: AttributionReportingFilterPair,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingAggregatableTriggerData {
         pub key_piece: UnsignedInt128AsBase16,
         pub source_keys: Vec<String>,
@@ -1028,28 +918,28 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingAggregatableDedupKey {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub dedup_key: Option<UnsignedInt64AsBase10>,
         pub filters: AttributionReportingFilterPair,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingNamedBudgetCandidate {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub name: Option<String>,
         pub filters: AttributionReportingFilterPair,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingTriggerRegistration {
         pub filters: AttributionReportingFilterPair,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub debug_key: Option<UnsignedInt64AsBase10>,
         pub aggregatable_dedup_keys: Vec<AttributionReportingAggregatableDedupKey>,
         pub event_trigger_data: Vec<AttributionReportingEventTriggerData>,
@@ -1057,10 +947,10 @@ pub mod types {
         pub aggregatable_values: Vec<AttributionReportingAggregatableValueEntry>,
         pub aggregatable_filtering_id_max_bytes: i64,
         pub debug_reporting: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub aggregation_coordinator_origin: Option<String>,
         pub source_registration_time_config: AttributionReportingSourceRegistrationTimeConfig,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub trigger_context_id: Option<String>,
         pub aggregatable_debug_reporting_config: AttributionReportingAggregatableDebugReportingConfig,
         pub scopes: Vec<String>,
@@ -1068,7 +958,8 @@ pub mod types {
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum AttributionReportingEventLevelResult {
         Success,
@@ -1145,17 +1036,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for AttributionReportingEventLevelResult {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for AttributionReportingEventLevelResult {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for AttributionReportingEventLevelResult {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1163,7 +1043,8 @@ pub mod types {
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum AttributionReportingAggregatableResult {
         Success,
@@ -1228,17 +1109,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for AttributionReportingAggregatableResult {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for AttributionReportingAggregatableResult {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for AttributionReportingAggregatableResult {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1246,7 +1116,8 @@ pub mod types {
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum AttributionReportingReportResult {
         Sent,
@@ -1278,17 +1149,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for AttributionReportingReportResult {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for AttributionReportingReportResult {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for AttributionReportingReportResult {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1298,7 +1158,7 @@ pub mod types {
     /// A single Related Website Set object.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RelatedWebsiteSet {
         /// The primary site of this set, along with the ccTLDs if there is any.
         pub primary_sites: Vec<String>,
@@ -1316,26 +1176,26 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetStorageKeyForFrameResponse {
         pub storage_key: types::SerializedStorageKey,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetStorageKeyResponse {
         pub storage_key: types::SerializedStorageKey,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetCookiesResponse {
         /// Array of cookie objects.
         pub cookies: Vec<network::types::Cookie>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetUsageAndQuotaResponse {
         /// Storage usage (bytes).
         pub usage: f64,
@@ -1348,58 +1208,58 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetTrustTokensResponse {
         pub tokens: Vec<types::TrustTokens>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearTrustTokensResponse {
         /// True if any tokens were deleted, false otherwise.
         pub did_delete_tokens: bool,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetInterestGroupDetailsResponse {
         /// This largely corresponds to: <https://wicg.github.io/turtledove/#dictdef-generatebidinterestgroup> but has absolute expirationTime instead of relative lifetimeMs and also adds joiningOrigin.
-        pub details: serde_json::Value,
+        pub details: deser_value::Value,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetSharedStorageMetadataResponse {
         pub metadata: types::SharedStorageMetadata,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetSharedStorageEntriesResponse {
         pub entries: Vec<types::SharedStorageEntry>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RunBounceTrackingMitigationsResponse {
         pub deleted_sites: Vec<String>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SendPendingAttributionReportsResponse {
         /// The number of reports that were sent.
         pub num_sent: i64,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetRelatedWebsiteSetsResponse {
         pub sets: Vec<types::RelatedWebsiteSet>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetAffectedUrlsForThirdPartyCookieMetadataResponse {
         /// Array of matching URLs. If there is a primary pattern match for the first- party URL, only the first-party URL is returned in the array.
         pub matched_urls: Vec<String>,
@@ -1416,7 +1276,7 @@ pub mod methods {
     /// Returns a storage key given a frame id. Deprecated. Please use Storage.getStorageKey instead.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetStorageKeyForFrame {
         pub frame_id: page::types::FrameId,
     }
@@ -1440,9 +1300,9 @@ pub mod methods {
     /// Returns storage key for the given frame. If no frame ID is provided, the storage key of the target executing this command is returned.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetStorageKey {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub frame_id: Option<page::types::FrameId>,
     }
 
@@ -1469,7 +1329,7 @@ pub mod methods {
 
     /// Clears storage for origin.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearDataForOrigin {
         /// Security origin.
         pub origin: String,
@@ -1496,7 +1356,7 @@ pub mod methods {
 
     /// Clears storage for storage key.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearDataForStorageKey {
         /// Storage key.
         pub storage_key: String,
@@ -1523,10 +1383,10 @@ pub mod methods {
 
     /// Returns all browser cookies.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetCookies {
         /// Browser context to use when called on the browser endpoint.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub browser_context_id: Option<browser::types::BrowserContextID>,
     }
 
@@ -1553,12 +1413,12 @@ pub mod methods {
 
     /// Sets given cookies.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetCookies {
         /// Cookies to be set.
         pub cookies: Vec<network::types::CookieParam>,
         /// Browser context to use when called on the browser endpoint.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub browser_context_id: Option<browser::types::BrowserContextID>,
     }
 
@@ -1586,10 +1446,10 @@ pub mod methods {
 
     /// Clears cookies.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearCookies {
         /// Browser context to use when called on the browser endpoint.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub browser_context_id: Option<browser::types::BrowserContextID>,
     }
 
@@ -1616,7 +1476,7 @@ pub mod methods {
 
     /// Returns usage and quota in bytes.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetUsageAndQuota {
         /// Security origin.
         pub origin: String,
@@ -1641,12 +1501,12 @@ pub mod methods {
     /// Override quota for the specified origin
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct OverrideQuotaForOrigin {
         /// Security origin.
         pub origin: String,
         /// The quota size (in bytes) to override the original quota with. If this is called multiple times, the overridden quota will be equal to the quotaSize provided in the final call. If this is called without specifying a quotaSize, the quota will be reset to the default value for the specified origin. If this is called multiple times with different origins, the override will be maintained for each origin until it is disabled (called without a quotaSize).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub quota_size: Option<f64>,
     }
 
@@ -1674,7 +1534,7 @@ pub mod methods {
 
     /// Registers origin to be notified when an update occurs to its cache storage list.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TrackCacheStorageForOrigin {
         /// Security origin.
         pub origin: String,
@@ -1698,7 +1558,7 @@ pub mod methods {
 
     /// Registers storage key to be notified when an update occurs to its cache storage list.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TrackCacheStorageForStorageKey {
         /// Storage key.
         pub storage_key: String,
@@ -1722,7 +1582,7 @@ pub mod methods {
 
     /// Registers origin to be notified when an update occurs to its IndexedDB.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TrackIndexedDbForOrigin {
         /// Security origin.
         pub origin: String,
@@ -1746,7 +1606,7 @@ pub mod methods {
 
     /// Registers storage key to be notified when an update occurs to its IndexedDB.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TrackIndexedDbForStorageKey {
         /// Storage key.
         pub storage_key: String,
@@ -1770,7 +1630,7 @@ pub mod methods {
 
     /// Unregisters origin from receiving notifications for cache storage.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct UntrackCacheStorageForOrigin {
         /// Security origin.
         pub origin: String,
@@ -1794,7 +1654,7 @@ pub mod methods {
 
     /// Unregisters storage key from receiving notifications for cache storage.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct UntrackCacheStorageForStorageKey {
         /// Storage key.
         pub storage_key: String,
@@ -1818,7 +1678,7 @@ pub mod methods {
 
     /// Unregisters origin from receiving notifications for IndexedDB.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct UntrackIndexedDbForOrigin {
         /// Security origin.
         pub origin: String,
@@ -1842,7 +1702,7 @@ pub mod methods {
 
     /// Unregisters storage key from receiving notifications for IndexedDB.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct UntrackIndexedDbForStorageKey {
         /// Storage key.
         pub storage_key: String,
@@ -1867,7 +1727,7 @@ pub mod methods {
     /// Returns the number of stored Trust Tokens per issuer for the current browsing context.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetTrustTokens {
     }
 
@@ -1889,7 +1749,7 @@ pub mod methods {
     /// Removes all Trust Tokens issued by the provided issuerOrigin. Leaves other stored data, including the issuer's Redemption Records, intact.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearTrustTokens {
         pub issuer_origin: String,
     }
@@ -1913,7 +1773,7 @@ pub mod methods {
     /// Gets details for a named interest group.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetInterestGroupDetails {
         pub owner_origin: String,
         pub name: String,
@@ -1939,7 +1799,7 @@ pub mod methods {
     /// Enables/Disables issuing of interestGroupAccessed events.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetInterestGroupTracking {
         pub enable: bool,
     }
@@ -1963,7 +1823,7 @@ pub mod methods {
     /// Enables/Disables issuing of interestGroupAuctionEventOccurred and interestGroupAuctionNetworkRequestCreated.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetInterestGroupAuctionTracking {
         pub enable: bool,
     }
@@ -1987,7 +1847,7 @@ pub mod methods {
     /// Gets metadata for an origin's shared storage.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetSharedStorageMetadata {
         pub owner_origin: String,
     }
@@ -2011,7 +1871,7 @@ pub mod methods {
     /// Gets the entries in an given origin's shared storage.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetSharedStorageEntries {
         pub owner_origin: String,
     }
@@ -2035,13 +1895,13 @@ pub mod methods {
     /// Sets entry with `key` and `value` for a given origin's shared storage.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetSharedStorageEntry {
         pub owner_origin: String,
         pub key: String,
         pub value: String,
         /// If `ignoreIfPresent` is included and true, then only sets the entry if `key` doesn't already exist.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub ignore_if_present: Option<bool>,
     }
 
@@ -2072,7 +1932,7 @@ pub mod methods {
     /// Deletes entry for `key` (if it exists) for a given origin's shared storage.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DeleteSharedStorageEntry {
         pub owner_origin: String,
         pub key: String,
@@ -2098,7 +1958,7 @@ pub mod methods {
     /// Clears all entries for a given origin's shared storage.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearSharedStorageEntries {
         pub owner_origin: String,
     }
@@ -2122,7 +1982,7 @@ pub mod methods {
     /// Resets the budget for `ownerOrigin` by clearing all budget withdrawals.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ResetSharedStorageBudget {
         pub owner_origin: String,
     }
@@ -2146,7 +2006,7 @@ pub mod methods {
     /// Enables/disables issuing of sharedStorageAccessed events.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetSharedStorageTracking {
         pub enable: bool,
     }
@@ -2170,7 +2030,7 @@ pub mod methods {
     /// Set tracking for a storage key's buckets.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetStorageBucketTracking {
         pub storage_key: String,
         pub enable: bool,
@@ -2196,7 +2056,7 @@ pub mod methods {
     /// Deletes the Storage Bucket with the given storage key and bucket name.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DeleteStorageBucket {
         pub bucket: types::StorageBucket,
     }
@@ -2220,7 +2080,7 @@ pub mod methods {
     /// Deletes state for sites identified as potential bounce trackers, immediately.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RunBounceTrackingMitigations {
     }
 
@@ -2242,7 +2102,7 @@ pub mod methods {
     /// <https://wicg.github.io/attribution-reporting-api/>
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetAttributionReportingLocalTestingMode {
         /// If enabled, noise is suppressed and reports are sent immediately.
         pub enabled: bool,
@@ -2267,7 +2127,7 @@ pub mod methods {
     /// Enables/disables issuing of Attribution Reporting events.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetAttributionReportingTracking {
         pub enable: bool,
     }
@@ -2291,7 +2151,7 @@ pub mod methods {
     /// Sends all pending Attribution Reports immediately, regardless of their scheduled report time.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SendPendingAttributionReports {
     }
 
@@ -2313,7 +2173,7 @@ pub mod methods {
     /// Returns the effective Related Website Sets in use by this profile for the browser session. The effective Related Website Sets will not change during a browser session.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetRelatedWebsiteSets {
     }
 
@@ -2335,7 +2195,7 @@ pub mod methods {
     /// Returns the list of URLs from a page and its embedded resources that match existing grace period URL pattern rules. <https://developers.google.com/privacy-sandbox/cookies/temporary-exceptions/grace-period>
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetAffectedUrlsForThirdPartyCookieMetadata {
         /// The URL of the page currently being visited.
         pub first_party_url: String,
@@ -2361,7 +2221,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetProtectedAudienceKAnonymity {
         pub owner: String,
         pub name: String,
@@ -2395,7 +2255,7 @@ pub mod events {
 
     /// A cache's contents have been modified.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CacheStorageContentUpdated {
         /// Origin to update.
         pub origin: String,
@@ -2421,7 +2281,7 @@ pub mod events {
 
     /// A cache has been added/deleted.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CacheStorageListUpdated {
         /// Origin to update.
         pub origin: String,
@@ -2445,7 +2305,7 @@ pub mod events {
 
     /// The origin's IndexedDB object store has been modified.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct IndexedDbContentUpdated {
         /// Origin to update.
         pub origin: String,
@@ -2473,7 +2333,7 @@ pub mod events {
 
     /// The origin's IndexedDB database list has been modified.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct IndexedDbListUpdated {
         /// Origin to update.
         pub origin: String,
@@ -2497,10 +2357,10 @@ pub mod events {
 
     /// One of the interest groups was accessed. Note that these events are global to all targets sharing an interest group store.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct InterestGroupAccessed {
         pub access_time: network::types::TimeSinceEpoch,
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::InterestGroupAccessType,
         pub owner_origin: String,
         pub name: String,
@@ -2527,16 +2387,16 @@ pub mod events {
 
     /// An auction involving interest groups is taking place. These events are target-specific.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct InterestGroupAuctionEventOccurred {
         pub event_time: network::types::TimeSinceEpoch,
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::InterestGroupAuctionEventType,
         pub unique_auction_id: types::InterestGroupAuctionId,
         /// Set for child auctions.
         pub parent_auction_id: Option<types::InterestGroupAuctionId>,
         /// Set for started and configResolved
-        pub auction_config: Option<serde_json::Value>,
+        pub auction_config: Option<deser_value::Value>,
     }
 
     impl crate::Event for InterestGroupAuctionEventOccurred {
@@ -2553,9 +2413,9 @@ pub mod events {
 
     /// Specifies which auctions a particular network fetch may be related to, and in what role. Note that it is not ordered with respect to Network.requestWillBeSent (but will happen before loadingFinished loadingFailed).
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct InterestGroupAuctionNetworkRequestCreated {
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::InterestGroupAuctionFetchType,
         pub request_id: network::types::RequestId,
         /// This is the set of the auctions using the worklet that issued this request. In the case of trusted signals, it's possible that only some of them actually care about the keys being queried.
@@ -2576,7 +2436,7 @@ pub mod events {
 
     /// Shared storage was accessed by the associated page. The following parameters are included in all events.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SharedStorageAccessed {
         /// Time of the access.
         pub access_time: network::types::TimeSinceEpoch,
@@ -2608,7 +2468,7 @@ pub mod events {
 
     /// A shared storage run or selectURL operation finished its execution. The following parameters are included in all events.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SharedStorageWorkletOperationExecutionFinished {
         /// Time that the operation finished.
         pub finished_time: network::types::TimeSinceEpoch,
@@ -2639,7 +2499,7 @@ pub mod events {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StorageBucketCreatedOrUpdated {
         pub bucket_info: types::StorageBucketInfo,
     }
@@ -2657,7 +2517,7 @@ pub mod events {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StorageBucketDeleted {
         pub bucket_id: String,
     }
@@ -2676,7 +2536,7 @@ pub mod events {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingSourceRegistered {
         pub registration: types::AttributionReportingSourceRegistration,
         pub result: types::AttributionReportingSourceRegistrationResult,
@@ -2696,7 +2556,7 @@ pub mod events {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingTriggerRegistered {
         pub registration: types::AttributionReportingTriggerRegistration,
         pub event_level: types::AttributionReportingEventLevelResult,
@@ -2717,10 +2577,10 @@ pub mod events {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingReportSent {
         pub url: String,
-        pub body: serde_json::Value,
+        pub body: deser_value::Value,
         pub result: types::AttributionReportingReportResult,
         /// If result is `sent`, populated with net/HTTP status.
         pub net_error: Option<i64>,
@@ -2742,10 +2602,10 @@ pub mod events {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttributionReportingVerboseDebugReportSent {
         pub url: String,
-        pub body: Option<Vec<serde_json::Value>>,
+        pub body: Option<Vec<deser_value::Value>>,
         pub net_error: Option<i64>,
         pub net_error_name: Option<String>,
         pub http_status_code: Option<i64>,

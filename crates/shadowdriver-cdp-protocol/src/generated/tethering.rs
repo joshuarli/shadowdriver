@@ -10,7 +10,7 @@ pub mod methods {
 
     /// Request browser port binding.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Bind {
         /// Port number to bind.
         pub port: i64,
@@ -34,7 +34,7 @@ pub mod methods {
 
     /// Request browser port unbinding.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Unbind {
         /// Port number to unbind.
         pub port: i64,
@@ -64,7 +64,7 @@ pub mod events {
 
     /// Informs that port was successfully bound and got a specified connection id.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Accepted {
         /// Port number that was successfully bound.
         pub port: i64,

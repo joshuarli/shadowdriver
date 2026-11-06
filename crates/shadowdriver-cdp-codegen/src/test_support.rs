@@ -1,7 +1,7 @@
 //! Locating the compiler artifacts that tests need to compile generated code.
 //!
 //! Several tests take the emitted source and hand it to `rustc` together with
-//! `serde`/`serde_json`, which is the strongest available check that generated
+//! `deser`/`deser_json`/`deser_value`, which is the strongest available check that generated
 //! code really compiles and round-trips. Where those rlibs live depends on the
 //! toolchain's target-directory layout: a shared `deps/` beside the test
 //! executable, or a per-unit `build/<crate>-<hash>/out/`. Both are searched, so

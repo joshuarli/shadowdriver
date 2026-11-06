@@ -43,7 +43,7 @@ pub struct CdpError {
     /// Protocol error code (`"error": {"code": ...}`), when Chromium supplied one.
     code: Option<i64>,
     /// Protocol error data (`"error": {"data": ...}`), when Chromium supplied it.
-    data: Option<serde_json::Value>,
+    data: Option<deser_value::Value>,
     /// Wire method of the command or event the failure belongs to.
     method: Option<String>,
 }
@@ -88,7 +88,7 @@ impl CdpError {
     pub fn protocol(
         message: impl Into<String>,
         code: Option<i64>,
-        data: Option<serde_json::Value>,
+        data: Option<deser_value::Value>,
     ) -> Self {
         Self {
             kind: CdpErrorKind::Protocol,
@@ -126,7 +126,7 @@ impl CdpError {
         self.code
     }
 
-    pub fn data(&self) -> Option<&serde_json::Value> {
+    pub fn data(&self) -> Option<&deser_value::Value> {
         self.data.as_ref()
     }
 

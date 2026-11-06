@@ -10,9 +10,9 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum LineStylePattern {
-        #[serde(rename = "dashed")]
+        #[deser(rename = "dashed")]
         Dashed,
-        #[serde(rename = "dotted")]
+        #[deser(rename = "dotted")]
         Dotted,
     }
     impl AsRef<str> for LineStylePattern {
@@ -41,7 +41,7 @@ pub mod types {
 
     /// Configuration data for drawing the source order of an elements children.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SourceOrderConfig {
         /// the color to outline the given element in.
         pub parent_outline_color: dom::types::RGBA,
@@ -51,148 +51,148 @@ pub mod types {
 
     /// Configuration data for the highlighting of Grid elements.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GridHighlightConfig {
         /// Whether the extension lines from grid cells to the rulers should be shown (default: false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub show_grid_extension_lines: Option<bool>,
         /// Show Positive line number labels (default: false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub show_positive_line_numbers: Option<bool>,
         /// Show Negative line number labels (default: false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub show_negative_line_numbers: Option<bool>,
         /// Show area name labels (default: false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub show_area_names: Option<bool>,
         /// Show line name labels (default: false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub show_line_names: Option<bool>,
         /// Show track size labels (default: false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub show_track_sizes: Option<bool>,
         /// The grid container border highlight color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub grid_border_color: Option<dom::types::RGBA>,
         /// The cell border color (default: transparent). Deprecated, please use rowLineColor and columnLineColor instead.
         #[deprecated]
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub cell_border_color: Option<dom::types::RGBA>,
         /// The row line color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub row_line_color: Option<dom::types::RGBA>,
         /// The column line color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub column_line_color: Option<dom::types::RGBA>,
         /// Whether the grid border is dashed (default: false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub grid_border_dash: Option<bool>,
         /// Whether the cell border is dashed (default: false). Deprecated, please us rowLineDash and columnLineDash instead.
         #[deprecated]
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub cell_border_dash: Option<bool>,
         /// Whether row lines are dashed (default: false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub row_line_dash: Option<bool>,
         /// Whether column lines are dashed (default: false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub column_line_dash: Option<bool>,
         /// The row gap highlight fill color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub row_gap_color: Option<dom::types::RGBA>,
         /// The row gap hatching fill color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub row_hatch_color: Option<dom::types::RGBA>,
         /// The column gap highlight fill color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub column_gap_color: Option<dom::types::RGBA>,
         /// The column gap hatching fill color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub column_hatch_color: Option<dom::types::RGBA>,
         /// The named grid areas border color (Default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub area_border_color: Option<dom::types::RGBA>,
         /// The grid container background color (Default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub grid_background_color: Option<dom::types::RGBA>,
     }
 
     /// Configuration data for the highlighting of Flex container elements.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FlexContainerHighlightConfig {
         /// The style of the container border
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub container_border: Option<LineStyle>,
         /// The style of the separator between lines
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub line_separator: Option<LineStyle>,
         /// The style of the separator between items
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub item_separator: Option<LineStyle>,
         /// Style of content-distribution space on the main axis (justify-content).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub main_distributed_space: Option<BoxStyle>,
         /// Style of content-distribution space on the cross axis (align-content).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub cross_distributed_space: Option<BoxStyle>,
         /// Style of empty space caused by row gaps (gap/row-gap).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub row_gap_space: Option<BoxStyle>,
         /// Style of empty space caused by columns gaps (gap/column-gap).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub column_gap_space: Option<BoxStyle>,
         /// Style of the self-alignment line (align-items).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub cross_alignment: Option<LineStyle>,
     }
 
     /// Configuration data for the highlighting of Flex item elements.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FlexItemHighlightConfig {
         /// Style of the box representing the item's base size
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub base_size_box: Option<BoxStyle>,
         /// Style of the border around the box representing the item's base size
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub base_size_border: Option<LineStyle>,
         /// Style of the arrow representing if the item grew or shrank
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub flexibility_arrow: Option<LineStyle>,
     }
 
     /// Style information for drawing a line.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LineStyle {
         /// The color of the line (default: transparent)
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub color: Option<dom::types::RGBA>,
         /// The line pattern (default: solid)
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub pattern: Option<LineStylePattern>,
     }
 
     /// Style information for drawing a box.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BoxStyle {
         /// The background color for the box (default: transparent)
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub fill_color: Option<dom::types::RGBA>,
         /// The hatching color for the box (default: transparent)
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub hatch_color: Option<dom::types::RGBA>,
     }
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum ContrastAlgorithm {
-        #[serde(rename = "aa")]
+        #[deser(rename = "aa")]
         Aa,
-        #[serde(rename = "aaa")]
+        #[deser(rename = "aaa")]
         Aaa,
-        #[serde(rename = "apca")]
+        #[deser(rename = "apca")]
         Apca,
     }
     impl AsRef<str> for ContrastAlgorithm {
@@ -223,76 +223,76 @@ pub mod types {
 
     /// Configuration data for the highlighting of page elements.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct HighlightConfig {
         /// Whether the node info tooltip should be shown (default: false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub show_info: Option<bool>,
         /// Whether the node styles in the tooltip (default: false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub show_styles: Option<bool>,
         /// Whether the rulers should be shown (default: false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub show_rulers: Option<bool>,
         /// Whether the a11y info should be shown (default: true).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub show_accessibility_info: Option<bool>,
         /// Whether the extension lines from node to the rulers should be shown (default: false).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub show_extension_lines: Option<bool>,
         /// The content box highlight fill color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub content_color: Option<dom::types::RGBA>,
         /// The padding highlight fill color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub padding_color: Option<dom::types::RGBA>,
         /// The border highlight fill color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub border_color: Option<dom::types::RGBA>,
         /// The margin highlight fill color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub margin_color: Option<dom::types::RGBA>,
         /// The event target element highlight fill color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub event_target_color: Option<dom::types::RGBA>,
         /// The shape outside fill color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub shape_color: Option<dom::types::RGBA>,
         /// The shape margin fill color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub shape_margin_color: Option<dom::types::RGBA>,
         /// The grid layout color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub css_grid_color: Option<dom::types::RGBA>,
         /// The color format used to format color styles (default: hex).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub color_format: Option<ColorFormat>,
         /// The grid layout highlight configuration (default: all transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub grid_highlight_config: Option<GridHighlightConfig>,
         /// The flex container highlight configuration (default: all transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub flex_container_highlight_config: Option<FlexContainerHighlightConfig>,
         /// The flex item highlight configuration (default: all transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub flex_item_highlight_config: Option<FlexItemHighlightConfig>,
         /// The contrast algorithm to use for the contrast ratio (default: aa).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub contrast_algorithm: Option<ContrastAlgorithm>,
         /// The container query container highlight configuration (default: all transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub container_query_container_highlight_config: Option<ContainerQueryContainerHighlightConfig>,
     }
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum ColorFormat {
-        #[serde(rename = "rgb")]
+        #[deser(rename = "rgb")]
         Rgb,
-        #[serde(rename = "hsl")]
+        #[deser(rename = "hsl")]
         Hsl,
-        #[serde(rename = "hwb")]
+        #[deser(rename = "hwb")]
         Hwb,
-        #[serde(rename = "hex")]
+        #[deser(rename = "hex")]
         Hex,
     }
     impl AsRef<str> for ColorFormat {
@@ -325,7 +325,7 @@ pub mod types {
 
     /// Configurations for Persistent Grid Highlight
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GridNodeHighlightConfig {
         /// A descriptor for the highlight appearance.
         pub grid_highlight_config: GridHighlightConfig,
@@ -334,7 +334,7 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FlexNodeHighlightConfig {
         /// A descriptor for the highlight appearance of flex containers.
         pub flex_container_highlight_config: FlexContainerHighlightConfig,
@@ -343,24 +343,24 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ScrollSnapContainerHighlightConfig {
         /// The style of the snapport border (default: transparent)
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub snapport_border: Option<LineStyle>,
         /// The style of the snap area border (default: transparent)
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub snap_area_border: Option<LineStyle>,
         /// The margin highlight fill color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub scroll_margin_color: Option<dom::types::RGBA>,
         /// The padding highlight fill color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub scroll_padding_color: Option<dom::types::RGBA>,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ScrollSnapHighlightConfig {
         /// A descriptor for the highlight appearance of scroll snap containers.
         pub scroll_snap_container_highlight_config: ScrollSnapContainerHighlightConfig,
@@ -370,24 +370,24 @@ pub mod types {
 
     /// Configuration for dual screen hinge
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct HingeConfig {
         /// A rectangle represent hinge
         pub rect: dom::types::Rect,
         /// The content box highlight fill color (default: a dark color).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub content_color: Option<dom::types::RGBA>,
         /// The content box highlight outline color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub outline_color: Option<dom::types::RGBA>,
     }
 
     /// Configuration for Window Controls Overlay
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WindowControlsOverlayConfig {
         /// Whether the title bar CSS should be shown when emulating the Window Controls Overlay.
-        #[serde(rename = "showCSS")]
+        #[deser(rename = "showCSS")]
         pub show_css: bool,
         /// Selected platforms to show the overlay.
         pub selected_platform: String,
@@ -396,7 +396,7 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ContainerQueryHighlightConfig {
         /// A descriptor for the highlight appearance of container query containers.
         pub container_query_container_highlight_config: ContainerQueryContainerHighlightConfig,
@@ -405,18 +405,18 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ContainerQueryContainerHighlightConfig {
         /// The style of the container border.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub container_border: Option<LineStyle>,
         /// The style of the descendants' borders.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub descendant_border: Option<LineStyle>,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct IsolatedElementHighlightConfig {
         /// A descriptor for the highlight appearance of an element in isolation mode.
         pub isolation_mode_highlight_config: IsolationModeHighlightConfig,
@@ -425,28 +425,28 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct IsolationModeHighlightConfig {
         /// The fill color of the resizers (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub resizer_color: Option<dom::types::RGBA>,
         /// The fill color for resizer handles (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub resizer_handle_color: Option<dom::types::RGBA>,
         /// The fill color for the mask covering non-isolated elements (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub mask_color: Option<dom::types::RGBA>,
     }
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum InspectMode {
-        #[serde(rename = "searchForNode")]
+        #[deser(rename = "searchForNode")]
         SearchForNode,
-        #[serde(rename = "searchForUAShadowDOM")]
+        #[deser(rename = "searchForUAShadowDOM")]
         SearchForUaShadowDom,
-        #[serde(rename = "captureAreaScreenshot")]
+        #[deser(rename = "captureAreaScreenshot")]
         CaptureAreaScreenshot,
-        #[serde(rename = "none")]
+        #[deser(rename = "none")]
         None,
     }
     impl AsRef<str> for InspectMode {
@@ -485,24 +485,24 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetHighlightObjectForTestResponse {
         /// Highlight data for the node.
-        pub highlight: serde_json::Value,
+        pub highlight: deser_value::Value,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetGridHighlightObjectsForTestResponse {
         /// Grid Highlight data for the node ids provided.
-        pub highlights: serde_json::Value,
+        pub highlights: deser_value::Value,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetSourceOrderHighlightObjectForTestResponse {
         /// Source order highlight data for the node id provided.
-        pub highlight: serde_json::Value,
+        pub highlight: deser_value::Value,
     }
 
 }
@@ -515,7 +515,7 @@ pub mod methods {
 
     /// Disables domain notifications.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -536,7 +536,7 @@ pub mod methods {
 
     /// Enables domain notifications.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
     }
 
@@ -557,21 +557,21 @@ pub mod methods {
 
     /// For testing.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetHighlightObjectForTest {
         /// Id of the node to get highlight object for.
         pub node_id: dom::types::NodeId,
         /// Whether to include distance info.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub include_distance: Option<bool>,
         /// Whether to include style info.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub include_style: Option<bool>,
         /// The color format to get config with (default: hex).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub color_format: Option<types::ColorFormat>,
         /// Whether to show accessibility info (default: true).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub show_accessibility_info: Option<bool>,
     }
 
@@ -617,7 +617,7 @@ pub mod methods {
 
     /// For Persistent Grid testing.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetGridHighlightObjectsForTest {
         /// Ids of the node to get highlight object for.
         pub node_ids: Vec<dom::types::NodeId>,
@@ -641,7 +641,7 @@ pub mod methods {
 
     /// For Source Order Viewer testing.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetSourceOrderHighlightObjectForTest {
         /// Id of the node to highlight.
         pub node_id: dom::types::NodeId,
@@ -665,7 +665,7 @@ pub mod methods {
 
     /// Hides any highlight.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct HideHighlight {
     }
 
@@ -687,15 +687,15 @@ pub mod methods {
     /// Highlights owner element of the frame with given id. Deprecated: Doesn't work reliably and cannot be fixed due to process separation (the owner node might be in a different process). Determine the owner node in the client and use highlightNode.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct HighlightFrame {
         /// Identifier of the frame to highlight.
         pub frame_id: page::types::FrameId,
         /// The content box highlight fill color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub content_color: Option<dom::types::RGBA>,
         /// The content box highlight outline color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub content_outline_color: Option<dom::types::RGBA>,
     }
 
@@ -729,21 +729,21 @@ pub mod methods {
 
     /// Highlights DOM node with given id or with the given JavaScript object wrapper. Either nodeId or objectId must be specified.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct HighlightNode {
         /// A descriptor for the highlight appearance.
         pub highlight_config: types::HighlightConfig,
         /// Identifier of the node to highlight.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub node_id: Option<dom::types::NodeId>,
         /// Identifier of the backend node to highlight.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub backend_node_id: Option<dom::types::BackendNodeId>,
         /// JavaScript object id of the node to be highlighted.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub object_id: Option<runtime::types::RemoteObjectId>,
         /// Selectors to highlight relevant nodes.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub selector: Option<String>,
     }
 
@@ -789,15 +789,15 @@ pub mod methods {
 
     /// Highlights given quad. Coordinates are absolute with respect to the main frame viewport.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct HighlightQuad {
         /// Quad to highlight
         pub quad: dom::types::Quad,
         /// The highlight fill color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub color: Option<dom::types::RGBA>,
         /// The highlight outline color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub outline_color: Option<dom::types::RGBA>,
     }
 
@@ -831,7 +831,7 @@ pub mod methods {
 
     /// Highlights given rectangle. Coordinates are absolute with respect to the main frame viewport. Issue: the method does not handle device pixel ratio (DPR) correctly. The coordinates currently have to be adjusted by the client if DPR is not 1 (see crbug.com/437807128).
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct HighlightRect {
         /// X coordinate
         pub x: i64,
@@ -842,10 +842,10 @@ pub mod methods {
         /// Rectangle height
         pub height: i64,
         /// The highlight fill color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub color: Option<dom::types::RGBA>,
         /// The highlight outline color (default: transparent).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub outline_color: Option<dom::types::RGBA>,
     }
 
@@ -882,18 +882,18 @@ pub mod methods {
 
     /// Highlights the source order of the children of the DOM node with given id or with the given JavaScript object wrapper. Either nodeId or objectId must be specified.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct HighlightSourceOrder {
         /// A descriptor for the appearance of the overlay drawing.
         pub source_order_config: types::SourceOrderConfig,
         /// Identifier of the node to highlight.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub node_id: Option<dom::types::NodeId>,
         /// Identifier of the backend node to highlight.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub backend_node_id: Option<dom::types::BackendNodeId>,
         /// JavaScript object id of the node to be highlighted.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub object_id: Option<runtime::types::RemoteObjectId>,
     }
 
@@ -933,12 +933,12 @@ pub mod methods {
 
     /// Enters the 'inspect' mode. In this mode, elements that user is hovering over are highlighted. Backend then generates 'inspectNodeRequested' event upon element selection.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetInspectMode {
         /// Set an inspection mode.
         pub mode: types::InspectMode,
         /// A descriptor for the highlight appearance of hovered-over nodes. May be omitted if `enabled == false`.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub highlight_config: Option<types::HighlightConfig>,
     }
 
@@ -966,7 +966,7 @@ pub mod methods {
 
     /// Highlights owner element of all frames detected to be ads.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetShowAdHighlights {
         /// True for showing ad highlights
         pub show: bool,
@@ -989,10 +989,10 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetPausedInDebuggerMessage {
         /// The message to display, also triggers resume and step over controls.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub message: Option<String>,
     }
 
@@ -1019,7 +1019,7 @@ pub mod methods {
 
     /// Requests that backend shows debug borders on layers
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetShowDebugBorders {
         /// True for showing debug borders
         pub show: bool,
@@ -1043,7 +1043,7 @@ pub mod methods {
 
     /// Requests that backend shows the FPS counter
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetShowFpsCounter {
         /// True for showing the FPS counter
         pub show: bool,
@@ -1067,7 +1067,7 @@ pub mod methods {
 
     /// Highlight multiple elements with the CSS Grid overlay.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetShowGridOverlays {
         /// An array of node identifiers and descriptors for the highlight appearance.
         pub grid_node_highlight_configs: Vec<types::GridNodeHighlightConfig>,
@@ -1090,7 +1090,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetShowFlexOverlays {
         /// An array of node identifiers and descriptors for the highlight appearance.
         pub flex_node_highlight_configs: Vec<types::FlexNodeHighlightConfig>,
@@ -1113,7 +1113,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetShowScrollSnapOverlays {
         /// An array of node identifiers and descriptors for the highlight appearance.
         pub scroll_snap_highlight_configs: Vec<types::ScrollSnapHighlightConfig>,
@@ -1136,7 +1136,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetShowContainerQueryOverlays {
         /// An array of node identifiers and descriptors for the highlight appearance.
         pub container_query_highlight_configs: Vec<types::ContainerQueryHighlightConfig>,
@@ -1160,7 +1160,7 @@ pub mod methods {
 
     /// Requests that backend shows paint rectangles
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetShowPaintRects {
         /// True for showing paint rectangles
         pub result: bool,
@@ -1184,7 +1184,7 @@ pub mod methods {
 
     /// Requests that backend shows layout shift regions
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetShowLayoutShiftRegions {
         /// True for showing layout shift regions
         pub result: bool,
@@ -1208,7 +1208,7 @@ pub mod methods {
 
     /// Requests that backend shows scroll bottleneck rects
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetShowScrollBottleneckRects {
         /// True for showing scroll bottleneck rects
         pub show: bool,
@@ -1233,7 +1233,7 @@ pub mod methods {
     /// Deprecated, no longer has any effect.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetShowHitTestBorders {
         /// True for showing hit-test borders
         pub show: bool,
@@ -1258,7 +1258,7 @@ pub mod methods {
     /// Deprecated, no longer has any effect.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetShowWebVitals {
         pub show: bool,
     }
@@ -1281,7 +1281,7 @@ pub mod methods {
 
     /// Paints viewport size upon main frame resize.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetShowViewportSizeOnResize {
         /// Whether to paint size or not.
         pub show: bool,
@@ -1305,10 +1305,10 @@ pub mod methods {
 
     /// Add a dual screen device hinge
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetShowHinge {
         /// hinge data, null means hideHinge
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub hinge_config: Option<types::HingeConfig>,
     }
 
@@ -1335,7 +1335,7 @@ pub mod methods {
 
     /// Show elements in isolation mode with overlays.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetShowIsolatedElements {
         /// An array of node identifiers and descriptors for the highlight appearance.
         pub isolated_element_highlight_configs: Vec<types::IsolatedElementHighlightConfig>,
@@ -1359,10 +1359,10 @@ pub mod methods {
 
     /// Show Window Controls Overlay for PWA
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetShowWindowControlsOverlay {
         /// Window Controls Overlay data, null means hide Window Controls Overlay
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub window_controls_overlay_config: Option<types::WindowControlsOverlayConfig>,
     }
 
@@ -1396,7 +1396,7 @@ pub mod events {
 
     /// Fired when the node should be inspected. This happens after call to `setInspectMode` or when user manually inspects an element.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct InspectNodeRequested {
         /// Id of the node to inspect.
         pub backend_node_id: dom::types::BackendNodeId,
@@ -1416,7 +1416,7 @@ pub mod events {
 
     /// Fired when the node should be highlighted. This happens after call to `setInspectMode`.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct NodeHighlightRequested {
         pub node_id: dom::types::NodeId,
     }
@@ -1435,7 +1435,7 @@ pub mod events {
 
     /// Fired when user asks to capture screenshot of some area on the page.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ScreenshotRequested {
         /// Viewport to capture, in device independent pixels (dip).
         pub viewport: page::types::Viewport,
@@ -1455,7 +1455,7 @@ pub mod events {
 
     /// Fired when user cancels the inspect mode.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct InspectModeCanceled {
     }
 

@@ -10,7 +10,7 @@ pub mod types {
 
     /// Heap snapshot object id.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct HeapSnapshotObjectId(pub String);
 
     impl HeapSnapshotObjectId {
@@ -67,7 +67,7 @@ pub mod types {
 
     /// Sampling Heap Profile node. Holds callsite information, allocation statistics and child nodes.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SamplingHeapProfileNode {
         /// Function location.
         pub call_frame: runtime::types::CallFrame,
@@ -81,7 +81,7 @@ pub mod types {
 
     /// A single sample from a sampling profile.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SamplingHeapProfileSample {
         /// Allocation size in bytes attributed to the sample.
         pub size: f64,
@@ -93,7 +93,7 @@ pub mod types {
 
     /// Sampling profile.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SamplingHeapProfile {
         pub head: SamplingHeapProfileNode,
         pub samples: Vec<SamplingHeapProfileSample>,
@@ -107,28 +107,28 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetHeapObjectIdResponse {
         /// Id of the heap snapshot object corresponding to the passed remote object id.
         pub heap_snapshot_object_id: types::HeapSnapshotObjectId,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetObjectByHeapObjectIdResponse {
         /// Evaluation result.
         pub result: runtime::types::RemoteObject,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetSamplingProfileResponse {
         /// Return the sampling profile being collected.
         pub profile: types::SamplingHeapProfile,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StopSamplingResponse {
         /// Recorded sampling heap profile.
         pub profile: types::SamplingHeapProfile,
@@ -144,7 +144,7 @@ pub mod methods {
 
     /// Enables console to refer to the node with given id via $x (see Command Line API for more details $x functions).
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddInspectedHeapObject {
         /// Heap snapshot object id to be accessible by means of $x command line API.
         pub heap_object_id: types::HeapSnapshotObjectId,
@@ -167,7 +167,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CollectGarbage {
     }
 
@@ -187,7 +187,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -207,7 +207,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
     }
 
@@ -227,7 +227,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetHeapObjectId {
         /// Identifier of the object to get heap object id for.
         pub object_id: runtime::types::RemoteObjectId,
@@ -250,11 +250,11 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetObjectByHeapObjectId {
         pub object_id: types::HeapSnapshotObjectId,
         /// Symbolic group name that can be used to release multiple objects.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub object_group: Option<String>,
     }
 
@@ -281,7 +281,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetSamplingProfile {
     }
 
@@ -301,21 +301,21 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StartSampling {
         /// Average sample interval in bytes. Poisson distribution is used for the intervals. The default value is 32768 bytes.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub sampling_interval: Option<f64>,
         /// Maximum stack depth. The default value is 128.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub stack_depth: Option<f64>,
         /// By default, the sampling heap profiler reports only objects which are still alive when the profile is returned via getSamplingProfile or stopSampling, which is useful for determining what functions contribute the most to steady-state memory usage. This flag instructs the sampling heap profiler to also include information about objects discarded by major GC, which will show which functions cause large temporary memory usage or long GC pauses.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "includeObjectsCollectedByMajorGC")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "includeObjectsCollectedByMajorGC")]
         pub include_objects_collected_by_major_gc: Option<bool>,
         /// By default, the sampling heap profiler reports only objects which are still alive when the profile is returned via getSamplingProfile or stopSampling, which is useful for determining what functions contribute the most to steady-state memory usage. This flag instructs the sampling heap profiler to also include information about objects discarded by minor GC, which is useful when tuning a latency-sensitive application for minimal GC activity.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "includeObjectsCollectedByMinorGC")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "includeObjectsCollectedByMinorGC")]
         pub include_objects_collected_by_minor_gc: Option<bool>,
     }
 
@@ -359,9 +359,9 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StartTrackingHeapObjects {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub track_allocations: Option<bool>,
     }
 
@@ -387,7 +387,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StopSampling {
     }
 
@@ -407,21 +407,21 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StopTrackingHeapObjects {
         /// If true 'reportHeapSnapshotProgress' events will be generated while snapshot is being taken when the tracking is stopped.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub report_progress: Option<bool>,
         /// Deprecated in favor of `exposeInternals`.
         #[deprecated]
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub treat_global_objects_as_roots: Option<bool>,
         /// If true, numerical values are included in the snapshot
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub capture_numeric_value: Option<bool>,
         /// If true, exposes internals of the snapshot.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub expose_internals: Option<bool>,
     }
 
@@ -465,21 +465,21 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TakeHeapSnapshot {
         /// If true 'reportHeapSnapshotProgress' events will be generated while snapshot is being taken.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub report_progress: Option<bool>,
         /// If true, a raw snapshot without artificial roots will be generated. Deprecated in favor of `exposeInternals`.
         #[deprecated]
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub treat_global_objects_as_roots: Option<bool>,
         /// If true, numerical values are included in the snapshot
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub capture_numeric_value: Option<bool>,
         /// If true, exposes internals of the snapshot.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub expose_internals: Option<bool>,
     }
 
@@ -530,7 +530,7 @@ pub mod events {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddHeapSnapshotChunk {
         pub chunk: String,
     }
@@ -549,7 +549,7 @@ pub mod events {
 
     /// If heap objects tracking has been started then backend may send update for one or more fragments
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct HeapStatsUpdate {
         /// An array of triplets. Each triplet describes a fragment. The first integer is the fragment index, the second integer is a total count of objects for the fragment, the third integer is a total size of the objects for the fragment.
         pub stats_update: Vec<i64>,
@@ -569,7 +569,7 @@ pub mod events {
 
     /// If heap objects tracking has been started then backend regularly sends a current value for last seen object id and corresponding timestamp. If the were changes in the heap since last event then one or more heapStatsUpdate events will be sent before a new lastSeenObjectId event.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LastSeenObjectId {
         pub last_seen_object_id: i64,
         pub timestamp: f64,
@@ -588,7 +588,7 @@ pub mod events {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ReportHeapSnapshotProgress {
         pub done: i64,
         pub total: i64,
@@ -608,7 +608,7 @@ pub mod events {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ResetProfiles {
     }
 

@@ -9,7 +9,7 @@ pub mod types {
     use super::super::*;
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct TargetID(pub String);
 
     impl TargetID {
@@ -66,9 +66,9 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum Mode {
-        #[serde(rename = "default")]
+        #[deser(rename = "default")]
         Default,
-        #[serde(rename = "override")]
+        #[deser(rename = "override")]
         Override_,
     }
     impl AsRef<str> for Mode {
@@ -96,12 +96,12 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct KeywordCarrier {
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "override")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "override")]
         pub override_: Option<bool>,
     }
 
@@ -113,13 +113,13 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttachToTargetResponse {
         pub session_id: String,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct InspectResponse {
         pub details: types::KeywordCarrier,
     }
@@ -133,10 +133,10 @@ pub mod methods {
     use super::responses;
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttachToTarget {
         pub target_id: types::TargetID,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub flatten: Option<bool>,
     }
 
@@ -172,11 +172,11 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetAutoAttach {
         pub auto_attach: bool,
         pub wait_for_debugger_on_start: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub flatten: Option<bool>,
     }
 
@@ -213,13 +213,13 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Inspect {
         pub remote_object_id: runtime::types::RemoteObjectId,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "type")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "type")]
         pub type_: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub mode: Option<types::Mode>,
     }
 
@@ -259,11 +259,11 @@ pub mod events {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AttachedToTarget {
         pub session_id: String,
         pub target_id: types::TargetID,
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: Option<String>,
     }
 

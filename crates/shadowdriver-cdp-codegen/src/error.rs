@@ -40,7 +40,7 @@ pub enum UpdateError {
     Parse {
         snapshot: &'static str,
         #[source]
-        source: serde_json::Error,
+        source: deser::Error,
     },
 
     #[error(transparent)]

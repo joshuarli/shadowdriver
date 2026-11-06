@@ -4,7 +4,7 @@
 
 #![allow(dead_code, unused_imports, deprecated, clippy::all)]
 
-use serde::{Deserialize, Serialize};
+use deser::{Deserialize, Serialize};
 use crate::Method;
 
 /// CDP Protocol version (major.minor)

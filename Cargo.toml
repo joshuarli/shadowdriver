@@ -22,8 +22,9 @@ futures-lite = { package = "laputa-futures-lite", version = "0.3" }
 async-io = { package = "laputa-async-io", version = "0.3" }
 async-executor = { package = "laputa-async-executor", version = "0.3" }
 fastwebsockets = { package = "laputa-fastwebsockets-futures-lite", version = "0.10", default-features = false }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+deser = { version = "0.10", default-features = false, features = ["derive"] }
+deser-json = { version = "0.10", default-features = false, features = ["speedups"] }
+deser-value = { version = "0.10", default-features = false }
 miniserde = "0.1"
 tracing = "0.1"
 rustc-hash = "2"

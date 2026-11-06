@@ -8,7 +8,8 @@ use super::*;
 pub mod types {
     use super::super::*;
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ScreenOrientationType {
         PortraitPrimary,
@@ -40,17 +41,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ScreenOrientationType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ScreenOrientationType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ScreenOrientationType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -59,9 +49,9 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum DisplayFeatureOrientation {
-        #[serde(rename = "vertical")]
+        #[deser(rename = "vertical")]
         Vertical,
-        #[serde(rename = "horizontal")]
+        #[deser(rename = "horizontal")]
         Horizontal,
     }
     impl AsRef<str> for DisplayFeatureOrientation {
@@ -90,9 +80,9 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum DevicePostureType {
-        #[serde(rename = "continuous")]
+        #[deser(rename = "continuous")]
         Continuous,
-        #[serde(rename = "folded")]
+        #[deser(rename = "folded")]
         Folded,
     }
     impl AsRef<str> for DevicePostureType {
@@ -121,9 +111,9 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum SetEmitTouchEventsForMouseConfiguration {
-        #[serde(rename = "mobile")]
+        #[deser(rename = "mobile")]
         Mobile,
-        #[serde(rename = "desktop")]
+        #[deser(rename = "desktop")]
         Desktop,
     }
     impl AsRef<str> for SetEmitTouchEventsForMouseConfiguration {
@@ -152,19 +142,19 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum SetEmulatedVisionDeficiencyType {
-        #[serde(rename = "none")]
+        #[deser(rename = "none")]
         None,
-        #[serde(rename = "blurredVision")]
+        #[deser(rename = "blurredVision")]
         BlurredVision,
-        #[serde(rename = "reducedContrast")]
+        #[deser(rename = "reducedContrast")]
         ReducedContrast,
-        #[serde(rename = "achromatopsia")]
+        #[deser(rename = "achromatopsia")]
         Achromatopsia,
-        #[serde(rename = "deuteranopia")]
+        #[deser(rename = "deuteranopia")]
         Deuteranopia,
-        #[serde(rename = "protanopia")]
+        #[deser(rename = "protanopia")]
         Protanopia,
-        #[serde(rename = "tritanopia")]
+        #[deser(rename = "tritanopia")]
         Tritanopia,
     }
     impl AsRef<str> for SetEmulatedVisionDeficiencyType {
@@ -203,47 +193,47 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SafeAreaInsets {
         /// Overrides safe-area-inset-top.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub top: Option<i64>,
         /// Overrides safe-area-max-inset-top.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub top_max: Option<i64>,
         /// Overrides safe-area-inset-left.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub left: Option<i64>,
         /// Overrides safe-area-max-inset-left.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub left_max: Option<i64>,
         /// Overrides safe-area-inset-bottom.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub bottom: Option<i64>,
         /// Overrides safe-area-max-inset-bottom.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub bottom_max: Option<i64>,
         /// Overrides safe-area-inset-right.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub right: Option<i64>,
         /// Overrides safe-area-max-inset-right.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub right_max: Option<i64>,
     }
 
     /// Screen orientation.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ScreenOrientation {
         /// Orientation type.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: ScreenOrientationType,
         /// Orientation angle.
         pub angle: i64,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DisplayFeature {
         /// Orientation of a display feature in relation to screen
         pub orientation: DisplayFeatureOrientation,
@@ -254,15 +244,15 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DevicePosture {
         /// Current posture of the device
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: DevicePostureType,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct MediaFeature {
         pub name: String,
         pub value: String,
@@ -272,11 +262,11 @@ pub mod types {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum VirtualTimePolicy {
-        #[serde(rename = "advance")]
+        #[deser(rename = "advance")]
         Advance,
-        #[serde(rename = "pause")]
+        #[deser(rename = "pause")]
         Pause,
-        #[serde(rename = "pauseIfNetworkFetchesPending")]
+        #[deser(rename = "pauseIfNetworkFetchesPending")]
         PauseIfNetworkFetchesPending,
     }
     impl AsRef<str> for VirtualTimePolicy {
@@ -308,7 +298,7 @@ pub mod types {
     /// Used to specify User Agent Client Hints to emulate. See <https://wicg.github.io/ua-client-hints>
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct UserAgentBrandVersion {
         pub brand: String,
         pub version: String,
@@ -317,28 +307,28 @@ pub mod types {
     /// Used to specify User Agent Client Hints to emulate. See <https://wicg.github.io/ua-client-hints> Missing optional values will be filled in by the target with what it would normally use.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct UserAgentMetadata {
         /// Brands appearing in Sec-CH-UA.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub brands: Option<Vec<UserAgentBrandVersion>>,
         /// Brands appearing in Sec-CH-UA-Full-Version-List.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub full_version_list: Option<Vec<UserAgentBrandVersion>>,
         #[deprecated]
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub full_version: Option<String>,
         pub platform: String,
         pub platform_version: String,
         pub architecture: String,
         pub model: String,
         pub mobile: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub bitness: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub wow64: Option<bool>,
         /// Used to specify User Agent form-factor values. See <https://wicg.github.io/ua-client-hints/#sec-ch-ua-form-factors>
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub form_factors: Option<Vec<String>>,
     }
 
@@ -346,21 +336,21 @@ pub mod types {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum SensorType {
-        #[serde(rename = "absolute-orientation")]
+        #[deser(rename = "absolute-orientation")]
         AbsoluteOrientation,
-        #[serde(rename = "accelerometer")]
+        #[deser(rename = "accelerometer")]
         Accelerometer,
-        #[serde(rename = "ambient-light")]
+        #[deser(rename = "ambient-light")]
         AmbientLight,
-        #[serde(rename = "gravity")]
+        #[deser(rename = "gravity")]
         Gravity,
-        #[serde(rename = "gyroscope")]
+        #[deser(rename = "gyroscope")]
         Gyroscope,
-        #[serde(rename = "linear-acceleration")]
+        #[deser(rename = "linear-acceleration")]
         LinearAcceleration,
-        #[serde(rename = "magnetometer")]
+        #[deser(rename = "magnetometer")]
         Magnetometer,
-        #[serde(rename = "relative-orientation")]
+        #[deser(rename = "relative-orientation")]
         RelativeOrientation,
     }
     impl AsRef<str> for SensorType {
@@ -401,26 +391,26 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SensorMetadata {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub available: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub minimum_frequency: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub maximum_frequency: Option<f64>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SensorReadingSingle {
         pub value: f64,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SensorReadingXYZ {
         pub x: f64,
         pub y: f64,
@@ -429,7 +419,7 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SensorReadingQuaternion {
         pub x: f64,
         pub y: f64,
@@ -439,20 +429,20 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SensorReading {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub single: Option<SensorReadingSingle>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub xyz: Option<SensorReadingXYZ>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub quaternion: Option<SensorReadingQuaternion>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum PressureSource {
-        #[serde(rename = "cpu")]
+        #[deser(rename = "cpu")]
         Cpu,
     }
     impl AsRef<str> for PressureSource {
@@ -480,13 +470,13 @@ pub mod types {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum PressureState {
-        #[serde(rename = "nominal")]
+        #[deser(rename = "nominal")]
         Nominal,
-        #[serde(rename = "fair")]
+        #[deser(rename = "fair")]
         Fair,
-        #[serde(rename = "serious")]
+        #[deser(rename = "serious")]
         Serious,
-        #[serde(rename = "critical")]
+        #[deser(rename = "critical")]
         Critical,
     }
     impl AsRef<str> for PressureState {
@@ -519,33 +509,33 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PressureMetadata {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub available: Option<bool>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WorkAreaInsets {
         /// Work area top inset in pixels. Default is 0;
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub top: Option<i64>,
         /// Work area left inset in pixels. Default is 0;
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub left: Option<i64>,
         /// Work area bottom inset in pixels. Default is 0;
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub bottom: Option<i64>,
         /// Work area right inset in pixels. Default is 0;
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub right: Option<i64>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct ScreenId(pub String);
 
     impl ScreenId {
@@ -603,7 +593,7 @@ pub mod types {
     /// Screen information similar to the one returned by window.getScreenDetails() method, see <https://w3c.github.io/window-management/#screendetailed.>
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ScreenInfo {
         /// Offset of the left edge of the screen.
         pub left: i64,
@@ -643,9 +633,9 @@ pub mod types {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum DisabledImageType {
-        #[serde(rename = "avif")]
+        #[deser(rename = "avif")]
         Avif,
-        #[serde(rename = "webp")]
+        #[deser(rename = "webp")]
         Webp,
     }
     impl AsRef<str> for DisabledImageType {
@@ -680,33 +670,33 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CanEmulateResponse {
         /// True if emulation is supported.
         pub result: bool,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetOverriddenSensorInformationResponse {
         pub requested_sampling_frequency: f64,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetVirtualTimePolicyResponse {
         /// Absolute timestamp at which virtual time was first enabled (up time in milliseconds).
         pub virtual_time_ticks_base: f64,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetScreenInfosResponse {
         pub screen_infos: Vec<types::ScreenInfo>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddScreenResponse {
         pub screen_info: types::ScreenInfo,
     }
@@ -722,7 +712,7 @@ pub mod methods {
     /// Tells whether emulation is supported.
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CanEmulate {
     }
 
@@ -743,7 +733,7 @@ pub mod methods {
 
     /// Clears the overridden device metrics.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearDeviceMetricsOverride {
     }
 
@@ -764,7 +754,7 @@ pub mod methods {
 
     /// Clears the overridden Geolocation Position and Error.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearGeolocationOverride {
     }
 
@@ -786,7 +776,7 @@ pub mod methods {
     /// Requests that page scale factor is reset to initial values.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ResetPageScaleFactor {
     }
 
@@ -808,7 +798,7 @@ pub mod methods {
     /// Enables or disables simulating a focused and active page.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetFocusEmulationEnabled {
         /// Whether to enable to disable focus emulation.
         pub enabled: bool,
@@ -833,10 +823,10 @@ pub mod methods {
     /// Automatically render all web contents using a dark theme.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetAutoDarkModeOverride {
         /// Whether to enable or disable automatic dark mode. If not specified, any existing override will be cleared.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub enabled: Option<bool>,
     }
 
@@ -863,7 +853,7 @@ pub mod methods {
 
     /// Enables CPU throttling to emulate slow CPUs.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetCpuThrottlingRate {
         /// Throttling rate as a slowdown factor (1 is no throttle, 2 is 2x slowdown, etc).
         pub rate: f64,
@@ -887,10 +877,10 @@ pub mod methods {
 
     /// Sets or clears an override of the default background color of the frame. This override is used if the content does not specify one.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetDefaultBackgroundColorOverride {
         /// RGBA of the default background color. If not specified, any existing override will be cleared.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub color: Option<dom::types::RGBA>,
     }
 
@@ -918,7 +908,7 @@ pub mod methods {
     /// Overrides the values for env(safe-area-inset-*) and env(safe-area-max-inset-*). Unset values will cause the respective variables to be undefined, even if previously overridden.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetSafeAreaInsetsOverride {
         pub insets: types::SafeAreaInsets,
     }
@@ -941,7 +931,7 @@ pub mod methods {
 
     /// Overrides the values of device screen dimensions (window.screen.width, window.screen.height, window.innerWidth, window.innerHeight, and "device-width"/"device-height"-related CSS media query results).
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetDeviceMetricsOverride {
         /// Overriding width value in pixels (minimum 0, maximum 10000000). 0 disables the override.
         pub width: i64,
@@ -953,44 +943,44 @@ pub mod methods {
         pub mobile: bool,
         /// Scale to apply to resulting view image.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub scale: Option<f64>,
         /// Overriding screen width value in pixels (minimum 0, maximum 10000000).
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub screen_width: Option<i64>,
         /// Overriding screen height value in pixels (minimum 0, maximum 10000000).
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub screen_height: Option<i64>,
         /// Overriding view X position on screen in pixels (minimum 0, maximum 10000000).
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub position_x: Option<i64>,
         /// Overriding view Y position on screen in pixels (minimum 0, maximum 10000000).
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub position_y: Option<i64>,
         /// Do not set visible view size, rely upon explicit setVisibleSize call.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub dont_set_visible_size: Option<bool>,
         /// Screen orientation override.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub screen_orientation: Option<types::ScreenOrientation>,
         /// If set, the visible area of the page will be overridden to this viewport. This viewport change is not observed by the page, e.g. viewport-relative elements do not change positions.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub viewport: Option<page::types::Viewport>,
         /// If set, the display feature of a multi-segment screen. If not set, multi-segment support is turned-off. Deprecated, use Emulation.setDisplayFeaturesOverride.
         /// **EXPERIMENTAL**
         #[deprecated]
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub display_feature: Option<types::DisplayFeature>,
         /// If set, the posture of a foldable device. If not set the posture is set to continuous. Deprecated, use Emulation.setDevicePostureOverride.
         /// **EXPERIMENTAL**
         #[deprecated]
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub device_posture: Option<types::DevicePosture>,
     }
 
@@ -1076,7 +1066,7 @@ pub mod methods {
     /// Start reporting the given posture value to the Device Posture API. This override can also be set in setDeviceMetricsOverride().
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetDevicePostureOverride {
         pub posture: types::DevicePosture,
     }
@@ -1100,7 +1090,7 @@ pub mod methods {
     /// Clears a device posture override set with either setDeviceMetricsOverride() or setDevicePostureOverride() and starts using posture information from the platform again. Does nothing if no override is set.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearDevicePostureOverride {
     }
 
@@ -1122,7 +1112,7 @@ pub mod methods {
     /// Start using the given display features to pupulate the Viewport Segments API. This override can also be set in setDeviceMetricsOverride().
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetDisplayFeaturesOverride {
         pub features: Vec<types::DisplayFeature>,
     }
@@ -1146,7 +1136,7 @@ pub mod methods {
     /// Clears the display features override set with either setDeviceMetricsOverride() or setDisplayFeaturesOverride() and starts using display features from the platform again. Does nothing if no override is set.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearDisplayFeaturesOverride {
     }
 
@@ -1167,7 +1157,7 @@ pub mod methods {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetScrollbarsHidden {
         /// Whether scrollbars should be always hidden.
         pub hidden: bool,
@@ -1191,7 +1181,7 @@ pub mod methods {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetDocumentCookieDisabled {
         /// Whether document.coookie API should be disabled.
         pub disabled: bool,
@@ -1215,12 +1205,12 @@ pub mod methods {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetEmitTouchEventsForMouse {
         /// Whether touch emulation based on mouse input should be enabled.
         pub enabled: bool,
         /// Touch/gesture events configuration. Default: current platform.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub configuration: Option<types::SetEmitTouchEventsForMouseConfiguration>,
     }
 
@@ -1248,13 +1238,13 @@ pub mod methods {
 
     /// Emulates the given media type or media feature for CSS media queries.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetEmulatedMedia {
         /// Media type to emulate. Empty string disables the override.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub media: Option<String>,
         /// Media features to emulate.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub features: Option<Vec<types::MediaFeature>>,
     }
 
@@ -1287,10 +1277,10 @@ pub mod methods {
 
     /// Emulates the given vision deficiency.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetEmulatedVisionDeficiency {
         /// Vision deficiency to emulate. Order: best-effort emulations come first, followed by any physiologically accurate emulations for medically recognized color vision deficiencies.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::SetEmulatedVisionDeficiencyType,
     }
 
@@ -1312,9 +1302,9 @@ pub mod methods {
 
     /// Emulates the given OS text scale.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetEmulatedOsTextScale {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub scale: Option<f64>,
     }
 
@@ -1341,28 +1331,28 @@ pub mod methods {
 
     /// Overrides the Geolocation Position or Error. Omitting latitude, longitude or accuracy emulates position unavailable.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetGeolocationOverride {
         /// Mock latitude
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub latitude: Option<f64>,
         /// Mock longitude
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub longitude: Option<f64>,
         /// Mock accuracy
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub accuracy: Option<f64>,
         /// Mock altitude
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub altitude: Option<f64>,
         /// Mock altitudeAccuracy
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub altitude_accuracy: Option<f64>,
         /// Mock heading
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub heading: Option<f64>,
         /// Mock speed
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub speed: Option<f64>,
     }
 
@@ -1425,9 +1415,9 @@ pub mod methods {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetOverriddenSensorInformation {
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::SensorType,
     }
 
@@ -1450,12 +1440,12 @@ pub mod methods {
     /// Overrides a platform sensor of a given type. If |enabled| is true, calls to Sensor.start() will use a virtual sensor as backend rather than fetching data from a real hardware sensor. Otherwise, existing virtual sensor-backend Sensor objects will fire an error event and new calls to Sensor.start() will attempt to use a real sensor instead.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetSensorOverrideEnabled {
         pub enabled: bool,
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::SensorType,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub metadata: Option<types::SensorMetadata>,
     }
 
@@ -1485,9 +1475,9 @@ pub mod methods {
     /// Updates the sensor readings reported by a sensor type previously overridden by setSensorOverrideEnabled.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetSensorOverrideReadings {
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::SensorType,
         pub reading: types::SensorReading,
     }
@@ -1512,11 +1502,11 @@ pub mod methods {
     /// Overrides a pressure source of a given type, as used by the Compute Pressure API, so that updates to PressureObserver.observe() are provided via setPressureStateOverride instead of being retrieved from platform-provided telemetry data.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetPressureSourceOverrideEnabled {
         pub enabled: bool,
         pub source: types::PressureSource,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub metadata: Option<types::PressureMetadata>,
     }
 
@@ -1546,7 +1536,7 @@ pub mod methods {
     /// TODO: OBSOLETE: To remove when setPressureDataOverride is merged. Provides a given pressure state that will be processed and eventually be delivered to PressureObserver users. |source| must have been previously overridden by setPressureSourceOverrideEnabled.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetPressureStateOverride {
         pub source: types::PressureSource,
         pub state: types::PressureState,
@@ -1572,11 +1562,11 @@ pub mod methods {
     /// Provides a given pressure data set that will be processed and eventually be delivered to PressureObserver users. |source| must have been previously overridden by setPressureSourceOverrideEnabled.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetPressureDataOverride {
         pub source: types::PressureSource,
         pub state: types::PressureState,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub own_contribution_estimate: Option<f64>,
     }
 
@@ -1605,7 +1595,7 @@ pub mod methods {
 
     /// Overrides the Idle state.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetIdleOverride {
         /// Mock isUserActive
         pub is_user_active: bool,
@@ -1632,7 +1622,7 @@ pub mod methods {
 
     /// Clears Idle state overrides.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearIdleOverride {
     }
 
@@ -1655,7 +1645,7 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetNavigatorOverrides {
         /// The platform navigator.platform should return.
         pub platform: String,
@@ -1680,7 +1670,7 @@ pub mod methods {
     /// Sets a specified page scale factor.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetPageScaleFactor {
         /// Page scale factor.
         pub page_scale_factor: f64,
@@ -1704,7 +1694,7 @@ pub mod methods {
 
     /// Switches script execution in the page.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetScriptExecutionDisabled {
         /// Whether script execution should be disabled in the page.
         pub value: bool,
@@ -1728,12 +1718,12 @@ pub mod methods {
 
     /// Enables touch on platforms which do not support them.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetTouchEmulationEnabled {
         /// Whether the touch event emulation should be enabled.
         pub enabled: bool,
         /// Maximum touch points supported. Defaults to one.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub max_touch_points: Option<i64>,
     }
 
@@ -1762,17 +1752,17 @@ pub mod methods {
     /// Turns on virtual time for all frames (replacing real-time with a synthetic time source) and sets the current virtual time policy. Note this supersedes any previous time budget.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetVirtualTimePolicy {
         pub policy: types::VirtualTimePolicy,
         /// If set, after this many virtual milliseconds have elapsed virtual time will be paused and a virtualTimeBudgetExpired event is sent.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub budget: Option<f64>,
         /// If set this specifies the maximum number of tasks that can be run before virtual is forced forwards to prevent deadlock.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub max_virtual_time_task_starvation_count: Option<i64>,
         /// If set, base::Time::Now will be overridden to initially return this value.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub initial_virtual_time: Option<network::types::TimeSinceEpoch>,
     }
 
@@ -1813,10 +1803,10 @@ pub mod methods {
     /// Overrides default host system locale with the specified one.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetLocaleOverride {
         /// ICU style C locale (e.g. "en_US"). If not specified or empty, disables the override and restores default host system locale.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub locale: Option<String>,
     }
 
@@ -1843,7 +1833,7 @@ pub mod methods {
 
     /// Overrides default host system timezone with the specified one.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetTimezoneOverride {
         /// The timezone identifier. List of supported timezones: <https://source.chromium.org/chromium/chromium/deps/icu.git/+/faee8bc70570192d82d2978a71e2a615788597d1:source/data/misc/metaZones.txt> If empty, disables the override and restores default host system timezone.
         pub timezone_id: String,
@@ -1869,7 +1859,7 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetVisibleSize {
         /// Frame width (DIP).
         pub width: i64,
@@ -1896,7 +1886,7 @@ pub mod methods {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetDisabledImageTypes {
         /// Image types to disable.
         pub image_types: Vec<types::DisabledImageType>,
@@ -1921,10 +1911,10 @@ pub mod methods {
     /// Override the value of navigator.connection.saveData
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetDataSaverOverride {
         /// Override value. Omitting the parameter disables the override.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub data_saver_enabled: Option<bool>,
     }
 
@@ -1951,7 +1941,7 @@ pub mod methods {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetHardwareConcurrencyOverride {
         /// Hardware concurrency to report
         pub hardware_concurrency: i64,
@@ -1975,19 +1965,19 @@ pub mod methods {
 
     /// Allows overriding user agent with the given string. `userAgentMetadata` must be set for Client Hint headers to be sent.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetUserAgentOverride {
         /// User agent to use.
         pub user_agent: String,
         /// Browser language to emulate.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub accept_language: Option<String>,
         /// The platform navigator.platform should return.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub platform: Option<String>,
         /// To be sent in Sec-CH-UA-* headers and returned in navigator.userAgentData
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub user_agent_metadata: Option<types::UserAgentMetadata>,
     }
 
@@ -2028,7 +2018,7 @@ pub mod methods {
     /// Allows overriding the automation flag.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetAutomationOverride {
         /// Whether the override should be enabled.
         pub enabled: bool,
@@ -2053,7 +2043,7 @@ pub mod methods {
     /// Allows overriding the difference between the small and large viewport sizes, which determine the value of the `svh` and `lvh` unit, respectively. Only supported for top-level frames.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetSmallViewportHeightDifferenceOverride {
         /// This will cause an element of size 100svh to be `difference` pixels smaller than an element of size 100lvh.
         pub difference: i64,
@@ -2078,7 +2068,7 @@ pub mod methods {
     /// Returns device's screen configuration.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetScreenInfos {
     }
 
@@ -2100,7 +2090,7 @@ pub mod methods {
     /// Add a new screen to the device. Only supported in headless mode.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddScreen {
         /// Offset of the left edge of the screen in pixels.
         pub left: i64,
@@ -2111,22 +2101,22 @@ pub mod methods {
         /// The height of the screen in pixels.
         pub height: i64,
         /// Specifies the screen's work area. Default is entire screen.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub work_area_insets: Option<types::WorkAreaInsets>,
         /// Specifies the screen's device pixel ratio. Default is 1.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub device_pixel_ratio: Option<f64>,
         /// Specifies the screen's rotation angle. Available values are 0, 90, 180 and 270. Default is 0.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub rotation: Option<i64>,
         /// Specifies the screen's color depth in bits. Default is 24.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub color_depth: Option<i64>,
         /// Specifies the descriptive label for the screen. Default is none.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub label: Option<String>,
         /// Indicates whether the screen is internal to the device or external, attached to the device. Default is false.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub is_internal: Option<bool>,
     }
 
@@ -2188,7 +2178,7 @@ pub mod methods {
     /// Remove screen from the device. Only supported in headless mode.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoveScreen {
         pub screen_id: types::ScreenId,
     }
@@ -2219,7 +2209,7 @@ pub mod events {
     /// Notification sent after the virtual time budget for the current VirtualTimePolicy has run out.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct VirtualTimeBudgetExpired {
     }
 

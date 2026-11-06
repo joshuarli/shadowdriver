@@ -9,7 +9,8 @@ pub mod types {
     use super::super::*;
 
     /// Whether this is a sign-up or sign-in action for this account, i.e. whether this account has ever been used to sign in to this RP before.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum LoginState {
         SignIn,
@@ -35,17 +36,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for LoginState {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for LoginState {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for LoginState {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -53,7 +43,8 @@ pub mod types {
     }
 
     /// The types of FedCM dialogs.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum DialogType {
         AccountChooser,
@@ -85,17 +76,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for DialogType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for DialogType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for DialogType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -105,11 +85,11 @@ pub mod types {
     /// The buttons on the FedCM dialog.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum DialogButton {
-        #[serde(rename = "ConfirmIdpLoginContinue")]
+        #[deser(rename = "ConfirmIdpLoginContinue")]
         ConfirmIdpLoginContinue,
-        #[serde(rename = "ErrorGotIt")]
+        #[deser(rename = "ErrorGotIt")]
         ErrorGotIt,
-        #[serde(rename = "ErrorMoreDetails")]
+        #[deser(rename = "ErrorMoreDetails")]
         ErrorMoreDetails,
     }
     impl AsRef<str> for DialogButton {
@@ -141,9 +121,9 @@ pub mod types {
     /// The URLs that each account has
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum AccountUrlType {
-        #[serde(rename = "TermsOfService")]
+        #[deser(rename = "TermsOfService")]
         TermsOfService,
-        #[serde(rename = "PrivacyPolicy")]
+        #[deser(rename = "PrivacyPolicy")]
         PrivacyPolicy,
     }
     impl AsRef<str> for AccountUrlType {
@@ -172,7 +152,7 @@ pub mod types {
 
     /// Corresponds to IdentityRequestAccount
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Account {
         pub account_id: String,
         pub email: String,
@@ -183,9 +163,9 @@ pub mod types {
         pub idp_login_url: String,
         pub login_state: LoginState,
         /// These two are only set if the loginState is signUp
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub terms_of_service_url: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub privacy_policy_url: Option<String>,
     }
 
@@ -197,10 +177,10 @@ pub mod methods {
     use super::types;
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
         /// Allows callers to disable the promise rejection delay that would normally happen, if this is unimportant to what's being tested. (step 4 of <https://fedidcg.github.io/FedCM/#browser-api-rp-sign-in)>
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub disable_rejection_delay: Option<bool>,
     }
 
@@ -226,7 +206,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -246,7 +226,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SelectAccount {
         pub dialog_id: String,
         pub account_index: i64,
@@ -270,7 +250,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClickDialogButton {
         pub dialog_id: String,
         pub dialog_button: types::DialogButton,
@@ -294,7 +274,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct OpenUrl {
         pub dialog_id: String,
         pub account_index: i64,
@@ -320,10 +300,10 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DismissDialog {
         pub dialog_id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub trigger_cooldown: Option<bool>,
     }
 
@@ -351,7 +331,7 @@ pub mod methods {
 
     /// Resets the cooldown time, if any, to allow the next FedCM call to show a dialog even if one was recently dismissed by the user.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ResetCooldown {
     }
 
@@ -378,7 +358,7 @@ pub mod events {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DialogShown {
         pub dialog_id: String,
         pub dialog_type: types::DialogType,
@@ -402,7 +382,7 @@ pub mod events {
 
     /// Triggered when a dialog is closed, either by user action, JS abort, or a command below.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DialogClosed {
         pub dialog_id: String,
     }

@@ -10,29 +10,29 @@ pub mod types {
 
     /// Profile node. Holds callsite information, execution statistics and child nodes.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ProfileNode {
         /// Unique id of the node.
         pub id: i64,
         /// Function location.
         pub call_frame: runtime::types::CallFrame,
         /// Number of samples where this node was on top of the call stack.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub hit_count: Option<i64>,
         /// Child node ids.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub children: Option<Vec<i64>>,
         /// The reason of being not optimized. The function may be deoptimized or marked as don't optimize.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub deopt_reason: Option<String>,
         /// An array of source position ticks.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub position_ticks: Option<Vec<PositionTickInfo>>,
     }
 
     /// Profile.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Profile {
         /// The list of profile nodes. First item is the root node.
         pub nodes: Vec<ProfileNode>,
@@ -41,16 +41,16 @@ pub mod types {
         /// Profiling end timestamp in microseconds.
         pub end_time: f64,
         /// Ids of samples top nodes.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub samples: Option<Vec<i64>>,
         /// Time intervals between adjacent samples in microseconds. The first delta is relative to the profile startTime.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub time_deltas: Option<Vec<i64>>,
     }
 
     /// Specifies a number of samples attributed to a certain source position.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PositionTickInfo {
         /// Source line number (1-based).
         pub line: i64,
@@ -60,7 +60,7 @@ pub mod types {
 
     /// Coverage data for a source range.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CoverageRange {
         /// JavaScript script source offset for the range start.
         pub start_offset: i64,
@@ -72,7 +72,7 @@ pub mod types {
 
     /// Coverage data for a JavaScript function.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FunctionCoverage {
         /// JavaScript function name.
         pub function_name: String,
@@ -84,7 +84,7 @@ pub mod types {
 
     /// Coverage data for a JavaScript script.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ScriptCoverage {
         /// JavaScript script id.
         pub script_id: runtime::types::ScriptId,
@@ -102,28 +102,28 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetBestEffortCoverageResponse {
         /// Coverage data for the current isolate.
         pub result: Vec<types::ScriptCoverage>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StartPreciseCoverageResponse {
         /// Monotonically increasing time (in seconds) when the coverage update was taken in the backend.
         pub timestamp: f64,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StopResponse {
         /// Recorded profile.
         pub profile: types::Profile,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TakePreciseCoverageResponse {
         /// Coverage data for the current isolate.
         pub result: Vec<types::ScriptCoverage>,
@@ -140,7 +140,7 @@ pub mod methods {
     use super::responses;
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -160,7 +160,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
     }
 
@@ -181,7 +181,7 @@ pub mod methods {
 
     /// Collect coverage data for the current isolate. The coverage data may be incomplete due to garbage collection.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetBestEffortCoverage {
     }
 
@@ -202,7 +202,7 @@ pub mod methods {
 
     /// Changes CPU profiler sampling interval. Must be called before CPU profiles recording started.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetSamplingInterval {
         /// New sampling interval in microseconds.
         pub interval: i64,
@@ -225,7 +225,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Start {
     }
 
@@ -246,16 +246,16 @@ pub mod methods {
 
     /// Enable precise code coverage. Coverage data for JavaScript executed before enabling precise code coverage may be incomplete. Enabling prevents running optimized code and resets execution counters.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StartPreciseCoverage {
         /// Collect accurate call counts beyond simple 'covered' or 'not covered'.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub call_count: Option<bool>,
         /// Collect block-based coverage.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub detailed: Option<bool>,
         /// Allow the backend to send updates on its own initiative
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub allow_triggered_updates: Option<bool>,
     }
 
@@ -293,7 +293,7 @@ pub mod methods {
     }
 
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Stop {
     }
 
@@ -314,7 +314,7 @@ pub mod methods {
 
     /// Disable precise code coverage. Disabling releases unnecessary execution count records and allows executing optimized code.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StopPreciseCoverage {
     }
 
@@ -335,7 +335,7 @@ pub mod methods {
 
     /// Collect coverage data for the current isolate, and resets execution counters. Precise code coverage needs to have started.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct TakePreciseCoverage {
     }
 
@@ -362,7 +362,7 @@ pub mod events {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ConsoleProfileFinished {
         pub id: String,
         /// Location of console.profileEnd().
@@ -386,7 +386,7 @@ pub mod events {
 
     /// Sent when new profile recording is started using console.profile() call.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ConsoleProfileStarted {
         pub id: String,
         /// Location of console.profile().
@@ -410,7 +410,7 @@ pub mod events {
     /// Reports coverage delta since the last poll (either from an event like this, or from `takePreciseCoverage` for the current isolate. May only be sent if precise code coverage has been started. This event can be trigged by the embedder to, for example, trigger collection of coverage data immediately at a certain point in time.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PreciseCoverageDeltaUpdate {
         /// Monotonically increasing time (in seconds) when the coverage update was taken in the backend.
         pub timestamp: f64,

@@ -448,20 +448,20 @@ async fn wait_for_ublock_ready(
                 background_evaluate_response(&responses, target_session, command_id)?
             {
                 let value = evaluate_value(&response)?;
-                let status: serde_json::Value = serde_json::from_str(&value)?;
-                last_status = status.to_string();
+                let status: deser_value::Value = deser_json::from_str(&value)?;
+                last_status = deser_json::to_string(&status)?;
                 if status
                     .get("readyToFilter")
-                    .and_then(serde_json::Value::as_bool)
+                    .and_then(|value| value.as_bool())
                     == Some(true)
                     && status
                         .get("allReadyAfter")
-                        .and_then(serde_json::Value::as_str)
+                        .and_then(|value| value.as_str())
                         .is_some()
                 {
                     let filter_lists = status
                         .get("selectedFilterLists")
-                        .and_then(serde_json::Value::as_array)
+                        .and_then(|value| value.as_seq())
                         .ok_or("uBlock readiness probe omitted selectedFilterLists")?
                         .iter()
                         .map(|list| {
@@ -509,7 +509,7 @@ async fn send_background_evaluate(
     command_id: u64,
     expression: &str,
 ) -> Result<(), Box<dyn Error>> {
-    let message = serde_json::json!({
+    let message = deser_json::to_string(&deser_value::value!({
         "id": command_id,
         "method": "Runtime.evaluate",
         "params": {
@@ -517,8 +517,7 @@ async fn send_background_evaluate(
             "awaitPromise": false,
             "returnByValue": true
         }
-    })
-    .to_string();
+    }))?;
     session
         .command(
             "Target.sendMessageToTarget",
@@ -535,7 +534,7 @@ fn background_evaluate_response(
     events: &Arc<Mutex<Vec<String>>>,
     target_session: &str,
     command_id: u64,
-) -> Result<Option<serde_json::Value>, Box<dyn Error>> {
+) -> Result<Option<deser_value::Value>, Box<dyn Error>> {
     for event in event_snapshot(events) {
         let event = json::from_str::<Value>(&event)?;
         if field_text(&event, "sessionId") != Some(target_session) {
@@ -544,25 +543,24 @@ fn background_evaluate_response(
         let Some(message) = field_text(&event, "message") else {
             continue;
         };
-        let response: serde_json::Value = serde_json::from_str(message)?;
-        if response.get("id").and_then(serde_json::Value::as_u64) == Some(command_id) {
+        let response: deser_value::Value = deser_json::from_str(message)?;
+        if response.get("id").and_then(|value| value.as_u64()) == Some(command_id) {
             return Ok(Some(response));
         }
     }
     Ok(None)
 }
 
-fn evaluate_value(response: &serde_json::Value) -> Result<String, Box<dyn Error>> {
+fn evaluate_value(response: &deser_value::Value) -> Result<String, Box<dyn Error>> {
     if let Some(error) = response.get("error") {
-        return Err(failure(format!("uBlock readiness probe failed: {error}")));
+        return Err(failure(format!("uBlock readiness probe failed: {error:?}")));
     }
-    response
-        .pointer("/result/result/value")
-        .and_then(serde_json::Value::as_str)
+    response["result"]["result"]["value"]
+        .as_str()
         .map(str::to_owned)
         .ok_or_else(|| {
             failure(format!(
-                "uBlock readiness probe returned no value: {response}"
+                "uBlock readiness probe returned no value: {response:?}"
             ))
         })
 }

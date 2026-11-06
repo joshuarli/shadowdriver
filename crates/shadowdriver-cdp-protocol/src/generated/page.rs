@@ -10,11 +10,11 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum CaptureScreenshotFormat {
-        #[serde(rename = "jpeg")]
+        #[deser(rename = "jpeg")]
         Jpeg,
-        #[serde(rename = "png")]
+        #[deser(rename = "png")]
         Png,
-        #[serde(rename = "webp")]
+        #[deser(rename = "webp")]
         Webp,
     }
     impl AsRef<str> for CaptureScreenshotFormat {
@@ -45,7 +45,7 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum CaptureSnapshotFormat {
-        #[serde(rename = "mhtml")]
+        #[deser(rename = "mhtml")]
         Mhtml,
     }
     impl AsRef<str> for CaptureSnapshotFormat {
@@ -72,9 +72,9 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum PrintToPdfTransferMode {
-        #[serde(rename = "ReturnAsBase64")]
+        #[deser(rename = "ReturnAsBase64")]
         ReturnAsBase64,
-        #[serde(rename = "ReturnAsStream")]
+        #[deser(rename = "ReturnAsStream")]
         ReturnAsStream,
     }
     impl AsRef<str> for PrintToPdfTransferMode {
@@ -103,11 +103,11 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum SetDownloadBehaviorBehavior {
-        #[serde(rename = "deny")]
+        #[deser(rename = "deny")]
         Deny,
-        #[serde(rename = "allow")]
+        #[deser(rename = "allow")]
         Allow,
-        #[serde(rename = "default")]
+        #[deser(rename = "default")]
         Default,
     }
     impl AsRef<str> for SetDownloadBehaviorBehavior {
@@ -138,9 +138,9 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum SetTouchEmulationEnabledConfiguration {
-        #[serde(rename = "mobile")]
+        #[deser(rename = "mobile")]
         Mobile,
-        #[serde(rename = "desktop")]
+        #[deser(rename = "desktop")]
         Desktop,
     }
     impl AsRef<str> for SetTouchEmulationEnabledConfiguration {
@@ -169,9 +169,9 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum StartScreencastFormat {
-        #[serde(rename = "jpeg")]
+        #[deser(rename = "jpeg")]
         Jpeg,
-        #[serde(rename = "png")]
+        #[deser(rename = "png")]
         Png,
     }
     impl AsRef<str> for StartScreencastFormat {
@@ -200,9 +200,9 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum SetWebLifecycleStateState {
-        #[serde(rename = "frozen")]
+        #[deser(rename = "frozen")]
         Frozen,
-        #[serde(rename = "active")]
+        #[deser(rename = "active")]
         Active,
     }
     impl AsRef<str> for SetWebLifecycleStateState {
@@ -231,15 +231,15 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum SetSpcTransactionModeMode {
-        #[serde(rename = "none")]
+        #[deser(rename = "none")]
         None,
-        #[serde(rename = "autoAccept")]
+        #[deser(rename = "autoAccept")]
         AutoAccept,
-        #[serde(rename = "autoChooseToAuthAnotherWay")]
+        #[deser(rename = "autoChooseToAuthAnotherWay")]
         AutoChooseToAuthAnotherWay,
-        #[serde(rename = "autoReject")]
+        #[deser(rename = "autoReject")]
         AutoReject,
-        #[serde(rename = "autoOptOut")]
+        #[deser(rename = "autoOptOut")]
         AutoOptOut,
     }
     impl AsRef<str> for SetSpcTransactionModeMode {
@@ -274,11 +274,11 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum SetRphRegistrationModeMode {
-        #[serde(rename = "none")]
+        #[deser(rename = "none")]
         None,
-        #[serde(rename = "autoAccept")]
+        #[deser(rename = "autoAccept")]
         AutoAccept,
-        #[serde(rename = "autoReject")]
+        #[deser(rename = "autoReject")]
         AutoReject,
     }
     impl AsRef<str> for SetRphRegistrationModeMode {
@@ -307,7 +307,8 @@ pub mod types {
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum FileChooserOpenedMode {
         SelectSingle,
@@ -333,24 +334,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for FileChooserOpenedMode {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for FileChooserOpenedMode {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for FileChooserOpenedMode {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum FrameDetachedReason {
         Remove,
@@ -376,24 +367,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for FrameDetachedReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for FrameDetachedReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for FrameDetachedReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum FrameStartedNavigatingNavigationType {
         Reload,
@@ -437,24 +418,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for FrameStartedNavigatingNavigationType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for FrameStartedNavigatingNavigationType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for FrameStartedNavigatingNavigationType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum DownloadProgressState {
         InProgress,
@@ -483,24 +454,14 @@ pub mod types {
             }
         }
     }
-    impl Serialize for DownloadProgressState {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for DownloadProgressState {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for DownloadProgressState {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum NavigatedWithinDocumentNavigationType {
         Fragment,
@@ -529,17 +490,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for NavigatedWithinDocumentNavigationType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for NavigatedWithinDocumentNavigationType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for NavigatedWithinDocumentNavigationType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -548,7 +498,7 @@ pub mod types {
 
     /// Unique frame identifier.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct FrameId(pub String);
 
     impl FrameId {
@@ -605,7 +555,8 @@ pub mod types {
 
     /// Indicates whether a frame has been identified as an ad.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum AdFrameType {
         None,
@@ -634,17 +585,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for AdFrameType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for AdFrameType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for AdFrameType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -652,7 +592,8 @@ pub mod types {
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum AdFrameExplanation {
         ParentIsAd,
@@ -681,17 +622,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for AdFrameExplanation {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for AdFrameExplanation {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for AdFrameExplanation {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -701,17 +631,17 @@ pub mod types {
     /// Indicates whether a frame has been identified as an ad and why.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AdFrameStatus {
         pub ad_frame_type: AdFrameType,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub explanations: Option<Vec<AdFrameExplanation>>,
     }
 
     /// Identifies the script which caused a script or frame to be labelled as an ad.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AdScriptId {
         /// Script Id of the script which caused a script or frame to be labelled as an ad.
         pub script_id: runtime::types::ScriptId,
@@ -722,18 +652,19 @@ pub mod types {
     /// Encapsulates the script ancestry and the root script filterlist rule that caused the frame to be labelled as an ad. Only created when `ancestryChain` is not empty.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AdScriptAncestry {
         /// A chain of `AdScriptId`s representing the ancestry of an ad script that led to the creation of a frame. The chain is ordered from the script itself (lower level) up to its root ancestor that was flagged by filterlist.
         pub ancestry_chain: Vec<AdScriptId>,
         /// The filterlist rule that caused the root (last) script in `ancestryChain` to be ad-tagged. Only populated if the rule is available.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub root_script_filterlist_rule: Option<String>,
     }
 
     /// Indicates whether the frame is a secure context and why it is the case.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum SecureContextType {
         Secure,
@@ -765,17 +696,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for SecureContextType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for SecureContextType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for SecureContextType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -784,7 +704,8 @@ pub mod types {
 
     /// Indicates whether the frame is cross-origin isolated and why it is the case.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum CrossOriginIsolatedContextType {
         Isolated,
@@ -813,17 +734,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for CrossOriginIsolatedContextType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for CrossOriginIsolatedContextType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for CrossOriginIsolatedContextType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -831,7 +741,8 @@ pub mod types {
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum GatedAPIFeatures {
         SharedArrayBuffers,
@@ -863,17 +774,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for GatedAPIFeatures {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for GatedAPIFeatures {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for GatedAPIFeatures {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -882,7 +782,8 @@ pub mod types {
 
     /// All Permissions Policy features. This enum should match the one defined in services/network/public/cpp/permissions_policy/permissions_policy_features.json5. LINT.IfChange(PermissionsPolicyFeature)
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum PermissionsPolicyFeature {
         Accelerometer,
@@ -1232,17 +1133,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for PermissionsPolicyFeature {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for PermissionsPolicyFeature {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for PermissionsPolicyFeature {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1251,7 +1141,8 @@ pub mod types {
 
     /// Reason for a permissions policy feature to be disabled.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum PermissionsPolicyBlockReason {
         Header,
@@ -1283,17 +1174,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for PermissionsPolicyBlockReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for PermissionsPolicyBlockReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for PermissionsPolicyBlockReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1302,7 +1182,7 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PermissionsPolicyBlockLocator {
         pub frame_id: FrameId,
         pub block_reason: PermissionsPolicyBlockReason,
@@ -1310,17 +1190,18 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PermissionsPolicyFeatureState {
         pub feature: PermissionsPolicyFeature,
         pub allowed: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub locator: Option<PermissionsPolicyBlockLocator>,
     }
 
     /// Origin Trial(<https://www.chromium.org/blink/origin-trials)> support. Status for an Origin Trial token.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum OriginTrialTokenStatus {
         Success,
@@ -1376,17 +1257,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for OriginTrialTokenStatus {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for OriginTrialTokenStatus {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for OriginTrialTokenStatus {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1395,7 +1265,8 @@ pub mod types {
 
     /// Status for an Origin Trial.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum OriginTrialStatus {
         Enabled,
@@ -1427,17 +1298,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for OriginTrialStatus {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for OriginTrialStatus {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for OriginTrialStatus {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1445,7 +1305,8 @@ pub mod types {
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum OriginTrialUsageRestriction {
         None,
@@ -1471,17 +1332,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for OriginTrialUsageRestriction {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for OriginTrialUsageRestriction {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for OriginTrialUsageRestriction {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1490,7 +1340,7 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct OriginTrialToken {
         pub origin: String,
         pub match_sub_domains: bool,
@@ -1502,18 +1352,18 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct OriginTrialTokenWithStatus {
         pub raw_token_text: String,
         /// `parsedToken` is present only when the token is extractable and parsable.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub parsed_token: Option<OriginTrialToken>,
         pub status: OriginTrialTokenStatus,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct OriginTrial {
         pub trial_name: String,
         pub status: OriginTrialStatus,
@@ -1523,7 +1373,7 @@ pub mod types {
     /// Additional information about the frame document's security origin.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SecurityOriginDetails {
         /// Indicates whether the frame document's security origin is one of the local hostnames (e.g. "localhost") or IP addresses (IPv4 127.0.0.0/8 or IPv6 ::1).
         pub is_localhost: bool,
@@ -1531,23 +1381,23 @@ pub mod types {
 
     /// Information about the Frame on the page.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Frame {
         /// Frame unique identifier.
         pub id: FrameId,
         /// Parent frame identifier.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub parent_id: Option<FrameId>,
         /// Identifier of the loader associated with this frame.
         pub loader_id: network::types::LoaderId,
         /// Frame's name as specified in the tag.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub name: Option<String>,
         /// Frame document's URL without fragment.
         pub url: String,
         /// Frame document's URL fragment including the '#'.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub url_fragment: Option<String>,
         /// Frame document's registered domain, taking the public suffixes list into account. Extracted from the Frame's url. Example URLs: <http://www.google.com/file.html> -\> "google.com" <http://a.b.co.uk/file.html> -\> "b.co.uk"
         /// **EXPERIMENTAL**
@@ -1556,17 +1406,17 @@ pub mod types {
         pub security_origin: String,
         /// Additional details about the frame document's security origin.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub security_origin_details: Option<SecurityOriginDetails>,
         /// Frame document's mimeType as determined by the browser.
         pub mime_type: String,
         /// If the frame failed to load, this contains the URL that could not be loaded. Note that unlike url above, this URL may contain a fragment.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub unreachable_url: Option<String>,
         /// Indicates whether this frame was tagged as an ad and why.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub ad_frame_status: Option<AdFrameStatus>,
         /// Indicates whether the main document is a secure context and explains why that is the case.
         /// **EXPERIMENTAL**
@@ -1576,45 +1426,45 @@ pub mod types {
         pub cross_origin_isolated_context_type: CrossOriginIsolatedContextType,
         /// Indicated which gated APIs / features are available.
         /// **EXPERIMENTAL**
-        #[serde(rename = "gatedAPIFeatures")]
+        #[deser(rename = "gatedAPIFeatures")]
         pub gated_api_features: Vec<GatedAPIFeatures>,
     }
 
     /// Information about the Resource on the page.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FrameResource {
         /// Resource URL.
         pub url: String,
         /// Type of this resource.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: network::types::ResourceType,
         /// Resource mimeType as determined by the browser.
         pub mime_type: String,
         /// last-modified timestamp as reported by server.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub last_modified: Option<network::types::TimeSinceEpoch>,
         /// Resource content size.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub content_size: Option<f64>,
         /// True if the resource failed to load.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub failed: Option<bool>,
         /// True if the resource was canceled during loading.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub canceled: Option<bool>,
     }
 
     /// Information about the Frame hierarchy along with their cached resources.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FrameResourceTree {
         /// Frame information for this tree item.
         pub frame: Frame,
         /// Child frames.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub child_frames: Option<Vec<FrameResourceTree>>,
         /// Information about frame resources.
         pub resources: Vec<FrameResource>,
@@ -1622,18 +1472,18 @@ pub mod types {
 
     /// Information about the Frame hierarchy.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FrameTree {
         /// Frame information for this tree item.
         pub frame: Frame,
         /// Child frames.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub child_frames: Option<Vec<FrameTree>>,
     }
 
     /// Unique script identifier.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct ScriptIdentifier(pub String);
 
     impl ScriptIdentifier {
@@ -1689,7 +1539,8 @@ pub mod types {
     }
 
     /// Transition type.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum TransitionType {
         Link,
@@ -1748,17 +1599,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for TransitionType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for TransitionType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for TransitionType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1767,14 +1607,14 @@ pub mod types {
 
     /// Navigation history entry.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct NavigationEntry {
         /// Unique id of the navigation history entry.
         pub id: i64,
         /// URL of the navigation history entry.
         pub url: String,
         /// URL that the user typed in the url bar.
-        #[serde(rename = "userTypedURL")]
+        #[deser(rename = "userTypedURL")]
         pub user_typed_url: String,
         /// Title of the navigation history entry.
         pub title: String,
@@ -1785,7 +1625,7 @@ pub mod types {
     /// Screencast frame metadata.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ScreencastFrameMetadata {
         /// Top offset in DIP.
         pub offset_top: f64,
@@ -1800,12 +1640,13 @@ pub mod types {
         /// Position of vertical scroll in CSS pixels.
         pub scroll_offset_y: f64,
         /// Frame swap timestamp.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub timestamp: Option<network::types::TimeSinceEpoch>,
     }
 
     /// Javascript dialog type.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum DialogType {
         Alert,
@@ -1837,17 +1678,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for DialogType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for DialogType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for DialogType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -1856,7 +1686,7 @@ pub mod types {
 
     /// Error while paring app manifest.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AppManifestError {
         /// Error message.
         pub message: String,
@@ -1871,7 +1701,7 @@ pub mod types {
     /// Parsed app manifest properties.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AppManifestParsedProperties {
         /// Computed scope value
         pub scope: String,
@@ -1879,7 +1709,7 @@ pub mod types {
 
     /// Layout viewport position and dimensions.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LayoutViewport {
         /// Horizontal offset relative to the document (CSS pixels).
         pub page_x: i64,
@@ -1893,7 +1723,7 @@ pub mod types {
 
     /// Visual viewport position, dimensions, and scale.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct VisualViewport {
         /// Horizontal offset relative to the layout viewport (CSS pixels).
         pub offset_x: f64,
@@ -1910,13 +1740,13 @@ pub mod types {
         /// Scale relative to the ideal viewport (size at width=device-width).
         pub scale: f64,
         /// Page zoom factor (CSS to device independent pixels ratio).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub zoom: Option<f64>,
     }
 
     /// Viewport for capturing screenshot.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Viewport {
         /// X offset in device independent pixels (dip).
         pub x: f64,
@@ -1933,35 +1763,35 @@ pub mod types {
     /// Generic font families collection.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FontFamilies {
         /// The standard font-family.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub standard: Option<String>,
         /// The fixed font-family.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub fixed: Option<String>,
         /// The serif font-family.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub serif: Option<String>,
         /// The sansSerif font-family.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub sans_serif: Option<String>,
         /// The cursive font-family.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub cursive: Option<String>,
         /// The fantasy font-family.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub fantasy: Option<String>,
         /// The math font-family.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub math: Option<String>,
     }
 
     /// Font families collection for a script.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ScriptFontFamilies {
         /// Name of the script which these font families are defined for.
         pub script: String,
@@ -1972,18 +1802,19 @@ pub mod types {
     /// Default font sizes.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FontSizes {
         /// Default standard font size.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub standard: Option<i64>,
         /// Default fixed font size.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub fixed: Option<i64>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ClientNavigationReason {
         AnchorClick,
@@ -2033,17 +1864,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ClientNavigationReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ClientNavigationReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ClientNavigationReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -2051,7 +1871,8 @@ pub mod types {
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ClientNavigationDisposition {
         CurrentTab,
@@ -2083,17 +1904,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ClientNavigationDisposition {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ClientNavigationDisposition {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ClientNavigationDisposition {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -2102,7 +1912,7 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct InstallabilityErrorArgument {
         /// Argument name (e.g. name:'minimum-icon-size-in-pixels').
         pub name: String,
@@ -2113,7 +1923,7 @@ pub mod types {
     /// The installability error
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct InstallabilityError {
         /// The error id (e.g. 'manifest-missing-suitable-icon').
         pub error_id: String,
@@ -2125,21 +1935,21 @@ pub mod types {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum ReferrerPolicy {
-        #[serde(rename = "noReferrer")]
+        #[deser(rename = "noReferrer")]
         NoReferrer,
-        #[serde(rename = "noReferrerWhenDowngrade")]
+        #[deser(rename = "noReferrerWhenDowngrade")]
         NoReferrerWhenDowngrade,
-        #[serde(rename = "origin")]
+        #[deser(rename = "origin")]
         Origin,
-        #[serde(rename = "originWhenCrossOrigin")]
+        #[deser(rename = "originWhenCrossOrigin")]
         OriginWhenCrossOrigin,
-        #[serde(rename = "sameOrigin")]
+        #[deser(rename = "sameOrigin")]
         SameOrigin,
-        #[serde(rename = "strictOrigin")]
+        #[deser(rename = "strictOrigin")]
         StrictOrigin,
-        #[serde(rename = "strictOriginWhenCrossOrigin")]
+        #[deser(rename = "strictOriginWhenCrossOrigin")]
         StrictOriginWhenCrossOrigin,
-        #[serde(rename = "unsafeUrl")]
+        #[deser(rename = "unsafeUrl")]
         UnsafeUrl,
     }
     impl AsRef<str> for ReferrerPolicy {
@@ -2181,35 +1991,35 @@ pub mod types {
     /// Per-script compilation cache parameters for `Page.produceCompilationCache`
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CompilationCacheParams {
         /// The URL of the script to produce a compilation cache entry for.
         pub url: String,
         /// A hint to the backend whether eager compilation is recommended. (the actual compilation mode used is upon backend discretion).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub eager: Option<bool>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FileFilter {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub name: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub accepts: Option<Vec<String>>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FileHandler {
         pub action: String,
         pub name: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub icons: Option<Vec<ImageResource>>,
         /// Mimic a map, name is the key, accepts is the value.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub accepts: Option<Vec<FileFilter>>,
         /// Won't repeat the enums, using string for easy comparison. Same as the other enums below.
         pub launch_type: String,
@@ -2218,27 +2028,27 @@ pub mod types {
     /// The image definition used in both icon and screenshot.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ImageResource {
         /// The src field in the definition, but changing to url in favor of consistency.
         pub url: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub sizes: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "type")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "type")]
         pub type_: Option<String>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LaunchHandler {
         pub client_mode: String,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ProtocolHandler {
         pub protocol: String,
         pub url: String,
@@ -2246,16 +2056,16 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RelatedApplication {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub id: Option<String>,
         pub url: String,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ScopeExtension {
         /// Instead of using tuple, this field always returns the serialized string for easy understanding and comparison.
         pub origin: String,
@@ -2264,35 +2074,35 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Screenshot {
         pub image: ImageResource,
         pub form_factor: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub label: Option<String>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ShareTarget {
         pub action: String,
         pub method: String,
         pub enctype: String,
         /// Embed the ShareTargetParams
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub title: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub text: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub url: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub files: Option<Vec<FileFilter>>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Shortcut {
         pub name: String,
         pub url: String,
@@ -2300,66 +2110,67 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WebAppManifest {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub background_color: Option<String>,
         /// The extra description provided by the manifest.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub description: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub dir: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub display: Option<String>,
         /// The overrided display mode controlled by the user.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub display_overrides: Option<Vec<String>>,
         /// The handlers to open files.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub file_handlers: Option<Vec<FileHandler>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub icons: Option<Vec<ImageResource>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub id: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub lang: Option<String>,
         /// TODO(crbug.com/1231886): This field is non-standard and part of a Chrome experiment. See: <https://github.com/WICG/web-app-launch/blob/main/launch_handler.md>
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub launch_handler: Option<LaunchHandler>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub name: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub orientation: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub prefer_related_applications: Option<bool>,
         /// The handlers to open protocols.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub protocol_handlers: Option<Vec<ProtocolHandler>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub related_applications: Option<Vec<RelatedApplication>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub scope: Option<String>,
         /// Non-standard, see <https://github.com/WICG/manifest-incubations/blob/gh-pages/scope_extensions-explainer.md>
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub scope_extensions: Option<Vec<ScopeExtension>>,
         /// The screenshots used by chromium.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub screenshots: Option<Vec<Screenshot>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub share_target: Option<ShareTarget>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub short_name: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub shortcuts: Option<Vec<Shortcut>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub start_url: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub theme_color: Option<String>,
     }
 
     /// The type of a frameNavigated event.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum NavigationType {
         Navigation,
@@ -2385,17 +2196,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for NavigationType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for NavigationType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for NavigationType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -2404,7 +2204,8 @@ pub mod types {
 
     /// List of not restored reasons for back-forward cache.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum BackForwardCacheNotRestoredReason {
         NotPrimaryMainFrame,
@@ -2859,17 +2660,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for BackForwardCacheNotRestoredReason {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for BackForwardCacheNotRestoredReason {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for BackForwardCacheNotRestoredReason {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -2878,7 +2668,8 @@ pub mod types {
 
     /// Types of not restored reasons for back-forward cache.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum BackForwardCacheNotRestoredReasonType {
         SupportPending,
@@ -2907,17 +2698,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for BackForwardCacheNotRestoredReasonType {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for BackForwardCacheNotRestoredReasonType {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for BackForwardCacheNotRestoredReasonType {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -2926,13 +2706,13 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BackForwardCacheBlockingDetails {
         /// Url of the file where blockage happened. Optional because of tests.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub url: Option<String>,
         /// Function name where blockage happened. Optional because of anonymous functions and tests.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub function: Option<String>,
         /// Line number in the script (0-based).
         pub line_number: i64,
@@ -2942,23 +2722,23 @@ pub mod types {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BackForwardCacheNotRestoredExplanation {
         /// Type of the reason
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: BackForwardCacheNotRestoredReasonType,
         /// Not restored reason
         pub reason: BackForwardCacheNotRestoredReason,
         /// Context associated with the reason. The meaning of this context is dependent on the reason: - EmbedderExtensionSentMessageToCachedFrame: the extension ID.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub context: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub details: Option<Vec<BackForwardCacheBlockingDetails>>,
     }
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BackForwardCacheNotRestoredExplanationTree {
         /// URL of each frame
         pub url: String,
@@ -2976,42 +2756,42 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddScriptToEvaluateOnLoadResponse {
         /// Identifier of the added script.
         pub identifier: types::ScriptIdentifier,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddScriptToEvaluateOnNewDocumentResponse {
         /// Identifier of the added script.
         pub identifier: types::ScriptIdentifier,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CaptureScreenshotResponse {
         /// Base64-encoded image data. (Encoded as a base64 string when passed over JSON)
         pub data: String,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CaptureSnapshotResponse {
         /// Serialized page data.
         pub data: String,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CreateIsolatedWorldResponse {
         /// Execution context of the isolated world.
         pub execution_context_id: runtime::types::ExecutionContextId,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetAppManifestResponse {
         /// Manifest location.
         pub url: String,
@@ -3027,19 +2807,19 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetInstallabilityErrorsResponse {
         pub installability_errors: Vec<types::InstallabilityError>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetManifestIconsResponse {
         pub primary_icon: Option<String>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetAppIdResponse {
         /// App id, either from manifest's id attribute or computed from start_url
         pub app_id: Option<String>,
@@ -3048,21 +2828,21 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetAdScriptAncestryResponse {
         /// The ancestry chain of ad script identifiers leading to this frame's creation, along with the root script's filterlist rule. The ancestry chain is ordered from the most immediate script (in the frame creation stack) to more distant ancestors (that created the immediately preceding script). Only sent if frame is labelled as an ad and ids are available.
         pub ad_script_ancestry: Option<types::AdScriptAncestry>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetFrameTreeResponse {
         /// Present frame tree structure.
         pub frame_tree: types::FrameTree,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetLayoutMetricsResponse {
         /// Deprecated metrics relating to the layout viewport. Is in device pixels. Use `cssLayoutViewport` instead.
         #[deprecated]
@@ -3082,7 +2862,7 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetNavigationHistoryResponse {
         /// Index of the current navigation history entry.
         pub current_index: i64,
@@ -3091,7 +2871,7 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetResourceContentResponse {
         /// Resource content.
         pub content: String,
@@ -3100,14 +2880,14 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetResourceTreeResponse {
         /// Present frame / resource tree structure.
         pub frame_tree: types::FrameResourceTree,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct NavigateResponse {
         /// Frame id that has navigated (or failed to navigate)
         pub frame_id: types::FrameId,
@@ -3121,7 +2901,7 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PrintToPdfResponse {
         /// Base64-encoded pdf data. Empty if |returnAsStream| is specified. (Encoded as a base64 string when passed over JSON)
         pub data: String,
@@ -3131,26 +2911,26 @@ pub mod responses {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SearchInResourceResponse {
         /// List of search matches.
         pub result: Vec<debugger::types::SearchMatch>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetPermissionsPolicyStateResponse {
         pub states: Vec<types::PermissionsPolicyFeatureState>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetOriginTrialsResponse {
         pub origin_trials: Vec<types::OriginTrial>,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetAnnotatedPageContentResponse {
         /// The annotated page content as a base64 encoded protobuf. The format is defined by the `AnnotatedPageContent` message in components/optimization_guide/proto/features/common_quality_data.proto (Encoded as a base64 string when passed over JSON)
         pub content: String,
@@ -3168,7 +2948,7 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddScriptToEvaluateOnLoad {
         pub script_source: String,
     }
@@ -3191,21 +2971,21 @@ pub mod methods {
 
     /// Evaluates given script in every frame upon creation (before loading frame's scripts).
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddScriptToEvaluateOnNewDocument {
         pub source: String,
         /// If specified, creates an isolated world with the given name and evaluates given script in it. This world name will be used as the ExecutionContextDescription::name when the corresponding event is emitted.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub world_name: Option<String>,
         /// Specifies whether command line API should be available to the script, defaults to false.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "includeCommandLineAPI")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "includeCommandLineAPI")]
         pub include_command_line_api: Option<bool>,
         /// If true, runs the script immediately on existing execution contexts or worlds. Default: false.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub run_immediately: Option<bool>,
     }
 
@@ -3245,7 +3025,7 @@ pub mod methods {
 
     /// Brings page to front (activates tab).
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BringToFront {
     }
 
@@ -3266,28 +3046,28 @@ pub mod methods {
 
     /// Capture page screenshot.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CaptureScreenshot {
         /// Image compression format (defaults to png).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub format: Option<types::CaptureScreenshotFormat>,
         /// Compression quality from range \[0..100\] (jpeg only).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub quality: Option<i64>,
         /// Capture the screenshot of a given region only.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub clip: Option<types::Viewport>,
         /// Capture the screenshot from the surface, rather than the view. Defaults to true.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub from_surface: Option<bool>,
         /// Capture the screenshot beyond the viewport. Defaults to false.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub capture_beyond_viewport: Option<bool>,
         /// Optimize image encoding for speed, not for resulting size (defaults to false)
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub optimize_for_speed: Option<bool>,
     }
 
@@ -3345,10 +3125,10 @@ pub mod methods {
     /// Returns a snapshot of the page as a string. For MHTML format, the serialization includes iframes, shadow DOM, external resources, and element-inline styles.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CaptureSnapshot {
         /// Format (defaults to mhtml).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub format: Option<types::CaptureSnapshotFormat>,
     }
 
@@ -3378,7 +3158,7 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearDeviceMetricsOverride {
     }
 
@@ -3402,7 +3182,7 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearDeviceOrientationOverride {
     }
 
@@ -3425,7 +3205,7 @@ pub mod methods {
     /// Redirected by CDP to the `Emulation` domain.
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearGeolocationOverride {
     }
 
@@ -3446,15 +3226,15 @@ pub mod methods {
 
     /// Creates an isolated world for the given frame.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CreateIsolatedWorld {
         /// Id of the frame in which the isolated world should be created.
         pub frame_id: types::FrameId,
         /// An optional name which is reported in the Execution Context.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub world_name: Option<String>,
         /// Whether or not universal access should be granted to the isolated world. This is a powerful option, use with caution.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub grant_univeral_access: Option<bool>,
     }
 
@@ -3491,7 +3271,7 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DeleteCookie {
         /// Name of the cookie to remove.
         pub cookie_name: String,
@@ -3518,7 +3298,7 @@ pub mod methods {
 
     /// Disables page domain notifications.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -3539,11 +3319,11 @@ pub mod methods {
 
     /// Enables page domain notifications.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
         /// If true, the `Page.fileChooserOpened` event will be emitted regardless of the state set by `Page.setInterceptFileChooserDialog` command (default: false).
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub enable_file_chooser_opened_event: Option<bool>,
     }
 
@@ -3570,9 +3350,9 @@ pub mod methods {
 
     /// Gets the processed manifest for this current document. This API always waits for the manifest to be loaded. If manifestId is provided, and it does not match the manifest of the current document, this API errors out. If there is not a loaded page, this API errors out immediately.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetAppManifest {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub manifest_id: Option<String>,
     }
 
@@ -3599,7 +3379,7 @@ pub mod methods {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetInstallabilityErrors {
     }
 
@@ -3622,7 +3402,7 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetManifestIcons {
     }
 
@@ -3644,7 +3424,7 @@ pub mod methods {
     /// Returns the unique (PWA) app id. Only returns values if the feature flag 'WebAppEnableManifestId' is enabled
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetAppId {
     }
 
@@ -3665,7 +3445,7 @@ pub mod methods {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetAdScriptAncestry {
         pub frame_id: types::FrameId,
     }
@@ -3688,7 +3468,7 @@ pub mod methods {
 
     /// Returns present frame tree structure.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetFrameTree {
     }
 
@@ -3709,7 +3489,7 @@ pub mod methods {
 
     /// Returns metrics relating to the layouting of the page, such as viewport bounds/scale.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetLayoutMetrics {
     }
 
@@ -3730,7 +3510,7 @@ pub mod methods {
 
     /// Returns navigation history for the current page.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetNavigationHistory {
     }
 
@@ -3751,7 +3531,7 @@ pub mod methods {
 
     /// Resets navigation history for the current page.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ResetNavigationHistory {
     }
 
@@ -3773,7 +3553,7 @@ pub mod methods {
     /// Returns content of the given resource.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetResourceContent {
         /// Frame id to get resource for.
         pub frame_id: types::FrameId,
@@ -3801,7 +3581,7 @@ pub mod methods {
     /// Returns present frame / resource tree structure.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetResourceTree {
     }
 
@@ -3822,12 +3602,12 @@ pub mod methods {
 
     /// Accepts or dismisses a JavaScript initiated dialog (alert, confirm, prompt, or onbeforeunload).
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct HandleJavaScriptDialog {
         /// Whether to accept or dismiss the dialog.
         pub accept: bool,
         /// The text to enter into the dialog prompt before accepting. Used only if this is a prompt dialog.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub prompt_text: Option<String>,
     }
 
@@ -3855,22 +3635,22 @@ pub mod methods {
 
     /// Navigates current page to the given URL.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Navigate {
         /// URL to navigate the page to.
         pub url: String,
         /// Referrer URL.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub referrer: Option<String>,
         /// Intended transition type.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub transition_type: Option<types::TransitionType>,
         /// Frame id to navigate, if not specified navigates the top frame.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub frame_id: Option<types::FrameId>,
         /// Referrer-policy used for the navigation.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub referrer_policy: Option<types::ReferrerPolicy>,
     }
 
@@ -3916,7 +3696,7 @@ pub mod methods {
 
     /// Navigates current page to the given history entry.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct NavigateToHistoryEntry {
         /// Unique id of the entry to navigate to.
         pub entry_id: i64,
@@ -3940,63 +3720,63 @@ pub mod methods {
 
     /// Print page as PDF.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PrintToPdf {
         /// Paper orientation. Defaults to false.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub landscape: Option<bool>,
         /// Display header and footer. Defaults to false.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub display_header_footer: Option<bool>,
         /// Print background graphics. Defaults to false.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub print_background: Option<bool>,
         /// Scale of the webpage rendering. Defaults to 1.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub scale: Option<f64>,
         /// Paper width in inches. Defaults to 8.5 inches.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub paper_width: Option<f64>,
         /// Paper height in inches. Defaults to 11 inches.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub paper_height: Option<f64>,
         /// Top margin in inches. Defaults to 1cm (~0.4 inches).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub margin_top: Option<f64>,
         /// Bottom margin in inches. Defaults to 1cm (~0.4 inches).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub margin_bottom: Option<f64>,
         /// Left margin in inches. Defaults to 1cm (~0.4 inches).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub margin_left: Option<f64>,
         /// Right margin in inches. Defaults to 1cm (~0.4 inches).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub margin_right: Option<f64>,
         /// Paper ranges to print, one based, e.g., '1-5, 8, 11-13'. Pages are printed in the document order, not in the order specified, and no more than once. Defaults to empty string, which implies the entire document is printed. The page numbers are quietly capped to actual page count of the document, and ranges beyond the end of the document are ignored. If this results in no pages to print, an error is reported. It is an error to specify a range with start greater than end.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub page_ranges: Option<String>,
         /// HTML template for the print header. Should be valid HTML markup with following classes used to inject printing values into them: - `date`: formatted print date - `title`: document title - `url`: document location - `pageNumber`: current page number - `totalPages`: total pages in the document For example, `\<span class=title\>\</span\>` would generate span containing the title.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub header_template: Option<String>,
         /// HTML template for the print footer. Should use the same format as the `headerTemplate`.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub footer_template: Option<String>,
         /// Whether or not to prefer page size as defined by css. Defaults to false, in which case the content will be scaled to fit the paper size.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "preferCSSPageSize")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "preferCSSPageSize")]
         pub prefer_css_page_size: Option<bool>,
         /// return as stream
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub transfer_mode: Option<types::PrintToPdfTransferMode>,
         /// Whether or not to generate tagged (accessible) PDF. Defaults to embedder choice.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "generateTaggedPDF")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "generateTaggedPDF")]
         pub generate_tagged_pdf: Option<bool>,
         /// Whether or not to embed the document outline into the PDF.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub generate_document_outline: Option<bool>,
     }
 
@@ -4119,17 +3899,17 @@ pub mod methods {
 
     /// Reloads given page optionally ignoring the cache.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Reload {
         /// If true, browser cache is ignored (as if the user pressed Shift+refresh).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub ignore_cache: Option<bool>,
         /// If set, the script will be injected into all frames of the inspected page after reload. Argument will be ignored if reloading dataURL origin.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub script_to_evaluate_on_load: Option<String>,
         /// If set, an error will be thrown if the target page's main frame's loader id does not match the provided id. This prevents accidentally reloading an unintended target in case there's a racing navigation.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub loader_id: Option<network::types::LoaderId>,
     }
 
@@ -4170,7 +3950,7 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoveScriptToEvaluateOnLoad {
         pub identifier: types::ScriptIdentifier,
     }
@@ -4193,7 +3973,7 @@ pub mod methods {
 
     /// Removes given script from the list.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoveScriptToEvaluateOnNewDocument {
         pub identifier: types::ScriptIdentifier,
     }
@@ -4217,7 +3997,7 @@ pub mod methods {
     /// Acknowledges that a screencast frame has been received by the frontend.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ScreencastFrameAck {
         /// Frame number.
         pub session_id: i64,
@@ -4242,7 +4022,7 @@ pub mod methods {
     /// Searches for given string in resource content.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SearchInResource {
         /// Frame id for resource to search in.
         pub frame_id: types::FrameId,
@@ -4251,10 +4031,10 @@ pub mod methods {
         /// String to search for.
         pub query: String,
         /// If true, search is case sensitive.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub case_sensitive: Option<bool>,
         /// If true, treats string parameter as regex.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub is_regex: Option<bool>,
     }
 
@@ -4291,7 +4071,7 @@ pub mod methods {
     /// Enable Chrome's experimental ad filter on all sites.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetAdBlockingEnabled {
         /// Whether to block ads.
         pub enabled: bool,
@@ -4315,7 +4095,7 @@ pub mod methods {
 
     /// Enable page Content Security Policy by-passing.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetBypassCsp {
         /// Whether to bypass page CSP.
         pub enabled: bool,
@@ -4340,7 +4120,7 @@ pub mod methods {
     /// Get Permissions Policy state on given frame.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetPermissionsPolicyState {
         pub frame_id: types::FrameId,
     }
@@ -4364,7 +4144,7 @@ pub mod methods {
     /// Get Origin Trials on given frame.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetOriginTrials {
         pub frame_id: types::FrameId,
     }
@@ -4390,7 +4170,7 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetDeviceMetricsOverride {
         /// Overriding width value in pixels (minimum 0, maximum 10000000). 0 disables the override.
         pub width: i64,
@@ -4401,28 +4181,28 @@ pub mod methods {
         /// Whether to emulate mobile device. This includes viewport meta tag, overlay scrollbars, text autosizing and more.
         pub mobile: bool,
         /// Scale to apply to resulting view image.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub scale: Option<f64>,
         /// Overriding screen width value in pixels (minimum 0, maximum 10000000).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub screen_width: Option<i64>,
         /// Overriding screen height value in pixels (minimum 0, maximum 10000000).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub screen_height: Option<i64>,
         /// Overriding view X position on screen in pixels (minimum 0, maximum 10000000).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub position_x: Option<i64>,
         /// Overriding view Y position on screen in pixels (minimum 0, maximum 10000000).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub position_y: Option<i64>,
         /// Do not set visible view size, rely upon explicit setVisibleSize call.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub dont_set_visible_size: Option<bool>,
         /// Screen orientation override.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub screen_orientation: Option<emulation::types::ScreenOrientation>,
         /// The viewport dimensions and scale. If not set, the override is cleared.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub viewport: Option<types::Viewport>,
     }
 
@@ -4498,7 +4278,7 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetDeviceOrientationOverride {
         /// Mock alpha
         pub alpha: f64,
@@ -4529,12 +4309,12 @@ pub mod methods {
     /// Set generic font families.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetFontFamilies {
         /// Specifies font families to set. If a font family is not specified, it won't be changed.
         pub font_families: types::FontFamilies,
         /// Specifies font families to set for individual scripts.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub for_scripts: Option<Vec<types::ScriptFontFamilies>>,
     }
 
@@ -4563,7 +4343,7 @@ pub mod methods {
     /// Set default font sizes.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetFontSizes {
         /// Specifies font sizes to set. If a font size is not specified, it won't be changed.
         pub font_sizes: types::FontSizes,
@@ -4587,7 +4367,7 @@ pub mod methods {
 
     /// Sets given markup as the document's HTML.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetDocumentContent {
         /// Frame id to set HTML for.
         pub frame_id: types::FrameId,
@@ -4616,12 +4396,12 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetDownloadBehavior {
         /// Whether to allow all or deny all download requests, or use default Chrome behavior if available (otherwise deny).
         pub behavior: types::SetDownloadBehaviorBehavior,
         /// The default path to save downloaded files to. This is required if behavior is set to 'allow'
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub download_path: Option<String>,
     }
 
@@ -4651,16 +4431,16 @@ pub mod methods {
     /// Redirected by CDP to the `Emulation` domain.
     #[deprecated]
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetGeolocationOverride {
         /// Mock latitude
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub latitude: Option<f64>,
         /// Mock longitude
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub longitude: Option<f64>,
         /// Mock accuracy
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub accuracy: Option<f64>,
     }
 
@@ -4699,7 +4479,7 @@ pub mod methods {
 
     /// Controls whether page will emit lifecycle events.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetLifecycleEventsEnabled {
         /// If true, starts emitting lifecycle events.
         pub enabled: bool,
@@ -4726,12 +4506,12 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetTouchEmulationEnabled {
         /// Whether the touch event emulation should be enabled.
         pub enabled: bool,
         /// Touch/gesture events configuration. Default: current platform.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub configuration: Option<types::SetTouchEmulationEnabledConfiguration>,
     }
 
@@ -4760,22 +4540,22 @@ pub mod methods {
     /// Starts sending each frame using the `screencastFrame` event.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StartScreencast {
         /// Image compression format.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub format: Option<types::StartScreencastFormat>,
         /// Compression quality from range \[0..100\].
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub quality: Option<i64>,
         /// Maximum screenshot width.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub max_width: Option<i64>,
         /// Maximum screenshot height.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub max_height: Option<i64>,
         /// Send every n-th frame.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub every_nth_frame: Option<i64>,
     }
 
@@ -4826,7 +4606,7 @@ pub mod methods {
 
     /// Force the page stop all navigations and pending resource fetches.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StopLoading {
     }
 
@@ -4848,7 +4628,7 @@ pub mod methods {
     /// Crashes renderer on the IO thread, generates minidumps.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Crash {
     }
 
@@ -4869,7 +4649,7 @@ pub mod methods {
 
     /// Tries to close page, running its beforeunload hooks, if any.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Close {
     }
 
@@ -4891,7 +4671,7 @@ pub mod methods {
     /// Tries to update the web lifecycle state of the page. It will transition the page to the given state according to: <https://github.com/WICG/web-lifecycle/>
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetWebLifecycleState {
         /// Target lifecycle state
         pub state: types::SetWebLifecycleStateState,
@@ -4916,7 +4696,7 @@ pub mod methods {
     /// Stops sending each frame in the `screencastFrame`.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StopScreencast {
     }
 
@@ -4938,7 +4718,7 @@ pub mod methods {
     /// Requests backend to produce compilation cache for the specified scripts. `scripts` are appended to the list of scripts for which the cache would be produced. The list may be reset during page navigation. When script with a matching URL is encountered, the cache is optionally produced upon backend discretion, based on internal heuristics. See also: `Page.compilationCacheProduced`.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ProduceCompilationCache {
         pub scripts: Vec<types::CompilationCacheParams>,
     }
@@ -4962,7 +4742,7 @@ pub mod methods {
     /// Seeds compilation cache for given url. Compilation cache does not survive cross-process navigation.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddCompilationCache {
         pub url: String,
         /// Base64-encoded data (Encoded as a base64 string when passed over JSON)
@@ -4989,7 +4769,7 @@ pub mod methods {
     /// Clears seeded compilation cache.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearCompilationCache {
     }
 
@@ -5011,7 +4791,7 @@ pub mod methods {
     /// Sets the Secure Payment Confirmation transaction mode. <https://w3c.github.io/secure-payment-confirmation/#sctn-automation-set-spc-transaction-mode>
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetSpcTransactionMode {
         pub mode: types::SetSpcTransactionModeMode,
     }
@@ -5035,7 +4815,7 @@ pub mod methods {
     /// Extensions for Custom Handlers API: <https://html.spec.whatwg.org/multipage/system-state.html#rph-automation>
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetRphRegistrationMode {
         pub mode: types::SetRphRegistrationModeMode,
     }
@@ -5059,12 +4839,12 @@ pub mod methods {
     /// Generates a report for testing.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GenerateTestReport {
         /// Message to be displayed in the report.
         pub message: String,
         /// Specifies the endpoint group to deliver the report to.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub group: Option<String>,
     }
 
@@ -5093,7 +4873,7 @@ pub mod methods {
     /// Pauses page execution. Can be resumed using generic Runtime.runIfWaitingForDebugger.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WaitForDebugger {
     }
 
@@ -5114,12 +4894,12 @@ pub mod methods {
 
     /// Intercept file chooser requests and transfer control to protocol clients. When file chooser interception is enabled, native file chooser dialog is not shown. Instead, a protocol event `Page.fileChooserOpened` is emitted.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetInterceptFileChooserDialog {
         pub enabled: bool,
         /// If true, cancels the dialog by emitting relevant events (if any) in addition to not showing it if the interception is enabled (default: false).
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub cancel: Option<bool>,
     }
 
@@ -5148,7 +4928,7 @@ pub mod methods {
     /// Enable/disable prerendering manually. This command is a short-term solution for <https://crbug.com/1440085.> See <https://docs.google.com/document/d/12HVmFxYj5Jc-eJr5OmWsa2bqTJsbgGLKI6ZIyx0_wpA> for more details. TODO(<https://crbug.com/1440085):> Remove this once Puppeteer supports tab targets.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetPrerenderingAllowed {
         pub is_allowed: bool,
     }
@@ -5172,10 +4952,10 @@ pub mod methods {
     /// Get the annotated page content for the main frame. This is an experimental command that is subject to change.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetAnnotatedPageContent {
         /// Whether to include actionable information. Defaults to true.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub include_actionable_information: Option<bool>,
     }
 
@@ -5208,7 +4988,7 @@ pub mod events {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DomContentEventFired {
         pub timestamp: network::types::MonotonicTime,
     }
@@ -5227,7 +5007,7 @@ pub mod events {
 
     /// Emitted only when `page.interceptFileChooser` is enabled.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FileChooserOpened {
         /// Id of the frame containing input node.
         /// **EXPERIMENTAL**
@@ -5253,7 +5033,7 @@ pub mod events {
 
     /// Fired when frame has been attached to its parent.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FrameAttached {
         /// Id of the frame that has been attached.
         pub frame_id: types::FrameId,
@@ -5278,7 +5058,7 @@ pub mod events {
     /// Fired when frame no longer has a scheduled navigation.
     #[deprecated]
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FrameClearedScheduledNavigation {
         /// Id of the frame that has cleared its scheduled navigation.
         pub frame_id: types::FrameId,
@@ -5298,7 +5078,7 @@ pub mod events {
 
     /// Fired when frame has been detached from its parent.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FrameDetached {
         /// Id of the frame that has been detached.
         pub frame_id: types::FrameId,
@@ -5321,7 +5101,7 @@ pub mod events {
     /// Fired before frame subtree is detached. Emitted before any frame of the subtree is actually detached.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FrameSubtreeWillBeDetached {
         /// Id of the frame that is the root of the subtree that will be detached.
         pub frame_id: types::FrameId,
@@ -5341,12 +5121,12 @@ pub mod events {
 
     /// Fired once navigation of the frame has completed. Frame is now associated with the new loader.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FrameNavigated {
         /// Frame object.
         pub frame: types::Frame,
         /// **EXPERIMENTAL**
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::NavigationType,
     }
 
@@ -5365,7 +5145,7 @@ pub mod events {
     /// Fired when opening document to write to.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DocumentOpened {
         /// Frame object.
         pub frame: types::Frame,
@@ -5385,7 +5165,7 @@ pub mod events {
 
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FrameResized {
     }
 
@@ -5404,7 +5184,7 @@ pub mod events {
     /// Fired when a navigation starts. This event is fired for both renderer-initiated and browser-initiated navigations. For renderer-initiated navigations, the event is fired after `frameRequestedNavigation`. Navigation may still be cancelled after the event is issued. Multiple events can be fired for a single navigation, for example, when a same-document navigation becomes a cross-document navigation (such as in the case of a frameset).
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FrameStartedNavigating {
         /// ID of the frame that is being navigated.
         pub frame_id: types::FrameId,
@@ -5430,7 +5210,7 @@ pub mod events {
     /// Fired when a renderer-initiated navigation is requested. Navigation may still be cancelled after the event is issued.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FrameRequestedNavigation {
         /// Id of the frame that is being navigated.
         pub frame_id: types::FrameId,
@@ -5457,7 +5237,7 @@ pub mod events {
     /// Fired when frame schedules a potential navigation.
     #[deprecated]
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FrameScheduledNavigation {
         /// Id of the frame that has scheduled a navigation.
         pub frame_id: types::FrameId,
@@ -5484,7 +5264,7 @@ pub mod events {
     /// Fired when frame has started loading.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FrameStartedLoading {
         /// Id of the frame that has started loading.
         pub frame_id: types::FrameId,
@@ -5505,7 +5285,7 @@ pub mod events {
     /// Fired when frame has stopped loading.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct FrameStoppedLoading {
         /// Id of the frame that has stopped loading.
         pub frame_id: types::FrameId,
@@ -5527,7 +5307,7 @@ pub mod events {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DownloadWillBegin {
         /// Id of the frame that caused download to begin.
         pub frame_id: types::FrameId,
@@ -5555,7 +5335,7 @@ pub mod events {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DownloadProgress {
         /// Global unique identifier of the download.
         pub guid: String,
@@ -5581,7 +5361,7 @@ pub mod events {
 
     /// Fired when interstitial page was hidden
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct InterstitialHidden {
     }
 
@@ -5599,7 +5379,7 @@ pub mod events {
 
     /// Fired when interstitial page was shown
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct InterstitialShown {
     }
 
@@ -5617,7 +5397,7 @@ pub mod events {
 
     /// Fired when a JavaScript initiated dialog (alert, confirm, prompt, or onbeforeunload) has been closed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct JavascriptDialogClosed {
         /// Frame id.
         /// **EXPERIMENTAL**
@@ -5642,7 +5422,7 @@ pub mod events {
 
     /// Fired when a JavaScript initiated dialog (alert, confirm, prompt, or onbeforeunload) is about to open.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct JavascriptDialogOpening {
         /// Frame url.
         pub url: String,
@@ -5652,7 +5432,7 @@ pub mod events {
         /// Message that will be displayed by the dialog.
         pub message: String,
         /// Dialog type.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::DialogType,
         /// True iff browser is capable showing or acting on the given dialog. When browser has no dialog handler for given target, calling alert while Page domain is engaged will stall the page execution. Execution can be resumed via calling Page.handleJavaScriptDialog.
         pub has_browser_handler: bool,
@@ -5674,7 +5454,7 @@ pub mod events {
 
     /// Fired for lifecycle events (navigation, load, paint, etc) in the current target (including local frames).
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LifecycleEvent {
         /// Id of the frame.
         pub frame_id: types::FrameId,
@@ -5699,7 +5479,7 @@ pub mod events {
     /// Fired for failed bfcache history navigations if BackForwardCache feature is enabled. Do not assume any ordering with the Page.frameNavigated event. This event is fired only for main-frame history navigation where the document changes (non-same-document navigations), when bfcache navigation fails.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BackForwardCacheNotUsed {
         /// The loader id for the associated navigation.
         pub loader_id: network::types::LoaderId,
@@ -5724,7 +5504,7 @@ pub mod events {
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct LoadEventFired {
         pub timestamp: network::types::MonotonicTime,
     }
@@ -5744,7 +5524,7 @@ pub mod events {
     /// Fired when same-document navigation happens, e.g. due to history API usage or anchor navigation.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct NavigatedWithinDocument {
         /// Id of the frame.
         pub frame_id: types::FrameId,
@@ -5769,7 +5549,7 @@ pub mod events {
     /// Compressed image data requested by the `startScreencast`.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ScreencastFrame {
         /// Base64-encoded compressed image. (Encoded as a base64 string when passed over JSON)
         pub data: String,
@@ -5794,7 +5574,7 @@ pub mod events {
     /// Fired when the page with currently enabled screencast was shown or hidden `.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ScreencastVisibilityChanged {
         /// True if the page is visible.
         pub visible: bool,
@@ -5814,7 +5594,7 @@ pub mod events {
 
     /// Fired when a new window is going to be opened, via window.open(), link click, form submission, etc.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct WindowOpen {
         /// The URL for the new window.
         pub url: String,
@@ -5841,7 +5621,7 @@ pub mod events {
     /// Issued for every compilation cache generated.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CompilationCacheProduced {
         pub url: String,
         /// Base64-encoded data (Encoded as a base64 string when passed over JSON)

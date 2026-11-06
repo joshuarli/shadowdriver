@@ -11,11 +11,11 @@ pub mod types {
     /// DOM breakpoint type.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum DOMBreakpointType {
-        #[serde(rename = "subtree-modified")]
+        #[deser(rename = "subtree-modified")]
         SubtreeModified,
-        #[serde(rename = "attribute-modified")]
+        #[deser(rename = "attribute-modified")]
         AttributeModified,
-        #[serde(rename = "node-removed")]
+        #[deser(rename = "node-removed")]
         NodeRemoved,
     }
     impl AsRef<str> for DOMBreakpointType {
@@ -48,9 +48,9 @@ pub mod types {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum CSPViolationType {
-        #[serde(rename = "trustedtype-sink-violation")]
+        #[deser(rename = "trustedtype-sink-violation")]
         TrustedtypeSinkViolation,
-        #[serde(rename = "trustedtype-policy-violation")]
+        #[deser(rename = "trustedtype-policy-violation")]
         TrustedtypePolicyViolation,
     }
     impl AsRef<str> for CSPViolationType {
@@ -79,10 +79,10 @@ pub mod types {
 
     /// Object event listener.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct EventListener {
         /// `EventListener`'s type.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: String,
         /// `EventListener`'s useCapture.
         pub use_capture: bool,
@@ -97,13 +97,13 @@ pub mod types {
         /// Column number in the script (0-based).
         pub column_number: i64,
         /// Event handler function value.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub handler: Option<runtime::types::RemoteObject>,
         /// Event original handler function value.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub original_handler: Option<runtime::types::RemoteObject>,
         /// Node the listener is added to (if any).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub backend_node_id: Option<dom::types::BackendNodeId>,
     }
 
@@ -115,7 +115,7 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetEventListenersResponse {
         /// Array of relevant listeners.
         pub listeners: Vec<types::EventListener>,
@@ -131,15 +131,15 @@ pub mod methods {
 
     /// Returns event listeners of the given object.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetEventListeners {
         /// Identifier of the object to return listeners for.
         pub object_id: runtime::types::RemoteObjectId,
         /// The maximum depth at which Node children should be retrieved, defaults to 1. Use -1 for the entire subtree or provide an integer larger than 0.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub depth: Option<i64>,
         /// Whether or not iframes and shadow roots should be traversed when returning the subtree (default is false). Reports listeners for all contexts if pierce is enabled.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub pierce: Option<bool>,
     }
 
@@ -173,12 +173,12 @@ pub mod methods {
 
     /// Removes DOM breakpoint that was set using `setDOMBreakpoint`.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoveDomBreakpoint {
         /// Identifier of the node to remove breakpoint from.
         pub node_id: dom::types::NodeId,
         /// Type of the breakpoint to remove.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::DOMBreakpointType,
     }
 
@@ -201,13 +201,13 @@ pub mod methods {
 
     /// Removes breakpoint on particular DOM event.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoveEventListenerBreakpoint {
         /// Event name.
         pub event_name: String,
         /// EventTarget interface name.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub target_name: Option<String>,
     }
 
@@ -238,7 +238,7 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoveInstrumentationBreakpoint {
         /// Instrumentation name to stop on.
         pub event_name: String,
@@ -262,7 +262,7 @@ pub mod methods {
 
     /// Removes breakpoint from XMLHttpRequest.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoveXhrBreakpoint {
         /// Resource URL substring.
         pub url: String,
@@ -287,7 +287,7 @@ pub mod methods {
     /// Sets breakpoint on particular CSP violations.
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetBreakOnCspViolation {
         /// CSP Violations to stop upon.
         pub violation_types: Vec<types::CSPViolationType>,
@@ -311,12 +311,12 @@ pub mod methods {
 
     /// Sets breakpoint on particular operation with DOM.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetDomBreakpoint {
         /// Identifier of the node to set breakpoint on.
         pub node_id: dom::types::NodeId,
         /// Type of the operation to stop upon.
-        #[serde(rename = "type")]
+        #[deser(rename = "type")]
         pub type_: types::DOMBreakpointType,
     }
 
@@ -339,13 +339,13 @@ pub mod methods {
 
     /// Sets breakpoint on particular DOM event.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetEventListenerBreakpoint {
         /// DOM Event name to stop on (any DOM event will do).
         pub event_name: String,
         /// EventTarget interface name to stop on. If equal to `"*"` or not provided, will stop on any EventTarget.
         /// **EXPERIMENTAL**
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub target_name: Option<String>,
     }
 
@@ -376,7 +376,7 @@ pub mod methods {
     /// **EXPERIMENTAL**: This feature is experimental and may change or be removed.
     #[deprecated]
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetInstrumentationBreakpoint {
         /// Instrumentation name to stop on.
         pub event_name: String,
@@ -400,7 +400,7 @@ pub mod methods {
 
     /// Sets breakpoint on XMLHttpRequest.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetXhrBreakpoint {
         /// Resource URL substring. All XHRs having this substring in the URL will get stopped upon.
         pub url: String,

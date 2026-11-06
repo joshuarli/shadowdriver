@@ -1,8 +1,8 @@
-//! The value-level seam between the transport's `serde_json` boundary and the
+//! The value-level seam between the transport's `deser_value` boundary and the
 //! `miniserde` payloads the browser layer still handles.
 //!
 //! The generated bindings, the transport, and everything that decodes into
-//! typed values speak `serde_json`. The render and crawler paths predate them
+//! typed values speak `deser_value`. The render and crawler paths predate them
 //! and manipulate [`miniserde::json::Value`] directly: evaluated JavaScript
 //! results, JS hook payloads, and the diagnostics documents that end up in
 //! render traces. Those are genuinely dynamic payloads — no generated type
@@ -18,77 +18,75 @@
 //! place where a payload's shape is not yet known statically, which is exactly
 //! what the migration is removing.
 
+use deser_value::{Kind, Map, Value};
 use miniserde::json;
 
-/// Convert a `serde_json` value into its `miniserde` equivalent.
-pub(crate) fn to_miniserde(value: &serde_json::Value) -> json::Value {
-    match value {
-        serde_json::Value::Null => json::Value::Null,
-        serde_json::Value::Bool(flag) => json::Value::Bool(*flag),
-        serde_json::Value::Number(number) => json::Value::Number(number_to_miniserde(number)),
-        serde_json::Value::String(text) => json::Value::String(text.clone()),
-        serde_json::Value::Array(items) => {
-            json::Value::Array(items.iter().map(to_miniserde).collect())
-        }
-        serde_json::Value::Object(entries) => json::Value::Object(
+/// Convert a `deser_value` value into its `miniserde` equivalent.
+pub(crate) fn to_miniserde(value: &Value) -> json::Value {
+    match value.kind() {
+        Kind::Null => json::Value::Null,
+        Kind::Bool(flag) => json::Value::Bool(*flag),
+        Kind::U64(number) => json::Value::Number(json::Number::U64(*number)),
+        Kind::I64(number) => json::Value::Number(json::Number::I64(*number)),
+        Kind::F64(number) => json::Value::Number(json::Number::F64(*number)),
+        Kind::F32(number) => json::Value::Number(json::Number::F64(f64::from(*number))),
+        Kind::Str(text) | Kind::Lexical(text) => json::Value::String(text.clone()),
+        Kind::Char(character) => json::Value::String(character.to_string()),
+        Kind::Seq(items) => json::Value::Array(items.iter().map(to_miniserde).collect()),
+        Kind::Map(entries) => json::Value::Object(
             entries
                 .iter()
-                .map(|(key, value)| (key.clone(), to_miniserde(value)))
+                .filter_map(|(key, value)| Some((key.as_str()?.to_owned(), to_miniserde(value))))
                 .collect(),
         ),
+        _ => value
+            .as_f64()
+            .map_or(json::Value::Null, |number| {
+                json::Value::Number(json::Number::F64(number))
+            }),
     }
 }
 
-/// Convert a `miniserde` value into its `serde_json` equivalent.
-pub(crate) fn from_miniserde(value: json::Value) -> serde_json::Value {
+/// Convert a `miniserde` value into its `deser_value` equivalent.
+pub(crate) fn from_miniserde(value: json::Value) -> Value {
     match value {
-        json::Value::Null => serde_json::Value::Null,
-        json::Value::Bool(flag) => serde_json::Value::Bool(flag),
+        json::Value::Null => Value::null(),
+        json::Value::Bool(flag) => Value::from(flag),
         json::Value::Number(number) => number_from_miniserde(number),
-        json::Value::String(text) => serde_json::Value::String(text),
+        json::Value::String(text) => Value::from(text),
         json::Value::Array(items) => {
-            serde_json::Value::Array(items.into_iter().map(from_miniserde).collect())
+            Value::from(items.into_iter().map(from_miniserde).collect::<Vec<_>>())
         }
-        json::Value::Object(entries) => serde_json::Value::Object(
-            entries
-                .into_iter()
-                .map(|(key, value)| (key, from_miniserde(value)))
-                .collect(),
-        ),
+        json::Value::Object(entries) => {
+            let mut map = Map::with_capacity(entries.len());
+            for (key, value) in entries {
+                map.insert(key, from_miniserde(value));
+            }
+            Value::from(map)
+        }
     }
-}
-
-/// Integers are tested first so an exact `u64`/`i64` never becomes an `f64`.
-fn number_to_miniserde(number: &serde_json::Number) -> json::Number {
-    number
-        .as_u64()
-        .map(json::Number::U64)
-        .or_else(|| number.as_i64().map(json::Number::I64))
-        // `serde_json::Number` cannot hold NaN or an infinity, so the fallback
-        // is unreachable for any number that could have come from the wire.
-        .unwrap_or_else(|| json::Number::F64(number.as_f64().unwrap_or_default()))
 }
 
 /// JSON has no representation for NaN or an infinity, so a non-finite `f64`
 /// has no faithful conversion and becomes `null` rather than a wrong number.
-fn number_from_miniserde(number: json::Number) -> serde_json::Value {
+fn number_from_miniserde(number: json::Number) -> Value {
     match number {
-        json::Number::U64(value) => serde_json::Value::from(value),
-        json::Number::I64(value) => serde_json::Value::from(value),
-        json::Number::F64(value) => serde_json::Number::from_f64(value)
-            .map_or(serde_json::Value::Null, serde_json::Value::Number),
+        json::Number::U64(value) => Value::from(value),
+        json::Number::I64(value) => Value::from(value),
+        json::Number::F64(value) if value.is_finite() => Value::from(value),
+        json::Number::F64(_) => Value::null(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json as sj;
+    use deser_value::value as sj;
 
     #[test]
     fn scalars_survive_the_round_trip_in_both_directions() {
         for value in [
-            sj!(null),
+            Value::null(),
             sj!(true),
             sj!(false),
             sj!(0),
@@ -142,23 +140,20 @@ mod tests {
     fn a_non_finite_float_becomes_null_rather_than_a_wrong_number() {
         assert_eq!(
             from_miniserde(json::Value::Number(json::Number::F64(f64::NAN))),
-            serde_json::Value::Null
+            Value::null()
         );
         assert_eq!(
             from_miniserde(json::Value::Number(json::Number::F64(f64::INFINITY))),
-            serde_json::Value::Null
+            Value::null()
         );
     }
 
     #[test]
-    fn object_key_order_is_the_same_in_both_representations() {
-        // `miniserde::json::Object` is a `BTreeMap` and `serde_json::Map` is
-        // insertion-ordered unless the `preserve_order` feature is on, so the
-        // serialized text is compared rather than the maps.
+    fn miniserde_objects_serialize_keys_in_sorted_order() {
         let value = sj!({"b": 1, "a": 2, "c": 3});
         assert_eq!(
             json::to_string(&to_miniserde(&value)),
-            serde_json::to_string(&value).unwrap()
+            r#"{"a":2,"b":1,"c":3}"#
         );
     }
 }

@@ -9,7 +9,8 @@ pub mod types {
     use super::super::*;
 
     /// The Background Service that will be associated with the commands/events. Every Background Service operates independently, but they share the same API.
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[deser(as = deser::adapters::DisplayFromStr)]
     #[non_exhaustive]
     pub enum ServiceName {
         BackgroundFetch,
@@ -47,17 +48,6 @@ pub mod types {
             }
         }
     }
-    impl Serialize for ServiceName {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_str(self.as_ref())
-        }
-    }
-    impl<'de> Deserialize<'de> for ServiceName {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = String::deserialize(deserializer)?;
-            Ok(value.parse().expect("open enum parsing is infallible"))
-        }
-    }
     impl std::fmt::Display for ServiceName {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str(self.as_ref())
@@ -66,14 +56,14 @@ pub mod types {
 
     /// A key-value pair for additional event information to pass along.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct EventMetadata {
         pub key: String,
         pub value: String,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BackgroundServiceEvent {
         /// Timestamp of the event (in seconds).
         pub timestamp: network::types::TimeSinceEpoch,
@@ -102,7 +92,7 @@ pub mod methods {
 
     /// Enables event updates for the service.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StartObserving {
         pub service: types::ServiceName,
     }
@@ -125,7 +115,7 @@ pub mod methods {
 
     /// Disables event updates for the service.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct StopObserving {
         pub service: types::ServiceName,
     }
@@ -148,7 +138,7 @@ pub mod methods {
 
     /// Set the recording state for the service.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetRecording {
         pub should_record: bool,
         pub service: types::ServiceName,
@@ -173,7 +163,7 @@ pub mod methods {
 
     /// Clears all stored data for the service.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearEvents {
         pub service: types::ServiceName,
     }
@@ -203,7 +193,7 @@ pub mod events {
 
     /// Called when the recording state for the service has been updated.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RecordingStateChanged {
         pub is_recording: bool,
         pub service: types::ServiceName,
@@ -223,7 +213,7 @@ pub mod events {
 
     /// Called with all existing backgroundServiceEvents when enabled, and all new events afterwards if enabled and recording.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct BackgroundServiceEventReceived {
         pub background_service_event: types::BackgroundServiceEvent,
     }

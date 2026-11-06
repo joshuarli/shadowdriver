@@ -10,7 +10,7 @@ pub mod types {
 
     /// Device request id.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct RequestId(pub String);
 
     impl RequestId {
@@ -67,7 +67,7 @@ pub mod types {
 
     /// A device id.
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct DeviceId(pub String);
 
     impl DeviceId {
@@ -124,7 +124,7 @@ pub mod types {
 
     /// Device information displayed in a user prompt to select a device.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct PromptDevice {
         pub id: DeviceId,
         /// Display name as it appears in a device request user prompt.
@@ -140,7 +140,7 @@ pub mod methods {
 
     /// Enable events in this domain.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
     }
 
@@ -161,7 +161,7 @@ pub mod methods {
 
     /// Disable events in this domain.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -182,7 +182,7 @@ pub mod methods {
 
     /// Select a device in response to a DeviceAccess.deviceRequestPrompted event.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SelectPrompt {
         pub id: types::RequestId,
         pub device_id: types::DeviceId,
@@ -207,7 +207,7 @@ pub mod methods {
 
     /// Cancel a prompt in response to a DeviceAccess.deviceRequestPrompted event.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CancelPrompt {
         pub id: types::RequestId,
     }
@@ -237,7 +237,7 @@ pub mod events {
 
     /// A device request opened a user prompt to select a device. Respond with the selectPrompt or cancelPrompt command.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct DeviceRequestPrompted {
         pub id: types::RequestId,
         pub devices: Vec<types::PromptDevice>,

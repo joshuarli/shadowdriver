@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 fn generated_output() -> BTreeMap<String, String> {
     let protocol: Protocol =
-        serde_json::from_str(include_str!("../tests/fixtures/mini_protocol.json")).unwrap();
+        deser_json::from_str(include_str!("../tests/fixtures/mini_protocol.json")).unwrap();
     generator::generate_files(&[protocol]).expect("fixture must generate")
 }
 

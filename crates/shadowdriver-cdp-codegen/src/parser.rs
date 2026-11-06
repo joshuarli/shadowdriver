@@ -1,93 +1,95 @@
-use serde::{Deserialize, Deserializer, de};
+use deser::Deserialize;
+use deser::adapters::TryFromInto;
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[deser(deny_unknown_fields)]
 pub(crate) struct Protocol {
     pub version: Version,
     pub domains: Vec<Domain>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[deser(deny_unknown_fields)]
 pub(crate) struct Version {
     pub major: String,
     pub minor: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[deser(deny_unknown_fields)]
 pub(crate) struct Domain {
     pub domain: String,
-    #[serde(default)]
+    #[deser(default)]
     pub description: Option<String>,
-    #[serde(default)]
+    #[deser(default)]
     pub experimental: bool,
-    #[serde(default)]
+    #[deser(default)]
     pub deprecated: bool,
-    #[serde(default)]
+    #[deser(default)]
     pub dependencies: Vec<String>,
-    #[serde(default)]
+    #[deser(default)]
     pub types: Vec<TypeDef>,
-    #[serde(default)]
+    #[deser(default)]
     pub commands: Vec<Command>,
-    #[serde(default)]
+    #[deser(default)]
     pub events: Vec<Event>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[deser(deny_unknown_fields)]
 pub(crate) struct TypeDef {
     pub id: String,
-    #[serde(default)]
+    #[deser(default)]
     pub description: Option<String>,
-    #[serde(default)]
+    #[deser(default)]
     pub experimental: bool,
-    #[serde(default)]
+    #[deser(default)]
     pub deprecated: bool,
-    #[serde(rename = "type")]
+    #[deser(rename = "type")]
     pub type_: Option<String>,
-    #[serde(default)]
+    #[deser(default)]
     pub properties: Vec<Property>,
-    #[serde(default)]
-    #[serde(rename = "enum")]
+    #[deser(default)]
+    #[deser(rename = "enum")]
     pub enum_: Vec<String>,
-    #[serde(default)]
+    #[deser(default)]
     pub items: Option<Box<TypeRef>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[deser(deny_unknown_fields)]
 pub(crate) struct Command {
     pub name: String,
-    #[serde(default)]
+    #[deser(default)]
     pub description: Option<String>,
-    #[serde(default)]
+    #[deser(default)]
     pub redirect: Option<String>,
-    #[serde(default)]
+    #[deser(default)]
     pub experimental: bool,
-    #[serde(default)]
+    #[deser(default)]
     pub deprecated: bool,
-    #[serde(default)]
+    #[deser(default)]
     pub parameters: Vec<Property>,
-    #[serde(default)]
+    #[deser(default)]
     pub returns: Vec<Property>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[deser(deny_unknown_fields)]
 pub(crate) struct Event {
     pub name: String,
-    #[serde(default)]
+    #[deser(default)]
     pub description: Option<String>,
-    #[serde(default)]
+    #[deser(default)]
     pub experimental: bool,
-    #[serde(default)]
+    #[deser(default)]
     pub deprecated: bool,
-    #[serde(default)]
+    #[deser(default)]
     pub parameters: Vec<Property>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Deserialize)]
+#[deser(deserialize_as = TryFromInto<RawProperty>)]
 pub(crate) struct Property {
     pub name: String,
     pub description: Option<String>,
@@ -97,7 +99,8 @@ pub(crate) struct Property {
     pub type_ref: TypeRef,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Deserialize)]
+#[deser(deserialize_as = TryFromInto<RawTypeRef>)]
 pub(crate) enum TypeRef {
     Simple {
         type_: String,
@@ -110,46 +113,44 @@ pub(crate) enum TypeRef {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[deser(deny_unknown_fields)]
 struct RawProperty {
     name: String,
-    #[serde(default)]
+    #[deser(default)]
     description: Option<String>,
-    #[serde(default)]
+    #[deser(default)]
     optional: bool,
-    #[serde(default)]
+    #[deser(default)]
     experimental: bool,
-    #[serde(default)]
+    #[deser(default)]
     deprecated: bool,
-    #[serde(default, rename = "type")]
+    #[deser(default, rename = "type")]
     type_: Option<String>,
-    #[serde(default, rename = "$ref")]
+    #[deser(default, rename = "$ref")]
     ref_: Option<String>,
-    #[serde(default)]
+    #[deser(default)]
     items: Option<Box<TypeRef>>,
-    #[serde(default, rename = "enum")]
+    #[deser(default, rename = "enum")]
     enum_: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[deser(deny_unknown_fields)]
 struct RawTypeRef {
-    #[serde(default, rename = "type")]
+    #[deser(default, rename = "type")]
     type_: Option<String>,
-    #[serde(default, rename = "$ref")]
+    #[deser(default, rename = "$ref")]
     ref_: Option<String>,
-    #[serde(default)]
+    #[deser(default)]
     items: Option<Box<TypeRef>>,
-    #[serde(default, rename = "enum")]
+    #[deser(default, rename = "enum")]
     enum_: Option<Vec<String>>,
 }
 
-impl<'de> Deserialize<'de> for Property {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let raw = RawProperty::deserialize(deserializer)?;
+impl TryFrom<RawProperty> for Property {
+    type Error = &'static str;
+
+    fn try_from(raw: RawProperty) -> Result<Self, Self::Error> {
         let type_ref = decode_type_ref(raw.type_, raw.ref_, raw.items, raw.enum_)?;
         Ok(Self {
             name: raw.name,
@@ -162,25 +163,20 @@ impl<'de> Deserialize<'de> for Property {
     }
 }
 
-impl<'de> Deserialize<'de> for TypeRef {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let raw = RawTypeRef::deserialize(deserializer)?;
+impl TryFrom<RawTypeRef> for TypeRef {
+    type Error = &'static str;
+
+    fn try_from(raw: RawTypeRef) -> Result<Self, Self::Error> {
         decode_type_ref(raw.type_, raw.ref_, raw.items, raw.enum_)
     }
 }
 
-fn decode_type_ref<E>(
+fn decode_type_ref(
     type_: Option<String>,
     ref_: Option<String>,
     items: Option<Box<TypeRef>>,
     enum_: Option<Vec<String>>,
-) -> Result<TypeRef, E>
-where
-    E: de::Error,
-{
+) -> Result<TypeRef, &'static str> {
     match (type_, ref_) {
         (Some(type_), None) => Ok(TypeRef::Simple {
             type_,
@@ -188,10 +184,8 @@ where
             enum_: enum_.unwrap_or_default(),
         }),
         (None, Some(ref_)) if items.is_none() && enum_.is_none() => Ok(TypeRef::Ref { ref_ }),
-        (Some(_), Some(_)) => Err(E::custom("schema cannot contain both `type` and `$ref`")),
-        (None, Some(_)) => Err(E::custom("`$ref` schema cannot contain `items` or `enum`")),
-        (None, None) => Err(E::custom(
-            "schema must contain exactly one of `type` or `$ref`",
-        )),
+        (Some(_), Some(_)) => Err("schema cannot contain both `type` and `$ref`"),
+        (None, Some(_)) => Err("`$ref` schema cannot contain `items` or `enum`"),
+        (None, None) => Err("schema must contain exactly one of `type` or `$ref`"),
     }
 }

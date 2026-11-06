@@ -1473,7 +1473,7 @@ impl Pool {
             .map_err(chromium_protocol_error);
         cleanup.cleanup().await;
         let cookies = response?.cookies;
-        serde_json::to_string(&cookies).map_err(|error| BrowserError::Backend {
+        deser_json::to_string(&cookies).map_err(|error| BrowserError::Backend {
             backend: "chromium",
             message: format!("encode Chromium cookies: {error}"),
         })
@@ -2252,7 +2252,7 @@ impl Pool {
                                 started: Instant::now(),
                                 frame_id: event.frame_id.as_ref().map(ToString::to_string),
                                 document_url: Some(event.document_url.clone()),
-                                initiator: serde_json::to_string(&event.initiator).ok(),
+                                initiator: deser_json::to_string(&event.initiator).ok(),
                             },
                         );
                     }
@@ -4418,7 +4418,7 @@ pub(crate) async fn verify_native_compatibility(
         emulation::methods::SetAutomationOverride::new(true).send(&session).await.map_err(|error| error.to_string())?;
         let observed = runtime::methods::Evaluate::new("navigator.webdriver === false && !navigator.userAgent.includes('Headless')")
             .with_return_by_value(true).send(&session).await.map_err(|error| error.to_string())?;
-        if observed.result.value != Some(serde_json::Value::Bool(true)) {
+        if observed.result.value != Some(deser_value::Value::from(true)) {
             return Err("native compatibility is not active: Chromium may not support --native-automation-compatibility".into());
         }
         Ok(())
@@ -4872,9 +4872,9 @@ pub(crate) async fn set_cookies_command(
     session_id: &str,
     cookies: json::Value,
 ) -> Result<(), CdpError> {
-    let cookies: Vec<network::types::CookieParam> =
-        serde_json::from_value(crate::cdp::bridge::from_miniserde(cookies))
-            .map_err(|error| CdpError::decode("Network.setCookies", error.to_string()))?;
+    let cookies = crate::cdp::bridge::from_miniserde(cookies);
+    let cookies: Vec<network::types::CookieParam> = deser_value::from_value(&cookies)
+        .map_err(|error| CdpError::decode("Network.setCookies", error.to_string()))?;
     network::methods::SetCookies::new(cookies)
         .send(&conn.session(session_id))
         .await
@@ -5165,10 +5165,11 @@ fn evaluation_exception_error(exception: &runtime::types::ExceptionDetails) -> C
 /// A `RemoteObject`'s `value`, when the evaluated expression returned a
 /// string (as every `returnByValue` expression in this file does).
 fn remote_object_string(result: &runtime::types::RemoteObject) -> Option<String> {
-    match &result.value {
-        Some(serde_json::Value::String(value)) => Some(value.clone()),
-        _ => None,
-    }
+    result
+        .value
+        .as_ref()
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
 }
 
 async fn eval_await(
@@ -5656,13 +5657,13 @@ fn response_metadata(response: &network::types::Response) -> ResponseMetadata {
 /// Non-string header values are dropped: the public shape carries strings, and
 /// the wire has no header value that is not one.
 fn response_headers(headers: &network::types::Headers) -> Vec<ResponseHeader> {
-    let Some(map) = headers.as_object() else {
+    let Some(map) = headers.as_map() else {
         return Vec::new();
     };
     map.iter()
         .filter_map(|(name, value)| {
             Some(ResponseHeader {
-                name: name.clone(),
+                name: name.as_str()?.to_string(),
                 value: value.as_str()?.to_string(),
             })
         })
@@ -5894,7 +5895,7 @@ mod tests {
     use super::*;
     use crate::cdp::testkit::{FakePeer, Handshake};
 
-    fn child_setup_commands(identity_mode: crate::BrowserIdentityMode) -> Vec<serde_json::Value> {
+    fn child_setup_commands(identity_mode: crate::BrowserIdentityMode) -> Vec<deser_value::Value> {
         let peer = FakePeer::start(Handshake::Valid);
         let conn = async_io::block_on(async {
             let connection = CdpConnection::connect(peer.url())
@@ -5945,11 +5946,11 @@ mod tests {
             let mut commands = Vec::with_capacity(count);
             for _ in 0..count {
                 let request = peer.read_text().await;
-                let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+                let command: deser_value::Value = deser_json::from_str(&request).unwrap();
                 let response = if command["method"] == "Page.addScriptToEvaluateOnNewDocument" {
-                    serde_json::json!({"identifier": "script"})
+                    deser_value::value!({"identifier": "script"})
                 } else {
-                    serde_json::json!({})
+                    deser_value::value!({})
                 };
                 let id = command["id"].as_u64().expect("command id");
                 peer.reply(id, response).await;
@@ -6027,7 +6028,7 @@ mod tests {
                     .await
             });
             let request = peer.read_text().await;
-            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            let command: deser_value::Value = deser_json::from_str(&request).unwrap();
             assert_eq!(command["method"], "Page.enable");
             let id = command["id"].as_u64().expect("command id");
             peer.reply_error(id, -32000, "boom").await;
@@ -6070,7 +6071,7 @@ mod tests {
             });
             for _ in 0..11 {
                 let request = peer.read_text().await;
-                let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+                let command: deser_value::Value = deser_json::from_str(&request).unwrap();
                 let id = command["id"].as_u64().expect("command id");
                 peer
                     .reply_error(id, -32000, "No session with given id")
@@ -6110,13 +6111,13 @@ mod tests {
                     .await
             });
             let request = peer.read_text().await;
-            let command: serde_json::Value = serde_json::from_str(&request).unwrap();
+            let command: deser_value::Value = deser_json::from_str(&request).unwrap();
             let id = command["id"].as_u64().expect("command id");
             peer
                 .send_event(
                     "Target.detachedFromTarget",
                     None,
-                    serde_json::json!({"sessionId": "session-child", "targetId": "child"}),
+                    deser_value::value!({"sessionId": "session-child", "targetId": "child"}),
                 )
                 .await;
             peer.reply_error(id, -32000, "boom").await;
@@ -6163,17 +6164,17 @@ mod tests {
                             "service worker setup must not wait for a renderer reply before release"
                         )
                     });
-                let command: serde_json::Value = serde_json::from_str(&text).unwrap();
+                let command: deser_value::Value = deser_json::from_str(&text).unwrap();
                 let method = command["method"].as_str().unwrap();
                 let id = command["id"].as_u64().unwrap();
                 methods.push(method.to_owned());
                 if method == "Runtime.runIfWaitingForDebugger" {
                     for pending_id in pending.drain(..) {
-                        peer.reply(pending_id, serde_json::json!({})).await;
+                        peer.reply(pending_id, deser_value::value!({})).await;
                     }
-                    peer.reply(id, serde_json::json!({})).await;
+                    peer.reply(id, deser_value::value!({})).await;
                 } else if method == "Target.setAutoAttach" {
-                    peer.reply(id, serde_json::json!({})).await;
+                    peer.reply(id, deser_value::value!({})).await;
                 } else {
                     pending.push(id);
                 }
@@ -6495,7 +6496,7 @@ mod tests {
         unsafe {
             std::env::remove_var("SHADOWDRIVER_RENDERER_PROCESS_LIMIT");
         }
-        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        let fixture: deser_value::Value = deser_json::from_str(include_str!(
             "../tests/fixtures/chromium_launch_args.json"
         ))
         .expect("launch args fixture parses");
@@ -6505,7 +6506,7 @@ mod tests {
                 .expect("fixture profile_dir"),
         );
         let port = fixture["port"].as_u64().expect("fixture port") as u16;
-        let cases = fixture["cases"].as_array().expect("fixture cases");
+        let cases = fixture["cases"].as_seq().expect("fixture cases");
         assert!(!cases.is_empty(), "launch args fixture has no cases");
         for case in cases {
             let identity = match case["identity_mode"].as_str() {
@@ -6513,7 +6514,7 @@ mod tests {
                 _ => crate::BrowserIdentityMode::Emulated,
             };
             let extensions: Vec<std::path::PathBuf> = case["extensions"]
-                .as_array()
+                .as_seq()
                 .expect("fixture extensions")
                 .iter()
                 .map(|extension| {
@@ -6536,7 +6537,7 @@ mod tests {
                     .expect("fixture no_sandbox"),
             );
             let expected: Vec<String> = case["args"]
-                .as_array()
+                .as_seq()
                 .expect("fixture args")
                 .iter()
                 .map(|arg| arg.as_str().expect("fixture arg").to_string())
@@ -6700,11 +6701,11 @@ mod tests {
         });
         let result = async_io::block_on(async {
             let version = peer.read_text().await;
-            let command: serde_json::Value = serde_json::from_str(&version).unwrap();
+            let command: deser_value::Value = deser_json::from_str(&version).unwrap();
             assert_eq!(command["method"], "Browser.getVersion");
             peer.reply(
                 command["id"].as_u64().expect("command id"),
-                serde_json::json!({
+                deser_value::value!({
                     "product": "Chromium/test",
                     "revision": "revision-test",
                     "protocolVersion": "1.3",
@@ -6715,11 +6716,11 @@ mod tests {
             .await;
 
             let targets = peer.read_text().await;
-            let command: serde_json::Value = serde_json::from_str(&targets).unwrap();
+            let command: deser_value::Value = deser_json::from_str(&targets).unwrap();
             assert_eq!(command["method"], "Target.getTargets");
             peer.reply(
                 command["id"].as_u64().expect("command id"),
-                serde_json::json!({"targetInfos": []}),
+                deser_value::value!({"targetInfos": []}),
             )
             .await;
             operation.await.expect("provenance task")
@@ -7204,7 +7205,7 @@ mod tests {
             "Network.setUserAgentOverride",
             "UA override command must use Network.setUserAgentOverride method"
         );
-        let params = serde_json::to_value(&cmd).expect("UA override command must serialize");
+        let params = deser_value::to_value(&cmd).expect("UA override command must serialize");
         assert_eq!(
             params["userAgent"], "test-ua/1.0",
             "UA override must carry the user-provided UA string"

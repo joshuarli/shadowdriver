@@ -9,7 +9,7 @@ pub mod types {
     use super::super::*;
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct RemoteObjectId(pub String);
 
     impl RemoteObjectId {

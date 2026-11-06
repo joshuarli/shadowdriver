@@ -9,7 +9,7 @@ pub mod types {
     use super::super::*;
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[deser(transparent)]
     pub struct AuthenticatorId(pub String);
 
     impl AuthenticatorId {
@@ -66,9 +66,9 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum AuthenticatorProtocol {
-        #[serde(rename = "u2f")]
+        #[deser(rename = "u2f")]
         U2f,
-        #[serde(rename = "ctap2")]
+        #[deser(rename = "ctap2")]
         Ctap2,
     }
     impl AsRef<str> for AuthenticatorProtocol {
@@ -97,9 +97,9 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum Ctap2Version {
-        #[serde(rename = "ctap2_0")]
+        #[deser(rename = "ctap2_0")]
         Ctap20,
-        #[serde(rename = "ctap2_1")]
+        #[deser(rename = "ctap2_1")]
         Ctap21,
     }
     impl AsRef<str> for Ctap2Version {
@@ -128,15 +128,15 @@ pub mod types {
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum AuthenticatorTransport {
-        #[serde(rename = "usb")]
+        #[deser(rename = "usb")]
         Usb,
-        #[serde(rename = "nfc")]
+        #[deser(rename = "nfc")]
         Nfc,
-        #[serde(rename = "ble")]
+        #[deser(rename = "ble")]
         Ble,
-        #[serde(rename = "cable")]
+        #[deser(rename = "cable")]
         Cable,
-        #[serde(rename = "internal")]
+        #[deser(rename = "internal")]
         Internal,
     }
     impl AsRef<str> for AuthenticatorTransport {
@@ -170,74 +170,74 @@ pub mod types {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct VirtualAuthenticatorOptions {
         pub protocol: AuthenticatorProtocol,
         /// Defaults to ctap2_0. Ignored if |protocol| == u2f.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub ctap2_version: Option<Ctap2Version>,
         pub transport: AuthenticatorTransport,
         /// Defaults to false.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub has_resident_key: Option<bool>,
         /// Defaults to false.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub has_user_verification: Option<bool>,
         /// If set to true, the authenticator will support the largeBlob extension. <https://w3c.github.io/webauthn#largeBlob> Defaults to false.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub has_large_blob: Option<bool>,
         /// If set to true, the authenticator will support the credBlob extension. <https://fidoalliance.org/specs/fido-v2.1-rd-20201208/fido-client-to-authenticator-protocol-v2.1-rd-20201208.html#sctn-credBlob-extension> Defaults to false.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub has_cred_blob: Option<bool>,
         /// If set to true, the authenticator will support the minPinLength extension. <https://fidoalliance.org/specs/fido-v2.1-ps-20210615/fido-client-to-authenticator-protocol-v2.1-ps-20210615.html#sctn-minpinlength-extension> Defaults to false.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub has_min_pin_length: Option<bool>,
         /// If set to true, the authenticator will support the prf extension. <https://w3c.github.io/webauthn/#prf-extension> Defaults to false.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub has_prf: Option<bool>,
         /// If set to true, tests of user presence will succeed immediately. Otherwise, they will not be resolved. Defaults to true.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub automatic_presence_simulation: Option<bool>,
         /// Sets whether User Verification succeeds or fails for an authenticator. Defaults to false.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub is_user_verified: Option<bool>,
         /// Credentials created by this authenticator will have the backup eligibility (BE) flag set to this value. Defaults to false. <https://w3c.github.io/webauthn/#sctn-credential-backup>
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub default_backup_eligibility: Option<bool>,
         /// Credentials created by this authenticator will have the backup state (BS) flag set to this value. Defaults to false. <https://w3c.github.io/webauthn/#sctn-credential-backup>
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub default_backup_state: Option<bool>,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Credential {
         pub credential_id: String,
         pub is_resident_credential: bool,
         /// Relying Party ID the credential is scoped to. Must be set when adding a credential.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub rp_id: Option<String>,
         /// The ECDSA P-256 private key in PKCS#8 format. (Encoded as a base64 string when passed over JSON)
         pub private_key: String,
         /// An opaque byte sequence with a maximum size of 64 bytes mapping the credential to a specific user. (Encoded as a base64 string when passed over JSON)
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub user_handle: Option<String>,
         /// Signature counter. This is incremented by one for each successful assertion. See <https://w3c.github.io/webauthn/#signature-counter>
         pub sign_count: i64,
         /// The large blob associated with the credential. See <https://w3c.github.io/webauthn/#sctn-large-blob-extension> (Encoded as a base64 string when passed over JSON)
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub large_blob: Option<String>,
         /// Assertions returned by this credential will have the backup eligibility (BE) flag set to this value. Defaults to the authenticator's defaultBackupEligibility value.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub backup_eligibility: Option<bool>,
         /// Assertions returned by this credential will have the backup state (BS) flag set to this value. Defaults to the authenticator's defaultBackupState value.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub backup_state: Option<bool>,
         /// The credential's user.name property. Equivalent to empty if not set. <https://w3c.github.io/webauthn/#dom-publickeycredentialentity-name>
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub user_name: Option<String>,
         /// The credential's user.displayName property. Equivalent to empty if not set. <https://w3c.github.io/webauthn/#dom-publickeycredentialuserentity-displayname>
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub user_display_name: Option<String>,
     }
 
@@ -249,19 +249,19 @@ pub mod responses {
     use super::types;
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddVirtualAuthenticatorResponse {
         pub authenticator_id: types::AuthenticatorId,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetCredentialResponse {
         pub credential: types::Credential,
     }
 
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetCredentialsResponse {
         pub credentials: Vec<types::Credential>,
     }
@@ -276,11 +276,11 @@ pub mod methods {
 
     /// Enable the WebAuthn domain and start intercepting credential storage and retrieval with a virtual authenticator.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Enable {
         /// Whether to enable the WebAuthn user interface. Enabling the UI is recommended for debugging and demo purposes, as it is closer to the real experience. Disabling the UI is recommended for automated testing. Supported at the embedder's discretion if UI is available. Defaults to false.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "enableUI")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "enableUI")]
         pub enable_ui: Option<bool>,
     }
 
@@ -307,7 +307,7 @@ pub mod methods {
 
     /// Disable the WebAuthn domain.
     #[derive(Debug, Clone, Default, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct Disable {
     }
 
@@ -328,7 +328,7 @@ pub mod methods {
 
     /// Creates and adds a virtual authenticator.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddVirtualAuthenticator {
         pub options: types::VirtualAuthenticatorOptions,
     }
@@ -351,19 +351,19 @@ pub mod methods {
 
     /// Resets parameters isBogusSignature, isBadUV, isBadUP to false if they are not present.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetResponseOverrideBits {
         pub authenticator_id: types::AuthenticatorId,
         /// If isBogusSignature is set, overrides the signature in the authenticator response to be zero. Defaults to false.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub is_bogus_signature: Option<bool>,
         /// If isBadUV is set, overrides the UV bit in the flags in the authenticator response to be zero. Defaults to false.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "isBadUV")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "isBadUV")]
         pub is_bad_uv: Option<bool>,
         /// If isBadUP is set, overrides the UP bit in the flags in the authenticator response to be zero. Defaults to false.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(rename = "isBadUP")]
+        #[deser(skip_serializing_if = Option::is_none)]
+        #[deser(rename = "isBadUP")]
         pub is_bad_up: Option<bool>,
     }
 
@@ -403,7 +403,7 @@ pub mod methods {
 
     /// Removes the given authenticator.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoveVirtualAuthenticator {
         pub authenticator_id: types::AuthenticatorId,
     }
@@ -426,7 +426,7 @@ pub mod methods {
 
     /// Adds the credential to the specified authenticator.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct AddCredential {
         pub authenticator_id: types::AuthenticatorId,
         pub credential: types::Credential,
@@ -451,7 +451,7 @@ pub mod methods {
 
     /// Returns a single credential stored in the given virtual authenticator that matches the credential ID.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetCredential {
         pub authenticator_id: types::AuthenticatorId,
         pub credential_id: String,
@@ -476,7 +476,7 @@ pub mod methods {
 
     /// Returns all the credentials stored in the given virtual authenticator.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct GetCredentials {
         pub authenticator_id: types::AuthenticatorId,
     }
@@ -499,7 +499,7 @@ pub mod methods {
 
     /// Removes a credential from the authenticator.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct RemoveCredential {
         pub authenticator_id: types::AuthenticatorId,
         pub credential_id: String,
@@ -524,7 +524,7 @@ pub mod methods {
 
     /// Clears all the credentials from the specified device.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct ClearCredentials {
         pub authenticator_id: types::AuthenticatorId,
     }
@@ -547,7 +547,7 @@ pub mod methods {
 
     /// Sets whether User Verification succeeds or fails for an authenticator. The default is true.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetUserVerified {
         pub authenticator_id: types::AuthenticatorId,
         pub is_user_verified: bool,
@@ -572,7 +572,7 @@ pub mod methods {
 
     /// Sets whether tests of user presence will succeed immediately (if true) or fail to resolve (if false) for an authenticator. The default is true.
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetAutomaticPresenceSimulation {
         pub authenticator_id: types::AuthenticatorId,
         pub enabled: bool,
@@ -597,13 +597,13 @@ pub mod methods {
 
     /// Allows setting credential properties. <https://w3c.github.io/webauthn/#sctn-automation-set-credential-properties>
     #[derive(Debug, Clone, Serialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct SetCredentialProperties {
         pub authenticator_id: types::AuthenticatorId,
         pub credential_id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub backup_eligibility: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[deser(skip_serializing_if = Option::is_none)]
         pub backup_state: Option<bool>,
     }
 
@@ -645,7 +645,7 @@ pub mod events {
 
     /// Triggered when a credential is added to an authenticator.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CredentialAdded {
         pub authenticator_id: types::AuthenticatorId,
         pub credential: types::Credential,
@@ -665,7 +665,7 @@ pub mod events {
 
     /// Triggered when a credential is deleted, e.g. through PublicKeyCredential.signalUnknownCredential().
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CredentialDeleted {
         pub authenticator_id: types::AuthenticatorId,
         pub credential_id: String,
@@ -685,7 +685,7 @@ pub mod events {
 
     /// Triggered when a credential is updated, e.g. through PublicKeyCredential.signalCurrentUserDetails().
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CredentialUpdated {
         pub authenticator_id: types::AuthenticatorId,
         pub credential: types::Credential,
@@ -705,7 +705,7 @@ pub mod events {
 
     /// Triggered when a credential is used in a webauthn assertion.
     #[derive(Debug, Clone, Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[deser(rename_all = "camelCase")]
     pub struct CredentialAsserted {
         pub authenticator_id: types::AuthenticatorId,
         pub credential: types::Credential,
