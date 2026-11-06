@@ -29,7 +29,7 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use futures_lite::io::{AsyncRead, AsyncReadExt};
-use url::Url;
+use crate::url::{Host, Url};
 
 use shadowdriver_cdp_protocol::{CdpError, CdpErrorKind};
 
@@ -236,9 +236,9 @@ pub(crate) fn endpoint_from_url(url: &str) -> Result<Endpoint, WireError> {
     // the bare address, while the request line and Host header need the
     // bracketed form back.
     let (host, ipv6) = match parsed.host() {
-        Some(url::Host::Ipv6(address)) => (address.to_string(), true),
-        Some(url::Host::Ipv4(address)) => (address.to_string(), false),
-        Some(url::Host::Domain(domain)) => (domain.to_owned(), false),
+        Some(Host::Ipv6(address)) => (address.to_string(), true),
+        Some(Host::Ipv4(address)) => (address.to_string(), false),
+        Some(Host::Domain(domain)) => (domain.to_owned(), false),
         None => return Err(WireError::BadUrl("missing host".to_owned())),
     };
     let port = parsed.port_or_known_default().ok_or_else(|| {

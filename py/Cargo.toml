@@ -13,7 +13,7 @@ crate-type = ["cdylib"]
 shadowdriver = { path = ".." }
 pyo3 = { version = "0.30", features = ["abi3-py315", "experimental-async"] }
 miniserde = "0.1"
-fastrand = "2"
+fastrand = { package = "laputa-fastrand", version = "0.3" }
 
 [lints]
 workspace = true
