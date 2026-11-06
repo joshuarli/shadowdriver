@@ -20,7 +20,7 @@ use shadowdriver_cdp_protocol::RawEvent as CdpRawEvent;
 use shadowdriver_cdp_protocol::{
     browser, emulation, fetch, memory, network, page, runtime, system_info, target,
 };
-use url::Url;
+use crate::url::Url;
 
 use crate::cdp::subscriptions::{ObserverScope, SubscriptionConfig};
 use crate::cdp::{
@@ -285,8 +285,7 @@ impl BlockedNetworkRequests {
 }
 
 fn normalized_http_origin(value: &str) -> Option<String> {
-    let url = Url::parse(value).ok()?;
-    matches!(url.scheme(), "http" | "https").then(|| url.origin().ascii_serialization())
+    Url::parse(value).ok()?.http_origin()
 }
 
 /// Enable `Fetch` interception for every HTTP(S) request in `session_id`.
@@ -1142,7 +1141,7 @@ async fn observed_extension_ids(conn: &CdpConnection) -> Result<Vec<String>, Str
         if url.scheme() == "chrome-extension"
             && let Some(host) = url.host_str()
         {
-            ids.insert(host.to_owned());
+            ids.insert(host);
         }
     }
     let mut ids = ids.into_iter().collect::<Vec<_>>();
@@ -3432,10 +3431,7 @@ fn ignored_auxiliary_target(context: &TargetContext, prefixes: &[String]) -> boo
     if context.target_type != "iframe" {
         return false;
     }
-    let Ok(url) = Url::parse(&context.url) else {
-        return false;
-    };
-    ignored_readiness_request(url.as_str(), prefixes)
+    ignored_readiness_request(&context.url, prefixes)
 }
 
 /// Prefixes may be full URLs or path prefixes. Consumers normally use a path

@@ -7,6 +7,7 @@ pub mod process;
 pub mod provenance;
 pub mod rt;
 pub mod ublock;
+mod url;
 
 pub use chromium::{
     ChromiumStartupEnvironment, ChromiumStartupOptions, chromium_startup_environment,

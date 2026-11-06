@@ -1411,16 +1411,31 @@ fn chromium_resource_destination(resource_type: &str) -> &'static str {
 }
 
 fn strip_byte_range(url: &str) -> String {
-    let Ok(mut parsed) = url::Url::parse(url) else {
+    let (without_fragment, fragment) = match url.split_once('#') {
+        Some((head, fragment)) => (head, Some(fragment)),
+        None => (url, None),
+    };
+    let Some((base, query)) = without_fragment.split_once('?') else {
         return url.to_string();
     };
-    let pairs = parsed
-        .query_pairs()
-        .filter(|(key, _)| key != "bytestart" && key != "byteend")
-        .map(|(key, value)| (key.to_string(), value.to_string()))
+    let kept = query
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .filter(|pair| {
+            let key = pair.split_once('=').map_or(*pair, |(key, _)| key);
+            key != "bytestart" && key != "byteend"
+        })
         .collect::<Vec<_>>();
-    parsed.query_pairs_mut().clear().extend_pairs(pairs);
-    parsed.to_string()
+    let mut stripped = base.to_string();
+    if !kept.is_empty() {
+        stripped.push('?');
+        stripped.push_str(&kept.join("&"));
+    }
+    if let Some(fragment) = fragment {
+        stripped.push('#');
+        stripped.push_str(fragment);
+    }
+    stripped
 }
 
 fn obj(pairs: &[(&str, json::Value)]) -> json::Value {
@@ -1507,6 +1522,19 @@ mod tests {
     use super::*;
     use crate::cdp::testkit::{FakePeer, Handshake};
     use serde_json::json;
+
+    #[test]
+    fn byte_range_parameters_are_stripped_from_the_segment_base() {
+        assert_eq!(
+            strip_byte_range("https://a.test/v.mp4?id=7&bytestart=0&byteend=99&q=1#t"),
+            "https://a.test/v.mp4?id=7&q=1#t"
+        );
+        assert_eq!(
+            strip_byte_range("https://a.test/v.mp4?bytestart=0&byteend=99"),
+            "https://a.test/v.mp4"
+        );
+        assert_eq!(strip_byte_range("https://a.test/v.mp4"), "https://a.test/v.mp4");
+    }
 
     fn connected_fake_peer(peer: &FakePeer) -> CdpConnection {
         async_io::block_on(async {
