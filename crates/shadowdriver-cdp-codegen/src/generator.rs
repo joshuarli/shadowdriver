@@ -5,7 +5,8 @@ use crate::{
     semantic::{self, SemanticModel},
     snapshot::PROTOCOL_REVISION,
 };
-use std::collections::{BTreeMap, HashMap};
+use rustc_hash::FxHashMap;
+use std::collections::HashMap;
 
 type GeneratedNameMaps = (HashMap<String, String>, HashMap<String, String>);
 
@@ -144,9 +145,9 @@ fn generate_domain_bodies(protocols: &[Protocol]) -> Result<Vec<(String, String)
 /// inputs always produce byte-identical files.
 pub(crate) fn generate_files(
     protocols: &[Protocol],
-) -> Result<BTreeMap<String, String>, GeneratorError> {
+) -> Result<FxHashMap<String, String>, GeneratorError> {
     let mut module_root = generate_module_root(protocols);
-    let mut files = BTreeMap::new();
+    let mut files = FxHashMap::default();
     for (module_name, body) in generate_domain_bodies(protocols)? {
         module_root.push_str(&format!("pub mod {module_name};\n"));
         let mut file = String::new();
