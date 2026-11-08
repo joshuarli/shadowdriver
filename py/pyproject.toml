@@ -70,8 +70,8 @@ cache-keys = [
 [dependency-groups]
 dev = [
     "maturin>=1.15,<2",
-    "pytest>=9.1.1",
-    "pytest-asyncio>=1.4.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.4.1",
     "ruff>=0.16",
     "ty>=0.0.42",
 ]
