@@ -191,6 +191,191 @@ def test_capture_evidence_is_persisted(tmp_path: Path, run_grab, rendering_site)
     assert document["termination"] in {"stable", "deadline", "timeout"}
 
 
+def test_events_jsonl_records_a_fixture_crawl(tmp_path: Path, run_grab, rendering_site) -> None:
+    """A real fixture crawl writes the documented ``--events`` schema."""
+    events = tmp_path / "events.jsonl"
+    result = crawl(
+        run_grab, rendering_site, tmp_path / "mirrors", "-j1", "--events", str(events)
+    )
+
+    assert result.returncode == 0, result.stderr
+    records = [json.loads(line) for line in events.read_text().splitlines()]
+
+    assert records[0]["type"] == "started"
+    assert records[0]["version"] == 1
+    assert records[0]["urls"] == [rendering_site.url("/")]
+    assert records[0]["out"] == str(tmp_path / "mirrors")
+
+    progress = [record for record in records if record["type"] == "progress"]
+    assert progress, "a crawl that captures a page must report progress"
+    assert progress[-1]["pages_done"] >= 1
+    assert isinstance(progress[-1]["pages_queued"], int)
+    assert isinstance(progress[-1]["assets_done"], int)
+
+    assert records[-1]["type"] == "finished"
+    assert records[-1]["outcome"] == "succeeded"
+    assert sum(record["type"] == "finished" for record in records) == 1
+
+
+def test_challenge_pauses_until_resume_on_the_control_channel(tmp_path: Path) -> None:
+    """A WAF challenge emits needs_interaction and only continues after a
+    ``resume`` command arrives on ``--control``.
+
+    The external browser is required because grab must stay attached to a
+    browser it does not own while the crawl is paused.
+    """
+    import asyncio
+    import os
+    import signal
+    import subprocess
+    import sys
+    import time
+    import urllib.error
+    import urllib.request
+
+    import shadowdriver
+    from support.local_server import HttpResponse, LocalHttpServer
+
+    solved = False
+
+    def handler(request) -> HttpResponse:
+        if request.path != "/":
+            return HttpResponse(status="404 Not Found", body=b"not found")
+        if solved:
+            body = (
+                "<!doctype html><html><head><title>captured</title></head><body>"
+                "<h1>after resume</h1>" + "x" * 700 + "</body></html>"
+            )
+            return HttpResponse(body=body.encode())
+        body = (
+            "<!doctype html><html><head><title>Just a moment...</title></head><body>"
+            + "x" * 700
+            + "</body></html>"
+        )
+        return HttpResponse(body=body.encode())
+
+    async def resolve() -> shadowdriver.ChromiumStartupEnvironment:
+        return await shadowdriver.chromium_startup_environment(
+            profile_root=str(tmp_path / "external-profile"),
+            headless=True,
+            http_only=True,
+            ublock=False,
+        )
+
+    environment = asyncio.run(resolve())
+    browser = subprocess.Popen(
+        [str(environment.binary), *environment.args],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    process: subprocess.Popen[str] | None = None
+    try:
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if browser.poll() is not None:
+                pytest.fail("the external Chromium exited during startup")
+            try:
+                with urllib.request.urlopen(
+                    f"http://127.0.0.1:{environment.port}/json/version", timeout=2
+                ):
+                    break
+            except (urllib.error.URLError, OSError):
+                time.sleep(0.5)
+        else:
+            pytest.fail("the external Chromium never exposed its DevTools endpoint")
+
+        control_path = tmp_path / "control"
+        os.mkfifo(control_path)
+        events_path = tmp_path / "events.jsonl"
+        out = tmp_path / "mirrors"
+
+        with LocalHttpServer.bind_dynamic(handler) as server:
+            env = dict(os.environ)
+            env.setdefault("GRAB_HOME", str(tmp_path / "home"))
+            process = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "grab",
+                    "-o",
+                    str(out),
+                    "-j1",
+                    "--http-only",
+                    "--control-url",
+                    environment.control_url,
+                    "--events",
+                    str(events_path),
+                    "--control",
+                    str(control_path),
+                    server.url("/"),
+                ],
+                cwd=str(Path(__file__).resolve().parent.parent),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=env,
+                start_new_session=True,
+            )
+
+            def event_of_type(kind: str) -> dict[str, object] | None:
+                if not events_path.is_file():
+                    return None
+                for line in events_path.read_text(encoding="utf-8").splitlines():
+                    try:
+                        record = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if record.get("type") == kind:
+                        return record
+                return None
+
+            pause_deadline = time.monotonic() + 120
+            while event_of_type("needs_interaction") is None:
+                if process.poll() is not None:
+                    _stdout, stderr = process.communicate()
+                    pytest.fail(f"grab exited before pausing:\n{stderr[-2000:]}")
+                if time.monotonic() >= pause_deadline:
+                    pytest.fail("grab never emitted needs_interaction")
+                time.sleep(0.2)
+
+            served = out / "127.0.0.1" / "index.html"
+            assert not served.exists(), "the challenged page was captured while paused"
+
+            solved = True
+            with control_path.open("w", encoding="utf-8") as handle:
+                handle.write("resume\n")
+                handle.flush()
+
+            _stdout, stderr = process.communicate(timeout=180)
+    finally:
+        if process is not None and process.poll() is None:
+            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+            process.communicate()
+        if browser.poll() is None:
+            os.killpg(os.getpgid(browser.pid), signal.SIGTERM)
+            try:
+                browser.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                os.killpg(os.getpgid(browser.pid), signal.SIGKILL)
+                browser.wait(timeout=20)
+
+    assert process is not None
+    assert process.returncode == 0, stderr[-3000:]
+    served = out / "127.0.0.1" / "index.html"
+    assert served.is_file()
+    assert "after resume" in served.read_text()
+
+    records = [json.loads(line) for line in events_path.read_text().splitlines()]
+    assert [record["type"] for record in records if record["type"] != "progress"] == [
+        "started",
+        "needs_interaction",
+        "resumed",
+        "finished",
+    ]
+    assert records[-1]["outcome"] == "succeeded"
+
+
 def test_second_run_resumes_without_recapturing(tmp_path: Path, run_grab, rendering_site) -> None:
     out = tmp_path / "mirrors"
     first = crawl(run_grab, rendering_site, out, "-j1")

@@ -90,6 +90,7 @@ class StopReason(enum.Enum):
     ACTIVE = "active"
     RUNTIME_BUDGET = "runtime-budget"
     INTERRUPTED = "interrupted"
+    CANCELLED = "cancelled"
 
 
 class RuntimeBudget:
@@ -114,6 +115,10 @@ class RuntimeBudget:
         """Ctrl-C is an operator-directed resumable interruption, not a deadline."""
         self._stop(StopReason.INTERRUPTED)
 
+    def operator_cancel(self) -> None:
+        """A ``cancel`` command on the control channel stops new page scheduling."""
+        self._stop(StopReason.CANCELLED)
+
     def _stop(self, reason: StopReason) -> None:
         # First writer wins: an interrupt after a deadline does not relabel it.
         if self._reason is StopReason.ACTIVE:
@@ -133,6 +138,8 @@ class RuntimeBudget:
                 return "runtime-budget"
             case StopReason.INTERRUPTED:
                 return "interrupted"
+            case StopReason.CANCELLED:
+                return "cancelled"
 
     async def cancelled(self) -> None:
         """Wait until the budget stops."""
