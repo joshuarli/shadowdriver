@@ -243,6 +243,7 @@ class Inner:
         "active_pages",
         "asset_fallbacks",
         "asset_queue",
+        "attached",
         "background_tasks",
         "browser_admission",
         "browser_circuit",
@@ -285,6 +286,7 @@ class Inner:
         *,
         events: EventWriter | None = None,
         interaction: InteractionGate | None = None,
+        attached: bool = False,
     ) -> None:
         self.cfg = cfg
         self.seed = seed
@@ -299,6 +301,7 @@ class Inner:
         self.site_index = site_index
         self.events = events
         self.interaction = interaction
+        self.attached = attached
 
         # Scale per-host HTTP concurrency with the asset worker pool so --jobs
         # and --asset-workers are not silently capped by a smaller fixed origin
@@ -391,6 +394,7 @@ class Cloner:
         *,
         events: EventWriter | None = None,
         interaction: InteractionGate | None = None,
+        attached: bool = False,
     ) -> None:
         if runtime_budget is None:
             runtime_budget = RuntimeBudget()
@@ -406,6 +410,7 @@ class Cloner:
             auth_cookies,
             events=events,
             interaction=interaction,
+            attached=attached,
         )
 
     @classmethod
@@ -425,6 +430,7 @@ class Cloner:
         auth_cookies: BrowserCookieSource | None = None,
         events: EventWriter | None = None,
         interaction: InteractionGate | None = None,
+        attached: bool = False,
     ) -> Cloner:
         """``Cloner::with_runtime_budget_and_admission`` (``cloner.rs:805``)."""
         return cls(
@@ -437,6 +443,7 @@ class Cloner:
             auth_cookies,
             events=events,
             interaction=interaction,
+            attached=attached,
         )
 
     # ----------------------------------------------------------------- run
@@ -1003,9 +1010,13 @@ async def _page_worker(c: Inner, errors: list[str]) -> None:
             # check and the race below is still observed.
             if c.cancelled:
                 continue
-            outcome = await race(
-                (_guarded_page(c, item), wait_for_site_cancellation(c.cancellation))
-            )
+            try:
+                outcome = await race(
+                    (_guarded_page(c, item), wait_for_site_cancellation(c.cancellation))
+                )
+            except SiteRunError:
+                abort_pending_work(c)
+                raise
             if outcome is False:
                 reason = "page worker panicked"
                 abort_pending_work(c)
@@ -1045,6 +1056,8 @@ async def _sitemap_worker(c: Inner, errors: list[str]) -> None:
 async def _guarded_page(c: Inner, item: PageItem) -> bool:
     try:
         await process_page(c, item)
+    except SiteRunError:
+        raise
     except Exception:
         _log.exception("page worker panicked")
         return False
@@ -1890,6 +1903,8 @@ async def _render_page(inner: Inner, j: PageItem, page_key: str, started: float)
                 render_error_kind(probe.result.error).as_str(),
                 f"HTTPS upgrade render failed: {probe.result.error}",
             )
+            if c.attached and probe.result.error.kind == "browser_crashed":
+                raise SiteRunError(f"attached browser crashed: {probe.result.error}")
 
     if res is None:
         for attempt in range(PAGE_RENDER_RETRIES + 1):
@@ -1929,6 +1944,8 @@ async def _render_page(inner: Inner, j: PageItem, page_key: str, started: float)
                 # at the top of the loop is tuned for transient network glitches
                 # (1-8 s) and the next render waits on the shared origin gate.
                 last_browser_error = e
+                if c.attached and e.kind == "browser_crashed":
+                    raise SiteRunError(f"attached browser crashed: {e}")
                 if not transient:
                     break
             else:

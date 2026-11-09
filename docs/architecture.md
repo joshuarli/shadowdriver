@@ -44,8 +44,10 @@ cancelled render settles.
 
 If a connection dies, the pool first reconnects to the same browser process.
 Only a real process replacement advances the browser generation and causes the
-pool to capture new process provenance. Browser statistics remain available
-for evaluating future lifecycle changes.
+pool to capture new process provenance. A pool attached through `control_url`
+never searches for or launches a replacement: a failed reconnect returns
+`BrowserCrashed` naming the dead browser and its control URL. Browser statistics
+remain available for evaluating future lifecycle changes.
 
 ## Typed CDP boundary
 

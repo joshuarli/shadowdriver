@@ -3065,10 +3065,6 @@ impl Pool {
             return Err(BrowserError::PoolClosed);
         }
         if state.conn.is_none() || state.conn.as_ref().is_some_and(CdpConnection::is_dead) {
-            // Try to reconnect the WebSocket to the existing browser first.
-            // This is much faster than relaunching and preserves the browser
-            // process. Only fall back to a full relaunch if reconnection
-            // fails AND we own the browser (we launched it ourselves).
             match self.try_reconnect(&mut state).await {
                 Ok(false) => {
                     tracing::info!("CDP WebSocket reconnected to existing Chromium");
@@ -3098,6 +3094,14 @@ impl Pool {
                         || self.emergency.stopping.load(Ordering::SeqCst)
                     {
                         return Err(BrowserError::PoolClosed);
+                    }
+                    if let Some(control_url) = &self.opts.control_url {
+                        return Err(BrowserError::BrowserCrashed {
+                            backend: "chromium",
+                            message: format!(
+                                "attached browser at {control_url} is unreachable after reconnect failed: {e}"
+                            ),
+                        });
                     }
                     if !state.owns_browser {
                         tracing::warn!("shared Chromium is gone ({e}), looking for replacement");

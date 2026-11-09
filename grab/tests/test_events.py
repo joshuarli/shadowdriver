@@ -239,6 +239,7 @@ async def test_coordinator_writes_started_progress_and_finished(
         auth_cookies: object = None,
         events: EventWriter | None = None,
         interaction: object = None,
+        attached: bool = False,
     ) -> _RecordingCloner:
         return _RecordingCloner(events)
 
@@ -292,6 +293,7 @@ async def test_coordinator_reports_cancelled_after_control_command(
         auth_cookies: object = None,
         events: EventWriter | None = None,
         interaction: object = None,
+        attached: bool = False,
     ) -> _WaitingCloner:
         return _WaitingCloner(budget)
 
