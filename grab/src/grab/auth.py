@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 import time
+from collections.abc import Awaitable
 from typing import Protocol
 from urllib.parse import urlsplit
 
@@ -19,13 +20,13 @@ _log = logging.getLogger(__name__)
 
 
 class CookiePool(Protocol):
-    async def cookies_json(self) -> str: ...
+    def cookies_json(self) -> Awaitable[str]: ...
 
 
 class BrowserCookieSource:
     """Short-lived Chromium cookie snapshots, shared across one crawl batch."""
 
-    __slots__ = ("_pool", "_lock", "_cookies", "_refresh_after", "_refresh_seconds")
+    __slots__ = ("_cookies", "_lock", "_pool", "_refresh_after", "_refresh_seconds")
 
     def __init__(self, pool: CookiePool, *, refresh_seconds: float = 60.0) -> None:
         self._pool = pool
