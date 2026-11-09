@@ -116,7 +116,7 @@ async def test_external_cancellation_closes_every_owned_resource_once(
             finally:
                 stopped.set()
 
-    monkeypatch.setattr(coordinator, "_make_cloner", lambda *args: _BlockedCloner())
+    monkeypatch.setattr(coordinator, "_make_cloner", lambda *args, **kwargs: _BlockedCloner())
 
     cfg = dataclasses.replace(Config(), out_dir=tmp_path, max_runtime=timedelta(hours=1))
     plan = coordinator.BatchPlan.build([urlx.parse_seed("example.com", True, True, False)], cfg)

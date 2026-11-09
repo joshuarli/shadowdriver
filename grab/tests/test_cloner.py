@@ -372,6 +372,7 @@ def make_inner(
     open_run: bool = True,
     events: Any | None = None,
     interaction: Any | None = None,
+    attached: bool = False,
     **cfg_kwargs: Any,
 ) -> cloner.Inner:
     """One `cloner.Inner` over a temporary output root with a `FakePool`."""
@@ -386,6 +387,7 @@ def make_inner(
         0,
         events=events,
         interaction=interaction,
+        attached=attached,
     )
     if open_run:
         # Capture-attempt evidence needs an active run. `Seen` starts on an
@@ -1828,6 +1830,22 @@ def test_a_browser_infrastructure_failure_is_requeued_not_failed(
     assert requeued.rate_limit_retries == 0
     assert inner.stats.snapshot().page_errors == 0, "the page was not failed"
     assert inner.wg.count == 1, "the requeued page's claim travels with it in the queue"
+
+
+def test_an_attached_browser_crash_fails_the_site_without_requeue(
+    tmp_path: Path,
+) -> None:
+    """A caller-supplied browser is never replaced, so its crash is terminal."""
+    failure = FakeRenderFailure(
+        FakeBrowserError(kind="browser_crashed", infrastructure=True, transient=True)
+    )
+    inner = make_inner(tmp_path, failure, attached=True)
+
+    with pytest.raises(cloner.SiteRunError, match="attached browser crashed"):
+        run(cloner.process_page(inner, cloner.PageItem(u=inner.seed, depth=0)))
+
+    assert run(drain(inner.page_queue)) == []
+    assert inner.stats.snapshot().page_errors == 0, "the site failed before a page error"
 
 
 def test_a_robots_disallowed_page_is_skipped_without_a_render(tmp_path: Path) -> None:

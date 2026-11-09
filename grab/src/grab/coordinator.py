@@ -250,6 +250,7 @@ class _Cloner(Protocol):
         auth_cookies: BrowserCookieSource | None = None,
         events: EventWriter | None = None,
         interaction: InteractionGate | None = None,
+        attached: bool = False,
     ) -> _Cloner: ...
 
     async def run(self) -> RunResult: ...
@@ -265,11 +266,21 @@ def _make_cloner(
     auth_cookies: BrowserCookieSource | None = None,
     events: EventWriter | None = None,
     interaction: InteractionGate | None = None,
+    attached: bool = False,
 ) -> _Cloner:
     from grab.cloner import Cloner
 
     return Cloner.with_runtime_budget_and_admission(
-        seed, cfg, pool, budget, admission, site_index, auth_cookies, events, interaction
+        seed,
+        cfg,
+        pool,
+        budget,
+        admission,
+        site_index,
+        auth_cookies,
+        events,
+        interaction,
+        attached,
     )
 
 
@@ -686,6 +697,7 @@ async def run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> None:
                         auth_cookie_source,
                         events,
                         gates[site.input_index],
+                        flags.control_url is not None,
                     )
                     completion.result = await cloner.run()
                 except Exception as error:

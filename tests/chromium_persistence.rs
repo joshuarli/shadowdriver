@@ -124,6 +124,104 @@ fn persistent_identity_policy_mismatch_is_rejected() -> Result<(), Box<dyn std::
 }
 
 #[test]
+#[ignore = "requires local Chromium"]
+fn attached_pool_fails_instead_of_replacing_a_dead_browser()
+-> Result<(), Box<dyn std::error::Error>> {
+    let _browser_lock = browser_test_lock();
+    async_io::block_on(async {
+        let root = temp_profile_dir("shadowdriver-attached-dead");
+        let environment = startup_environment(root, Vec::new(), false).await?;
+        let profile = environment.profile_dir.clone();
+        let _cleanup = PersistentProfile(profile.clone());
+        let mut child = environment.spawn()?;
+        environment
+            .wait_for_devtools(std::time::Duration::from_secs(15))
+            .await?;
+        let control_url = environment.control_url();
+        let pid = child.id();
+        let port = std::fs::read_to_string(profile.join("devtools-port"))?;
+
+        let pool = shadowdriver::Pool::new(shadowdriver::BrowserOptions {
+            common: shadowdriver::BrowserCommonOptions {
+                instrumentation: shadowdriver::BrowserInstrumentation::InstrumentedCapture,
+                native_compatibility: shadowdriver::NativeCompatibilityMode::Disabled,
+                identity_mode: shadowdriver::BrowserIdentityMode::Emulated,
+                headless: true,
+                workers: 1,
+                settle: std::time::Duration::from_millis(50),
+                render_timeout: std::time::Duration::from_secs(5),
+                scroll: false,
+                locale: "en-US".to_string(),
+                timezone_id: "America/Los_Angeles".to_string(),
+                load_deferred_before_frames: false,
+                document_start_hooks: Vec::new(),
+                pre_capture_hooks: Vec::new(),
+                http_only: true,
+                collect_assets: false,
+                body_concurrency_per_tab: 1,
+                ignored_target_url_prefixes: Vec::new(),
+                tab_jitter: std::time::Duration::ZERO,
+                visual_stability: shadowdriver::VisualStabilityMode::LayoutOnly,
+                visual_stability_tolerance_bytes: 0,
+            },
+            backend: shadowdriver::ChromiumBackendOptions {
+                binary: environment.binary.clone(),
+                profile_dir: profile.clone(),
+                control_url: Some(control_url.clone()),
+                fresh_browser: true,
+                extensions: Vec::new(),
+                stealth: false,
+                debug_trace_dir: None,
+                user_agent: "shadowdriver-attached-dead/1.0".to_owned(),
+                startup_environment: Some(environment.clone()),
+            },
+        })
+        .await?;
+
+        shadowdriver::process::kill_process_group(pid);
+        child.wait()?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !shadowdriver::process::profile_process_commands(&profile).is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "attached Chromium did not exit"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+
+        let error = pool
+            .provenance()
+            .await
+            .expect_err("an attached pool must not replace its dead browser");
+        match error {
+            shadowdriver::BrowserError::BrowserCrashed { message, .. } => {
+                assert!(
+                    message.contains(&control_url),
+                    "the error must name the dead attached browser and its control URL: {message}"
+                );
+            }
+            other => panic!("expected BrowserCrashed, got {other:?}"),
+        }
+        assert!(
+            shadowdriver::process::profile_process_commands(&profile).is_empty(),
+            "a replacement Chromium was launched: {:?}",
+            shadowdriver::process::profile_process_commands(&profile)
+        );
+        assert_eq!(
+            std::fs::read_to_string(profile.join("browser-pid"))?,
+            pid.to_string()
+        );
+        assert_eq!(
+            std::fs::read_to_string(profile.join("devtools-port"))?,
+            port
+        );
+        pool.terminate().await;
+        Ok(())
+    })
+}
+
+#[test]
 #[ignore = "requires the staged native compatibility candidate"]
 fn persistent_native_compatibility_policy_mismatch_is_rejected()
 -> Result<(), Box<dyn std::error::Error>> {
