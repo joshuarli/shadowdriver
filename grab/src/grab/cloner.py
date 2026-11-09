@@ -77,7 +77,9 @@ from grab.config import (
     Config,
     Traversal,
 )
+from grab.control import InteractionGate
 from grab.errors import CrawlError, ErrorKind
+from grab.events import EventWriter
 from grab.page import classify
 from grab.seen import (
     CaptureAttemptFinish,
@@ -251,6 +253,8 @@ class Inner:
         "cfg",
         "dl",
         "enqueued",
+        "events",
+        "interaction",
         "out_root",
         "page_origin_backoff",
         "page_queue",
@@ -278,6 +282,9 @@ class Inner:
         browser_admission: BrowserAdmission,
         site_index: int,
         auth_cookies: BrowserCookieSource | None = None,
+        *,
+        events: EventWriter | None = None,
+        interaction: InteractionGate | None = None,
     ) -> None:
         self.cfg = cfg
         self.seed = seed
@@ -290,6 +297,8 @@ class Inner:
         self.browser_gate = asyncio.Semaphore(max(cfg.browser_pages, 0))
         self.browser_admission = browser_admission
         self.site_index = site_index
+        self.events = events
+        self.interaction = interaction
 
         # Scale per-host HTTP concurrency with the asset worker pool so --jobs
         # and --asset-workers are not silently capped by a smaller fixed origin
@@ -350,6 +359,23 @@ class Inner:
         return True
 
 
+def emit_progress(c: Inner) -> None:
+    """Emit one progress record when a page or asset has just completed.
+
+    The counters are the same live snapshot the progress text is written from;
+    ``pages_queued`` includes pages waiting in the queue and pages currently
+    rendering.
+    """
+    if c.events is None:
+        return
+    snapshot = c.stats.snapshot()
+    c.events.progress(
+        pages_done=snapshot.pages,
+        pages_queued=len(c.page_queue) + c.active_pages[0],
+        assets_done=snapshot.assets,
+    )
+
+
 class Cloner:
     """One website's crawl (``cloner.rs:763``)."""
 
@@ -362,12 +388,25 @@ class Cloner:
         browser_admission: BrowserAdmission | None = None,
         site_index: int = 0,
         auth_cookies: BrowserCookieSource | None = None,
+        *,
+        events: EventWriter | None = None,
+        interaction: InteractionGate | None = None,
     ) -> None:
         if runtime_budget is None:
             runtime_budget = RuntimeBudget()
         if browser_admission is None:
             browser_admission = BrowserAdmission(cfg.browser_pages)
-        self.inner = Inner(cfg, seed, pool, runtime_budget, browser_admission, site_index, auth_cookies)
+        self.inner = Inner(
+            cfg,
+            seed,
+            pool,
+            runtime_budget,
+            browser_admission,
+            site_index,
+            auth_cookies,
+            events=events,
+            interaction=interaction,
+        )
 
     @classmethod
     def new(cls, seed: urlx.Url, cfg: Config, pool: Any) -> Cloner:
@@ -384,9 +423,21 @@ class Cloner:
         browser_admission: BrowserAdmission,
         site_index: int,
         auth_cookies: BrowserCookieSource | None = None,
+        events: EventWriter | None = None,
+        interaction: InteractionGate | None = None,
     ) -> Cloner:
         """``Cloner::with_runtime_budget_and_admission`` (``cloner.rs:805``)."""
-        return cls(seed, cfg, pool, runtime_budget, browser_admission, site_index, auth_cookies)
+        return cls(
+            seed,
+            cfg,
+            pool,
+            runtime_budget,
+            browser_admission,
+            site_index,
+            auth_cookies,
+            events=events,
+            interaction=interaction,
+        )
 
     # ----------------------------------------------------------------- run
 
@@ -1723,6 +1774,58 @@ async def process_page(inner: Inner, j: PageItem) -> None:
         await _render_page(inner, j, page_key, started)
 
 
+async def _retry_after_interaction(
+    c: Inner, j: PageItem, page_key: str, render_url: str
+) -> tuple[Any, int | None] | None:
+    """Wait for ``resume``, then retry the challenged page in the same browser.
+
+    Returns the accepted render, or ``None`` when a retry produced a terminal
+    non-challenge outcome. While the page is still blocked it announces the
+    pause again, so an operator can solve more than one interstitial.
+    """
+    assert c.interaction is not None
+    while True:
+        c.interaction.request("challenge", str(j.u))
+        await c.interaction.wait_for_resume()
+        attempt = await render_page_attempt(c, page_key, render_url, j.u)
+        finish_page_origin_attempt(
+            c,
+            attempt.origin_admission,
+            page_rate_limit_delay(attempt.result),
+            not isinstance(attempt.result, Exception),
+        )
+        if isinstance(attempt.result, Exception):
+            finish_page_render_attempt(
+                c,
+                attempt.id,
+                CaptureAttemptOutcome.FAILED,
+                None,
+                attempt.diagnostics,
+                render_error_kind(attempt.result.error).as_str(),
+                str(attempt.result),
+            )
+            return None
+        disposition = classify_page_render(attempt.result)
+        if isinstance(disposition, classify.Accept):
+            return (attempt.result, attempt.id)
+        failure_kind = (
+            disposition.challenge.as_str()
+            if isinstance(disposition, classify.Blocked)
+            else disposition.classifier_id()
+        )
+        finish_page_render_attempt(
+            c,
+            attempt.id,
+            CaptureAttemptOutcome.RETRY,
+            attempt.result,
+            attempt.diagnostics,
+            failure_kind,
+            "interaction resume did not clear the page",
+        )
+        if not isinstance(disposition, classify.Blocked):
+            return None
+
+
 async def _render_page(inner: Inner, j: PageItem, page_key: str, started: float) -> None:
     """The body of ``process_page``: render, classify, rewrite, persist."""
     c = inner
@@ -1732,6 +1835,11 @@ async def _render_page(inner: Inner, j: PageItem, page_key: str, started: float)
     last_browser_error: Any | None = None
     non_html: tuple[str, str] | None = None
     render_attempts = 0
+
+    # A paused site issues no new navigation. In-flight renders finish; this
+    # check is what keeps the remaining queued pages from starting one.
+    if c.interaction is not None:
+        await c.interaction.wait_if_paused()
 
     # When http_only is set, downgrade https→http before rendering.
     render_url = (
@@ -1915,6 +2023,13 @@ async def _render_page(inner: Inner, j: PageItem, page_key: str, started: float)
                         # send the cookie and get the real page.
                         await asyncio.sleep(8)
                     else:
+                        if c.interaction is not None:
+                            resumed = await _retry_after_interaction(c, j, page_key, render_url)
+                            if resumed is not None:
+                                res = resumed
+                                break
+                            if c.cancelled:
+                                return
                         last_reason = (
                             "page is behind a bot-protection challenge (Cloudflare or "
                             "similar WAF). Try --interactive to complete login or "
@@ -2465,6 +2580,7 @@ async def _render_page(inner: Inner, j: PageItem, page_key: str, started: float)
         )
     path_key = page_path_key(c, j.u)
     c.stats.record_page(path_key, deduped)
+    emit_progress(c)
     if unchanged:
         _progress_log.info("  =  %s  (unchanged)", local_file)
     elif deduped:
@@ -3140,6 +3256,7 @@ async def finish_asset(inner: Inner, ctx: AssetCtx, body: Any, is_css: bool) -> 
             ),
         )
         c.stats.record_asset()
+        emit_progress(c)
         _progress_log.info("  %s (%s)%s", local_file, format_size(size), ctx.log_suffix)
         return
 
@@ -3188,6 +3305,7 @@ async def finish_asset(inner: Inner, ctx: AssetCtx, body: Any, is_css: bool) -> 
         ),
     )
     c.stats.record_asset()
+    emit_progress(c)
     _progress_log.info("  %s (%s)%s", local_file, format_size(len(data)), ctx.log_suffix)
 
 

@@ -15,7 +15,11 @@ grab is a Python command-line application. It owns crawl policy, URL mapping, pe
 
 Worker settings are per website. With `-j N`, grab uses N page workers, N browser pages, and 4N asset workers unless an explicit override is supplied. Without `-j`, the defaults are 4 page workers, 2 browser pages, and 8 asset workers.
 
-A single-site and multi-site crawl use the same coordinator. It owns the browser pool, signal handling, shared telemetry, and shutdown. Cancellation during startup or active crawl work joins site workers and closes each acquired shared resource before the original cancellation propagates. Each Cloner owns only one website's queues, SQLite state, downloader, retry state, and output tree. A site-local browser semaphore preserves its configured tab limit even when other sites share the pool.
+A single-site and multi-site crawl use the same coordinator. It owns the browser pool, signal handling, shared telemetry, and shutdown.
+
+The opt-in control loop also lives in the coordinator: `grab.events` defines the JSONL record types and `grab.control` provides the FIFO/file reader and the per-site `InteractionGate` that pauses navigation. The coordinator starts the reader thread, dispatches `resume` and `cancel`, and emits the single `finished` record. Each `Cloner` receives the shared event writer and its gate; page workers check the gate before navigating, and a challenge waits on it before retrying in the same browser.
+
+Cancellation during startup or active crawl work joins site workers and closes each acquired shared resource before the original cancellation propagates. Each Cloner owns only one website's queues, SQLite state, downloader, retry state, and output tree. A site-local browser semaphore preserves its configured tab limit even when other sites share the pool.
 
 Preflight rejects seeds that resolve to the same host output directory and verifies all update databases before deleting anything for `--force`. It completes before the browser or site logs start.
 

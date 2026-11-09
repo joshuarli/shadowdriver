@@ -55,6 +55,22 @@ Resume is on by default. `--no-resume` starts without loading saved crawl state.
 
 `--retry-failed` requeues failed assets. `--refresh` fetches even when output exists; use it for a fresh recapture rather than update.
 
+## Machine-readable events and operator control
+
+`--events PATH` writes one JSON object per line, flushing after every record. With no flags the output is unchanged. The records are:
+
+- `{"type":"started","version":1,"urls":[...],"out":"<mirror dir>"}` — once, before the crawl.
+- `{"type":"progress","pages_done":N,"pages_queued":N,"assets_done":N}` — when a page or asset completes, at the same moments the existing per-file progress text is written. `pages_queued` counts pages waiting in the queue plus pages rendering.
+- `{"type":"needs_interaction","reason":"login"|"challenge","url":"..."}` — the crawl paused for a human to act in the browser.
+- `{"type":"resumed"}` — a pause was released.
+- `{"type":"finished","outcome":"succeeded"|"failed"|"cancelled"|"interrupted","detail":"..."}` — exactly once, at the end.
+
+`--control PATH` reads newline-delimited commands from a FIFO (or a regular file that grab follows). `resume` releases an interaction pause; `cancel` stops scheduling new pages, lets in-flight pages finish or abort at the next page boundary, saves resumable state, and ends the run as `cancelled`. Unknown commands are logged as warnings and ignored. Reading happens on a background thread, so the crawl never blocks on the channel.
+
+Pausing requires `--control-url`, `--events`, and `--control` together: grab attaches to a browser it does not own, announces the pause on the event stream, and waits for `resume` on the control channel. A WAF challenge that would otherwise end with "re-run with `--single --headful`" is retried in the same browser after `resume`; other pages stop issuing new navigation while the site is paused. Without all three flags the original behavior is unchanged, including the headful message. Login walls are not classified separately today; only a bot-protection challenge raises `needs_interaction`.
+
+SIGINT and SIGTERM keep their existing shutdown behavior. With `--events`, an interrupt ends with outcome `interrupted`.
+
 ## Diagnostic commands
 
 - `grab status <root> [--cpu]` reports crawl state and recent run details.

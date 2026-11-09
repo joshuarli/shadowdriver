@@ -39,6 +39,8 @@ from grab.admission import BrowserAdmission, RuntimeBudget
 from grab.auth import BrowserCookieSource
 from grab.chromium_telemetry import ChromiumTelemetry, TelemetryDestination
 from grab.config import TAB_START_JITTER, Config, resolve_browser_cache_root
+from grab.control import ControlError, ControlReader, InteractionGate
+from grab.events import EventWriter, Outcome
 from grab.runtime import install_shutdown_with
 from grab.stats import RunResult
 
@@ -246,6 +248,8 @@ class _Cloner(Protocol):
         browser_admission: BrowserAdmission,
         site_index: int,
         auth_cookies: BrowserCookieSource | None = None,
+        events: EventWriter | None = None,
+        interaction: InteractionGate | None = None,
     ) -> _Cloner: ...
 
     async def run(self) -> RunResult: ...
@@ -259,12 +263,39 @@ def _make_cloner(
     admission: BrowserAdmission,
     site_index: int,
     auth_cookies: BrowserCookieSource | None = None,
+    events: EventWriter | None = None,
+    interaction: InteractionGate | None = None,
 ) -> _Cloner:
     from grab.cloner import Cloner
 
     return Cloner.with_runtime_budget_and_admission(
-        seed, cfg, pool, budget, admission, site_index, auth_cookies
+        seed, cfg, pool, budget, admission, site_index, auth_cookies, events, interaction
     )
+
+
+async def _dispatch_control(
+    reader: ControlReader, budget: RuntimeBudget, gates: Sequence[InteractionGate | None]
+) -> None:
+    """Apply operator commands while the crawl runs.
+
+    ``resume`` releases every paused site so one command covers a multi-site
+    invocation; ``cancel`` stops new page scheduling through the shared budget.
+    """
+    while True:
+        command = await reader.next_command()
+        match command:
+            case "resume":
+                resumed = False
+                for gate in gates:
+                    if gate is not None and gate.resume():
+                        resumed = True
+                if not resumed:
+                    _log.info("control: resume ignored; no crawl is paused")
+            case "cancel":
+                _log.info("control: cancel requested")
+                budget.operator_cancel()
+            case _:
+                _log.warning("control: unknown command %r; ignoring", command)
 
 
 @dataclass(slots=True)
@@ -288,8 +319,46 @@ async def run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> None:
 
     if flags.interactive and not sys.stdin.isatty():
         raise CoordinatorError("--interactive requires a terminal on standard input")
-    plan.preflight()
     common_cfg = plan.sites[0].cfg
+    events: EventWriter | None = None
+    if flags.events is not None:
+        try:
+            events = EventWriter.open(flags.events)
+        except OSError as error:
+            raise CoordinatorError(
+                f"could not open events file {flags.events}: {error}"
+            ) from error
+
+    finished = False
+
+    def _finish(outcome: Outcome, detail: str) -> None:
+        nonlocal finished
+        if events is None or finished:
+            return
+        finished = True
+        try:
+            events.finished(outcome, detail)
+        except OSError as error:
+            _log.warning("could not write final event: %s", error)
+        finally:
+            try:
+                events.close()
+            except OSError as error:
+                _log.warning("could not close events file: %s", error)
+
+    if events is not None:
+        try:
+            events.started([str(site.seed) for site in plan.sites], common_cfg.out_dir)
+        except OSError as error:
+            raise CoordinatorError(
+                f"could not write events file {flags.events}: {error}"
+            ) from error
+
+    try:
+        plan.preflight()
+    except BaseException as error:
+        _finish("failed", str(error))
+        raise
     grab_logging.init_process(common_cfg, quiet)
 
     _log.info(
@@ -386,11 +455,37 @@ async def run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> None:
     try:
         pool = await shadowdriver.Pool.create(browser_opts)
     except Exception as error:
+        _finish("failed", f"failed to start browser: {error}")
         raise CoordinatorError(f"failed to start browser: {error}") from error
 
     runtime_budget = RuntimeBudget()
     interrupted = asyncio.Event()
     received_signum: int | None = None
+
+    # Interaction pauses need the browser grab attached to, a command channel
+    # to receive `resume`, and an event file to announce the pause.
+    interaction_enabled = (
+        events is not None and flags.control_url is not None and flags.control is not None
+    )
+    gates: list[InteractionGate | None] = [
+        InteractionGate(events) if interaction_enabled and events is not None else None
+        for _ in plan.sites
+    ]
+
+    control: ControlReader | None = None
+    control_task: asyncio.Task[None] | None = None
+    if flags.control is not None:
+        try:
+            control = ControlReader(flags.control)
+            control.start()
+        except (OSError, ControlError) as error:
+            _finish("failed", f"could not open control channel {flags.control}: {error}")
+            raise CoordinatorError(
+                f"could not open control channel {flags.control}: {error}"
+            ) from error
+        control_task = asyncio.create_task(
+            _dispatch_control(control, runtime_budget, gates), name="control"
+        )
 
     def _on_interrupt(signum: int) -> None:
         nonlocal received_signum
@@ -409,6 +504,11 @@ async def run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> None:
     telemetry: ChromiumTelemetry | None = None
 
     async def _unwind_startup() -> None:
+        if control_task is not None:
+            control_task.cancel()
+            await asyncio.gather(control_task, return_exceptions=True)
+        if control is not None:
+            control.stop()
         if telemetry is not None:
             try:
                 await telemetry.shutdown()
@@ -485,7 +585,8 @@ async def run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> None:
             shutdown_future = install_shutdown_with(_on_interrupt)
         except Exception as error:
             raise CoordinatorError("failed to install shutdown signal handlers") from error
-    except BaseException:
+    except BaseException as error:
+        _finish("failed", str(error))
         cleanup_task = asyncio.create_task(_unwind_startup(), name="coordinator-startup-shutdown")
         await _await_cleanup(cleanup_task)
         raise
@@ -518,6 +619,12 @@ async def run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> None:
         if budget_task is not None:
             budget_task.cancel()
             await asyncio.gather(budget_task, return_exceptions=True)
+
+        if control_task is not None:
+            control_task.cancel()
+            await asyncio.gather(control_task, return_exceptions=True)
+        if control is not None:
+            control.stop()
 
         # Stop all site writers after their workers have joined. Doing this in
         # one owner keeps each registered writer's close and flush single-shot.
@@ -577,6 +684,8 @@ async def run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> None:
                         browser_admission,
                         site.input_index,
                         auth_cookie_source,
+                        events,
+                        gates[site.input_index],
                     )
                     completion.result = await cloner.run()
                 except Exception as error:
@@ -620,7 +729,8 @@ async def run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> None:
                 results.append((completion.input_index, completion.label, completion.result))
             elif completion.error is not None:
                 task_failures.append(f"{completion.label}: {completion.error}")
-    except BaseException:
+    except BaseException as error:
+        _finish("failed", str(error))
         cleanup_task = asyncio.create_task(
             _shutdown_owned_resources(), name="coordinator-shutdown"
         )
@@ -641,6 +751,17 @@ async def run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> None:
     except CoordinatorError as error:
         aggregate = None
         aggregate_error = error
+
+    if interrupted.is_set():
+        _finish("interrupted", f"signal {received_signum}")
+    elif runtime_budget.termination_reason == "cancelled":
+        _finish("cancelled", "cancel requested on the control channel")
+    elif aggregate_error is not None:
+        _finish("failed", str(aggregate_error))
+    elif task_failures:
+        _finish("failed", "; ".join(task_failures))
+    else:
+        _finish("succeeded", "crawl completed")
 
     if aggregate is None:
         assert aggregate_error is not None

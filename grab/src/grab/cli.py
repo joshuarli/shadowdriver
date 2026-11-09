@@ -127,6 +127,8 @@ Browser options:
       --binary PATH          Chromium binary path
       --profile-root PATH    Managed Chromium profile root
       --control-url URL      Attach to an existing DevTools endpoint
+      --events PATH          Write newline-delimited JSON crawl events
+      --control PATH         Read resume/cancel commands from a FIFO or file
       --no-stealth           Disable Chromium stealth preload
       --debug-trace DIR      Write Chromium readiness/network traces and artifacts
       --extension PATH       Load an unpacked Chrome extension (repeatable)
@@ -166,6 +168,8 @@ class BrowserFlags:
     profile_root: Path | None = None
     control_url: str | None = None
     interactive: bool = False
+    events: Path | None = None
+    control: Path | None = None
     stealth: bool = True
     debug_trace_dir: Path | None = None
     extensions: list[Path] = field(default_factory=list)
@@ -575,6 +579,10 @@ def parse_config_from_with_env(args: Sequence[str], env: ParseEnvironment) -> Pa
                 flags.profile_root = Path(parser.value())
             case _Long("control-url"):
                 flags.control_url = parser.value()
+            case _Long("events"):
+                flags.events = Path(parser.value())
+            case _Long("control"):
+                flags.control = Path(parser.value())
             case _Long("no-stealth"):
                 flags.stealth = False
             case _Long("debug-trace"):

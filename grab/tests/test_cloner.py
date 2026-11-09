@@ -53,6 +53,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import sqlite3
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -84,7 +85,9 @@ from grab.config import (
     Config,
     Traversal,
 )
+from grab.control import InteractionGate
 from grab.errors import ErrorKind
+from grab.events import EventWriter
 from grab.page import classify
 from grab.seen import CaptureAttemptKind, CaptureAttemptStart, CrawlRunProvenance, Seen
 
@@ -367,13 +370,22 @@ def make_inner(
     seed: str = "https://example.com/",
     pool: Any | None = None,
     open_run: bool = True,
+    events: Any | None = None,
+    interaction: Any | None = None,
     **cfg_kwargs: Any,
 ) -> cloner.Inner:
     """One `cloner.Inner` over a temporary output root with a `FakePool`."""
     cfg = Config(out_dir=tmp_path, **cfg_kwargs)
     parsed = urlx.parse_seed(seed, cfg.sort_query, cfg.strip_www, cfg.http_only)
     inner = cloner.Inner(
-        cfg, parsed, pool or FakePool(*renders), RuntimeBudget(), BrowserAdmission(1), 0
+        cfg,
+        parsed,
+        pool or FakePool(*renders),
+        RuntimeBudget(),
+        BrowserAdmission(1),
+        0,
+        events=events,
+        interaction=interaction,
     )
     if open_run:
         # Capture-attempt evidence needs an active run. `Seen` starts on an
@@ -2685,6 +2697,125 @@ def test_the_queue_is_not_the_concurrency_limiter(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 # Infrastructure-failure persistence
 # ---------------------------------------------------------------------------
+
+
+def test_a_challenge_pauses_until_resume_then_retries_the_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a control channel, a WAF challenge pauses the site instead of
+    failing the page; only a resume starts the retry."""
+    monkeypatch.setattr(cloner, "PAGE_RENDER_RETRIES", 0)
+    events_path = tmp_path / "events.jsonl"
+    events = EventWriter.open(events_path)
+    gate = InteractionGate(events)
+    state = {"resumed": False}
+    challenge = page_html("<title>Just a moment...</title>")
+
+    def scripted(_url: str) -> Any:
+        if state["resumed"]:
+            return FakeRenderResult(html=page_html("<h1>solved</h1>"))
+        return FakeRenderResult(html=challenge)
+
+    inner = make_inner(tmp_path, pool=FakePool(scripted), events=events, interaction=gate)
+
+    async def scenario() -> None:
+        task = asyncio.create_task(
+            cloner.process_page(inner, cloner.PageItem(u=inner.seed, depth=0))
+        )
+        deadline = asyncio.get_running_loop().time() + 5
+        while not gate.paused:
+            assert asyncio.get_running_loop().time() < deadline, "the crawl never paused"
+            await asyncio.sleep(0.01)
+        assert not expected_page_path(inner, inner.seed).exists(), (
+            "a navigation was issued while the site was paused"
+        )
+        state["resumed"] = True
+        gate.resume()
+        await asyncio.wait_for(task, 5)
+
+    run(scenario())
+    events.close()
+
+    assert expected_page_path(inner, inner.seed).is_file()
+    assert inner.seen.is_visited(urlx.key(inner.seed))
+    records = [json.loads(line) for line in events_path.read_text().splitlines()]
+    assert [record["type"] for record in records if record["type"] != "progress"] == [
+        "needs_interaction",
+        "resumed",
+    ]
+
+
+def test_cancel_at_a_page_boundary_leaves_state_a_second_run_resumes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancel stops new pages, persists the offer rows, and a later run
+    continues from ``state.db`` without recapturing completed work."""
+    monkeypatch.setattr(cloner, "PAGE_RENDER_RETRIES", 0)
+    pages = 6
+    body = page_html("".join(f'<a href="p{i}.html">p{i}</a>' for i in range(pages)))
+
+    class _SlowPool(FakePool):
+        async def render(self, url: str, *, policy: Any = None) -> Any:
+            await asyncio.sleep(0.05)
+            return await super().render(url, policy=policy)
+
+    cfg = Config(out_dir=tmp_path, max_pages=pages + 1, workers=1, browser_pages=1)
+    seed = urlx.parse_seed("https://example.com/", True, True, False)
+    first = cloner.Cloner(
+        seed,
+        cfg,
+        _SlowPool(lambda _url: FakeRenderResult(html=body)),
+        RuntimeBudget(),
+        BrowserAdmission(1),
+        0,
+    )
+
+    async def cancel_after_first_page() -> Any:
+        task = asyncio.create_task(first.run())
+        deadline = asyncio.get_running_loop().time() + 20
+        while first.inner.stats.snapshot().pages < 1:
+            assert asyncio.get_running_loop().time() < deadline, "no page completed"
+            await asyncio.sleep(0.01)
+        first.inner.runtime_budget.operator_cancel()
+        return await asyncio.wait_for(task, 20)
+
+    first_result = run(cancel_after_first_page())
+    assert first_result.finalization is not None
+    assert "cancelled" in (first_result.finalization.infrastructure_error or "")
+
+    state_path = first.inner.out_root / "_grab" / "state.db"
+    connection = sqlite3.connect(f"file:{state_path}?mode=ro", uri=True)
+    try:
+        status, reason = connection.execute(
+            "SELECT status, termination_reason FROM crawl_runs ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    finally:
+        connection.close()
+    assert (status, reason) == ("interrupted", "cancelled")
+
+    captured_before = len(list(first.inner.canon_root.rglob("*.html")))
+    second = cloner.Cloner(
+        seed,
+        cfg,
+        FakePool(lambda _url: FakeRenderResult(html=body)),
+        RuntimeBudget(),
+        BrowserAdmission(1),
+        0,
+    )
+
+    second_result = run(second.run())
+
+    captured_after = len(list(second.inner.canon_root.rglob("*.html")))
+    assert second_result.progress.pages >= 1, "the resumed run captured pending pages"
+    assert captured_after > captured_before
+    connection = sqlite3.connect(f"file:{state_path}?mode=ro", uri=True)
+    try:
+        status = connection.execute(
+            "SELECT status FROM crawl_runs ORDER BY id DESC LIMIT 1"
+        ).fetchone()[0]
+    finally:
+        connection.close()
+    assert status == "completed"
 
 
 def test_failure_outcome_closes_attempts_records_the_run_and_saves_state(
