@@ -1,3 +1,4 @@
+use crate::wake::relay_wakes;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -2228,12 +2229,15 @@ impl PyPool {
     /// Launch (or attach to) a browser and return a ready pool.
     #[staticmethod]
     async fn create(options: Py<PyBrowserOptions>) -> PyResult<Self> {
-        let options = with_gil(|py| options.bind(py).borrow().to_rust(py))?;
-        let inner = BlockingTask::spawn(async move { Pool::new(options).await }).await;
-        let inner = inner.map_err(|error| with_gil(|py| browser_error_to_py_err(py, error)))?;
-        Ok(Self {
-            inner: Arc::new(inner),
+        relay_wakes(async move {
+            let options = with_gil(|py| options.bind(py).borrow().to_rust(py))?;
+            let inner = BlockingTask::spawn(async move { Pool::new(options).await }).await;
+            let inner = inner.map_err(|error| with_gil(|py| browser_error_to_py_err(py, error)))?;
+            Ok(Self {
+                inner: Arc::new(inner),
+            })
         })
+        .await
     }
 
     /// Capture one URL.
@@ -2246,20 +2250,23 @@ impl PyPool {
         url: String,
         policy: Option<Py<PyRenderPolicy>>,
     ) -> PyResult<Py<PyRenderResult>> {
-        let policy = match policy {
-            Some(policy) => with_gil(|py| policy.bind(py).borrow().to_rust(py))?,
-            None => self.inner.default_render_policy(),
-        };
-        let pool = Arc::clone(&self.inner);
-        let outcome =
-            BlockingTask::spawn(
-                async move { pool.render_with(RenderRequest::new(url, policy)).await },
-            )
-            .await;
-        with_gil(|py| match outcome {
-            Ok(result) => Ok(Py::new(py, PyRenderResult::from_rust(py, result)?)?),
-            Err(failure) => Err(render_failure_to_py_err(py, failure)),
+        relay_wakes(async move {
+            let policy = match policy {
+                Some(policy) => with_gil(|py| policy.bind(py).borrow().to_rust(py))?,
+                None => self.inner.default_render_policy(),
+            };
+            let pool = Arc::clone(&self.inner);
+            let outcome =
+                BlockingTask::spawn(
+                    async move { pool.render_with(RenderRequest::new(url, policy)).await },
+                )
+                .await;
+            with_gil(|py| match outcome {
+                Ok(result) => Ok(Py::new(py, PyRenderResult::from_rust(py, result)?)?),
+                Err(failure) => Err(render_failure_to_py_err(py, failure)),
+            })
         })
+        .await
     }
 
     /// The pool's compatibility policy: the seed for per-render adjustments.
@@ -2269,11 +2276,14 @@ impl PyPool {
 
     /// Provenance for the browser generation currently attached to this pool.
     async fn provenance(&self) -> PyResult<Py<PyAny>> {
-        let pool = Arc::clone(&self.inner);
-        let provenance = BlockingTask::spawn(async move { pool.provenance().await })
-            .await
-            .map_err(|error| with_gil(|py| browser_error_to_py_err(py, error)))?;
-        with_gil(|py| crate::provenance_to_py(py, &provenance))
+        relay_wakes(async move {
+            let pool = Arc::clone(&self.inner);
+            let provenance = BlockingTask::spawn(async move { pool.provenance().await })
+                .await
+                .map_err(|error| with_gil(|py| browser_error_to_py_err(py, error)))?;
+            with_gil(|py| crate::provenance_to_py(py, &provenance))
+        })
+        .await
     }
 
     /// Immutable provenance captured at the start of one render generation.
@@ -2287,63 +2297,84 @@ impl PyPool {
 
     /// Open a visible Chromium target in the existing browser context.
     async fn open_interactive_tab(&self, url: String) -> PyResult<()> {
-        let pool = Arc::clone(&self.inner);
-        BlockingTask::spawn(async move { pool.open_interactive_tab(&url).await })
-            .await
-            .map_err(|error| with_gil(|py| browser_error_to_py_err(py, error)))
+        relay_wakes(async move {
+            let pool = Arc::clone(&self.inner);
+            BlockingTask::spawn(async move { pool.open_interactive_tab(&url).await })
+                .await
+                .map_err(|error| with_gil(|py| browser_error_to_py_err(py, error)))
+        })
+        .await
     }
 
     /// A transient cookie snapshot for authenticated clients. Never log it.
     async fn cookies_json(&self) -> PyResult<String> {
-        let pool = Arc::clone(&self.inner);
-        BlockingTask::spawn(async move { pool.cookies_json().await })
-            .await
-            .map_err(|error| with_gil(|py| browser_error_to_py_err(py, error)))
+        relay_wakes(async move {
+            let pool = Arc::clone(&self.inner);
+            BlockingTask::spawn(async move { pool.cookies_json().await })
+                .await
+                .map_err(|error| with_gil(|py| browser_error_to_py_err(py, error)))
+        })
+        .await
     }
 
     /// Install cookies from a JSON or Netscape cookie export.
     async fn set_cookies_file(&self, path: PathBuf) -> PyResult<()> {
-        let pool = Arc::clone(&self.inner);
-        BlockingTask::spawn(async move { pool.set_cookies_file(&path).await })
-            .await
-            .map_err(|error| with_gil(|py| browser_error_to_py_err(py, error)))
+        relay_wakes(async move {
+            let pool = Arc::clone(&self.inner);
+            BlockingTask::spawn(async move { pool.set_cookies_file(&path).await })
+                .await
+                .map_err(|error| with_gil(|py| browser_error_to_py_err(py, error)))
+        })
+        .await
     }
 
     /// Install cookie parameters in the browser's shared cookie store.
     async fn set_cookies(&self, cookies: Py<PyAny>) -> PyResult<()> {
-        let cookies = with_gil(|py| crate::py_to_json(py, cookies.bind(py)))?;
-        let pool = Arc::clone(&self.inner);
-        BlockingTask::spawn(async move { pool.set_cookies(cookies).await })
-            .await
-            .map_err(|error| with_gil(|py| browser_error_to_py_err(py, error)))
+        relay_wakes(async move {
+            let cookies = with_gil(|py| crate::py_to_json(py, cookies.bind(py)))?;
+            let pool = Arc::clone(&self.inner);
+            BlockingTask::spawn(async move { pool.set_cookies(cookies).await })
+                .await
+                .map_err(|error| with_gil(|py| browser_error_to_py_err(py, error)))
+        })
+        .await
     }
 
     /// Chromium-reported targets and process telemetry, or `None` when the
     /// control connection cannot answer within the telemetry timeout.
     async fn chromium_stats(&self) -> PyResult<Option<Py<PyChromiumStats>>> {
-        let pool = Arc::clone(&self.inner);
-        let stats = BlockingTask::spawn(async move { pool.chromium_stats().await })
-            .await
-            .map_err(|error| with_gil(|py| browser_error_to_py_err(py, error)))?;
-        with_gil(|py| {
-            stats
-                .map(|stats| Py::new(py, PyChromiumStats::from_rust(py, stats)?))
-                .transpose()
+        relay_wakes(async move {
+            let pool = Arc::clone(&self.inner);
+            let stats = BlockingTask::spawn(async move { pool.chromium_stats().await })
+                .await
+                .map_err(|error| with_gil(|py| browser_error_to_py_err(py, error)))?;
+            with_gil(|py| {
+                stats
+                    .map(|stats| Py::new(py, PyChromiumStats::from_rust(py, stats)?))
+                    .transpose()
+            })
         })
+        .await
     }
 
     /// Local pool/CDP telemetry that never issues a Chromium command.
     async fn chromium_live_stats(&self) -> PyResult<Py<PyChromiumLiveStats>> {
-        let pool = Arc::clone(&self.inner);
-        let stats = BlockingTask::spawn(async move { pool.chromium_live_stats().await }).await;
-        with_gil(|py| Py::new(py, PyChromiumLiveStats::from_rust(py, stats)?))
+        relay_wakes(async move {
+            let pool = Arc::clone(&self.inner);
+            let stats = BlockingTask::spawn(async move { pool.chromium_live_stats().await }).await;
+            with_gil(|py| Py::new(py, PyChromiumLiveStats::from_rust(py, stats)?))
+        })
+        .await
     }
 
     /// Graceful shutdown, bounded by the core's termination timeout.
     async fn terminate(&self) -> PyResult<()> {
-        let pool = Arc::clone(&self.inner);
-        BlockingTask::spawn(async move { pool.terminate().await }).await;
-        Ok(())
+        relay_wakes(async move {
+            let pool = Arc::clone(&self.inner);
+            BlockingTask::spawn(async move { pool.terminate().await }).await;
+            Ok(())
+        })
+        .await
     }
 
     /// Synchronous emergency termination for signal handlers.
