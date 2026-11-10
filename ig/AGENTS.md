@@ -22,6 +22,7 @@ Checks: `uv run ruff check src tests`, `uv run ty check`, `uv run pytest -q`.
 - Browser lifecycle and fingerprint expectations: [browser](docs/browser.md).
 - Profile and saved-post scans and downloads: [profile workflow](docs/profile-workflow.md).
 - Database, memberships, and media paths: [storage](docs/storage.md).
+- Gaps in the database rebuilt after the 2026-11-10 loss: [reconstructed database](docs/reconstructed-db.md).
 - Authenticated Instagram web APIs: [web API](docs/web-api.md).
 - Direct post scraping and media selection: [scraping](docs/scraping.md).
 - Video resolution and save fallbacks: [video](docs/video.md).
