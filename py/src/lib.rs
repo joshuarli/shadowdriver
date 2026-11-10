@@ -4,6 +4,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod pool;
+mod wake;
+
+use wake::relay_wakes;
 
 use ::shadowdriver::{
     BlockPattern, BrowserIdentityMode, ChromiumSessionOptions, ChromiumStartupOptions,
@@ -157,8 +160,11 @@ impl PyBrowser {
     /// async browser session. It is returned as plain Python data rather than
     /// a second binding-side object hierarchy.
     async fn provenance(&self) -> PyResult<Py<PyAny>> {
-        let provenance = self.inner.provenance().await.map_err(to_py_err)?;
-        with_gil(|py| provenance_to_py(py, &provenance))
+        relay_wakes(async move {
+            let provenance = self.inner.provenance().await.map_err(to_py_err)?;
+            with_gil(|py| provenance_to_py(py, &provenance))
+        })
+        .await
     }
 
     #[pyo3(signature = (preload_script=None, apply_stealth=None))]
@@ -167,17 +173,20 @@ impl PyBrowser {
         preload_script: Option<String>,
         apply_stealth: Option<bool>,
     ) -> PyResult<PyTab> {
-        let apply_stealth = apply_stealth.unwrap_or(true);
-        let tab = self
-            .inner
-            .new_tab(TabOptions {
-                preload_script,
-                apply_stealth,
-                ..TabOptions::default()
-            })
-            .await
-            .map_err(to_py_err)?;
-        Ok(py_tab(tab))
+        relay_wakes(async move {
+            let apply_stealth = apply_stealth.unwrap_or(true);
+            let tab = self
+                .inner
+                .new_tab(TabOptions {
+                    preload_script,
+                    apply_stealth,
+                    ..TabOptions::default()
+                })
+                .await
+                .map_err(to_py_err)?;
+            Ok(py_tab(tab))
+        })
+        .await
     }
 
     #[pyo3(signature = (method, params=None, timeout=30.0))]
@@ -187,22 +196,28 @@ impl PyBrowser {
         params: Option<Py<PyAny>>,
         timeout: f64,
     ) -> PyResult<Py<PyAny>> {
-        validate_timeout_secs(timeout, "timeout")?;
-        let session = self.inner.clone();
-        let params = match &params {
-            Some(p) => with_gil(|py| py_to_json(py, &p.bind(py)))?,
-            None => json::Value::Object(json::Object::new()),
-        };
-        let result = session.command(&method, params).await.map_err(to_py_err)?;
-        with_gil(|py| json_to_py(py, &result))
+        relay_wakes(async move {
+            validate_timeout_secs(timeout, "timeout")?;
+            let session = self.inner.clone();
+            let params = match &params {
+                Some(p) => with_gil(|py| py_to_json(py, &p.bind(py)))?,
+                None => json::Value::Object(json::Object::new()),
+            };
+            let result = session.command(&method, params).await.map_err(to_py_err)?;
+            with_gil(|py| json_to_py(py, &result))
+        })
+        .await
     }
 
     #[pyo3(signature = (terminate=None))]
     async fn close(&self, terminate: Option<bool>) -> PyResult<()> {
-        let terminate = terminate.unwrap_or(false);
-        let session = self.inner.clone();
-        session.close(terminate).await;
-        Ok(())
+        relay_wakes(async move {
+            let terminate = terminate.unwrap_or(false);
+            let session = self.inner.clone();
+            session.close(terminate).await;
+            Ok(())
+        })
+        .await
     }
 }
 
@@ -220,76 +235,106 @@ impl PyTab {
         params: Option<Py<PyAny>>,
         timeout: f64,
     ) -> PyResult<Py<PyAny>> {
-        validate_timeout_secs(timeout, "timeout")?;
-        let tab = self.inner.clone();
-        let params = match &params {
-            Some(p) => with_gil(|py| py_to_json(py, &p.bind(py)))?,
-            None => json::Value::Object(json::Object::new()),
-        };
-        let result = tab.command(&method, params).await.map_err(to_py_err)?;
-        with_gil(|py| json_to_py(py, &result))
+        relay_wakes(async move {
+            validate_timeout_secs(timeout, "timeout")?;
+            let tab = self.inner.clone();
+            let params = match &params {
+                Some(p) => with_gil(|py| py_to_json(py, &p.bind(py)))?,
+                None => json::Value::Object(json::Object::new()),
+            };
+            let result = tab.command(&method, params).await.map_err(to_py_err)?;
+            with_gil(|py| json_to_py(py, &result))
+        })
+        .await
     }
 
     #[pyo3(signature = (url, wait="none".to_string(), timeout=15.0))]
     async fn navigate(&self, url: String, wait: String, timeout: f64) -> PyResult<()> {
-        let tab = self.inner.clone();
-        let timeout = duration_secs(timeout, "timeout")?;
-        tab.navigate(&url, &wait, timeout).await.map_err(to_py_err)
+        relay_wakes(async move {
+            let tab = self.inner.clone();
+            let timeout = duration_secs(timeout, "timeout")?;
+            tab.navigate(&url, &wait, timeout).await.map_err(to_py_err)
+        })
+        .await
     }
 
     #[pyo3(signature = (timeout=20.0))]
     async fn ready(&self, timeout: Option<f64>) -> PyResult<()> {
-        let tab = self.inner.clone();
-        let timeout = duration_secs(timeout.unwrap_or(20.0), "timeout")?;
-        tab.ready(timeout).await.map_err(to_py_err)
+        relay_wakes(async move {
+            let tab = self.inner.clone();
+            let timeout = duration_secs(timeout.unwrap_or(20.0), "timeout")?;
+            tab.ready(timeout).await.map_err(to_py_err)
+        })
+        .await
     }
 
     #[pyo3(signature = (timeout=None))]
     async fn document_ready(&self, timeout: Option<f64>) -> PyResult<()> {
-        let timeout = duration_secs(timeout.unwrap_or(20.0), "timeout")?;
-        self.inner.document_ready(timeout).await.map_err(to_py_err)
+        relay_wakes(async move {
+            let timeout = duration_secs(timeout.unwrap_or(20.0), "timeout")?;
+            self.inner.document_ready(timeout).await.map_err(to_py_err)
+        })
+        .await
     }
 
     async fn evaluate(&self, js: String) -> PyResult<Py<PyAny>> {
-        let tab = self.inner.clone();
-        let result = tab.evaluate(&js).await.map_err(to_py_err)?;
-        with_gil(|py| json_to_py(py, &result))
+        relay_wakes(async move {
+            let tab = self.inner.clone();
+            let result = tab.evaluate(&js).await.map_err(to_py_err)?;
+            with_gil(|py| json_to_py(py, &result))
+        })
+        .await
     }
 
     async fn activate(&self) -> PyResult<()> {
-        let tab = self.inner.clone();
-        tab.activate().await.map_err(to_py_err)
+        relay_wakes(async move {
+            let tab = self.inner.clone();
+            tab.activate().await.map_err(to_py_err)
+        })
+        .await
     }
 
     async fn close(&self) -> PyResult<()> {
-        let tab = self.inner.clone();
-        self.handlers.lock().unwrap().clear();
-        tab.close().await.map_err(to_py_err)
+        relay_wakes(async move {
+            let tab = self.inner.clone();
+            self.handlers.lock().unwrap().clear();
+            tab.close().await.map_err(to_py_err)
+        })
+        .await
     }
 
     async fn fetch_bytes(&self, url: String) -> PyResult<Py<PyBytes>> {
-        let tab = self.inner.clone();
-        let body = tab.fetch_bytes(&url).await.map_err(to_py_err)?;
-        with_gil(|py| Ok(PyBytes::new(py, &body).unbind()))
+        relay_wakes(async move {
+            let tab = self.inner.clone();
+            let body = tab.fetch_bytes(&url).await.map_err(to_py_err)?;
+            with_gil(|py| Ok(PyBytes::new(py, &body).unbind()))
+        })
+        .await
     }
 
     #[pyo3(signature = (request_id, *, max_bytes))]
     async fn response_body(&self, request_id: String, max_bytes: usize) -> PyResult<Py<PyBytes>> {
-        if max_bytes == 0 {
-            return Err(PyValueError::new_err("max_bytes must be positive"));
-        }
-        let tab = self.inner.clone();
-        let body = tab
-            .response_body(&request_id, max_bytes)
-            .await
-            .map_err(to_py_err)?;
-        with_gil(|py| Ok(PyBytes::new(py, &body).unbind()))
+        relay_wakes(async move {
+            if max_bytes == 0 {
+                return Err(PyValueError::new_err("max_bytes must be positive"));
+            }
+            let tab = self.inner.clone();
+            let body = tab
+                .response_body(&request_id, max_bytes)
+                .await
+                .map_err(to_py_err)?;
+            with_gil(|py| Ok(PyBytes::new(py, &body).unbind()))
+        })
+        .await
     }
 
     async fn get_cookies(&self) -> PyResult<Py<PyAny>> {
-        let tab = self.inner.clone();
-        let result = tab.get_cookies().await.map_err(to_py_err)?;
-        with_gil(|py| json_to_py(py, &result))
+        relay_wakes(async move {
+            let tab = self.inner.clone();
+            let result = tab.get_cookies().await.map_err(to_py_err)?;
+            with_gil(|py| json_to_py(py, &result))
+        })
+        .await
     }
 
     fn add_handler(&self, py: Python<'_>, method: String, callback: Py<PyAny>) -> PyResult<()> {
@@ -322,29 +367,41 @@ impl PyTab {
     }
 
     async fn block_requests(&self, patterns: Py<PyAny>) -> PyResult<()> {
-        let tab = self.inner.clone();
-        let patterns = with_gil(|py| parse_block_patterns(&patterns.bind(py)))?;
-        tab.block_requests(patterns).await.map_err(to_py_err)
+        relay_wakes(async move {
+            let tab = self.inner.clone();
+            let patterns = with_gil(|py| parse_block_patterns(&patterns.bind(py)))?;
+            tab.block_requests(patterns).await.map_err(to_py_err)
+        })
+        .await
     }
 
     async fn human_click(&self, x: f64, y: f64) -> PyResult<()> {
-        let tab = self.inner.clone();
-        tab.human_click(x, y).await.map_err(to_py_err)
+        relay_wakes(async move {
+            let tab = self.inner.clone();
+            tab.human_click(x, y).await.map_err(to_py_err)
+        })
+        .await
     }
 
     async fn human_scroll(&self, target_y: f64) -> PyResult<()> {
-        let tab = self.inner.clone();
-        tab.human_scroll(target_y).await.map_err(to_py_err)
+        relay_wakes(async move {
+            let tab = self.inner.clone();
+            tab.human_scroll(target_y).await.map_err(to_py_err)
+        })
+        .await
     }
 }
 
 #[pymethods]
 impl PyBrowserSessionContext {
     async fn __aenter__(&self) -> PyResult<(PyBrowser, PyTab)> {
-        let options = self.options.clone();
-        let (browser, tab) = ensure_browser_inner(options).await?;
-        *self.state.lock().unwrap() = Some((browser.clone(), tab.clone()));
-        Ok((PyBrowser { inner: browser }, py_tab(tab)))
+        relay_wakes(async move {
+            let options = self.options.clone();
+            let (browser, tab) = ensure_browser_inner(options).await?;
+            *self.state.lock().unwrap() = Some((browser.clone(), tab.clone()));
+            Ok((PyBrowser { inner: browser }, py_tab(tab)))
+        })
+        .await
     }
 
     async fn __aexit__(
@@ -353,13 +410,16 @@ impl PyBrowserSessionContext {
         _exc: Py<PyAny>,
         _tb: Py<PyAny>,
     ) -> PyResult<bool> {
-        let terminate = self.options.terminate;
-        let pair = self.state.lock().unwrap().take();
-        if let Some((browser, tab)) = pair {
-            let _ = tab.close().await;
-            browser.close(terminate).await;
-        }
-        Ok(false)
+        relay_wakes(async move {
+            let terminate = self.options.terminate;
+            let pair = self.state.lock().unwrap().take();
+            if let Some((browser, tab)) = pair {
+                let _ = tab.close().await;
+                browser.close(terminate).await;
+            }
+            Ok(false)
+        })
+        .await
     }
 }
 
@@ -376,20 +436,23 @@ async fn ensure_browser(
     instrumentation: Option<PyBrowserInstrumentation>,
     native_compatibility: Option<PyNativeCompatibilityMode>,
 ) -> PyResult<(PyBrowser, PyTab)> {
-    let options = options(
-        binary,
-        profile_dir,
-        headless,
-        persistent,
-        stealth,
-        true,
-        extensions,
-        identity_mode,
-        instrumentation,
-        native_compatibility,
-    )?;
-    let (browser, tab) = ensure_browser_inner(options).await?;
-    Ok((PyBrowser { inner: browser }, py_tab(tab)))
+    relay_wakes(async move {
+        let options = options(
+            binary,
+            profile_dir,
+            headless,
+            persistent,
+            stealth,
+            true,
+            extensions,
+            identity_mode,
+            instrumentation,
+            native_compatibility,
+        )?;
+        let (browser, tab) = ensure_browser_inner(options).await?;
+        Ok((PyBrowser { inner: browser }, py_tab(tab)))
+    })
+    .await
 }
 
 #[pyfunction]
@@ -426,58 +489,79 @@ fn browser_session(
 #[pyfunction]
 #[pyo3(signature = (tab, url, timeout=None))]
 async fn navigate(tab: Py<PyTab>, url: String, timeout: Option<f64>) -> PyResult<()> {
-    let inner = with_gil(|py| tab.borrow(py).inner.clone());
-    let timeout = duration_secs(timeout.unwrap_or(15.0), "timeout")?;
-    inner
-        .navigate(&url, "none", timeout)
-        .await
-        .map_err(to_py_err)
+    relay_wakes(async move {
+        let inner = with_gil(|py| tab.borrow(py).inner.clone());
+        let timeout = duration_secs(timeout.unwrap_or(15.0), "timeout")?;
+        inner
+            .navigate(&url, "none", timeout)
+            .await
+            .map_err(to_py_err)
+    })
+    .await
 }
 
 #[pyfunction]
 async fn fetch_bytes(tab: Py<PyTab>, url: String) -> PyResult<Py<PyBytes>> {
-    let inner = with_gil(|py| tab.borrow(py).inner.clone());
-    let body = inner.fetch_bytes(&url).await.map_err(to_py_err)?;
-    with_gil(|py| Ok(PyBytes::new(py, &body).unbind()))
+    relay_wakes(async move {
+        let inner = with_gil(|py| tab.borrow(py).inner.clone());
+        let body = inner.fetch_bytes(&url).await.map_err(to_py_err)?;
+        with_gil(|py| Ok(PyBytes::new(py, &body).unbind()))
+    })
+    .await
 }
 
 #[pyfunction]
 async fn human_click(tab: Py<PyTab>, x: f64, y: f64) -> PyResult<()> {
-    let inner = with_gil(|py| tab.borrow(py).inner.clone());
-    inner.human_click(x, y).await.map_err(to_py_err)
+    relay_wakes(async move {
+        let inner = with_gil(|py| tab.borrow(py).inner.clone());
+        inner.human_click(x, y).await.map_err(to_py_err)
+    })
+    .await
 }
 
 #[pyfunction]
 async fn human_scroll(tab: Py<PyTab>, target_y: f64) -> PyResult<()> {
-    let inner = with_gil(|py| tab.borrow(py).inner.clone());
-    inner.human_scroll(target_y).await.map_err(to_py_err)
+    relay_wakes(async move {
+        let inner = with_gil(|py| tab.borrow(py).inner.clone());
+        inner.human_scroll(target_y).await.map_err(to_py_err)
+    })
+    .await
 }
 
 #[pyfunction]
 #[pyo3(signature = (min_s=None, max_s=None))]
 async fn think(min_s: Option<f64>, max_s: Option<f64>) -> PyResult<()> {
-    let min_s = min_s.unwrap_or(1.5);
-    let max_s = max_s.unwrap_or(5.0);
-    validate_duration_secs(min_s, "min_s")?;
-    validate_duration_secs(max_s, "max_s")?;
-    let max_s = max_s.max(min_s);
-    let secs = min_s + (max_s - min_s) * fastrand::f64();
-    thread_sleep(duration_secs(secs, "duration")?).await;
-    Ok(())
+    relay_wakes(async move {
+        let min_s = min_s.unwrap_or(1.5);
+        let max_s = max_s.unwrap_or(5.0);
+        validate_duration_secs(min_s, "min_s")?;
+        validate_duration_secs(max_s, "max_s")?;
+        let max_s = max_s.max(min_s);
+        let secs = min_s + (max_s - min_s) * fastrand::f64();
+        thread_sleep(duration_secs(secs, "duration")?).await;
+        Ok(())
+    })
+    .await
 }
 
 #[pyfunction]
 async fn sleep(ms: f64) -> PyResult<()> {
-    let duration = duration_millis(ms, "ms")?;
-    thread_sleep(duration).await;
-    Ok(())
+    relay_wakes(async move {
+        let duration = duration_millis(ms, "ms")?;
+        thread_sleep(duration).await;
+        Ok(())
+    })
+    .await
 }
 
 #[pyfunction]
 async fn ensure_ublock_origin() -> PyResult<PathBuf> {
-    ensure_ublock_origin_impl()
-        .await
-        .map_err(|e| UblockError::new_err(e.to_string()))
+    relay_wakes(async move {
+        ensure_ublock_origin_impl()
+            .await
+            .map_err(|e| UblockError::new_err(e.to_string()))
+    })
+    .await
 }
 
 #[pyfunction]
@@ -502,64 +586,82 @@ async fn chromium_startup_environment(
     identity_mode: Option<PyBrowserIdentityMode>,
     native_compatibility: Option<PyNativeCompatibilityMode>,
 ) -> PyResult<Py<pool::PyChromiumStartupEnvironment>> {
-    let profile_root = profile_root.unwrap_or_else(managed_profile_dir);
-    let mut options = ChromiumStartupOptions::new(profile_root);
-    options.binary = binary.unwrap_or_else(default_binary);
-    options.native_compatibility = native_compatibility
-        .unwrap_or(PyNativeCompatibilityMode::Disabled)
-        .to_rust();
-    options.headless = headless;
-    options.http_only = http_only;
-    options.ublock = ublock;
-    options.keep_browser_extensions = keep_browser_extensions;
-    options.extensions = extensions.unwrap_or_default();
-    options.identity_mode = identity_mode
-        .unwrap_or(PyBrowserIdentityMode::Emulated)
-        .to_rust();
-    let environment = chromium_startup_environment_impl(options)
-        .await
-        .map_err(BackendError::new_err)?;
-    with_gil(|py| {
-        Py::new(
-            py,
-            pool::PyChromiumStartupEnvironment::from_rust(environment),
-        )
+    relay_wakes(async move {
+        let profile_root = profile_root.unwrap_or_else(managed_profile_dir);
+        let mut options = ChromiumStartupOptions::new(profile_root);
+        options.binary = binary.unwrap_or_else(default_binary);
+        options.native_compatibility = native_compatibility
+            .unwrap_or(PyNativeCompatibilityMode::Disabled)
+            .to_rust();
+        options.headless = headless;
+        options.http_only = http_only;
+        options.ublock = ublock;
+        options.keep_browser_extensions = keep_browser_extensions;
+        options.extensions = extensions.unwrap_or_default();
+        options.identity_mode = identity_mode
+            .unwrap_or(PyBrowserIdentityMode::Emulated)
+            .to_rust();
+        let environment = chromium_startup_environment_impl(options)
+            .await
+            .map_err(BackendError::new_err)?;
+        with_gil(|py| {
+            Py::new(
+                py,
+                pool::PyChromiumStartupEnvironment::from_rust(environment),
+            )
+        })
     })
+    .await
 }
 
 #[pyfunction]
 async fn default_chromium_binary() -> PathBuf {
-    ::shadowdriver::default_chromium_binary()
+    relay_wakes(async move {
+        ::shadowdriver::default_chromium_binary()
+    })
+    .await
 }
 
 #[pyfunction]
 async fn default_profile_dir() -> PyResult<PathBuf> {
-    Ok(managed_profile_dir())
+    relay_wakes(async move {
+        Ok(managed_profile_dir())
+    })
+    .await
 }
 
 #[pyfunction]
 #[pyo3(signature = (profile_dir=None))]
 async fn profile_process_commands(profile_dir: Option<PathBuf>) -> PyResult<Vec<String>> {
-    let profile_dir = profile_dir.unwrap_or_else(managed_profile_dir);
-    spawn_blocking(move || profile_process_commands_for(&profile_dir)).await
+    relay_wakes(async move {
+        let profile_dir = profile_dir.unwrap_or_else(managed_profile_dir);
+        spawn_blocking(move || profile_process_commands_for(&profile_dir)).await
+    })
+    .await
 }
 
 #[pyfunction]
 #[pyo3(signature = (lines=40, profile_dir=None))]
 async fn browser_log_tail(lines: usize, profile_dir: Option<PathBuf>) -> PyResult<String> {
-    let profile_dir = profile_dir.unwrap_or_else(managed_profile_dir);
-    spawn_blocking(move || browser_log_tail_for(lines, profile_dir)).await
+    relay_wakes(async move {
+        let profile_dir = profile_dir.unwrap_or_else(managed_profile_dir);
+        spawn_blocking(move || browser_log_tail_for(lines, profile_dir)).await
+    })
+    .await
 }
 
 #[pyfunction]
 #[pyo3(signature = (profile_dir=None))]
 async fn kill(profile_dir: Option<PathBuf>) -> PyResult<()> {
-    let profile_dir = profile_dir.unwrap_or_else(managed_profile_dir);
-    spawn_blocking(move || {
-        kill_profile(profile_dir);
-        Ok(())
+    relay_wakes(async move {
+        let profile_dir = profile_dir.unwrap_or_else(managed_profile_dir);
+        spawn_blocking(move || {
+            kill_profile(profile_dir);
+            Ok(())
+        })
+        .await?
     })
-    .await?
+    .await
 }
 
 /// Name of the tracking file that records when an interactive browser
@@ -576,14 +678,17 @@ async fn launch_browser_window(
     extra_args: Option<Vec<String>>,
     activate: bool,
 ) -> PyResult<()> {
-    let profile_dir = profile_dir.unwrap_or_else(managed_profile_dir);
-    let binary = binary.unwrap_or_else(default_binary);
-    let extra_args = extra_args.unwrap_or_default();
-    let result = spawn_blocking(move || {
-        launch_browser_window_for(&profile_dir, &binary, &url, &extra_args, activate)
+    relay_wakes(async move {
+        let profile_dir = profile_dir.unwrap_or_else(managed_profile_dir);
+        let binary = binary.unwrap_or_else(default_binary);
+        let extra_args = extra_args.unwrap_or_default();
+        let result = spawn_blocking(move || {
+            launch_browser_window_for(&profile_dir, &binary, &url, &extra_args, activate)
+        })
+        .await?;
+        result.map_err(BackendError::new_err)
     })
-    .await?;
-    result.map_err(BackendError::new_err)
+    .await
 }
 
 #[pyfunction]
@@ -593,14 +698,17 @@ async fn wait_browser_window_exit(
     poll_interval: f64,
     startup_timeout: f64,
 ) -> PyResult<()> {
-    validate_duration_secs(poll_interval, "poll_interval")?;
-    validate_duration_secs(startup_timeout, "startup_timeout")?;
-    let profile_dir = profile_dir.unwrap_or_else(managed_profile_dir);
-    let result = spawn_blocking(move || {
-        wait_browser_window_exit_for(&profile_dir, poll_interval, startup_timeout)
+    relay_wakes(async move {
+        validate_duration_secs(poll_interval, "poll_interval")?;
+        validate_duration_secs(startup_timeout, "startup_timeout")?;
+        let profile_dir = profile_dir.unwrap_or_else(managed_profile_dir);
+        let result = spawn_blocking(move || {
+            wait_browser_window_exit_for(&profile_dir, poll_interval, startup_timeout)
+        })
+        .await?;
+        result.map_err(BrowserCrashedError::new_err)
     })
-    .await?;
-    result.map_err(BrowserCrashedError::new_err)
+    .await
 }
 
 fn launch_browser_window_for(
