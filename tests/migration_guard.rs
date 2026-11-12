@@ -1,3 +1,4 @@
+use rustc_hash::FxHashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -53,7 +54,7 @@ fn production_raw_cdp_call_sites_match_the_reviewed_allowlist() {
     let mut reviewed = ALLOWANCES
         .iter()
         .map(|allowance| (allowance.path, allowance))
-        .collect::<std::collections::BTreeMap<_, _>>();
+        .collect::<FxHashMap<_, _>>();
     for path in production_rust_sources(root) {
         let relative = path
             .strip_prefix(root)
