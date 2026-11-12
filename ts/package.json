@@ -28,16 +28,16 @@
     "scripts:check": "node tools/generate_scripts.ts --check"
   },
   "dependencies": {
-    "effect": "4.1.2"
+    "effect": "4.1.4"
   },
   "devDependencies": {
     "@types/node": "26.6.6",
     "@types/ws": "8.18.2",
-    "oxlint": "1.92.0",
+    "oxlint": "1.93.0",
     "oxlint-tsgolint": "7.0.2006",
     "typescript": "7.0.2",
     "vitest": "5.1.0",
-    "ws": "8.22.1"
+    "ws": "8.22.2"
   },
   "engines": {
     "node": ">=26.13.0"
