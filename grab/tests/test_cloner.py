@@ -2091,7 +2091,7 @@ def test_restored_out_of_scope_page_is_marked_skipped(tmp_path: Path) -> None:
     restored = cloner.PageResumeEntry(
         url="https://example.com/about", depth=1, referer="https://example.com/docs/"
     )
-    assert inner.seen.restore_pages([restored]) == [restored]
+    assert inner.seen.offer_page(restored.url, restored.url, restored.depth, restored.referer, "resume")
 
     cloner.enqueue_restored_page(inner, urlx.Url.parse(restored.url), restored.depth)
 
@@ -2883,3 +2883,49 @@ def test_failure_outcome_closes_attempts_records_the_run_and_saves_state(
     assert failure_kind == "asset worker panicked"
     assert attempt_finished_at is not None
     assert saved == [state_path]
+
+
+def test_pending_restore_is_idempotent_and_survives_reopen(tmp_path: Path) -> None:
+    inner = make_inner(tmp_path, open_run=False)
+    path = inner.out_root / "_grab" / "state.db"
+    inner.seen.open(path)
+    page = urlx.Url.parse("https://example.com/pending")
+    asset = urlx.Url.parse("https://example.com/image.png")
+    inner.seen.offer_page(urlx.key(page), str(page), 1, "", "link")
+    inner.seen.offer_asset_url(urlx.key(asset), str(asset), "", "img")
+    for _ in range(2):
+        cloner.enqueue_restored_page(inner, page, 1)
+        cloner.enqueue_page(inner, page, 1, "", "html")
+        cloner.enqueue_asset(inner, asset, "", "resume", pending=True)
+        cloner.enqueue_asset(inner, asset, "", "html")
+    assert inner.enqueued == 1
+    assert inner.wg.count == 2
+    loaded = Seen(0).open(path)
+    assert [p.url for p in loaded.unseen] == [str(page)]
+    assert [a.url for a in loaded.assets_unseen] == [str(asset)]
+
+
+def test_failed_restore_admission_keeps_pending_row(tmp_path: Path) -> None:
+    inner = make_inner(tmp_path, open_run=False)
+    path = inner.out_root / "_grab/state.db"
+    inner.seen.open(path)
+    page = urlx.Url.parse("https://example.com/pending")
+    inner.seen.offer_page(str(page), str(page), 1, "", "link")
+    inner.page_queue.close()
+    cloner.enqueue_restored_page(inner, page, 1)
+    assert inner.wg.count == 0
+    assert Seen(0).open(path).unseen[0].url == str(page)
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+def test_retry_failed_restores_pending_assets_without_resume(tmp_path: Path, refresh: bool) -> None:
+    inner = make_inner(tmp_path, open_run=False, resume=False, retry_failed=True, refresh=refresh)
+    path = inner.out_root / "_grab/state.db"
+    previous = Seen(0)
+    previous.open(path)
+    url = "https://example.com/pending.png"
+    previous.offer_asset_url(url, url, "", "img")
+    resumed = cloner.Cloner(inner.seed, inner.cfg, inner.pool)
+    run(resumed._resume(inner, path, "retry-failed", CrawlRunProvenance.empty()))
+    assert inner.wg.count == 1
+    assert run(drain(inner.asset_queue))[0].u == urlx.Url.parse(url)

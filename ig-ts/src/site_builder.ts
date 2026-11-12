@@ -221,7 +221,7 @@ async function migrate_profile_symlinks(out: string): Promise<number> {
 }
 
 /** Media pruning requires every referenced source; an empty or partial archive cannot establish that old files are stale. */
-async function sync_media(archive: Archive, out: string, signal?: AbortSignal): Promise<{ copied: number; removed: number; missing: number }> {
+async function sync_media(archive: Archive, out: string, prune: boolean, signal?: AbortSignal): Promise<{ copied: number; removed: number; missing: number }> {
   let copied = 0; let removed = 0; let missing = 0;
   if (archive.size === 0) return { copied, removed, missing };
   await migrate_profile_symlinks(out);
@@ -236,7 +236,7 @@ async function sync_media(archive: Archive, out: string, signal?: AbortSignal): 
     if (!nonempty_file(media.source)) { missing++; continue; }
     if (await materialize(media.source, destination, signal)) copied++;
   }
-  if (missing === 0) {
+  if (prune && missing === 0) {
     check_abort(signal);
     const base = "images/by-profile";
     for (const entry of await children(out, base)) {
@@ -377,7 +377,9 @@ export async function build(db: DatabaseSync, options: BuildOptions = {}): Promi
   for (const name of ["site.js", "site.css", "carousel.svg", "play.svg"]) {
     await write_if_changed(confined_path(out, join("assets", name)), await fs.readFile(new URL(`../web/assets/${name}`, import.meta.url)), options.signal);
   }
-  const media = await sync_media(archive, out, options.signal);
+  const represented = new Set([...archive].flatMap(([scope, posts]) => posts.map((post) => `${scope}:${post.shortid}`)));
+  const prune = db.prepare("SELECT DISTINCT m.shortid,p.username FROM media m JOIN post p ON p.shortid=m.shortid").all().every((row) => typeof row.shortid === "string" && typeof row.username === "string" && represented.has(`${row.username}:${row.shortid}`));
+  const media = await sync_media(archive, out, prune, options.signal);
   const thumbs = await sync_thumbnails(archive, out, options.signal);
   const expectedData = new Set<string>();
   const expectedPosts = new Set<string>();

@@ -766,6 +766,11 @@ export class Pool {
 
   async #replaceBrowser(previous: Browser, forceFresh: boolean, url?: string, reconnectError?: unknown): Promise<void> {
     if (this.#closed || this.#browser !== previous) return;
+    if (this.#browserOptions.control_url !== undefined) {
+      const failure = new BrowserError("browser_crashed", "Attached browser reconnect failed", url);
+      Object.defineProperty(failure, "cause", { value: reconnectError });
+      throw failure;
+    }
     if (browser_recovery_state(previous).owned) previous.force_terminate();
     else await previous.close(false);
 

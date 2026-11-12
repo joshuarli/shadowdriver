@@ -34,10 +34,9 @@ account.
 
 The database is `ig/instagram.db`. Downloads default to `ig/site/images/`; `ig build` writes the static site under `ig/site/`. `make site` builds the site and serves it on `127.0.0.1:8080` (override the port with `PORT`). Run `ig` from any directory; paths stay contained to `ig/`.
 
-Build currently prunes media using collection membership. It can delete a
-standalone `get-post` download even while its post/media rows remain in SQLite;
-see [archive-site limitations](docs/archive-site.md) and SHD-21 in
-[TODO.md](../TODO.md).
+Build retains standalone downloads recorded in SQLite. Media pruning is
+skipped when durable media has no represented author scope; see
+[archive-site behavior](docs/archive-site.md).
 
 The browser uses a persistent, isolated Shadowdriver profile. Run `ig doctor` to inspect its location and `ig kill` to stop the managed browser.
 

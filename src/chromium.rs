@@ -4889,21 +4889,12 @@ fn chromium_protocol_error(error: CdpError) -> BrowserError {
     error.into()
 }
 
-/// Budget for one command issued through [`CdpConnection::command`].
-///
-/// The pre-migration call sites all shared one 60s cap. The transport takes a
-/// per-command budget instead, so a migrated call site passes its own — or the
-/// connection default.
-const CDP_COMMAND_BUDGET: Duration = Duration::from_secs(60);
-
 /// A CDP connection as the browser layer holds it.
 ///
 /// A thin facade over [`crate::cdp::Connection`]: the transport, its metrics,
 /// its reader and writer tasks, and its teardown all live in `crate::cdp`, and
 /// this type carries only what the render and crawler paths still need on top
-/// of it — a fixed command budget for the pre-migration call sites and the
-/// `miniserde`-facing adapters they use. Each adapter disappears as its call
-/// sites move to the generated bindings.
+/// of it: the caller-budgeted `miniserde` adapter for raw commands.
 #[derive(Clone)]
 pub(crate) struct CdpConnection {
     transport: Arc<Connection>,
@@ -4962,18 +4953,19 @@ impl CdpConnection {
         session_id: Option<&str>,
         method: &str,
         params: json::Value,
+        timeout: Duration,
     ) -> Result<json::Value, CdpError> {
         let params = crate::cdp::bridge::from_miniserde(params);
         let response = match session_id {
             Some(session_id) => {
                 self.transport
                     .session(session_id.to_owned())
-                    .send_raw(method, Some(params), CDP_COMMAND_BUDGET)
+                    .send_raw(method, Some(params), timeout)
                     .await
             }
             None => {
                 self.transport
-                    .send_raw(method, Some(params), CDP_COMMAND_BUDGET)
+                    .send_raw(method, Some(params), timeout)
                     .await
             }
         }?;

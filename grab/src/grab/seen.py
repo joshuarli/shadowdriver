@@ -1161,7 +1161,7 @@ def _upsert_manifest(
 ) -> None:
     """``src/seen.rs:2550``: make the current-state manifest row authoritative.
 
-    Legacy manifest updates remain best-effort. Asset completion opts into a
+    Legacy manifest updates remain best-effort. Page and asset completion opt into a
     required write so its scheduler and manifest rows commit together.
     """
     parameters = (
@@ -1794,30 +1794,6 @@ class Seen:
         """Offer a bare page key (``src/seen.rs:895``)."""
         return self.offer_page(key, "", 0, "", "")
 
-    def restore_pages(self, entries: Sequence[PageResumeEntry]) -> list[PageResumeEntry]:
-        """Re-insert resumed pages that the scheduler does not already know.
-
-        The page key is the entry URL and the discovery source is ``resume``
-        (``src/seen.rs:899``). Entries already present are not returned.
-        """
-        with self._lock:
-            db = self._db
-            restored: list[PageResumeEntry] = []
-            try:
-                with _transaction(db):
-                    for entry in entries:
-                        inserted = db.execute(
-                            "INSERT OR IGNORE INTO pages(key,url,status,attempts,depth,referer,discovery_source)"
-                            " VALUES(?1,?2,'seen',0,?3,?4,'resume')",
-                            (entry.url, entry.url, entry.depth, entry.referer),
-                        ).rowcount
-                        if inserted == 0:
-                            continue
-                        restored.append(entry)
-            except sqlite3.Error as error:
-                raise SeenError(str(error)) from error
-            return restored
-
     def offer_page(
         self,
         key: str,
@@ -1860,46 +1836,47 @@ class Seen:
         """Mark a page visited and publish its current facts to the manifest (``src/seen.rs:974``)."""
         with self._lock:
             db = self._db
-            _best_effort(
-                db,
-                "INSERT INTO pages(key,url,status,local_path,final_url,content_type,content_length,etag,last_modified)"
-                " VALUES(?1,'','visited',?2,?3,?4,?5,?6,?7)"
-                " ON CONFLICT(key) DO UPDATE SET status='visited', local_path=excluded.local_path,"
-                " final_url=excluded.final_url, content_type=excluded.content_type,"
-                " content_length=excluded.content_length, etag=excluded.etag, last_modified=excluded.last_modified",
-                (
-                    key,
-                    meta.local_path,
-                    final_url,
-                    meta.content_type,
-                    meta.content_length,
-                    meta.etag or "",
-                    meta.last_modified or "",
-                ),
-            )
-            ctx_url, ctx_depth, ctx_referer, ctx_source = _page_context(db, key)
-            _upsert_manifest(
-                db,
-                kind="page",
-                key=key,
-                url=ctx_url,
-                final_url=final_url,
-                local_path=meta.local_path,
-                status="visited",
-                referer=ctx_referer,
-                discovery_source=ctx_source,
-                depth=ctx_depth,
-                attempts=None,
-                content_type=meta.content_type,
-                content_length=meta.content_length,
-                content_hash=meta.content_hash,
-                etag=meta.etag or "",
-                last_modified=meta.last_modified or "",
-                http_status=200,
-                render_backend="browser",
-                failure_kind="",
-                failure_reason="",
-            )
+            with _transaction(db):
+                db.execute(
+                    "INSERT INTO pages(key,url,status,local_path,final_url,content_type,content_length,etag,last_modified)"
+                    " VALUES(?1,'','visited',?2,?3,?4,?5,?6,?7)"
+                    " ON CONFLICT(key) DO UPDATE SET status='visited', local_path=excluded.local_path,"
+                    " final_url=excluded.final_url, content_type=excluded.content_type,"
+                    " content_length=excluded.content_length, etag=excluded.etag, last_modified=excluded.last_modified",
+                    (
+                        key,
+                        meta.local_path,
+                        final_url,
+                        meta.content_type,
+                        meta.content_length,
+                        meta.etag or "",
+                        meta.last_modified or "",
+                    ),
+                )
+                ctx_url, ctx_depth, ctx_referer, ctx_source = _page_context(db, key)
+                _upsert_manifest(
+                    db,
+                    kind="page",
+                    key=key,
+                    url=ctx_url,
+                    final_url=final_url,
+                    local_path=meta.local_path,
+                    status="visited",
+                    referer=ctx_referer,
+                    discovery_source=ctx_source,
+                    depth=ctx_depth,
+                    attempts=None,
+                    content_type=meta.content_type,
+                    content_length=meta.content_length,
+                    content_hash=meta.content_hash,
+                    etag=meta.etag or "",
+                    last_modified=meta.last_modified or "",
+                    http_status=200,
+                    render_backend="browser",
+                    failure_kind="",
+                    failure_reason="",
+                    required=True,
+                )
 
     def prepare_update(self) -> list[PageResumeEntry]:
         """Requeue HTML pages and 404s for ``--update`` (``src/seen.rs:1021``).
@@ -2580,9 +2557,8 @@ class Seen:
         """Open the file-backed database, replacing the in-memory one.
 
         An incompatible schema version is deleted and a fresh crawl state is
-        created. Pending ``seen`` rows are drained into the returned
-        :class:`LoadResult` and then deleted, so the caller owns re-enqueueing
-        them.
+        created. Pending ``seen`` rows remain durable until processing finishes;
+        :class:`LoadResult` supplies the keys to restore into memory.
         """
         state_found = path.exists()
         try:
@@ -2610,6 +2586,11 @@ class Seen:
         except sqlite3.Error as error:
             raise SeenError(f"init schema: {error}") from error
 
+        conn.execute(
+            "UPDATE pages SET status='seen' WHERE status='visited' AND NOT EXISTS"
+            " (SELECT 1 FROM capture_manifest m WHERE m.kind='page' AND m.key=pages.key)"
+        )
+
         row = conn.execute("SELECT COUNT(*) FROM pages WHERE status='visited'").fetchone()
         visited_count: int = 0 if row is None else row[0]
 
@@ -2628,13 +2609,6 @@ class Seen:
             ]
         except sqlite3.Error as error:
             raise SeenError(f"query assets unseen: {error}") from error
-
-        try:
-            with _transaction(conn):
-                conn.execute("DELETE FROM pages WHERE status='seen'")
-                conn.execute("DELETE FROM assets WHERE status='seen'")
-        except sqlite3.Error as error:
-            raise SeenError(f"finish resume cleanup: {error}") from error
 
         with self._lock:
             try:

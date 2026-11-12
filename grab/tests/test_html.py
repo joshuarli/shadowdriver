@@ -13,6 +13,7 @@ survives byte for byte.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -1458,3 +1459,31 @@ def test_report_defaults_are_zero() -> None:
     """Added: a pass over trivial markup reports nothing."""
     _out, report = rewrite("<div><p>plain</p></div>")
     assert report == HtmlReport()
+
+
+@pytest.mark.parametrize("attributes", [
+    'srcdoc="&lt;script&gt;parent.marker=1&lt;/script&gt;"',
+    "SRCDOC='<script>parent.marker=1</script>'",
+    'srcdoc="one" SRCDOC="two"',
+    'srcdoc="&lt;iframe srcdoc=&quot;payload&quot;&gt;"',
+])
+def test_iframe_srcdoc_is_removed_and_src_is_rewritten(attributes):
+    output, _ = rewrite(f'<iframe {attributes} src="/frame.html"></iframe>')
+    assert "srcdoc" not in output.lower()
+    assert "parent.marker" not in output
+    assert 'src="' in output
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not os.environ.get("SHADOWDRIVER_CHROMIUM_BINARY"), reason="requires local Chromium")
+async def test_sanitized_srcdoc_cannot_execute_in_browser(tmp_path):
+    from urllib.parse import quote
+    import shadowdriver
+    output, _ = rewrite('<iframe srcdoc="&lt;script&gt;parent.marker=1&lt;/script&gt;"></iframe>')
+    browser, tab = await shadowdriver.ensure_browser(profile_dir=tmp_path / "profile", persistent=False)
+    try:
+        await tab.navigate("data:text/html," + quote(output), wait="complete")
+        assert await tab.evaluate("window.marker === undefined") is True
+        assert await tab.evaluate("document.querySelector('iframe').hasAttribute('srcdoc')") is False
+    finally:
+        await browser.close(terminate=True)

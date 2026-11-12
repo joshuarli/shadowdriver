@@ -34,11 +34,9 @@ After page work, asset work, and retries drain, finalization examines referenced
 
 The finalizer publishes the new file before rewriting exact local references in HTML and CSS. It then records the final path and content metadata in the manifest and writes `_grab/diagnostics/integrity.json`. The report lists missing local targets and remote resource dependencies; external navigation links are counted separately.
 
-Recovery currently infers an interrupted conversion from a referenced WebP
-with the same basename. That can mistake an independent asset for a conversion,
-delete the original image, and record the wrong bytes for its URL (SHD-20).
-Python page completion can also omit manifest entries, excluding those pages
-from this audit (SHD-22). Both defects are tracked in [TODO.md](../../TODO.md);
-a clean report does not rule them out.
+Finalization never infers conversion ownership from matching filenames. A
+referenced WebP without recorded conversion evidence leaves the original intact;
+untracked references remain visible in the integrity report. Page completion
+publishes its manifest in the same transaction as visited status.
 
 Finalization is deliberately narrow. It does not minify HTML, translate content, optimize arbitrary CSS or fonts, remove page elements, or run as a general postprocessor.

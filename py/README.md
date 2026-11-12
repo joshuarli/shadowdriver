@@ -196,10 +196,8 @@ result = await tab.command(
 )
 ```
 
-`Browser.command()` and `Tab.command()` currently validate but ignore their
-`timeout` argument: raw commands use a fixed 60-second transport budget,
-including when the Python default is 30 seconds. This is tracked as SHD-26
-in [TODO.md](../TODO.md).
+`Browser.command()` and `Tab.command()` pass the validated `timeout` argument
+to the CDP transport budget. The Python default is 30 seconds.
 
 ## Event handlers
 
@@ -445,10 +443,9 @@ result = await pool.render("https://example.com", policy=policy)
 diagnostics. Hook order affects the hash because hooks run in that order.
 `NetworkAccessPolicy` controls allowed origins and blocked URL prefixes.
 
-Cancelling the Python await currently leaves its native render running or
-waiting for pool capacity. It can perform browser work after the Python task
-has ended; cancellation propagation is tracked as SHD-24 in
-[TODO.md](../TODO.md).
+Cancelling a Python render signals its owning native worker, which drops the
+operation and releases queued or active capacity. Pool termination continues
+once started even if the Python waiter is cancelled.
 
 ### Render evidence
 

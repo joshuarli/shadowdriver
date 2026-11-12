@@ -241,34 +241,47 @@ class SegmentCapture:
 
 async def mux_av(video_bytes: bytes, audio_bytes: bytes, dest: Path) -> None:
     """Mux separate DASH video and audio tracks into one MP4 via ffmpeg."""
-    import subprocess
-
-    def _do() -> None:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            prefix=f".{dest.name}.",
-            suffix=dest.suffix,
-            dir=dest.parent,
-            delete=False,
-        ) as tmp_out:
-            tmp_out_path = Path(tmp_out.name)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        video = Path(tmp) / "v.mp4"
+        audio = Path(tmp) / "a.mp4"
+        staging = Path(tmp) / "output.mp4"
+        video.write_bytes(video_bytes)
+        audio.write_bytes(audio_bytes)
+        launch = asyncio.create_task(asyncio.create_subprocess_exec(
+            "ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-i", str(audio),
+            "-c", "copy", str(staging),
+        ))
+        process = None
         try:
-            with tempfile.TemporaryDirectory() as tmp:
-                v = Path(tmp) / "v.mp4"
-                a = Path(tmp) / "a.mp4"
-                v.write_bytes(video_bytes)
-                a.write_bytes(audio_bytes)
-                subprocess.run(
-                    ["ffmpeg", "-y", "-loglevel", "error", "-i", str(v), "-i", str(a), "-c", "copy", str(tmp_out_path)],
-                    check=True,
-                    timeout=120,
-                )
-                tmp_out_path.replace(dest)
-        except Exception:
-            tmp_out_path.unlink(missing_ok=True)
-            raise
+            process = await asyncio.shield(launch)
+            await asyncio.wait_for(process.wait(), timeout=120)
+            if process.returncode != 0:
+                raise RuntimeError(f"ffmpeg exited with status {process.returncode}")
+            staging.replace(dest)
+        except BaseException:
+            async def stop() -> None:
+                child = process if process is not None else await launch
+                if child.returncode is None:
+                    try:
+                        child.kill()
+                    except ProcessLookupError:
+                        pass
+                await child.wait()
 
-    await asyncio.to_thread(_do)
+            cleanup = asyncio.create_task(stop())
+            while not cleanup.done():
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:
+                    continue
+                except Exception:
+                    break
+            try:
+                cleanup.result()
+            except Exception:
+                logger.exception("failed to reap ffmpeg during mux cleanup")
+            raise
 
 
 def extract_shortid(url: str) -> str:
@@ -977,7 +990,9 @@ async def save_post(
             pkey = None
         dest = dest_path(shortid, idx, total, item_ext, media_dir=media_dir, profile=pkey)
         label = f"[{idx + 1}/{total}]"
-        if skip_existing_files and dest.exists():
+        if dest.exists() and not dest.is_file():
+            raise OSError(f"media destination is not a regular file: {dest}")
+        if skip_existing_files and dest.is_file() and dest.stat().st_size > 0:
             if dest in fresh_files:
                 reporter.info(f"  {label} {dest} (created)")
                 _progress(reporter, f"download kept created file {idx + 1}/{total}")

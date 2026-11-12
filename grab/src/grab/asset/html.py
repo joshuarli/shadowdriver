@@ -1528,6 +1528,8 @@ class _HtmlRewriter(HTMLParser):
         el.remove()
 
     def handle_catch_all(self, el: _Element) -> None:
+        if el.tag_name() == "iframe":
+            el.remove_attribute("srcdoc")
         event_names = dict.fromkeys(
             attr.name for attr in el.attrs if not attr.removed and attr.name.startswith("on")
         )

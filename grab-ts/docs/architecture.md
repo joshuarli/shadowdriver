@@ -13,11 +13,10 @@ omit URL fragments; rewritten references retain them so in-page destinations
 continue to work.
 
 Each site uses `_grab/state.db` for its queues and capture manifest. Opening
-state currently reads pending rows into memory and deletes their durable rows
-before the Cloner requeues them. An interruption in that interval loses pending
-work (SHD-19 in [TODO.md](../../TODO.md); see the proposed
-[resume contract](../../docs/rfc/SHD-19-durable-resume.md)). Completion and
-manifest publication share a transaction, and opening older state repairs
+state preserves pending rows until terminal completion. Restoring persisted
+keys bypasses discovery insertion and uses the run's admission sets to prevent
+duplicate scheduling. Page limits leave pending work durable; scope exclusions
+retain an explicit rejection record. Completion and manifest publication share a transaction, and opening older state repairs
 missing manifest rows for completed resources. Narrow update rejections retain
 the prior completed page state so a later wider update can admit it. A
 version 1 database upgrades to version 2 in one transaction. Existing browser

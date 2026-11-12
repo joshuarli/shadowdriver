@@ -107,10 +107,9 @@ exit; explicit profiles are retained. Process cleanup matches the exact
 
 Pool recovers a dead CDP connection by reconnecting to its control URL. A new
 browser endpoint or replacement owned process advances `browser_generation`.
-If reconnect fails, the current TypeScript implementation drops an explicit
-`control_url` and tries managed browser acquisition. This can change the
-profile and browser behind an attached pool; Rust rejects that substitution.
-The TypeScript defect is tracked as SHD-27 in [TODO.md](../TODO.md).
+If reconnect fails for an explicit `control_url`, the pool returns
+`browser_crashed` and retains external ownership. Managed pools may acquire a
+replacement browser.
 Pool uses a browser-control WebSocket for target creation and one dedicated
 WebSocket per tab for attachment and capture. Statistics aggregate CDP
 commands, socket counts, process data, tab state, and startup timing.

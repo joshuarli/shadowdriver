@@ -378,3 +378,55 @@ class TestRenderFailures:
             assert ticker.ticks > before
         finally:
             ticker.stop()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_queued_and_active_render_release_capacity(tmp_path: Path):
+    entered = threading.Event()
+    release = threading.Event()
+    requested: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            requested.append(self.path)
+            if self.path == "/active":
+                entered.set()
+                release.wait(30)
+            body = PAGE.encode()
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def log_message(self, *args):
+            pass
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=httpd.serve_forever)
+    thread.start()
+    origin = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        async with open_pool(tmp_path, workers=1) as pool:
+            active = asyncio.create_task(pool.render(origin + "/active"))
+            assert await asyncio.to_thread(entered.wait, 20)
+            queued = asyncio.create_task(pool.render(origin + "/cancelled"))
+            await asyncio.sleep(0)
+            queued.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await queued
+            active.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await active
+            release.set()
+            result = await render(pool, origin + "/finished", timeout=30)
+            assert "hello pool" in result.html
+            assert "/cancelled" not in requested
+    finally:
+        release.set()
+        httpd.shutdown()
+        thread.join(timeout=5)
+        httpd.server_close()

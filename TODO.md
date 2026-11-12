@@ -1,13 +1,16 @@
 Prefix: SHD
 Next: 30
 
+All findings below were fixed on 2026-11-12. Descriptions and recommendations
+record the original review; regression coverage lives alongside each component.
+
 Reviewed `master` at [`a80b530`](https://github.com/joshuarli/shadowdriver/tree/a80b53021f2033929840a491ab585ed874e3ec9d).
 Priorities are assumed from the `todo` impact definitions. Source locations
 below refer to that revision. Reproductions used local synthetic fixtures;
 supported-runtime full suites were unavailable. Transport substitutes and
 source-extracted probes are identified where used.
 
-### SHD-19 · P1 · Grab resume deletes pending work before restoration
+### Resolved · SHD-19 · P1 · Grab resume deletes pending work before restoration
 
 - **Area:** Data
 - **Where:** `grab/src/grab/seen.py:2616-2650`, `grab/src/grab/cloner.py:633-741`, `grab-ts/src/seen.ts:388-404`, `grab-ts/src/cloner.ts:313-328`.
@@ -26,9 +29,9 @@ source-extracted probes are identified where used.
   interruption/reopen coverage for both queues and a completed parent.
 - **Fix with:** `durable-state`
 - **Effort:** M (days)
-- **Design:** [Durable pending-work restoration](docs/rfc/SHD-19-durable-resume.md).
+- **Contract:** [Durable pending-work restoration](grab/docs/architecture.md#resume-and-update).
 
-### SHD-20 · P1 · Grab WebP recovery deletes an unrelated original image
+### Resolved · SHD-20 · P1 · Grab WebP recovery deletes an unrelated original image
 
 - **Area:** Data
 - **Where:** `grab/src/grab/finalize.py:279-323`, `grab/src/grab/finalize.py:216-235`, `grab-ts/src/finalize.ts:236-264`, `grab-ts/src/finalize.ts:159-172`.
@@ -49,7 +52,7 @@ source-extracted probes are identified where used.
 - **Fix with:** `durable-state`
 - **Effort:** M (days)
 
-### SHD-21 · P1 · IG site builds delete standalone downloads still in SQLite
+### Resolved · SHD-21 · P1 · IG site builds delete standalone downloads still in SQLite
 
 - **Area:** Data
 - **Where:** `ig/src/instagram/cli/get_post.py:37`, `ig/src/instagram/post.py:305`, `ig/src/instagram/site_builder.py:431`, `ig/src/instagram/site_builder.py:556-575`, `ig/src/instagram/site_builder.py:635-675`, `ig-ts/src/save_post.ts:68-105`, `ig-ts/src/site_builder.ts:239-256`.
@@ -70,7 +73,7 @@ source-extracted probes are identified where used.
 - **Fix with:** `durable-state`
 - **Effort:** S (hours)
 
-### SHD-22 · P1 · Python Grab commits page completion without its manifest
+### Resolved · SHD-22 · P1 · Python Grab commits page completion without its manifest
 
 - **Area:** Data
 - **Where:** `grab/src/grab/seen.py:1859-1902`, `grab/src/grab/seen.py:1138-1194`, `grab/src/grab/seen.py:2056-2111`, `grab/src/grab/seen.py:2150-2164`, `grab/src/grab/finalize.py:238-245`.
@@ -90,7 +93,7 @@ source-extracted probes are identified where used.
 - **Fix with:** `durable-state`
 - **Effort:** M (days)
 
-### SHD-23 · P2 · Python Grab retains executable iframe srcdoc content
+### Resolved · SHD-23 · P2 · Python Grab retains executable iframe srcdoc content
 
 - **Area:** Security
 - **Where:** `grab/src/grab/asset/html.py:852-876`, `grab/src/grab/asset/html.py:1339-1347`, `grab/src/grab/asset/html.py:1530-1548`, `grab/src/grab/cloner.py:2460-2463`, `ts/browser/src/chromium/serialize_page.ts:3`.
@@ -111,7 +114,7 @@ source-extracted probes are identified where used.
 - **Fix with:** `security`
 - **Effort:** S (hours)
 
-### SHD-24 · P2 · Cancelled Python pool calls leave native renders running
+### Resolved · SHD-24 · P2 · Cancelled Python pool calls leave native renders running
 
 - **Area:** Concurrency
 - **Where:** `py/src/pool.rs:2165-2215`, `py/src/pool.rs:2253-2263`, `src/chromium.rs:1368-1395`.
@@ -132,7 +135,7 @@ source-extracted probes are identified where used.
 - **Fix with:** `lifecycle-concurrency`
 - **Effort:** M (days)
 
-### SHD-25 · P2 · Crawler targets lose cleanup ownership during attach and close
+### Resolved · SHD-25 · P2 · Crawler targets lose cleanup ownership during attach and close
 
 - **Area:** Concurrency
 - **Where:** `src/crawler.rs:1043-1060`, `src/crawler.rs:765-773`, `src/crawler.rs:599-607`.
@@ -153,7 +156,7 @@ source-extracted probes are identified where used.
 - **Fix with:** `lifecycle-concurrency`
 - **Effort:** M (days)
 
-### SHD-26 · P2 · Python raw commands ignore the caller timeout
+### Resolved · SHD-26 · P2 · Python raw commands ignore the caller timeout
 
 - **Area:** Errors
 - **Where:** `py/src/lib.rs:192-209`, `py/src/lib.rs:231-248`, `src/crawler.rs:576-589`, `src/crawler.rs:647-652`, `src/crawler.rs:1140-1169`, `src/chromium.rs:4960-4980`.
@@ -171,7 +174,7 @@ source-extracted probes are identified where used.
 - **Fix with:** `error-model`
 - **Effort:** S (hours)
 
-### SHD-27 · P2 · TypeScript recovery replaces an explicitly attached browser
+### Resolved · SHD-27 · P2 · TypeScript recovery replaces an explicitly attached browser
 
 - **Area:** Concurrency
 - **Where:** `ts/src/pool.ts:743-781`, `ts/src/browser.ts:624-690`.
@@ -192,7 +195,7 @@ source-extracted probes are identified where used.
 - **Fix with:** `lifecycle-concurrency`
 - **Effort:** S (hours)
 
-### SHD-28 · P2 · Python IG retries accept empty media as cached success
+### Resolved · SHD-28 · P2 · Python IG retries accept empty media as cached success
 
 - **Area:** Data
 - **Where:** `ig/src/instagram/db.py:193-197`, `ig/src/instagram/scraper.py:980-987`, `ig/src/instagram/profile_scan.py:627`, `ig/src/instagram/profile_scan.py:1103`.
@@ -211,7 +214,7 @@ source-extracted probes are identified where used.
 - **Fix with:** `durable-state`
 - **Effort:** S (hours)
 
-### SHD-29 · P2 · Cancelled Python IG muxes keep running and publish later
+### Resolved · SHD-29 · P2 · Cancelled Python IG muxes keep running and publish later
 
 - **Area:** Concurrency
 - **Where:** `ig/src/instagram/scraper.py:242-271`, `ig/src/instagram/video_save.py:97`, `ig/src/instagram/profile_scan.py:1134-1146`.

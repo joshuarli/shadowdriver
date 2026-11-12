@@ -16,6 +16,8 @@ thread, that thread could hold such a lock while it waited for the GIL, and the
 event-loop thread would hold the GIL while it waited for that lock. The two
 threads would deadlock. `relay_wakes` passes wakes to a dedicated thread,
 keeping Python's GIL acquisition off the runtime thread that holds the lock.
+Cancelling a pooled Python operation signals its owning worker to drop the
+native future; termination continues independently once started.
 
 The `ts/` package implements the browser, tab, and pooled-render APIs in
 Node.js. It speaks CDP over WebSockets and starts Chromium through Node's
@@ -38,6 +40,8 @@ last owner dropping an unclosed owned session schedule termination and reaping.
 Explicit persistent `close(false)` leaves Chromium warm and retains a waiter
 for eventual exit; `close(true)` awaits termination and marker cleanup. Cleanup
 for one profile does not delay acquisition of an unrelated profile.
+Targets are tracked before attachment and throughout initialization. Failed or
+cancelled closes retain tracking for retry; session teardown owns its worker.
 
 Profile cleanup verifies the kernel-reported executable and exact
 `--user-data-dir` argument before signalling a process selected by a PID marker
