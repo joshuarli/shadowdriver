@@ -1,5 +1,5 @@
 use fs2::FileExt;
-use std::collections::BTreeMap;
+use rustc_hash::FxHashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -533,7 +533,7 @@ fn output_parent(path: &Path) -> Result<&Path, OutputError> {
 fn ensure_no_recovery_artifacts<'a>(
     paths: impl IntoIterator<Item = &'a PathBuf>,
 ) -> Result<(), OutputError> {
-    let mut patterns_by_directory = BTreeMap::<PathBuf, Vec<String>>::new();
+    let mut patterns_by_directory = FxHashMap::<PathBuf, Vec<String>>::default();
     for path in paths {
         let parent = output_parent(path)?.to_path_buf();
         let patterns = patterns_by_directory.entry(parent).or_default();
@@ -542,8 +542,14 @@ fn ensure_no_recovery_artifacts<'a>(
         patterns.push(temp_prefix(MISSING_BACKUP_PREFIX, path));
     }
 
+    // The pattern table is a hash map; visit its directories in a stable path
+    // order so the first reported scan failure is reproducible.
+    let mut directories = patterns_by_directory.keys().cloned().collect::<Vec<_>>();
+    directories.sort();
+
     let mut artifacts = Vec::new();
-    for (directory, patterns) in patterns_by_directory {
+    for directory in directories {
+        let patterns = &patterns_by_directory[&directory];
         let entries = match fs::read_dir(&directory) {
             Ok(entries) => entries,
             Err(source) if source.kind() == io::ErrorKind::NotFound => continue,

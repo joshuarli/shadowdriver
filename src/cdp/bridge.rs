@@ -98,7 +98,7 @@ mod tests {
             assert_eq!(from_miniserde(there), value);
             let back = from_miniserde(to_miniserde(&value));
             // `miniserde::json::Value` has no `PartialEq`; compare via its
-            // deterministic (BTreeMap-backed) serialization instead.
+            // deterministic, key-sorted serialization instead.
             assert_eq!(
                 json::to_string(&to_miniserde(&back)),
                 json::to_string(&to_miniserde(&value))

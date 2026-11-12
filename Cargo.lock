@@ -498,6 +498,7 @@ dependencies = [
  "deser-value",
  "fs2",
  "heck",
+ "rustc-hash",
  "tempfile",
  "thiserror",
 ]

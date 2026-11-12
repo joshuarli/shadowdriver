@@ -14,7 +14,7 @@
 
 use crate::error::UpdateError;
 use crate::{fetch, generator, output, parser};
-use std::collections::BTreeMap;
+use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 
 /// Only `.rs` files are managed (and pruned) in the generated directory.
@@ -63,7 +63,7 @@ pub fn generate_from_files(paths: &CodegenPaths) -> Result<(), UpdateError> {
 }
 
 /// Regenerate in memory without touching the working tree.
-pub fn render(paths: &CodegenPaths) -> Result<BTreeMap<PathBuf, Vec<u8>>, UpdateError> {
+pub fn render(paths: &CodegenPaths) -> Result<FxHashMap<PathBuf, Vec<u8>>, UpdateError> {
     let (browser, js) = read_snapshots(paths)?;
     plan_outputs(paths, browser, js)
 }
@@ -89,7 +89,11 @@ fn read_snapshots(paths: &CodegenPaths) -> Result<(String, String), UpdateError>
 pub fn check(paths: &CodegenPaths) -> Result<(), UpdateError> {
     let expected = render(paths)?;
     let mut drifted = Vec::new();
-    for (path, contents) in &expected {
+    // The expected file set is a hash map; sort it so the drift report lists
+    // files in a stable path order.
+    let mut expected_files = expected.iter().collect::<Vec<_>>();
+    expected_files.sort_by(|left, right| left.0.cmp(right.0));
+    for (path, contents) in expected_files {
         match std::fs::read(path) {
             Ok(actual) if actual == *contents => {}
             Ok(_) => drifted.push(format!("{} differs", path.display())),
@@ -124,9 +128,12 @@ pub fn apply_snapshots(
     js: String,
 ) -> Result<(), UpdateError> {
     let entries = plan_outputs(paths, browser, js)?;
-    let entries: Vec<(PathBuf, Vec<u8>)> = entries.into_iter().collect();
+    let mut entries: Vec<(PathBuf, Vec<u8>)> = entries.into_iter().collect();
+    // The output set is a hash map; sort it so staging (and any rollback)
+    // visits the destinations in a stable path order.
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
     output::validate_distinct_destinations(entries.iter().map(|(path, _)| path))?;
-    let expected: BTreeMap<PathBuf, Vec<u8>> = entries.iter().cloned().collect();
+    let expected: FxHashMap<PathBuf, Vec<u8>> = entries.iter().cloned().collect();
     let generated_directory = paths.generated_directory.clone();
     output::replace_files_transactionally(&entries)?;
     prune_stale_files(&generated_directory, &expected)
@@ -137,7 +144,7 @@ fn plan_outputs(
     paths: &CodegenPaths,
     browser: String,
     js: String,
-) -> Result<BTreeMap<PathBuf, Vec<u8>>, UpdateError> {
+) -> Result<FxHashMap<PathBuf, Vec<u8>>, UpdateError> {
     let browser = normalize_lf(browser);
     let js = normalize_lf(js);
     let browser_protocol: parser::Protocol =
@@ -152,7 +159,7 @@ fn plan_outputs(
         })?;
     let generated = generator::generate_files(&[browser_protocol, js_protocol])?;
 
-    let mut entries = BTreeMap::new();
+    let mut entries = FxHashMap::default();
     entries.insert(paths.browser_json.clone(), browser.into_bytes());
     entries.insert(paths.js_json.clone(), js.into_bytes());
     for (name, contents) in generated {
@@ -171,7 +178,7 @@ fn normalize_lf(value: String) -> String {
 /// Generated files present on disk that the current generator no longer emits.
 fn stale_files(
     paths: &CodegenPaths,
-    expected: &BTreeMap<PathBuf, Vec<u8>>,
+    expected: &FxHashMap<PathBuf, Vec<u8>>,
 ) -> Result<Vec<PathBuf>, UpdateError> {
     let directory = paths.generated_directory();
     let entries = match std::fs::read_dir(directory) {
@@ -213,7 +220,7 @@ fn stale_files(
 
 fn prune_stale_files(
     directory: &Path,
-    expected: &BTreeMap<PathBuf, Vec<u8>>,
+    expected: &FxHashMap<PathBuf, Vec<u8>>,
 ) -> Result<(), UpdateError> {
     let paths = CodegenPaths {
         browser_json: PathBuf::new(),
@@ -278,7 +285,7 @@ mod tests {
     ) -> Result<(), UpdateError>
     where
         Format:
-            FnOnce(BTreeMap<PathBuf, Vec<u8>>) -> Result<BTreeMap<PathBuf, Vec<u8>>, OutputError>,
+            FnOnce(FxHashMap<PathBuf, Vec<u8>>) -> Result<FxHashMap<PathBuf, Vec<u8>>, OutputError>,
         Transaction: FnOnce(&[(PathBuf, Vec<u8>)]) -> Result<(), OutputError>,
     {
         let entries: Vec<(PathBuf, Vec<u8>)> = format(plan_outputs(paths, browser, js)?)?

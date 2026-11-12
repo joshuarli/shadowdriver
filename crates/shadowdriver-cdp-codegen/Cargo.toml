@@ -21,6 +21,7 @@ heck = "0.5"
 thiserror = "2"
 tempfile = "=3.27.0"
 fs2 = "=0.4.3"
+rustc-hash = "2"
 
 [dev-dependencies]
 deser-value = { version = "0.10", default-features = false }

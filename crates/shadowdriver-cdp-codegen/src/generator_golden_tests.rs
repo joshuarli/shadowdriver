@@ -1,8 +1,8 @@
 use crate::{generator, parser::Protocol};
-use std::collections::BTreeMap;
+use rustc_hash::FxHashMap;
 use std::path::PathBuf;
 
-fn generated_output() -> BTreeMap<String, String> {
+fn generated_output() -> FxHashMap<String, String> {
     let protocol: Protocol =
         deser_json::from_str(include_str!("../tests/fixtures/mini_protocol.json")).unwrap();
     generator::generate_files(&[protocol]).expect("fixture must generate")
@@ -12,8 +12,8 @@ fn golden_directory() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/goldens/mini_protocol")
 }
 
-fn golden_files() -> BTreeMap<String, String> {
-    let mut files = BTreeMap::new();
+fn golden_files() -> FxHashMap<String, String> {
+    let mut files = FxHashMap::default();
     for entry in std::fs::read_dir(golden_directory()).expect("golden directory must exist") {
         let entry = entry.unwrap();
         if !entry.path().is_file() {
@@ -26,11 +26,19 @@ fn golden_files() -> BTreeMap<String, String> {
     files
 }
 
-fn assert_complete_golden(generated: &BTreeMap<String, String>) {
+/// The file names in sorted order: both sides are hash maps, so their
+/// iteration order is unspecified and every set comparison has to sort first.
+fn sorted_names(files: &FxHashMap<String, String>) -> Vec<&String> {
+    let mut names = files.keys().collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+fn assert_complete_golden(generated: &FxHashMap<String, String>) {
     let expected = golden_files();
     assert_eq!(
-        generated.keys().collect::<Vec<_>>(),
-        expected.keys().collect::<Vec<_>>(),
+        sorted_names(generated),
+        sorted_names(&expected),
         "generated file set differed from the golden file set"
     );
     for (name, expected_contents) in &expected {
@@ -57,10 +65,7 @@ fn generated_file_set_is_rejected_when_a_file_is_missing() {
     generated.remove("mod.rs").expect("the fixture has a root");
 
     let expected = golden_files();
-    assert_ne!(
-        generated.keys().collect::<Vec<_>>(),
-        expected.keys().collect::<Vec<_>>()
-    );
+    assert_ne!(sorted_names(&generated), sorted_names(&expected));
 }
 
 /// Rewrite the golden file set from the current emitter.
