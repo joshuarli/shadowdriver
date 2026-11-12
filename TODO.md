@@ -1,5 +1,14 @@
 Prefix: SHD
-Next: 30
+Next: 31
+
+### SHD-30 · P2 · `grab verify` fails pages with "Inspected target navigated or closed" under host load
+
+- **Area:** Concurrency
+- **Where:** `grab/src/grab/verify.py:429`, `grab/src/grab/verify.py:435`
+- **Problem:** On a loaded Linux host (load average about 12), `grab verify` of a freshly written mirror fails its first page with `offline_load: chromium protocol error -32000: Inspected target navigated or closed`. It failed 8 of 8 and then about 1 in 3 over the same minutes, including when run standalone on a saved mirror with no bctl involved. Every crawl that bctl runs ends in `grab verify`, so bctl's `runs` suite and real grab runs fail verification on a busy host though the mirror is complete. Seen with Helium 0.20.3.1 as `SHADOWDRIVER_CHROMIUM_BINARY`; unproven whether other Chromium builds hit it.
+- **Recommendation:** Find which replay step issues a CDP command after the replay target navigates (likely a preload or hook racing the initial navigation in `pool.render`), and make that step wait for the committed document or retry once on -32000 for the same document. Add a regression that renders under induced CPU contention.
+- **Fix with:** `root-cause`
+- **Effort:** M (days)
 
 All findings below were fixed on 2026-11-12. Descriptions and recommendations
 record the original review; regression coverage lives alongside each component.
