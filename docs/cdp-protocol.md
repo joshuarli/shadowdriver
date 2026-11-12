@@ -69,16 +69,29 @@ cargo run -p shadowdriver-cdp-codegen -- generate
 # Verify the committed tree without writing to it.
 cargo run -p shadowdriver-cdp-codegen -- check
 
-# Maintainer-only: move to a new upstream commit, then update
-# `PROTOCOL_REVISION` in `crates/shadowdriver-cdp-codegen/src/snapshot.rs` and
-# re-record digests with `shasum -a 256 browser_protocol.json js_protocol.json`.
+# Maintainer-only: publish snapshots and bindings from a new upstream commit.
 cargo run -p shadowdriver-cdp-codegen -- update <immutable-commit>
 ```
 
-After `update`, verify the digests:
+After `update`, set `PROTOCOL_REVISION` in
+`crates/shadowdriver-cdp-codegen/src/snapshot.rs` and this guide's provenance
+revision to the new immutable commit. Re-record and verify snapshot digests:
 
 ```console
-cd crates/shadowdriver-cdp-codegen/protocol && shasum -a 256 -c SHA256SUMS
+cd crates/shadowdriver-cdp-codegen/protocol
+shasum -a 256 browser_protocol.json js_protocol.json > SHA256SUMS
+shasum -a 256 -c SHA256SUMS
+```
+
+From the repository root, regenerate again after editing the revision constant
+so the emitted Rust provenance matches the new snapshots. Refresh the
+TypeScript contracts from those same snapshots, then check both outputs:
+
+```console
+cargo run -p shadowdriver-cdp-codegen -- generate
+pnpm --dir ts run protocol:generate
+cargo run -p shadowdriver-cdp-codegen -- check
+pnpm --dir ts run protocol:check
 ```
 
 ## Generated layout

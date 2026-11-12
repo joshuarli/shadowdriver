@@ -12,16 +12,19 @@ rewriters in `src/asset/` map resource references into the mirror. Crawl keys
 omit URL fragments; rewritten references retain them so in-page destinations
 continue to work.
 
-Each site uses `_grab/state.db` for its queues and capture manifest. Pending
-rows remain durable until their worker reaches a terminal state. Completion
-and manifest publication share a transaction, and opening older state repairs
+Each site uses `_grab/state.db` for its queues and capture manifest. Opening
+state currently reads pending rows into memory and deletes their durable rows
+before the Cloner requeues them. An interruption in that interval loses pending
+work (SHD-19 in [TODO.md](../../TODO.md); see the proposed
+[resume contract](../../docs/rfc/SHD-19-durable-resume.md)). Completion and
+manifest publication share a transaction, and opening older state repairs
 missing manifest rows for completed resources. Narrow update rejections retain
 the prior completed page state so a later wider update can admit it. A
 version 1 database upgrades to version 2 in one transaction. Existing browser
 sessions receive `identity_mode = 'emulated'`, and all crawl and audit rows are
 preserved. A crawl removes and recreates other unsupported versions. The
 finalization pass rewrites known references and writes
-`integrity.json`. `status`, `explain`, and `diff` read the
+`_grab/diagnostics/integrity.json`. `status`, `explain`, and `diff` read the
 persistent capture state.
 
 `verify` upgrades version 1 state and rejects other unsupported versions

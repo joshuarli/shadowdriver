@@ -40,8 +40,11 @@ fn main() -> Result<(), Box<dyn Error>> {
 ## Python applications (default)
 
 The default `grab` and `ig` commands are the Python applications in `grab/`
-and `ig/`. They require Python 3.15 or newer, `uv`, and Chromium. Run
-`make install` to install dependencies and place the `grab`, `ig`,
+and `ig/`. They require Python 3.15 or newer, `uv`, and Chromium. Installing
+from this checkout also builds the Rust extension and installs the TypeScript
+prototypes; use the Rust, Node.js, and pnpm versions in the
+[development guide](docs/development.md). Run `make install` to install
+dependencies and place the `grab`, `ig`,
 `grab-ts`, and `ig-ts` commands under `~/.local/bin` (`-ts` are the
 TypeScript prototypes). Set `PREFIX` to change the install prefix, or
 `BIN_DIR` to choose another command directory. Add that directory to `PATH`
@@ -75,6 +78,7 @@ await browser.close();
 Save the example as `example.mjs` in `ts/` and run it with:
 
 ```sh
+pnpm --dir ts install --frozen-lockfile
 pnpm --dir ts run build
 node ts/example.mjs
 ```

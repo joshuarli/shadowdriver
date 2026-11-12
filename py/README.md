@@ -129,14 +129,14 @@ await tab.ready(timeout=20.0)
 ```
 
 Readiness includes document completion and finite activity observed by
-shadowdriver's document-start instrumentation; a timeout returns control with
-best-effort semantics.
+shadowdriver's document-start instrumentation. `ready()` and complete
+navigation raise `ProtocolError` when their readiness deadline expires.
 
 For external screenshot or debugging tools, `chromium_startup_environment()`
 returns a `ChromiumStartupEnvironment` holding shadowdriver's resolved
 Chromium binary, isolated `profile_dir`, DevTools port, uBlock/extension
 paths, and exact argument list. Its default includes the cached uBlock Origin
-extension and `--use-mock-keychain`. The same object is accepted by
+extension; macOS launches also use `--use-mock-keychain`. The same object is accepted by
 `ChromiumBackendOptions.startup_environment`; see
 [Pooled rendering with typed capture](#pooled-rendering-with-typed-capture).
 
@@ -195,6 +195,11 @@ result = await tab.command(
     {"url": "https://example.com"},
 )
 ```
+
+`Browser.command()` and `Tab.command()` currently validate but ignore their
+`timeout` argument: raw commands use a fixed 60-second transport budget,
+including when the Python default is 30 seconds. This is tracked as SHD-26
+in [TODO.md](../TODO.md).
 
 ## Event handlers
 
@@ -440,6 +445,11 @@ result = await pool.render("https://example.com", policy=policy)
 diagnostics. Hook order affects the hash because hooks run in that order.
 `NetworkAccessPolicy` controls allowed origins and blocked URL prefixes.
 
+Cancelling the Python await currently leaves its native render running or
+waiting for pool capacity. It can perform browser work after the Python task
+has ended; cancellation propagation is tracked as SHD-24 in
+[TODO.md](../TODO.md).
+
 ### Render evidence
 
 Every successful render returns a `RenderResult`:
@@ -498,12 +508,12 @@ stats = await pool.chromium_stats()  # None when there is no browser to report o
 live = await pool.chromium_live_stats()  # process, tab, and CDP counters
 
 await pool.terminate()  # graceful, bounded
-pool.force_terminate()  # synchronous, signal-handler safe
+pool.force_terminate()  # synchronous process cleanup
 ```
 
-`force_terminate()` is deliberately synchronous and does not await anything:
-it is meant to be called from a signal handler or an `except` block while the
-event loop is unavailable. `terminate()` remains the async, graceful
+`force_terminate()` is synchronous and intended for Python signal callbacks or
+an `except` block when the event loop is unavailable. It performs filesystem
+and process work synchronously. `terminate()` remains the async, graceful
 counterpart.
 
 Duration fields such as `settle` and `render_timeout` use seconds. List-valued

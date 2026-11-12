@@ -31,4 +31,3 @@ Headless Chromium automation for Rust, Python, and Node.js TypeScript callers, d
 - Instagram archiving: [IG (Python, default)](ig/README.md); [IG-TS prototype](ig-ts/README.md).
 - Historical CDP concurrency investigation: [performance report](docs/cdp-performance.md).
 - Linux first-class platform campaign: [campaign](docs/CAMPAIGN-LINUX.md).
-- Child target setup RFC: [SHD-15](docs/rfc/SHD-15-child-target-setup.md).

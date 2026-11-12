@@ -10,7 +10,8 @@ CDP. Node.js 26 and Chromium are required at runtime.
 
 ## Setup
 
-Install pnpm 12.15.0 and Chromium. Run `make install` from the repository root
+Install Chromium and the Node.js and pnpm versions in [package.json](package.json).
+Run `make install` from the repository root
 to install dependencies in all packages and place the `ig-ts` and `grab-ts`
 prototype shims under `~/.local/bin` alongside the default Python `ig` and
 `grab` commands. Set `PREFIX` to change the install prefix, or `BIN_DIR`
@@ -154,10 +155,13 @@ materializes referenced media using hard links where possible, generates
 Saved collections use `<username>-saved` keys. Posts sort by their original
 shortcode timestamp, with caption date fallback. Modal and standalone pages
 emit video elements for video media. Existing thumbnails are reused. Media
-pruning requires a nonempty archive with every referenced source present. An
-empty or partial database does not justify deleting old media. Stale data, post
-pages, and thumbnails are removed from the current reference set even when a
-media source is missing.
+pruning runs only when at least one collection has renderable posts and every
+referenced media source is a nonempty file. It is skipped when the renderable
+archive is empty or a referenced source is missing. These checks do not prove
+that the database describes every archived file: pruning can delete standalone
+`get-post` media whose post/media rows have no collection membership (SHD-21 in
+[TODO.md](../TODO.md)). Stale data, post pages, and thumbnails are removed from
+the current reference set even when a media source is missing.
 
 `pnpm serve [port]` serves `site/` on `127.0.0.1`, including extensionless
 HTML and video byte ranges. Open the HTTP URL so profile JSON can be fetched;

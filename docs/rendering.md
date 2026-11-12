@@ -135,6 +135,18 @@ observation. Consumers may also block an explicit HTTP(S) URL prefix while
 leaving its origin otherwise permitted. `data:` and `blob:` URLs are not
 network egress and remain outside that control.
 
+Required setup failures on a live child target fail the render and attempt to
+close the target. Setup errors for a target or session that has already disappeared are
+ignored because it can make no further requests. Rust collects child setup
+tasks and their first error before returning a render result; TypeScript
+tracks the same work through `Tab._childrenReady()`.
+
+For paused non-service-worker targets, setup finishes before Shadowdriver sends
+the resume command. Paused service workers need a different sequence: install
+any required request interception first, then queue runtime, network, and
+identity setup and resume startup while awaiting that setup. Chromium can
+otherwise defer the command responses until startup resumes.
+
 ## Readiness and diagnostics
 
 Readiness is stable when finite work is empty and the page has reached the

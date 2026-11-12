@@ -26,12 +26,21 @@ Use `ig --help` and `ig <command> --help` for all commands and options. Common o
 
 `ig get-post SHORTID` or `ig get-post URL` downloads one post through the direct-page debug path. `ig get-following @username` prints a cached list or fetches it; `--refresh` fetches again. `ig follow @username` follows an account. `ig import-db PATH` imports data from another database. `ig info` summarizes the archive, and `ig remove --dry-run @username` previews removing one profile's membership and files. Add `--saved` to `remove` to target saved-post membership.
 
+Successful direct-page downloads, including profile-download fallbacks, have
+a 1-in-20 chance of attempting to click a visible Like button in the logged-in
+account.
+
 ## Data and output
 
 The database is `ig/instagram.db`. Downloads default to `ig/site/images/`; `ig build` writes the static site under `ig/site/`. `make site` builds the site and serves it on `127.0.0.1:8080` (override the port with `PORT`). Run `ig` from any directory; paths stay contained to `ig/`.
+
+Build currently prunes media using collection membership. It can delete a
+standalone `get-post` download even while its post/media rows remain in SQLite;
+see [archive-site limitations](docs/archive-site.md) and SHD-21 in
+[TODO.md](../TODO.md).
 
 The browser uses a persistent, isolated Shadowdriver profile. Run `ig doctor` to inspect its location and `ig kill` to stop the managed browser.
 
 ## License
 
-This repository does not include a license file.
+The project uses the repository's [MIT license](../LICENSE).

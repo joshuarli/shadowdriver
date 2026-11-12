@@ -10,7 +10,7 @@ source checkout, not a published package.
 
 ## Requirements
 
-- Node.js 26 and pnpm 12.15.0.
+- Node.js and pnpm versions declared in [package.json](package.json).
 - A Chromium based browser. Set `SHADOWDRIVER_CHROMIUM_BINARY` or use
   `--binary` if it is not in a standard location.
 - The local `ts/` SDK package linked as `shadowdriver`.
@@ -40,7 +40,7 @@ under a subdirectory named for its host, such as `$HOME/.grab/example.com`.
 Each site directory contains mirrored files and `_grab/state.db` for crawl
 state. `--update`, `--full-update`, and `--retry-failed` require persistent
 state. The final integrity report is written to
-`integrity.json`.
+`_grab/diagnostics/integrity.json`.
 
 Use `--update` to re-render captured pages, `--full-update` with `--update` to
 also refresh existing assets. Persistent runs retry failures below the
@@ -73,6 +73,10 @@ excluded from crawler requests; page scripts and browser preloads may still
 request disallowed URLs. Robots and sitemap response bodies have byte limits.
 Saved HTML removes scripts and event-handler attributes and neutralizes unsafe
 JavaScript URLs.
+
+Two shared state defects remain: opening a database can lose pending work
+before it is restored, and WebP recovery can substitute an independent image
+and delete the original. See SHD-19 and SHD-20 in [TODO.md](../TODO.md).
 
 ## Investigations
 

@@ -9,13 +9,13 @@ The `py/` package exposes the Rust session and pool APIs through PyO3. Its
 public package and Python 3.15 setup are described in the
 [Python SDK guide](../py/README.md).
 
-Every async PyO3 entry point wraps its body in `relay_wakes` (`py/src/wake.rs`).
+Async PyO3 entry points use `relay_wakes` (`py/src/wake.rs`).
 PyO3's asyncio waker takes the GIL, and the async primitives under the runtime
 wake tasks while holding their own locks. If a waker ran directly on a runtime
 thread, that thread could hold such a lock while it waited for the GIL, and the
 event-loop thread would hold the GIL while it waited for that lock. The two
-threads would deadlock. `relay_wakes` passes each wake to a dedicated thread so
-that no lock is held while a waker waits for the GIL.
+threads would deadlock. `relay_wakes` passes wakes to a dedicated thread,
+keeping Python's GIL acquisition off the runtime thread that holds the lock.
 
 The `ts/` package implements the browser, tab, and pooled-render APIs in
 Node.js. It speaks CDP over WebSockets and starts Chromium through Node's
@@ -50,12 +50,14 @@ worker without blocking.
 The TypeScript pool waits for its scoped browser and tab cleanup before a
 cancelled render settles.
 
-If a connection dies, the pool first reconnects to the same browser process.
+If a connection dies, the Rust pool first reconnects to the same browser process.
 Only a real process replacement advances the browser generation and causes the
 pool to capture new process provenance. A pool attached through `control_url`
 never searches for or launches a replacement: a failed reconnect returns
 `BrowserCrashed` naming the dead browser and its control URL. Browser statistics
-remain available for evaluating future lifecycle changes.
+remain available for evaluating future lifecycle changes. The TypeScript
+recovery path still falls back to managed acquisition after an external
+reconnect fails; its current limits are described in [TypeScript](typescript.md).
 
 ## Typed CDP boundary
 

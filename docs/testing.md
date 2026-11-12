@@ -68,7 +68,7 @@ Chromium processes.
 
 ## Browser tests
 
-Install Node.js 26 and pnpm 12.15.0 first. Run
+Install the Node.js and pnpm versions in [the SDK manifest](../ts/package.json). Run
 `pnpm --dir ts run test:browser` or `pnpm --dir grab-ts run test:browser` from the
 repository root. These suites use local Chromium, disposable profiles, and
 local HTTP servers. Set `SHADOWDRIVER_CHROMIUM_BINARY` to select their
