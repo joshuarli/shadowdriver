@@ -839,3 +839,27 @@ def test_sync_post_pages_writes_extensionless_paths_and_removes_stale(tmp_path):
     assert site_builder.sync_post_pages(by_user, out=out) == (1, 1)
     assert (out / "p" / "POST1").exists()
     assert not stale.exists()
+
+
+def test_build_retains_standalone_media_outside_collections(tmp_path, monkeypatch):
+    from instagram.db import init_db
+    db_path = tmp_path / "archive.db"
+    db = init_db(db_path)
+    db.executescript("""
+        INSERT INTO post(shortid,username,caption,post_type,scraped_at) VALUES
+          ('POST1','alice','caption','image',1),('SOLO1','bob','standalone','image',1);
+        INSERT INTO media(shortid,idx,url) VALUES
+          ('POST1',0,'https://cdn/post.jpg'),('SOLO1',0,'https://cdn/solo.jpg');
+        INSERT INTO profile_post(username,saved,shortid,seen_at,seq) VALUES('alice',0,'POST1',1,0);
+    """)
+    db.commit()
+    out = tmp_path / "site"
+    paths = [out / "images/by-profile/alice/POST1.jpg", out / "images/by-profile/bob/SOLO1.jpg", out / "images/SO/SOLO1.jpg"]
+    for path in paths:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"image")
+    monkeypatch.setattr(site_builder, "sync_thumbnails", lambda *args, **kwargs: (0, 0, 0, 0))
+    site_builder.build(db_path=db_path, media_dir=out / "images", out=out, verbose=False)
+    assert all(path.read_bytes() == b"image" for path in paths)
+    assert db.execute("SELECT COUNT(*) FROM media WHERE shortid='SOLO1'").fetchone()[0] == 1
+    db.close()

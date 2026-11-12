@@ -579,7 +579,7 @@ def _clean_legacy_sharded_images(out: Path = OUT) -> int:
     return removed
 
 
-def sync_media(by_user: dict[str, list[dict[str, Any]]], out: Path = OUT) -> tuple[int, int, int]:
+def sync_media(by_user: dict[str, list[dict[str, Any]]], out: Path = OUT, *, prune: bool = True) -> tuple[int, int, int]:
     copied = 0
     missing = 0
     expected: set[Path] = set()
@@ -632,7 +632,7 @@ def sync_media(by_user: dict[str, list[dict[str, Any]]], out: Path = OUT) -> tup
     # deliberate: they may be the only recoverable copy of an old download.
     removed = 0
     base = _site_output_directory(out, Path("images") / "by-profile")
-    if missing == 0 and base.exists():
+    if prune and missing == 0 and base.exists():
         for profile_dir in list(base.iterdir()):
             if not profile_dir.is_dir() or profile_dir.is_symlink():
                 try:
@@ -671,7 +671,7 @@ def sync_media(by_user: dict[str, list[dict[str, Any]]], out: Path = OUT) -> tup
     # Purging legacy shards is safe only after every referenced destination was
     # materialized.  If even one source is missing, leave all old shards in
     # place so a retry can recover the remaining files.
-    if missing == 0:
+    if prune and missing == 0:
         legacy_removed = _clean_legacy_sharded_images(out)
         removed += legacy_removed
 
@@ -1041,7 +1041,10 @@ def build(
 
     if verbose:
         print("Syncing media...", flush=True)
-    media_copied, media_removed, media_missing = sync_media(by_user, out=out)
+    represented = {(post["shortid"], scope) for scope, posts in by_user.items() for post in posts}
+    with sqlite3.connect(db_path) as con:
+        durable = set(con.execute("SELECT DISTINCT m.shortid,p.username FROM media m JOIN post p ON p.shortid=m.shortid"))
+    media_copied, media_removed, media_missing = sync_media(by_user, out=out, prune=durable <= represented)
     if verbose:
         print(f"  {media_copied} copied, {media_removed} removed, {media_missing} missing", flush=True)
 

@@ -39,13 +39,11 @@ Use the defaults first. Browser rendering and target-site rate limits often cons
 
 Grab follows in-scope links, can seed pages from sitemaps, and can respect `robots.txt` when `--robots` is set. The rewriter removes ordinary script elements, event-handler attributes, and unsafe JavaScript URLs. The built-in finalization may replace referenced JPEG or PNG files with smaller WebP files and writes an integrity report to `_grab/diagnostics/integrity.json`.
 
-Use `--update` to re-render previously captured HTML pages and discover new links. Existing assets are reused when present. Add `--full-update` to fetch existing assets again. Update scheduling retains unreferenced pages and assets; the finalization defect below can violate that retention contract.
+Use `--update` to re-render previously captured HTML pages and discover new links. Existing assets are reused when present. Add `--full-update` to fetch existing assets again. Update scheduling retains unreferenced pages and assets.
 
-Known defects are tracked in [TODO.md](../TODO.md): resume can lose pending
-work during open (SHD-19), WebP recovery can substitute an unrelated image and
-delete the original (SHD-20), and page-manifest gaps can hide missing files
-from integrity reports (SHD-22). The Python sanitizer also retains iframe
-`srcdoc`, including nested scripts (SHD-23).
+Pending work remains durable during resume, and page completion commits with
+its manifest. Finalization preserves originals when conversion ownership is
+unproven. The sanitizer removes iframe `srcdoc`, including nested scripts.
 
 Useful limits and controls include `--max-pages`, `--max-depth`, `--max-runtime`, `--single`, `--subdomains`, `--no-sitemap`, `--no-scroll`, `--cookies FILE`, and `--timeout SECS`. Scrolling is on by default. See [the CLI guide](docs/cli.md) for their semantics and the full command list.
 

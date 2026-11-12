@@ -483,7 +483,7 @@ export class Cloner {
     }
     if (this.#seenPages.has(normalized) || this.#seenAssets.has(normalized)) { decision(false, "duplicate"); return false; }
     if (this.#cfg.maxPages > 0 && this.#seenPages.size >= this.#cfg.maxPages) { decision(false, "max-pages"); return false; }
-    if (!this.#state.offerPage(normalized, canonical.href, depth, referer, discoverySource)) { decision(false, "duplicate"); return false; }
+    if (discoverySource !== "resume" && !this.#state.offerPage(normalized, canonical.href, depth, referer, discoverySource)) { decision(false, "duplicate"); return false; }
     this.#seenPages.add(normalized);
     this.#pushPage({ url: canonical, depth, retries: 0, browserRetries: 0, rateLimitRetries: 0 });
     this.#outstanding += 1;
@@ -526,7 +526,7 @@ export class Cloner {
       decision(true, "queued");
       return true;
     }
-    if (!this.#state.offerAssetUrl(assetKey, canonical.href, referer, discoverySource)) { decision(false, "duplicate"); return false; }
+    if (discoverySource !== "resume" && !this.#state.offerAssetUrl(assetKey, canonical.href, referer, discoverySource)) { decision(false, "duplicate"); return false; }
     this.#seenAssets.add(assetKey);
     const original = original_image(parsed);
     const fallback = original === null ? undefined : new URL(canonicalize(original, this.#cfg.sortQuery, this.#cfg.stripWww).toString());
@@ -1023,10 +1023,7 @@ export class Cloner {
     const canonical = new URL(parsed.toString());
     const normalized = key(parsed);
     if (["visited", "not_found", "skipped"].includes(this.#state.pageStatus(normalized) ?? "")) return;
-    if (this.#cfg.maxPages > 0) {
-      this.#offerPage(canonical, depth, referer, "resume");
-      return;
-    }
+    if (this.#cfg.maxPages > 0 && this.#seenPages.size >= this.#cfg.maxPages) return;
     if (!this.#pageInScope(parsed)) {
       this.#state.recordDiscovery({ kind: "page", key: normalized, url: canonical.href, depth, source: "resume", sourceUrl: "", accepted: false, reason: "out-of-scope" });
       this.#state.markPageSkipped(normalized, canonical.href, "out-of-scope", "outside configured page scope");

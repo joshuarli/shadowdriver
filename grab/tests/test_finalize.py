@@ -316,7 +316,7 @@ def test_mislabeled_webp_is_normalized_without_reencoding(tmp_path: Path) -> Non
     assert seen.asset_local_path(_PHOTO_KEY) == f"{_PHOTO_DIR}/photo.webp"
 
 
-def test_interrupted_reference_rewrite_converges_to_the_existing_webp_manifest_path(tmp_path: Path) -> None:
+def test_unproven_webp_does_not_take_ownership_of_original(tmp_path: Path) -> None:
     seen = tracked_mirror(tmp_path)
     source = (tmp_path / _PHOTO_DIR / "photo.jpg").read_bytes()
     result = webp.encode_webp(source)
@@ -326,10 +326,10 @@ def test_interrupted_reference_rewrite_converges_to_the_existing_webp_manifest_p
         path.write_text(text(path).replace("photo.jpg", "photo.webp"), encoding="utf-8")
 
     summary = finalize.run(tmp_path, seen)
-    assert summary.images_converted == 1
-    assert summary.integrity_clean
-    assert not (tmp_path / _PHOTO_DIR / "photo.jpg").exists()
-    assert seen.asset_local_path(_PHOTO_KEY) == f"{_PHOTO_DIR}/photo.webp"
+    assert summary.images_converted == 0
+    assert not summary.integrity_clean
+    assert (tmp_path / _PHOTO_DIR / "photo.jpg").read_bytes() == source
+    assert seen.asset_local_path(_PHOTO_KEY) == f"{_PHOTO_DIR}/photo.jpg"
 
 
 def test_finalization_rewrites_exact_local_references_and_is_idempotent(tmp_path: Path) -> None:
@@ -560,3 +560,20 @@ def test_failed_summary_records_the_infrastructure_error() -> None:
     assert finalize.FinalizationSummary().percent_saved() == 0.0
     saved = finalize.FinalizationSummary(bytes_before=4, bytes_saved=1)
     assert saved.percent_saved() == 25.0
+
+
+def test_independent_webp_cannot_replace_same_basename_png(tmp_path: Path) -> None:
+    original = noise_png()
+    seen = tracked_mirror(tmp_path, name="photo.png", content_type="image/png", payload=original)
+    independent = solid_webp()
+    (tmp_path / _PHOTO_DIR / "photo.webp").write_bytes(independent)
+    other = "https://cdn.test/photo.webp"
+    seen.offer_asset_url(other, other, "", "html")
+    seen.mark_asset_done_meta(other, ResourceMeta(local_path=f"{_PHOTO_DIR}/photo.webp", content_type="image/webp"))
+    for path in (tmp_path / "index.html", tmp_path / _PHOTO_DIR / "style.css"):
+        path.write_text(text(path).replace("photo.png", "photo.webp"))
+    summary = finalize.run(tmp_path, seen)
+    assert summary.integrity_clean
+    assert (tmp_path / _PHOTO_DIR / "photo.png").read_bytes() == original
+    assert (tmp_path / _PHOTO_DIR / "photo.webp").read_bytes() == independent
+    assert seen.asset_local_path(_PHOTO_KEY) == f"{_PHOTO_DIR}/photo.png"

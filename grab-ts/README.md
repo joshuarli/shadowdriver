@@ -74,9 +74,8 @@ request disallowed URLs. Robots and sitemap response bodies have byte limits.
 Saved HTML removes scripts and event-handler attributes and neutralizes unsafe
 JavaScript URLs.
 
-Two shared state defects remain: opening a database can lose pending work
-before it is restored, and WebP recovery can substitute an independent image
-and delete the original. See SHD-19 and SHD-20 in [TODO.md](../TODO.md).
+Pending work remains in SQLite until processing finishes. Finalization keeps
+original images when a same-basename WebP has no conversion ownership evidence.
 
 ## Investigations
 

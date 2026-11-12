@@ -254,6 +254,8 @@ class Inner:
         "cfg",
         "dl",
         "enqueued",
+        "admitted_pages",
+        "admitted_assets",
         "events",
         "interaction",
         "out_root",
@@ -331,6 +333,8 @@ class Inner:
         self.seen = Seen(cfg.max_attempts)
         self.stats = Stats()
         self.enqueued = 0
+        self.admitted_pages: set[str] = set()
+        self.admitted_assets: set[str] = set()
         self.seen_content: dict[str, Path] = {}
         self.asset_fallbacks: dict[str, urlx.Url] = {}
         self.page_queue: WorkQueue[PageItem] = WorkQueue(max(cfg.workers, 1) * 8)
@@ -659,53 +663,10 @@ class Cloner:
 
         # Re-enqueue pages that were offered but not yet visited.
         if c.cfg.resume and not c.cfg.refresh:
-            if c.cfg.max_pages == 0:
-                entries = [
-                    PageResumeEntry(
-                        url=str(urlx.canonicalize(u, c.cfg.sort_query, c.cfg.strip_www)),
-                        depth=entry.depth,
-                        referer=entry.referer,
-                    )
-                    for entry in loaded.unseen
-                    for u in (_try_parse(entry.url),)
-                    if u is not None
-                    and not c.seen.is_visited(
-                        urlx.key(urlx.canonicalize(u, c.cfg.sort_query, c.cfg.strip_www))
-                    )
-                ]
-                try:
-                    restored = c.seen.restore_pages(entries)
-                except Exception as error:
-                    _log.warning("resume: bulk page restore failed, falling back: %s", error)
-                    for entry in loaded.unseen:
-                        u = _try_parse(entry.url)
-                        if u is None:
-                            continue
-                        enqueue_page(
-                            c,
-                            urlx.canonicalize(u, c.cfg.sort_query, c.cfg.strip_www),
-                            entry.depth,
-                            entry.referer,
-                            "resume",
-                        )
-                else:
-                    for entry in restored:
-                        u = _try_parse(entry.url)
-                        if u is None:
-                            continue
-                        enqueue_restored_page(c, u, entry.depth)
-            else:
-                for entry in loaded.unseen:
-                    u = _try_parse(entry.url)
-                    if u is None:
-                        continue
-                    enqueue_page(
-                        c,
-                        urlx.canonicalize(u, c.cfg.sort_query, c.cfg.strip_www),
-                        entry.depth,
-                        entry.referer,
-                        "resume",
-                    )
+            for entry in loaded.unseen:
+                u = _try_parse(entry.url)
+                if u is not None:
+                    enqueue_restored_page(c, urlx.canonicalize(u, c.cfg.sort_query, c.cfg.strip_www), entry.depth)
             # Re-enqueue failed pages.
             for _, url_str in c.seen.failed_entries():
                 u = _try_parse(url_str)
@@ -715,9 +676,6 @@ class Cloner:
                     c, urlx.canonicalize(u, c.cfg.sort_query, c.cfg.strip_www), 0, "", "retry"
                 )
 
-        # Re-enqueue assets that were seen but not yet processed. open() has
-        # already deleted them from the DB, so they must be enqueued here or
-        # they are permanently lost.
         asset_unseen_count = 0
         if c.cfg.resume and not c.cfg.refresh:
             for asset in loaded.assets_unseen:
@@ -725,7 +683,7 @@ class Cloner:
                 if u is None:
                     continue
                 enqueue_asset(
-                    c, urlx.canonicalize(u, c.cfg.sort_query, c.cfg.strip_www), asset.referer, "resume"
+                    c, urlx.canonicalize(u, c.cfg.sort_query, c.cfg.strip_www), asset.referer, "resume", pending=True
                 )
                 asset_unseen_count += 1
             asset_failed_count = 0
@@ -755,6 +713,7 @@ class Cloner:
                     urlx.canonicalize(u, c.cfg.sort_query, c.cfg.strip_www),
                     asset.referer,
                     "retry-failed",
+                    pending=True,
                 )
                 asset_unseen_count += 1
             for url_str, referer in c.seen.asset_failed_entries():
@@ -766,6 +725,7 @@ class Cloner:
                     urlx.canonicalize(u, c.cfg.sort_query, c.cfg.strip_www),
                     referer,
                     "retry-failed",
+                    pending=True,
                 )
                 asset_unseen_count += 1
             if asset_unseen_count > 0:
@@ -3408,6 +3368,12 @@ def enqueue_restored_page(c: Inner, u: urlx.Url, depth: int) -> None:
         )
         c.seen.mark_page_skipped(urlx.key(u), str(u), "out-of-scope", "outside configured page scope")
         return
+    key = urlx.key(u)
+    if key in c.admitted_pages or c.seen.is_visited(key):
+        return
+    if c.cfg.max_pages > 0 and c.enqueued >= c.cfg.max_pages:
+        return
+    c.admitted_pages.add(key)
     c.wg.add(1)
     c.enqueued += 1
     item = PageItem(u=u, depth=depth)
@@ -3478,6 +3444,7 @@ def enqueue_page_with_source(
             "page", key, str(u), depth, discovery_source, source_url, False, "duplicate"
         )
         return False
+    c.admitted_pages.add(key)
     c.enqueued += 1
     c.wg.add(1)
     item = PageItem(u=u, depth=depth)
@@ -3543,9 +3510,9 @@ def enqueue_existing_asset(c: Inner, u: urlx.Url, referer: str) -> bool:
     return True
 
 
-def enqueue_asset(c: Inner, u: urlx.Url, referer: str, discovery_source: str) -> bool:
+def enqueue_asset(c: Inner, u: urlx.Url, referer: str, discovery_source: str, *, pending: bool = False) -> bool:
     """``cloner.rs:4328``."""
-    return enqueue_asset_with_source(c, u, referer, discovery_source, referer)
+    return enqueue_asset_with_source(c, u, referer, discovery_source, referer, pending=pending)
 
 
 def enqueue_asset_with_source(
@@ -3554,6 +3521,8 @@ def enqueue_asset_with_source(
     referer: str,
     discovery_source: str,
     source_url: str,
+    *,
+    pending: bool = False,
 ) -> bool:
     """Offer one asset and queue it when accepted (``cloner.rs:4332``)."""
     key = urlx.key(u)
@@ -3578,7 +3547,11 @@ def enqueue_asset_with_source(
             "asset", key, str(u), None, discovery_source, source_url, False, reason
         )
         return False
-    if c.cfg.update:
+    if key in c.admitted_assets:
+        return False
+    if pending:
+        pass
+    elif c.cfg.update:
         existing = c.seen.asset_is_done(key)
         file_exists = asset_file_exists(c, u)
         if not c.cfg.full_update and file_exists:
@@ -3604,6 +3577,7 @@ def enqueue_asset_with_source(
             "asset", key, str(u), None, discovery_source, source_url, False, "duplicate"
         )
         return False
+    c.admitted_assets.add(key)
     c.wg.add(1)
     fallback = c.asset_fallbacks.get(key)
     if not c.asset_queue.push_back(

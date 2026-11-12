@@ -197,13 +197,13 @@ impl PyBrowser {
         timeout: f64,
     ) -> PyResult<Py<PyAny>> {
         relay_wakes(async move {
-            validate_timeout_secs(timeout, "timeout")?;
+            let timeout = duration_secs(timeout, "timeout")?;
             let session = self.inner.clone();
             let params = match &params {
                 Some(p) => with_gil(|py| py_to_json(py, &p.bind(py)))?,
                 None => json::Value::Object(json::Object::new()),
             };
-            let result = session.command(&method, params).await.map_err(to_py_err)?;
+            let result = session.command_with_timeout(&method, params, timeout).await.map_err(to_py_err)?;
             with_gil(|py| json_to_py(py, &result))
         })
         .await
@@ -236,13 +236,13 @@ impl PyTab {
         timeout: f64,
     ) -> PyResult<Py<PyAny>> {
         relay_wakes(async move {
-            validate_timeout_secs(timeout, "timeout")?;
+            let timeout = duration_secs(timeout, "timeout")?;
             let tab = self.inner.clone();
             let params = match &params {
                 Some(p) => with_gil(|py| py_to_json(py, &p.bind(py)))?,
                 None => json::Value::Object(json::Object::new()),
             };
-            let result = tab.command(&method, params).await.map_err(to_py_err)?;
+            let result = tab.command_with_timeout(&method, params, timeout).await.map_err(to_py_err)?;
             with_gil(|py| json_to_py(py, &result))
         })
         .await
@@ -1091,10 +1091,6 @@ fn options(
 
 fn default_binary() -> PathBuf {
     ::shadowdriver::default_chromium_binary()
-}
-
-fn validate_timeout_secs(timeout: f64, what: &str) -> PyResult<()> {
-    validate_duration_secs(timeout, what)
 }
 
 fn validate_duration_secs(value: f64, what: &str) -> PyResult<()> {

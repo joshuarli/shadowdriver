@@ -393,7 +393,7 @@ export class Seen {
       assetsUnseen = db.prepare("SELECT key,referer FROM assets WHERE status='seen'").all().map((row) => ({
         url: str(row, "key"), referer: str(row, "referer"),
       }));
-      db.exec("DELETE FROM pages WHERE status='seen'; DELETE FROM assets WHERE status='seen'; COMMIT");
+      db.exec("COMMIT");
     } catch (error) {
       try { db.exec("ROLLBACK"); }
       catch (rollbackError) { throw new AggregateError([error, rollbackError], "crawl state resume rollback failed"); }

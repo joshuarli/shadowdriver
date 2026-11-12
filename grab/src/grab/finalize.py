@@ -128,20 +128,8 @@ def _run(root: Path, seen: Seen) -> FinalizationSummary:
     resources = seen.completed_resources()
     initial = check.inspect_resources(root, resources)
     summary = FinalizationSummary()
-    # A prior process may have published a WebP and rewritten one or more
-    # files before it reached the manifest update. Recognize that safe staged
-    # state first so resume converges instead of treating the WebP as an
-    # untracked broken reference.
-    conversions = _recover_interrupted_conversions(root, resources, initial.local_targets)
-    recovered_sources = {conversion.source for conversion in conversions}
-    for conversion in conversions:
-        summary.image_candidates += 1
-        summary.bytes_before += _file_size(root, conversion.source)
-    candidates = [
-        resource
-        for resource in _image_candidates(root, resources, initial.local_targets)
-        if resource.local_path not in recovered_sources
-    ]
+    conversions: list[_Conversion] = []
+    candidates = _image_candidates(root, resources, initial.local_targets)
     occupied = {resource.local_path for resource in resources}
     preferred_counts = _preferred_destination_counts(candidates)
 
@@ -274,61 +262,6 @@ def _nominal_image_resource(resource: CapturedResource) -> bool:
     if dot and extension.lower() in ("jpg", "jpeg", "png"):
         return True
     return resource.content_type.startswith("image/jpeg") or resource.content_type.startswith("image/png")
-
-
-def _recover_interrupted_conversions(
-    root: Path,
-    resources: Sequence[CapturedResource],
-    referenced: set[str],
-) -> list[_Conversion]:
-    """Conversions a previous process published but did not record."""
-    recovered: list[_Conversion] = []
-    for resource in resources:
-        if (
-            resource.kind != "asset"
-            or resource.local_path in referenced
-            or not _nominal_image_resource(resource)
-        ):
-            continue
-        check.mirror_file(root, resource.local_path)
-        try:
-            source_bytes = mirror.read_bytes(root, resource.local_path)
-        except OSError:
-            continue
-        source_format = webp.sniff(source_bytes)
-        if source_format not in (webp.ImageFormat.JPEG, webp.ImageFormat.PNG, webp.ImageFormat.WEBP):
-            continue
-        for destination in _recovery_destinations(resource.local_path, resource.key):
-            if destination not in referenced:
-                continue
-            try:
-                data = mirror.read_bytes(root, destination)
-            except OSError:
-                continue
-            if webp.sniff(data) is not webp.ImageFormat.WEBP:
-                continue
-            recovered.append(
-                _Conversion(
-                    key=resource.key,
-                    source=resource.local_path,
-                    destination=destination,
-                    bytes=data,
-                    # A JPEG/PNG source plus a durable, referenced WebP is the
-                    # exact state left by an interrupted successful conversion.
-                    # A mislabelled WebP remains a normalization, not a saving.
-                    was_encoded=source_format is not webp.ImageFormat.WEBP,
-                )
-            )
-            break
-    return recovered
-
-
-def _recovery_destinations(source: str, key: str) -> list[str]:
-    preferred = _preferred_destination(source)
-    if preferred is None:
-        return []
-    stem = preferred.removesuffix(".webp")
-    return [preferred, f"{stem}__src-{_sha256_hex(key.encode())[:12]}.webp"]
 
 
 def _preferred_destination_counts(resources: Sequence[CapturedResource]) -> dict[str, int]:

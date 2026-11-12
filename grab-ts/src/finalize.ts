@@ -100,15 +100,8 @@ async function run_inner(root: string, state: FinalizationState, codec: Finaliza
   const resources = state.completed_resources();
   const initial = await inspect_resources(root, resources, codec);
   const summary = new_summary();
-  const conversions = await recover_interrupted_conversions(root, resources, initial.local_targets, codec);
-  const recovered_sources = new Set(conversions.map((conversion) => conversion.source));
-  for (const conversion of conversions) {
-    summary.image_candidates++;
-    summary.bytes_before += await file_size(root, conversion.source);
-  }
-
-  const candidates = await image_candidates(root, resources, initial.local_targets, codec);
-  const filtered = candidates.filter((resource) => !recovered_sources.has(resource.local_path));
+  const conversions: Conversion[] = [];
+  const filtered = await image_candidates(root, resources, initial.local_targets, codec);
   const occupied = new Set(resources.map((resource) => resource.local_path));
   const preferred_counts = preferred_destination_counts(filtered);
 
@@ -231,44 +224,6 @@ function nominal_image_resource(resource: CapturedResource): boolean {
   return ["jpg", "jpeg", "png"].includes(extension)
     || resource.content_type.startsWith("image/jpeg")
     || resource.content_type.startsWith("image/png");
-}
-
-async function recover_interrupted_conversions(
-  root: string,
-  resources: readonly CapturedResource[],
-  referenced: ReadonlySet<string>,
-  codec: FinalizationCodec,
-): Promise<Conversion[]> {
-  const recovered: Conversion[] = [];
-  for (const resource of resources) {
-    if (resource.kind !== "asset" || referenced.has(resource.local_path) || !nominal_image_resource(resource)) continue;
-    let source_bytes: Uint8Array;
-    try { source_bytes = await fs.readFile(await mirror_file(root, resource.local_path)); } catch { continue; }
-    const source_format = codec.sniff_image(source_bytes);
-    if (!["jpeg", "png", "webp"].includes(source_format)) continue;
-    for (const destination of await recovery_destinations(resource.local_path, resource.key)) {
-      if (!referenced.has(destination)) continue;
-      let data: Uint8Array;
-      try { data = await fs.readFile(await mirror_file(root, destination)); } catch { continue; }
-      if (codec.sniff_image(data) !== "webp") continue;
-      recovered.push({
-        key: resource.key,
-        source: resource.local_path,
-        destination,
-        bytes: data,
-        was_encoded: source_format !== "webp",
-      });
-      break;
-    }
-  }
-  return recovered;
-}
-
-async function recovery_destinations(source: string, key: string): Promise<string[]> {
-  const preferred = preferred_destination(source);
-  if (preferred === null) return [];
-  const stem = preferred.slice(0, -".webp".length);
-  return [preferred, `${stem}__src-${(await sha256_hex(new TextEncoder().encode(key))).slice(0, 12)}.webp`];
 }
 
 function preferred_destination_counts(resources: readonly CapturedResource[]): Map<string, number> {

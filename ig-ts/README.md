@@ -157,10 +157,9 @@ shortcode timestamp, with caption date fallback. Modal and standalone pages
 emit video elements for video media. Existing thumbnails are reused. Media
 pruning runs only when at least one collection has renderable posts and every
 referenced media source is a nonempty file. It is skipped when the renderable
-archive is empty or a referenced source is missing. These checks do not prove
-that the database describes every archived file: pruning can delete standalone
-`get-post` media whose post/media rows have no collection membership (SHD-21 in
-[TODO.md](../TODO.md)). Stale data, post pages, and thumbnails are removed from
+archive is empty or a referenced source is missing. Pruning is also skipped when durable media records have author scopes outside
+the rendered collection set, preserving standalone downloads and legacy shards.
+Stale data, post pages, and thumbnails are removed from
 the current reference set even when a media source is missing.
 
 `pnpm serve [port]` serves `site/` on `127.0.0.1`, including extensionless

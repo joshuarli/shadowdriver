@@ -1248,12 +1248,17 @@ class TestDownload:
 async def test_mux_av_uses_mp4_temp_output(tmp_path, monkeypatch):
     output_paths = []
 
-    def fake_run(cmd, *, check, timeout):
+    async def fake_exec(*cmd):
         output = Path(cmd[-1])
         output_paths.append(output)
         output.write_bytes(b"muxed")
+        class Process:
+            returncode = 0
+            async def wait(self):
+                return 0
+        return Process()
 
-    monkeypatch.setattr("subprocess.run", fake_run)
+    monkeypatch.setattr("asyncio.create_subprocess_exec", fake_exec)
 
     dest = tmp_path / "out.mp4"
     await mux_av(b"video", b"audio", dest)
@@ -1261,4 +1266,46 @@ async def test_mux_av_uses_mp4_temp_output(tmp_path, monkeypatch):
     assert dest.read_bytes() == b"muxed"
     assert len(output_paths) == 1
     assert output_paths[0].suffix == ".mp4"
-    assert output_paths[0].name.startswith(".out.mp4.")
+    assert not output_paths[0].exists()
+
+
+@pytest.mark.asyncio
+async def test_retry_replaces_empty_cached_media(tmp_path):
+    from instagram.db import init_db
+    db = init_db(tmp_path / "state.db")
+    media = tmp_path / "media"
+    def download(url, path, **kwargs):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"\xff\xd8\xffcomplete")
+    for existing in (False, True):
+        with patch("instagram.scraper._download", side_effect=download):
+            await save_post(db, "ABC", "alice", None, "image", ["http://cdn/img.jpg"], ".jpg", media_dir=media, skip_existing_files=True)
+        files = list(media.rglob("*.jpg"))
+        assert len(files) == 1 and files[0].read_bytes() == b"\xff\xd8\xffcomplete"
+        if not existing:
+            files[0].write_bytes(b"")
+    db.close()
+
+
+@pytest.mark.asyncio
+async def test_cancel_mux_reaps_child_and_never_promotes(tmp_path, monkeypatch):
+    import asyncio
+    import sys
+    spawned = asyncio.Event()
+    processes = []
+    original = asyncio.create_subprocess_exec
+    async def launch(*args):
+        process = await original(sys.executable, "-c", "import time; time.sleep(120)")
+        processes.append(process)
+        spawned.set()
+        return process
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", launch)
+    dest = tmp_path / "movie.mp4"
+    task = asyncio.create_task(mux_av(b"v", b"a", dest))
+    await spawned.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert processes[0].returncode is not None
+    assert not dest.exists()
+    assert list(tmp_path.iterdir()) == []

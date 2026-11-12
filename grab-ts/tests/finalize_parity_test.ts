@@ -299,7 +299,7 @@ test("mislabelled WebP is renamed without encoding or savings", async () => {
   });
 });
 
-test("interrupted reference rewrites recover the already-published WebP", async () => {
+test("unproven WebP preserves original ownership", async () => {
   await withRoot(async (root) => {
     const state = new State(imageResources);
     const original = new Uint8Array(32).fill(1);
@@ -314,7 +314,7 @@ test("interrupted reference rewrites recover the already-published WebP", async 
       summary.integrity_clean,
       state.finalized[0]?.meta.local_path,
       await node_read_file_info(`${root}/photo.jpg`).then(() => true, () => false),
-    ], [1, true, "photo.webp", false]);
+    ], [0, false, undefined, true]);
   });
 });
 
@@ -388,3 +388,18 @@ test("finalization writes an audit report for broken local references", async ()
   });
 });
 
+
+
+test("independent tracked WebP cannot replace a same-basename original", async () => {
+  await withRoot(async (root) => {
+    const state = new State([...imageResources, { kind: "asset", key: "other", local_path: "photo.webp", content_type: "image/webp" }]);
+    const original = new Uint8Array(32).fill(1);
+    original.set([0xff, 0xd8, 0xff]);
+    await write(root, "index.html", '<img src="photo.webp">');
+    await write(root, "photo.jpg", original);
+    await write(root, "photo.webp", encodedWebp(16));
+    const result = await run(root, state, codec(() => ({ kind: "skipped", reason: "unreferenced source" })));
+    equal([result.integrity_clean, state.finalized.length], [true, 0]);
+    equal(await node_read_file(`${root}/photo.jpg`), original);
+  });
+});

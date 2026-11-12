@@ -429,12 +429,14 @@ test("Seen requeues a missing asset and its capture manifest together", () => {
   } finally { state.close(); }
 });
 
-test("Seen drains pending rows exactly once when opening state", async () => {
+test("Seen preserves pending rows across repeated opens", async () => {
   const root = await node_make_temp_dir({ prefix: "grab-pending-" });
   const path = `${root}/state.db`;
   try {
     const first = new Seen(0);
     first.open(path);
+    first.offerPage("parent", "parent", 0, "", "seed");
+    first.markVisited("parent");
     assert(first.offerPage("https://example.com/", "https://example.com/", 0, "", "seed"));
     assert(first.offerAssetUrl("https://example.com/image.svg", "https://example.com/image.svg", "https://example.com/", "html"));
     first.close();
@@ -445,15 +447,16 @@ test("Seen drains pending rows exactly once when opening state", async () => {
     equal(load.assetsUnseen, [{ url: "https://example.com/image.svg", referer: "https://example.com/" }]);
     const persisted = new DatabaseSync(path, { readOnly: true });
     try {
-      equal(persisted.prepare("SELECT COUNT(*) AS count FROM pages WHERE status='seen'").get(), { count: 0 });
-      equal(persisted.prepare("SELECT COUNT(*) AS count FROM assets WHERE status='seen'").get(), { count: 0 });
+      equal(persisted.prepare("SELECT COUNT(*) AS count FROM pages WHERE status='seen'").get(), { count: 1 });
+      equal(persisted.prepare("SELECT COUNT(*) AS count FROM assets WHERE status='seen'").get(), { count: 1 });
     } finally { persisted.close(); }
     firstResume.close();
 
     const secondResume = new Seen(0);
     const secondLoad = secondResume.open(path);
-    equal(secondLoad.unseen, []);
-    equal(secondLoad.assetsUnseen, []);
+    equal(secondLoad.visitedCount, 1);
+    equal(secondLoad.unseen, load.unseen);
+    equal(secondLoad.assetsUnseen, load.assetsUnseen);
     secondResume.close();
   } finally { await node_remove(root, { recursive: true }); }
 });

@@ -202,10 +202,10 @@ def test_save_load_round_trip(seen: Seen, tmp_path: Path) -> None:
     failed = dict(resumed.failed_entries())
     assert failed.get("k2") == "https://ex.com/fail"
     assert resumed.offer("k2")
-    assert resumed.offer("k3")
+    assert not resumed.offer("k3")
 
     assert loaded.assets_unseen == [AssetResumeEntry(url="https://ex.com/a.png", referer="https://ex.com/")]
-    assert resumed.offer_asset("https://ex.com/a.png", "https://ex.com/")
+    assert not resumed.offer_asset("https://ex.com/a.png", "https://ex.com/")
     assert not resumed.offer_asset("https://ex.com/b.png", "https://ex.com/")
     assert dict(resumed.asset_failed_entries()).get("https://ex.com/c.png") == "https://ex.com/"
     assert resumed.offer_asset("https://ex.com/c.png", "https://ex.com/")
@@ -1047,23 +1047,11 @@ def test_offer_pages_bulk_returns_accepted_indexes(seen: Seen) -> None:
     assert seen.offer_pages_bulk([offers[0]]) == [0]
 
 
-def test_restore_pages_reports_only_new_rows(seen: Seen) -> None:
-    seen.offer("existing")
-    restored = seen.restore_pages(
-        [
-            PageResumeEntry(url="existing", depth=0, referer=""),
-            PageResumeEntry(url="fresh", depth=2, referer="https://example.com/"),
-        ]
-    )
-    assert [entry.url for entry in restored] == ["fresh"]
-    assert query(seen, "SELECT status, depth, referer, discovery_source FROM pages WHERE key='fresh'") == [
-        ("seen", 2, "https://example.com/", "resume")
-    ]
-
-
-def test_open_drains_unseen_rows_exactly_once(seen: Seen, tmp_path: Path) -> None:
+def test_open_preserves_unfinished_rows_across_restarts(seen: Seen, tmp_path: Path) -> None:
     path = tmp_path / "drain.db"
     seen.open(path)
+    seen.offer("parent")
+    seen.mark_visited("parent")
     seen.offer_page("p", "https://example.com/p", 1, "", "link")
     seen.offer_asset("a", "")
     seen.save(path)
@@ -1072,13 +1060,15 @@ def test_open_drains_unseen_rows_exactly_once(seen: Seen, tmp_path: Path) -> Non
     loaded = first.open(path)
     assert [entry.url for entry in loaded.unseen] == ["p"]
     assert [entry.url for entry in loaded.assets_unseen] == ["a"]
-    assert scalar(first, "SELECT COUNT(*) FROM pages WHERE status='seen'") == 0
+    assert scalar(first, "SELECT COUNT(*) FROM pages WHERE status='seen'") == 1
 
     second = Seen(0)
     again = second.open(path)
     assert again.state_found
-    assert again.unseen == []
-    assert again.assets_unseen == []
+    assert again.visited_count == 1
+    assert second.is_visited("parent")
+    assert again.unseen == loaded.unseen
+    assert again.assets_unseen == loaded.assets_unseen
 
 
 def test_open_for_audit_does_not_drain_or_destroy(seen: Seen, tmp_path: Path) -> None:
@@ -1263,3 +1253,28 @@ def test_a_new_verification_run_fails_the_abandoned_one(seen: Seen) -> None:
         ("running", None),
     ]
     assert scalar(seen, "SELECT COUNT(*) FROM verification_runs WHERE id=?1", (second,)) == 1
+
+
+def test_page_completion_rolls_back_and_reopens_pending(tmp_path: Path) -> None:
+    path = tmp_path / "state.db"
+    state = Seen(0)
+    state.open(path)
+    key = "https://example.com/child"
+    state.offer_page(key, key, 1, "https://example.com/", "link")
+    state._db.execute("CREATE TRIGGER reject_page BEFORE INSERT ON capture_manifest WHEN NEW.kind='page' BEGIN SELECT RAISE(ABORT, 'manifest unavailable'); END")
+    with pytest.raises(SeenError, match="manifest"):
+        state.mark_visited_meta(key, key, ResourceMeta(local_path="child.html"))
+    assert not state.is_visited(key)
+    assert Seen(0).open(path).unseen[0].url == key
+
+
+def test_legacy_visited_page_without_manifest_is_requeued(tmp_path: Path) -> None:
+    path = tmp_path / "state.db"
+    state = Seen(0)
+    state.open(path)
+    key = "https://example.com/"
+    state.offer_page(key, key, 0, "", "seed")
+    state._db.execute("UPDATE pages SET status='visited'")
+    loaded = Seen(0).open(path)
+    assert loaded.visited_count == 0
+    assert loaded.unseen[0].url == key

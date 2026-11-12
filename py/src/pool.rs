@@ -2137,33 +2137,22 @@ fn browser_error_to_py_err(py: Python<'_>, error: BrowserError) -> PyErr {
     }
 }
 
-fn block_on<F: Future>(future: F) -> F::Output {
-    struct ThreadWaker(std::thread::Thread);
+struct ThreadWaker(std::thread::Thread);
 
-    impl Wake for ThreadWaker {
-        fn wake(self: Arc<Self>) {
-            self.0.unpark();
-        }
-    }
-
-    let mut future = std::pin::pin!(future);
-    let waker = Waker::from(Arc::new(ThreadWaker(std::thread::current())));
-    let mut context = Context::from_waker(&waker);
-    loop {
-        match future.as_mut().poll(&mut context) {
-            Poll::Ready(value) => return value,
-            Poll::Pending => std::thread::park(),
-        }
-    }
+impl Wake for ThreadWaker {
+    fn wake(self: Arc<Self>) { self.0.unpark(); }
 }
 
 enum TaskState<T> {
     Running(Option<Waker>),
     Done(Option<T>),
+    Cancelled,
 }
 
 struct BlockingTask<T> {
     state: Arc<Mutex<TaskState<T>>>,
+    worker: std::thread::Thread,
+    cancel_on_drop: bool,
 }
 
 impl<T: Send + 'static> BlockingTask<T> {
@@ -2173,15 +2162,26 @@ impl<T: Send + 'static> BlockingTask<T> {
     {
         let state = Arc::new(Mutex::new(TaskState::Running(None)));
         let finished = Arc::clone(&state);
-        std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("shadowdriver-render".to_owned())
             .spawn(move || {
-                let value = block_on(future);
+                let mut future = std::pin::pin!(future);
+                let waker = Waker::from(Arc::new(ThreadWaker(std::thread::current())));
+                let mut context = Context::from_waker(&waker);
+                let value = loop {
+                    if matches!(*finished.lock().unwrap_or_else(|error| error.into_inner()), TaskState::Cancelled) {
+                        return;
+                    }
+                    match future.as_mut().poll(&mut context) {
+                        Poll::Ready(value) => break value,
+                        Poll::Pending => std::thread::park(),
+                    }
+                };
                 let waker = {
                     let mut state = finished.lock().unwrap_or_else(|error| error.into_inner());
                     match std::mem::replace(&mut *state, TaskState::Done(Some(value))) {
                         TaskState::Running(waker) => waker,
-                        TaskState::Done(_) => None,
+                        TaskState::Done(_) | TaskState::Cancelled => None,
                     }
                 };
                 if let Some(waker) = waker {
@@ -2189,7 +2189,26 @@ impl<T: Send + 'static> BlockingTask<T> {
                 }
             })
             .expect("cannot spawn a shadowdriver render thread");
-        Self { state }
+        Self { state, worker: worker.thread().clone(), cancel_on_drop: true }
+    }
+}
+
+impl<T> BlockingTask<T> {
+    fn detached(mut self) -> Self {
+        self.cancel_on_drop = false;
+        self
+    }
+}
+
+impl<T> Drop for BlockingTask<T> {
+    fn drop(&mut self) {
+        if self.cancel_on_drop {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            if matches!(*state, TaskState::Running(_)) {
+                *state = TaskState::Cancelled;
+                self.worker.unpark();
+            }
+        }
     }
 }
 
@@ -2206,6 +2225,7 @@ impl<T> Future for BlockingTask<T> {
             TaskState::Done(value) => {
                 Poll::Ready(value.take().expect("blocking task polled after completion"))
             }
+            TaskState::Cancelled => panic!("cancelled task polled"),
             TaskState::Running(waker) => {
                 *waker = Some(context.waker().clone());
                 Poll::Pending
@@ -2371,7 +2391,7 @@ impl PyPool {
     async fn terminate(&self) -> PyResult<()> {
         relay_wakes(async move {
             let pool = Arc::clone(&self.inner);
-            BlockingTask::spawn(async move { pool.terminate().await }).await;
+            BlockingTask::spawn(async move { pool.terminate().await }).detached().await;
             Ok(())
         })
         .await
@@ -2421,4 +2441,34 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRenderError>()?;
     m.add_class::<PyPool>()?;
     Ok(())
+}
+
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::*;
+
+    #[test]
+    fn dropping_bridge_cancels_and_drops_owned_operation() {
+        struct Operation {
+            started: Option<std::sync::mpsc::Sender<()>>,
+            dropped: std::sync::mpsc::Sender<()>,
+        }
+        impl Future for Operation {
+            type Output = ();
+            fn poll(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
+                if let Some(started) = self.started.take() { started.send(()).unwrap(); }
+                Poll::Pending
+            }
+        }
+        impl Drop for Operation {
+            fn drop(&mut self) { let _ = self.dropped.send(()); }
+        }
+        let (started_tx, started) = std::sync::mpsc::channel();
+        let (dropped_tx, dropped) = std::sync::mpsc::channel();
+        let task = BlockingTask::spawn(Operation { started: Some(started_tx), dropped: dropped_tx });
+        started.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        drop(task);
+        dropped.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    }
 }

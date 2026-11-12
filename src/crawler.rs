@@ -578,12 +578,19 @@ impl CrawlerSession {
         method: &str,
         params: json::Value,
     ) -> Result<json::Value, CrawlerError> {
+        self.command_with_timeout(method, params, Duration::from_secs(60)).await
+    }
+
+    /// Send a raw command within the caller's transport budget.
+    pub async fn command_with_timeout(
+        &self, method: &str, params: json::Value, timeout: Duration,
+    ) -> Result<json::Value, CrawlerError> {
         match method {
             "session.subscribe" => Ok(json::Value::Object(json::Object::new())),
             _ => self
                 .inner
                 .conn
-                .command(None, method, params)
+                .command(None, method, params, timeout)
                 .await
                 .map_err(CrawlerError::from),
         }
@@ -597,13 +604,17 @@ impl CrawlerSession {
     }
 
     pub async fn close(&self, terminate: bool) {
+        let session = self.clone();
+        let _ = rt::spawn(async move { session.close_owned(terminate).await }).await;
+    }
+
+    async fn close_owned(&self, terminate: bool) {
         let inner = self.inner.as_ref();
-        let targets = {
-            let mut targets = inner.targets.lock().unwrap();
-            std::mem::take(&mut *targets)
-        };
-        for (_, target_id) in targets {
-            let _ = crate::chromium::close_target(&inner.conn, &target_id).await;
+        let targets = inner.targets.lock().unwrap().clone();
+        for (context, target_id) in targets {
+            if crate::chromium::close_target(&inner.conn, &target_id).await.is_ok() {
+                inner.targets.lock().unwrap().remove(&context);
+            }
         }
         inner.internal_handlers.lock().unwrap().clear();
         let child = inner.child.lock().unwrap().take();
@@ -649,7 +660,14 @@ impl CrawlerTab {
         method: &str,
         params: json::Value,
     ) -> Result<json::Value, CrawlerError> {
-        chromium_tab_command(&self.session.inner, &self.context, method, params).await
+        self.command_with_timeout(method, params, Duration::from_secs(60)).await
+    }
+
+    /// Send a raw tab command within the caller's transport budget.
+    pub async fn command_with_timeout(
+        &self, method: &str, params: json::Value, timeout: Duration,
+    ) -> Result<json::Value, CrawlerError> {
+        chromium_tab_command(&self.session.inner, &self.context, method, params, timeout).await
     }
 
     pub async fn navigate(
@@ -764,11 +782,12 @@ impl CrawlerTab {
 
     pub async fn close(&self) -> Result<(), CrawlerError> {
         let inner = &self.session.inner;
-        let target_id = inner.targets.lock().unwrap().remove(&self.context);
+        let target_id = inner.targets.lock().unwrap().get(&self.context).cloned();
         if let Some(target_id) = target_id {
-            return crate::chromium::close_target(&inner.conn, &target_id)
+            crate::chromium::close_target(&inner.conn, &target_id)
                 .await
-                .map_err(CrawlerError::from);
+                .map_err(CrawlerError::from)?;
+            inner.targets.lock().unwrap().remove(&self.context);
         }
         Ok(())
     }
@@ -1026,14 +1045,36 @@ fn connect_chromium(
     }
 }
 
+struct CrawlerAllocationGuard {
+    session: CrawlerSession,
+    key: Option<String>,
+}
+
+impl Drop for CrawlerAllocationGuard {
+    fn drop(&mut self) {
+        let Some(key) = self.key.take() else { return; };
+        let session = self.session.clone();
+        rt::spawn(async move {
+            let target = session.inner.targets.lock().unwrap().get(&key).cloned();
+            if let Some(target) = target {
+                match crate::chromium::close_target(&session.inner.conn, &target).await {
+                    Ok(()) => { session.inner.targets.lock().unwrap().remove(&key); }
+                    Err(error) => tracing::error!(%error, %target, "close allocated crawler target failed"),
+                }
+            }
+        });
+    }
+}
+
 impl CrawlerSession {
     async fn new_chromium_tab(&self, opts: TabOptions) -> Result<CrawlerTab, CrawlerError> {
         let inner = &self.inner;
+        let mut allocation = CrawlerAllocationGuard { session: self.clone(), key: None };
         let (target_id, context) = {
             let mut creation = inner.tab_creation.lock().await;
             let startup_target = if !creation.startup_target_claimed {
                 creation.startup_target_claimed = true;
-                try_attach_initial_target(&inner.conn).await
+                try_attach_initial_target(&inner.conn, &mut allocation).await?
             } else {
                 None
             };
@@ -1045,6 +1086,8 @@ impl CrawlerSession {
                     .await
                     .map_err(CrawlerError::from)?;
                 let tid = target.target_id.into_string();
+                inner.targets.lock().unwrap().insert(tid.clone(), tid.clone());
+                allocation.key = Some(tid.clone());
                 let attach = target::methods::AttachToTarget::new(tid.as_str().into())
                     .send(inner.conn.transport())
                     .await
@@ -1052,11 +1095,12 @@ impl CrawlerSession {
                 let sid = attach.session_id.into_string();
                 (tid, sid)
             };
-            inner
-                .targets
-                .lock()
-                .unwrap()
-                .insert(context.clone(), target_id.clone());
+            {
+                let mut targets = inner.targets.lock().unwrap();
+                if let Some(key) = allocation.key.take() { targets.remove(&key); }
+                targets.insert(context.clone(), target_id.clone());
+                allocation.key = Some(context.clone());
+            }
             (target_id, context)
         };
 
@@ -1100,6 +1144,7 @@ impl CrawlerSession {
         }
         .await;
         if let Err(error) = initialization {
+            allocation.key = None;
             match crate::chromium::close_target(&inner.conn, &target_id).await {
                 Ok(()) => {
                     inner.targets.lock().unwrap().remove(&tab.context);
@@ -1110,6 +1155,7 @@ impl CrawlerSession {
             }
             return Err(error);
         }
+        allocation.key = None;
         Ok(tab)
     }
 }
@@ -1118,23 +1164,26 @@ impl CrawlerSession {
 /// at startup. Returns (targetId, sessionId) on success, None if no suitable
 /// target exists (e.g. attaching to an already-controlled browser that had
 /// its initial tab closed).
-async fn try_attach_initial_target(conn: &CdpConnection) -> Option<(String, String)> {
+async fn try_attach_initial_target(conn: &CdpConnection, allocation: &mut CrawlerAllocationGuard) -> Result<Option<(String, String)>, CrawlerError> {
     let result = target::methods::GetTargets::default()
         .send(conn.transport())
         .await
-        .ok()?;
+        .map_err(CrawlerError::from)?;
     for info in &result.target_infos {
         if info.type_ != "page" || info.url != "about:blank" {
             continue;
         }
         let target_id = info.target_id.clone();
+        let key = target_id.as_str().to_owned();
+        allocation.session.inner.targets.lock().unwrap().insert(key.clone(), key.clone());
+        allocation.key = Some(key);
         let attach = target::methods::AttachToTarget::new(target_id.clone())
             .send(conn.transport())
             .await
-            .ok()?;
-        return Some((target_id.into_string(), attach.session_id.into_string()));
+            .map_err(CrawlerError::from)?;
+        return Ok(Some((target_id.into_string(), attach.session_id.into_string())));
     }
-    None
+    Ok(None)
 }
 
 async fn chromium_tab_command(
@@ -1142,6 +1191,7 @@ async fn chromium_tab_command(
     context: &str,
     method: &str,
     params: json::Value,
+    timeout: Duration,
 ) -> Result<json::Value, CrawlerError> {
     match method {
         "session.subscribe" | "network.failRequest" => Ok(json::Value::Object(json::Object::new())),
@@ -1163,7 +1213,7 @@ async fn chromium_tab_command(
         }
         _ => inner
             .conn
-            .command(Some(context), method, params)
+            .command(Some(context), method, params, timeout)
             .await
             .map_err(CrawlerError::from),
     }
@@ -1523,6 +1573,96 @@ mod tests {
     use crate::cdp::testkit::{FakePeer, Handshake};
     use deser_value::value as json;
 
+
+    #[test]
+    fn allocated_crawler_target_is_closed_after_attach_cancellation() {
+        let peer = FakePeer::start(Handshake::Valid);
+        let tab = test_tab(connected_fake_peer(&peer), "unused");
+        async_io::block_on(async {
+            let mut creation = Box::pin(tab.session.new_tab(TabOptions::default()));
+            for (method, reply) in [
+                ("Target.getTargets", json!({"targetInfos": []})),
+                ("Target.createTarget", json!({"targetId": "allocated"})),
+            ] {
+                let request = futures_lite::future::race(
+                    async { let _ = creation.as_mut().await; panic!("creation ended early") },
+                    peer.read_text(),
+                ).await;
+                let command: deser_value::Value = deser_json::from_str(&request).unwrap();
+                assert_eq!(command["method"], method);
+                peer.reply(request_id(&request), reply).await;
+            }
+            let request = futures_lite::future::race(
+                async { let _ = creation.as_mut().await; panic!("creation ended early") },
+                peer.read_text(),
+            ).await;
+            let command: deser_value::Value = deser_json::from_str(&request).unwrap();
+            assert_eq!(command["method"], "Target.attachToTarget");
+            assert_eq!(tab.session.inner.targets.lock().unwrap().get("allocated").map(String::as_str), Some("allocated"));
+            drop(creation);
+            let request = peer.read_text().await;
+            let command: deser_value::Value = deser_json::from_str(&request).unwrap();
+            assert_eq!(command["method"], "Target.closeTarget");
+            peer.reply(request_id(&request), json!({"success": true})).await;
+            crate::rt::timeout(Duration::from_secs(5), async {
+                while !tab.session.inner.targets.lock().unwrap().is_empty() {
+                    futures_lite::future::yield_now().await;
+                }
+            }).await.ok().expect("allocation cleanup completes");
+        });
+        close_test_connection(tab);
+    }
+
+    #[test]
+    fn failed_and_cancelled_close_retain_target_for_retry() {
+        let peer = FakePeer::start(Handshake::Valid);
+        let tab = test_tab(connected_fake_peer(&peer), "session-a");
+        tab.session.inner.targets.lock().unwrap().insert("session-a".into(), "target-a".into());
+        async_io::block_on(async {
+            for cancelled in [true, false] {
+                let mut closing = Box::pin(tab.close());
+                let request = futures_lite::future::race(
+                    async { let _ = closing.as_mut().await; panic!("close ended early") },
+                    peer.read_text(),
+                ).await;
+                if cancelled { drop(closing); }
+                else {
+                    peer.reply_error(request_id(&request), -32001, "close rejected").await;
+                    assert!(closing.await.is_err());
+                }
+                assert!(tab.session.inner.targets.lock().unwrap().contains_key("session-a"));
+            }
+            let mut closing = Box::pin(tab.close());
+            let request = futures_lite::future::race(
+                async { let _ = closing.as_mut().await; panic!("close ended early") },
+                peer.read_text(),
+            ).await;
+            peer.reply(request_id(&request), json!({"success": true})).await;
+            closing.await.unwrap();
+            assert!(tab.session.inner.targets.lock().unwrap().is_empty());
+        });
+        close_test_connection(tab);
+    }
+
+    #[test]
+    fn raw_command_uses_short_and_long_caller_budgets() {
+        let peer = FakePeer::start(Handshake::Valid);
+        let tab = test_tab(connected_fake_peer(&peer), "session-a");
+        async_io::block_on(async {
+            let short = tab.command_with_timeout("Runtime.evaluate", obj(&[]), Duration::from_millis(1));
+            assert!(short.await.is_err());
+            let _ = peer.read_text().await;
+            let params = obj(&[]);
+            let mut long = Box::pin(tab.session.command_with_timeout("Browser.getVersion", params, Duration::from_secs(180)));
+            let request = futures_lite::future::race(
+                async { let _ = long.as_mut().await; panic!("long command ended early") },
+                peer.read_text(),
+            ).await;
+            peer.reply(request_id(&request), json!({"product": "fixture"})).await;
+            long.await.unwrap();
+        });
+        close_test_connection(tab);
+    }
     #[test]
     fn byte_range_parameters_are_stripped_from_the_segment_base() {
         assert_eq!(

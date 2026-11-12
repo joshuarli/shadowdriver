@@ -835,3 +835,26 @@ test("Pool startup concurrency matches Rust override parsing and worker bounds",
     else process.env[name] = previous;
   }
 });
+
+
+test("attached pool never replaces an unreachable explicit browser", async () => {
+  const { Browser, browser_recovery_state } = await import("../src/browser.ts");
+  const connect = Browser.connect;
+  let connects = 0;
+  let attached: Awaited<ReturnType<typeof Browser.connect>> | undefined;
+  Browser.connect = async (config) => {
+    connects++;
+    attached = await connect.call(Browser, config);
+    Object.defineProperty(browser_recovery_state(attached), "reconnect", { value: async () => { throw new Error("endpoint unavailable"); } });
+    return attached;
+  };
+  const peer = await CdpPeer.start();
+  let pool: Pool | undefined;
+  try {
+    pool = await Pool.create(options(peer));
+    await peer.disconnect();
+    await rejects(() => pool!.render("https://example.com/"), (error) => error instanceof RenderError && error.error.kind === "browser_crashed");
+    equal(connects, 1);
+    assert(attached && !browser_recovery_state(attached).owned);
+  } finally { Browser.connect = connect; await pool?.terminate(); await peer.close(); }
+});

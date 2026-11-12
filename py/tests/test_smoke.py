@@ -320,3 +320,20 @@ class TestBrowserWindowLifecycle:
                 proc.kill()
                 proc.wait()
         assert not (tmp_path / "browser-launched").exists()
+
+
+@pytest.mark.asyncio
+@requires_staged_chromium
+async def test_raw_command_timeout_reaches_browser_and_tab(tmp_path):
+    import asyncio
+    browser, tab = await shadowdriver.ensure_browser(profile_dir=tmp_path / "profile", persistent=False)
+    try:
+        with pytest.raises(shadowdriver.ProtocolError):
+            await asyncio.wait_for(tab.command("Runtime.evaluate", {
+                "expression": "new Promise(() => {})", "awaitPromise": True,
+            }, timeout=0.01), timeout=5)
+        for target in (browser, tab):
+            result = await target.command("Browser.getVersion", timeout=180)
+            assert result["product"]
+    finally:
+        await browser.close(terminate=True)

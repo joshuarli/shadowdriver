@@ -396,3 +396,21 @@ test("failed media promotion removes its staging directory and preserves the des
     assert((await node_read_file_info(destination)).isDirectory);
   } finally { db.close(); await node_remove(root, { recursive: true }); }
 });
+
+
+test("build retains standalone durable media outside complete collections", async () => {
+  const root = await node_make_temp_dir();
+  const db = init_db(":memory:");
+  db.exec(`INSERT INTO post(shortid,username,caption,post_type,scraped_at) VALUES
+    ('POST1','alice','caption','image',1),('SOLO1','bob','standalone','image',1);
+    INSERT INTO profile_post(username,saved,shortid,seen_at,seq) VALUES('alice',0,'POST1',1,0);
+    INSERT INTO media(shortid,idx,url) VALUES('POST1',0,'https://cdn/post.jpg'),('SOLO1',0,'https://cdn/solo.jpg');`);
+  const paths = ["images/by-profile/alice/POST1.jpg", "images/by-profile/bob/SOLO1.jpg", "images/SO/SOLO1.jpg"];
+  try {
+    for (const path of paths) await write(`${root}/${path}`, "image");
+    await write(`${root}/thumbs/t1/POST1.webp`, "thumbnail");
+    await build(db, { out: root, media_dir: `${root}/images` });
+    for (const path of paths) assert(await node_read_text_file(`${root}/${path}`) === "image");
+    assert(db.prepare("SELECT shortid FROM media WHERE shortid='SOLO1'").get());
+  } finally { db.close(); await node_remove(root, { recursive: true }); }
+});
