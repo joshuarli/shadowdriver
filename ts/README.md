@@ -1,8 +1,7 @@
 # ShadowDriver TypeScript SDK
 
-The TypeScript SDK in this package drives Chromium through CDP. It requires
-Node.js 26 and Chromium at runtime; Selenium is not required. pnpm 12.15.0
-installs its dependencies.
+The TypeScript SDK drives Chromium through CDP. Install Chromium and the Node.js
+and pnpm versions declared in [package.json](package.json).
 
 From a checkout, install the locked dependencies:
 

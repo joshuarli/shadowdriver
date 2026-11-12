@@ -1,6 +1,6 @@
 # Browser-side capture scripts
 
-shadowdriver owns the browser-side render scripts. Their TypeScript sources are in [shadowdriver/js/src](https://github.com/joshuarli/shadowdriver/tree/main/js/src); the Rust crate includes the generated JavaScript at build time.
+shadowdriver owns the browser-side render scripts in [ts/browser/src](../../ts/browser/src). The Rust crate embeds their generated JavaScript at build time.
 
 ## Render phases
 

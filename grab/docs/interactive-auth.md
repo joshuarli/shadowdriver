@@ -50,7 +50,7 @@ first-party context, and explicit error/evidence classification.
 2. Run offline checks: `make check`, then `make integration`. The new
    `test_auth.py` covers cookie scope, expiry, refresh, CLI, and HTTP fallback.
 3. On a site requiring authentication, compare a page capture using only
-   `--cookies` against `--interactive`; check `grab verify` and `integrity.json`.
+   `--cookies` against `--interactive`; check `grab verify` and `_grab/diagnostics/integrity.json`.
 4. Confirm the interactive tab is visibly opened and can complete login;
    confirm the crawler uses the *same Chromium PID and profile* after Enter.
 5. Test a same-host protected CSS/image absent from the CDP cache. Verify

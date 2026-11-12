@@ -37,7 +37,14 @@ Queue capacity applies to asynchronous sitemap admission, whose walkers also sto
 
 Resume is for unfinished work. `_grab/state.db` is authoritative: completed pages are not re-rendered, completed assets are not revalidated, and grab does not scan existing output files to infer crawl state. Missing or incompatible state starts a fresh crawl.
 
-Update requires an existing state database and re-renders previously captured textual HTML pages so new links can be discovered. By default, existing assets are reused when their recorded final paths still exist. `--full-update` refreshes known assets too. Neither mode deletes pages or assets that are no longer referenced.
+Opening state currently deletes pending rows after loading them into memory,
+before `_resume()` requeues them. An interruption in that interval loses pending
+work. Page completion and its capture manifest are also separate writes, so a
+manifest write failure can leave a visited page absent from later audits.
+These defects are SHD-19 and SHD-22 in [TODO.md](../../TODO.md); the proposed
+resume contract is in [the durability RFC](../../docs/rfc/SHD-19-durable-resume.md).
+
+Update requires an existing state database and re-renders previously captured textual HTML pages so new links can be discovered. By default, existing assets are reused when their recorded final paths still exist. `--full-update` refreshes known assets too. Update scheduling retains unreferenced pages and assets; finalization's incorrect WebP recovery can violate that contract, as described in [asset capture](assets.md).
 
 When a narrower update excludes a previously completed page, its prior completed status and manifest facts are restored. Widening scope later can therefore admit it again.
 

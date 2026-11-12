@@ -2,6 +2,8 @@
 
 Run commands from the repository root unless noted otherwise.
 
+Use the Rust toolchain pinned in [rust-toolchain.toml](../rust-toolchain.toml).
+
 ## Build and check
 
 | Goal | Command |
@@ -18,10 +20,11 @@ Run commands from the repository root unless noted otherwise.
 | Regenerate CDP bindings offline | `cargo run -p shadowdriver-cdp-codegen -- generate` |
 | Check generated CDP bindings | `cargo run -p shadowdriver-cdp-codegen -- check` |
 | Refresh the pinned CDP snapshot | `cargo run -p shadowdriver-cdp-codegen -- update <immutable-commit>` |
+
 `make lint` runs strict Clippy and oxlint across the Rust workspace and the `ts`, `grab-ts`, and `ig-ts` packages, applying safe autofixes and failing on what remains. Python `grab` and `ig` checks run via `make grab-check` and `make ig-check` (Ruff, ty, pytest).
 
-The TypeScript packages use Node.js 26 and pnpm 12.15.0. Install pnpm before
-running package commands. To refresh embedded browser programs, rebuild
+Use the Node.js and pnpm versions declared in each TypeScript package manifest,
+starting with [the SDK manifest](../ts/package.json). To refresh embedded browser programs, rebuild
 `ts/browser/generated/` first, then run `pnpm --dir ts run scripts:generate`. Refresh
 protocol bindings from the pinned snapshots with
 `pnpm --dir ts run protocol:generate`.
