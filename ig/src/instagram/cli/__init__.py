@@ -8,6 +8,7 @@ import sys
 
 import uvloop
 
+from instagram import bctl
 from instagram.browser import (
     BrowserCrashedError,
     BrowserInUseError,
@@ -52,6 +53,8 @@ def _positive_int(raw: str) -> int:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ig")
+    parser.add_argument("--backend", choices=list(bctl.Backend), default=bctl.Backend.BCTL,
+                        help="browser backend (default: bctl; native uses a host profile)")
     parser.add_argument(
         "--extension",
         action="append",
@@ -155,7 +158,10 @@ def _build_parser() -> argparse.ArgumentParser:
 async def main() -> None:
     parser = _build_parser()
     args = parser.parse_args()
+    bctl.backend.set(bctl.Backend(args.backend))
     extensions = args.extension or None
+    if bctl.backend.get() == bctl.Backend.BCTL and (extensions or not args.ublock):
+        parser.error("--extension and --no-ublock require --backend native; configure the guest profile instead")
     ublock = args.ublock
     set_network_verbose(args.verbose)
     if args.cmd == "login":
@@ -237,6 +243,9 @@ def run() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s", handlers=[logging.StreamHandler()])
     try:
         uvloop.run(main())
+    except bctl.BctlError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1) from exc
     except BrowserInUseError as exc:
         print(str(exc), file=sys.stderr)
         raise SystemExit(1) from exc

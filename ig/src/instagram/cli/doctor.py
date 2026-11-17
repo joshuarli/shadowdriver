@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shadowdriver
 
+from instagram import bctl
 from instagram.browser import (
     _browser_log_tail,
     _profile_process_commands,
@@ -10,6 +11,10 @@ from instagram.browser import (
 
 
 async def _doctor() -> None:
+    if bctl.backend.get() == bctl.Backend.BCTL:
+        print(f"browser: bctl; guest profile: {bctl.SESSION}")
+        print(await bctl.command("inspect", bctl.SESSION))
+        return
     browser_exe = await shadowdriver.default_chromium_binary()
     profile_dir = await ig_profile_dir()
     port_file = profile_dir / "devtools-port"
