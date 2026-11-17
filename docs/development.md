@@ -76,3 +76,8 @@ data live in `~/Library/Application Support/shadowdriver/bctl` on macOS or
 `${XDG_DATA_HOME:-~/.local/share}/shadowdriver/bctl` on Linux. An explicitly
 set `BCTL_HOME` overrides that location for both setup and the shim. Keep this
 data when removing `.work` or `.venv`.
+
+Setup stages image downloads and runs doctor in a temporary home before
+selecting the release. Existing images are linked into that staging directory;
+the pull replaces files there. If qualification fails, the selected release
+and installed images stay unchanged. Profiles are never copied into staging.
