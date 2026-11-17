@@ -61,14 +61,6 @@ Next: 43
 - **Effort:** M
 
 
-### SHD-36 · P2 · stop one tab reserving global response-body slots while locally queued
-
-- **Area:** Concurrency
-- **Where:** src/chromium.rs:3354-3371,1328-1334,1965-1971,2392-2422; Rust response-body tests
-- **Problem:** read_response_body acquires shared capacity before per-tab capacity. With global capacity four and per-tab one, one tab's local waiters can reserve all shared slots although only one read runs, blocking other tabs. Active-work metrics start after both permits and omit those reservations. This proves avoidable blocking, not deadlock or measured production timeout causality.
-- **Recommendation:** Acquire per-tab capacity before shared capacity and preserve cancellation/error permit release and metrics semantics. Use gated deterministic concurrent reads to prove another tab can progress while local work queues; test cancellation releases both capacities.
-- **Fix with:** `lifecycle-concurrency`
-- **Effort:** M
 
 
 ### SHD-40 · P2 · exercise shipped Python applications in the standard verification path
