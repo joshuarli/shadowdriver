@@ -5,6 +5,7 @@ import base64
 import json
 import sqlite3
 from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -1256,3 +1257,37 @@ class TestProfileScanStubs:
         assert exc_info.value.retry_after == 120
         assert exc_info.value.url == "https://instagram.com/p/A1/"
         assert calls == ["A1"]
+
+
+@pytest.mark.asyncio
+async def test_timeline_drift_does_not_complete_or_fall_back(monkeypatch):
+    db = init_db(":memory:")
+    _mark_profile_deleted(db, "alice")
+    tab = AsyncMock()
+    tab.evaluate.return_value = {
+        "status": 200,
+        "data": {"xdt_api__v1__feed__user_timeline_graphql_connection": {"edges": []}},
+    }
+    session = ProfileTimelineSession("alice", tab, ProfilePostsQuery("DOC", {}))
+    monkeypatch.setattr("instagram.profile_scan.open_profile_timeline", AsyncMock(return_value=session))
+    grid = AsyncMock()
+    monkeypatch.setattr("instagram.profile_scan.navigate_to", grid)
+    with pytest.raises(ProfileTimelineUnavailableError):
+        await _scan_profile_in_tab(tab, "alice", db, max_scrolls=None, stop_at_known=False, saved=False)
+    grid.assert_not_awaited()
+    assert deleted_profile_usernames(db) == {"alice"}
+    db.close()
+
+
+@pytest.mark.asyncio
+async def test_timeline_repeated_cursor_fails_instead_of_completing(monkeypatch):
+    db = init_db(":memory:")
+    tab = AsyncMock()
+    post = ScrapedPost("A1", "image", ["https://cdn/a.jpg"])
+    monkeypatch.setattr("instagram.profile_scan.open_profile_timeline", AsyncMock(return_value=object()))
+    fetch = AsyncMock(side_effect=[ProfilePostsPage([post], "A", True), ProfilePostsPage([post], "B", True), ProfilePostsPage([post], "A", True)])
+    monkeypatch.setattr("instagram.profile_scan.fetch_profile_posts_page", fetch)
+    with pytest.raises(ProfileTimelineUnavailableError):
+        await _scan_profile_in_tab(tab, "alice", db, max_scrolls=None, stop_at_known=False, saved=False)
+    assert fetch.await_count == 3
+    db.close()

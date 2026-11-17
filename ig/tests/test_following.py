@@ -238,3 +238,26 @@ def test_following_url_adds_max_id_on_later_pages():
     query = parse_qs(urlparse(url).query)
 
     assert query == {"count": ["200"], "max_id": ["CURSOR"]}
+
+
+@pytest.mark.asyncio
+async def test_resolver_rate_limit_drives_following_backoff(monkeypatch):
+    from instagram.cli.following import _do_fetch
+    import urllib.error
+    from unittest.mock import patch
+
+    requests = []
+    delays = []
+    def limited(req, **kwargs):
+        requests.append(req.full_url)
+        raise urllib.error.HTTPError(req.full_url, 429, "limited", {"retry-after": "60"}, None)
+    async def sleep(delay):
+        delays.append(delay)
+    monkeypatch.setattr("instagram.cli.following.asyncio.sleep", sleep)
+    db = init_db(":memory:")
+    with patch("urllib.request.urlopen", side_effect=limited), pytest.raises(FollowingFetchError) as exc_info:
+        await _do_fetch("source", db, {"sessionid": "s", "csrftoken": "c"})
+    assert delays == [60]
+    assert exc_info.value.status == 429 and exc_info.value.retry_after == 60
+    assert requests == ["https://www.instagram.com/api/v1/users/web_profile_info/?username=source"] * 2
+    db.close()

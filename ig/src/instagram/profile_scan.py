@@ -25,6 +25,7 @@ from instagram.media import MEDIA_DIR
 from instagram.post import RateLimitError, RateLimitTracker, scrape_post_in_tab
 from instagram.profile_timeline import (
     ProfileDeletedError,
+    ProfileTimelineDriftError,
     ProfileTimelineUnavailableError,
     fetch_profile_posts_page,
     open_profile_timeline,
@@ -697,6 +698,7 @@ async def _scan_profile_timeline(
     inserted_total = 0
     last_reported = 0
     after: str | None = None
+    cursors: set[str] = set()
     page_index = 0
     stopped_by_limit = False
     stopped_at_known = False
@@ -707,6 +709,10 @@ async def _scan_profile_timeline(
             break
         page = await fetch_profile_posts_page(session, after=after)
         page_index += 1
+        if page.has_next_page:
+            if not page.end_cursor or page.end_cursor in cursors:
+                raise ProfileTimelineDriftError("profile timeline cursor did not advance")
+            cursors.add(page.end_cursor)
         if not page.posts:
             break
 
@@ -734,7 +740,7 @@ async def _scan_profile_timeline(
         if stop_at_known and saw_known and new_on_page == 0 and not saw_known_without_metadata:
             stopped_at_known = True
             break
-        if not page.has_next_page or not page.end_cursor:
+        if not page.has_next_page:
             break
         after = page.end_cursor
 
@@ -866,6 +872,8 @@ async def _scan_profile_in_tab(
         except ProfileDeletedError:
             _report_deleted_profile(db, username)
             return
+        except ProfileTimelineDriftError:
+            raise
         except ProfileTimelineUnavailableError as exc:
             if exc.status == 429:
                 raise RateLimitError(retry_after=exc.retry_after, url=exc.url) from exc

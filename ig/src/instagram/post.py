@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import random
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -89,48 +88,6 @@ async def _wait_for_navigation_start(tab, url: str, *, timeout: float = 3.0) -> 
         if href == url or href.startswith("chrome-error://"):
             return
         await asyncio.sleep(0.1)
-
-
-async def _maybe_like(tab, *, reporter: Any | None = None) -> None:
-    """Click Like on the current post with 1-in-20 probability."""
-    if random.random() >= 0.05:
-        return
-    if reporter is None:
-        reporter = logging.getLogger(__name__)
-
-    from instagram.browser import ProtocolError, connection_lost
-
-    try:
-        liked = await tab.evaluate("""
-            (function() {
-                var svgs = Array.from(document.querySelectorAll('svg[aria-label="Like"]'));
-                for (var i = 0; i < svgs.length; i++) {
-                    var target = svgs[i].closest('button, [role="button"]');
-                    if (!target) continue;
-                    var r = target.getBoundingClientRect();
-                    if (!r.width || !r.height) continue;
-                    if (r.bottom <= 0 || r.right <= 0 || r.top >= window.innerHeight || r.left >= window.innerWidth) {
-                        continue;
-                    }
-                    target.click();
-                    return true;
-                }
-                return false;
-            })()
-        """)
-    except (ProtocolError, RuntimeError) as exc:
-        if connection_lost(exc):
-            raise
-        reporter.debug("  like evaluate failed", exc_info=True)
-        return
-    if liked:
-        reporter.info("  liked")
-        try:
-            await asyncio.sleep(random.uniform(0.3, 0.8))
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            reporter.debug("  like sleep interrupted", exc_info=True)
 
 
 async def _save_mixed_carousel_videos(
@@ -320,10 +277,3 @@ async def scrape_post_in_tab(
             db_lock=db_lock,
         )
         _progress(reporter, "media save finished")
-
-    try:
-        await _maybe_like(tab, reporter=reporter)
-    except asyncio.CancelledError:
-        raise
-    except Exception as exc:
-        reporter.info(f"  like skipped ({type(exc).__name__})")
