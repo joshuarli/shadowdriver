@@ -256,6 +256,7 @@ class Inner:
         "enqueued",
         "admitted_pages",
         "admitted_assets",
+        "pending_assets",
         "events",
         "interaction",
         "out_root",
@@ -335,6 +336,7 @@ class Inner:
         self.enqueued = 0
         self.admitted_pages: set[str] = set()
         self.admitted_assets: set[str] = set()
+        self.pending_assets: set[str] = set()
         self.seen_content: dict[str, Path] = {}
         self.asset_fallbacks: dict[str, urlx.Url] = {}
         self.page_queue: WorkQueue[PageItem] = WorkQueue(max(cfg.workers, 1) * 8)
@@ -901,6 +903,8 @@ def abort_pending_work(c: Inner) -> None:
     if not c.mark_cancelled():
         return
     _log.warning("cancelling pending site work")
+    c.pending_assets.clear()
+    c.dl.collected_cache.clear()
     retry_claims = 0
     for batcher in c.retry_batcher.values():
         batcher.coordinator_active = False
@@ -2470,7 +2474,7 @@ async def _render_page(inner: Inner, j: PageItem, page_key: str, started: float)
             else write_page(c.canon_root, local_file, data, hash_, c.seen_content)
         )
     except PagePublicationError as publication_error:
-        c.dl.prune_collected(collected_keys, set())
+        c.dl.prune_collected(collected_keys, c.pending_assets)
         for u, _ in discovered_assets:
             c.asset_fallbacks.pop(urlx.key(u), None)
         error = CrawlError.new(ErrorKind.PAGE_WRITE, str(publication_error))
@@ -2528,7 +2532,7 @@ async def _render_page(inner: Inner, j: PageItem, page_key: str, started: float)
         len(queued_asset_keys),
         matched_cache_keys,
     )
-    c.dl.prune_collected(collected_keys, queued_asset_keys)
+    c.dl.prune_collected(collected_keys, c.pending_assets)
 
     write_policy_report(
         c.canon_root, page_key, j.u, local_file, html_report, result.readiness.policy_changes
@@ -3054,6 +3058,18 @@ def discard_asset_fallback_cache(c: Inner, item: AssetItem) -> None:
 
 
 async def process_asset(inner: Inner, j: AssetItem) -> None:
+    """Own the cached body until publication, terminal failure, or cancellation."""
+    key = urlx.key(j.u)
+    retrying = False
+    try:
+        retrying = await _process_asset(inner, j)
+    finally:
+        if not retrying:
+            inner.pending_assets.discard(key)
+            inner.dl.collected_cache.pop(key, None)
+
+
+async def _process_asset(inner: Inner, j: AssetItem) -> bool | None:
     """One asset, from the collected cache or a network fetch
     (``cloner.rs:3631``)."""
     c = inner
@@ -3124,7 +3140,7 @@ async def process_asset(inner: Inner, j: AssetItem) -> None:
                 c, asset_attempt_id, asset_key, CaptureAttemptOutcome.RETRY, error
             )
             requeue_asset_after_failure(inner, j)
-            return
+            return True
         c.seen.mark_asset_failed_reason(
             asset_key, j.referer, error.kind, error.reason, error.http_status
         )
@@ -3504,6 +3520,7 @@ def enqueue_existing_asset(c: Inner, u: urlx.Url, referer: str) -> bool:
             "asset", urlx.key(u), str(u), None, "full-update", referer, False, "queue-closed"
         )
         return False
+    c.pending_assets.add(urlx.key(u))
     c.seen.record_discovery(
         "asset", urlx.key(u), str(u), None, "full-update", referer, True, "queued"
     )
@@ -3578,11 +3595,14 @@ def enqueue_asset_with_source(
         )
         return False
     c.admitted_assets.add(key)
+    c.pending_assets.add(key)
     c.wg.add(1)
     fallback = c.asset_fallbacks.get(key)
     if not c.asset_queue.push_back(
         AssetItem(u=u, referer=referer, fallback=fallback)
     ):
+        c.pending_assets.discard(key)
+        c.dl.collected_cache.pop(key, None)
         c.wg.done()
         c.seen.record_discovery(
             "asset", key, str(u), None, discovery_source, source_url, False, "queue-closed"
@@ -3750,6 +3770,8 @@ async def _asset_retry_coordinator(c: Inner, host: str) -> None:
             key = urlx.key(item.u)
             c.seen.retry_asset(key)
             if not c.asset_queue.push_back(item):
+                c.pending_assets.discard(key)
+                c.dl.collected_cache.pop(key, None)
                 failed += 1
         if failed:
             c.wg.done_n(failed)
