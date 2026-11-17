@@ -62,10 +62,11 @@ source locations are in the [architecture guide](architecture.md).
 The `py` and `ig` development environments remain independent. Setup requires
 `uv`, network access, and on macOS the Command Line Tools (`xcode-select --install`).
 On Linux, a working C compiler and system development tools are required.
-The current bctl release pin supports macOS arm64 only. Its headless-only
-release has a known missing image-kernel packaging issue, so a successful
-doctor check does not establish that headed login works. A replacement release
-is required for that workflow.
+The current bctl release pin supports macOS arm64 only and includes headed
+Helium on Nanos with the matching image kernel. `ig` defaults to this backend;
+use `uv run ig --backend native ...` explicitly for a host browser. The local
+IG package is editable so its site assets and default data paths resolve
+inside this repository. The native SDK is built from `py`.
 
 Setup uses an existing installed pinned Rust toolchain when available. Otherwise
 it verifies and installs rustup and the pinned toolchain under `.work/setup/rust`;

@@ -9,7 +9,7 @@ package = false
 environments = ["sys_platform == 'darwin'", "sys_platform == 'linux'"]
 
 [tool.uv.sources]
-instagram = { path = "ig" }
+instagram = { path = "ig", editable = true }
 shadowdriver = { path = "py" }
 
 [[tool.uv.index]]
