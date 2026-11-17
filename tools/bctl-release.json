@@ -1,0 +1,9 @@
+{
+  "release": "release-bc0ca8fb049361e6829bd5513c18acb710322b45",
+  "commit": "bc0ca8fb049361e6829bd5513c18acb710322b45",
+  "targets": {
+    "aarch64-apple-darwin": {
+      "manifest_sha256": "e83dd4895e47d35e1358827952a5d7fdcdc702a6c47bc35540455ba020a67d17"
+    }
+  }
+}
