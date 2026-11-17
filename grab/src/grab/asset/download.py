@@ -506,19 +506,11 @@ class Downloader:
         if self.max_bytes == 0:
             data = b"".join([chunk async for chunk in self._chunks(response)])
         else:
-            # The cap is checked against ``max_bytes + 1`` and the excess chunk
-            # is then dropped rather than rejected: a body of exactly
-            # ``max_bytes + 1`` is accepted and silently truncated to
-            # ``max_bytes``, one byte more is TooLarge. Ported as written.
-            limit = self.max_bytes + 1
             buffer = bytearray()
-            total = 0
             async for chunk in self._chunks(response):
-                if total + len(chunk) > limit:
+                if len(buffer) + len(chunk) > self.max_bytes:
                     raise TooLargeError()
-                total += len(chunk)
-                if total <= self.max_bytes:
-                    buffer += chunk
+                buffer += chunk
             data = bytes(buffer)
         # An HTML error page served as 200 is a rate-limit signal.
         if looks_like_html_error_page(data, content_type):
