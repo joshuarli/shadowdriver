@@ -57,6 +57,10 @@ class ProfileTimelineUnavailableError(RuntimeError):
         super().__init__(message)
 
 
+class ProfileTimelineDriftError(ProfileTimelineUnavailableError):
+    """Profile timeline response violates the expected pagination or item shape."""
+
+
 class ProfileDeletedError(RuntimeError):
     """Instagram no longer serves the profile page."""
 
@@ -265,26 +269,30 @@ async def fetch_profile_posts_page(
         edges = connection.get("edges")
         if not isinstance(edges, list):
             _invalidate_query(session)
-            raise ProfileTimelineUnavailableError("profile timeline response did not include edges")
+            raise ProfileTimelineDriftError("profile timeline response did not include edges")
+
+        page_info = connection.get("page_info")
+        if not isinstance(page_info, dict):
+            _invalidate_query(session)
+            raise ProfileTimelineDriftError("profile timeline response has invalid page_info")
+        has_next = page_info.get("has_next_page")
+        end_cursor = page_info.get("end_cursor")
+        if (not isinstance(has_next, bool) or "end_cursor" not in page_info
+                or (end_cursor is not None and not isinstance(end_cursor, str))
+                or (has_next and (not end_cursor or not edges or end_cursor == after))):
+            _invalidate_query(session)
+            raise ProfileTimelineDriftError("profile timeline response has invalid pagination")
 
         posts: list[ScrapedPost] = []
         for edge in edges:
             node = edge.get("node") if isinstance(edge, dict) else None
-            if not isinstance(node, dict):
-                continue
-            post = post_from_timeline_node(node, username_hint=session.username)
-            if post:
-                posts.append(post)
+            post = post_from_timeline_node(node, username_hint=session.username) if isinstance(node, dict) else None
+            if post is None:
+                _invalidate_query(session)
+                raise ProfileTimelineDriftError("profile timeline response has an unrecognized edge")
+            posts.append(post)
 
-        page_info = connection.get("page_info")
-        if not isinstance(page_info, dict):
-            page_info = {}
-        end_cursor = page_info.get("end_cursor")
-        return ProfilePostsPage(
-            posts=posts,
-            end_cursor=str(end_cursor) if end_cursor else None,
-            has_next_page=bool(page_info.get("has_next_page")),
-        )
+        return ProfilePostsPage(posts=posts, end_cursor=end_cursor, has_next_page=has_next)
 
     raise ProfileTimelineUnavailableError("profile timeline retries exhausted")
 

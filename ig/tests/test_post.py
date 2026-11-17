@@ -8,7 +8,6 @@ from instagram.hq_video import parse_retry_after
 from instagram.post import (
     RateLimitError,
     RateLimitTracker,
-    _maybe_like,
     _raise_if_page_rate_limited,
     _wait_for_navigation_start,
 )
@@ -155,64 +154,24 @@ async def test_wait_for_navigation_start_waits_past_about_blank(monkeypatch):
     assert sleeps == [0.1]
 
 
+
 @pytest.mark.asyncio
-class TestMaybeLike:
-    @pytest.fixture(autouse=True)
-    def _fast(self, monkeypatch):
-        monkeypatch.setattr("instagram.post.asyncio.sleep", AsyncMock())
+async def test_successful_direct_save_does_not_click_like(monkeypatch, tmp_path):
+    import random
+    from instagram.db import init_db
+    from instagram.post import scrape_post_in_tab
+    from instagram.types import ScrapedPost
 
-    async def test_no_click_when_random_above_threshold(self, monkeypatch):
-        monkeypatch.setattr("instagram.post.random.random", lambda: 0.10)
-        tab = MagicMock()
-        tab.evaluate = AsyncMock()
-        await _maybe_like(tab)
-        tab.evaluate.assert_not_called()
-
-    async def test_no_click_when_random_exactly_at_threshold(self, monkeypatch):
-        monkeypatch.setattr("instagram.post.random.random", lambda: 0.05)
-        tab = MagicMock()
-        tab.evaluate = AsyncMock()
-        await _maybe_like(tab)
-        tab.evaluate.assert_not_called()
-
-    async def test_clicks_and_sleeps_when_like_button_present(self, monkeypatch):
-        monkeypatch.setattr("instagram.post.random.random", lambda: 0.01)
-        monkeypatch.setattr("instagram.post.random.uniform", lambda a, b: a)
-        sleep_mock = AsyncMock()
-        monkeypatch.setattr("instagram.post.asyncio.sleep", sleep_mock)
-
-        tab = MagicMock()
-        tab.evaluate = AsyncMock(return_value=True)
-        await _maybe_like(tab)
-
-        tab.evaluate.assert_awaited_once()
-        sleep_mock.assert_awaited_once()
-
-    async def test_like_selector_handles_role_button(self, monkeypatch):
-        monkeypatch.setattr("instagram.post.random.random", lambda: 0.01)
-        tab = MagicMock()
-        tab.evaluate = AsyncMock(return_value=True)
-
-        await _maybe_like(tab)
-
-        js = tab.evaluate.await_args.args[0]
-        assert "closest('button, [role=\"button\"]')" in js
-
-    async def test_no_sleep_when_like_button_absent(self, monkeypatch):
-        monkeypatch.setattr("instagram.post.random.random", lambda: 0.01)
-        sleep_mock = AsyncMock()
-        monkeypatch.setattr("instagram.post.asyncio.sleep", sleep_mock)
-
-        tab = MagicMock()
-        tab.evaluate = AsyncMock(return_value=False)
-        await _maybe_like(tab)
-
-        tab.evaluate.assert_awaited_once()
-        sleep_mock.assert_not_called()
-
-    async def test_like_errors_are_ignored(self, monkeypatch):
-        monkeypatch.setattr("instagram.post.random.random", lambda: 0.01)
-        tab = MagicMock()
-        tab.evaluate = AsyncMock(side_effect=RuntimeError("gone"))
-        await _maybe_like(tab)
-        tab.evaluate.assert_awaited_once()
+    monkeypatch.setattr(random, "random", lambda: 0.0)
+    tab = MagicMock()
+    tab.evaluate = AsyncMock(side_effect=lambda script: "https://www.instagram.com/p/ABC/" if script == "window.location.href" else {})
+    monkeypatch.setattr("instagram.post.navigate_to", AsyncMock())
+    monkeypatch.setattr("instagram.post.wait_ready", AsyncMock())
+    monkeypatch.setattr("instagram.post.scrape_direct", AsyncMock(return_value=ScrapedPost("ABC", "image", ["https://cdn/image.jpg"], username="alice")))
+    monkeypatch.setattr("instagram.post.fetch_bytes", AsyncMock(return_value=b"\xff\xd8\xffimage bytes"))
+    db = init_db(":memory:")
+    await scrape_post_in_tab(tab, "ABC", db, media_dir=tmp_path)
+    assert db.execute("SELECT username, post_type FROM post WHERE shortid = 'ABC'").fetchone() == ("alice", "image")
+    assert any(path.read_bytes() == b"\xff\xd8\xffimage bytes" for path in tmp_path.rglob("*.jpg"))
+    assert all(".click(" not in call.args[0] for call in tab.evaluate.await_args_list)
+    db.close()

@@ -20,15 +20,13 @@ uv run ig build
 make site
 ```
 
-`scan` records a profile's posts; `get` downloads pending media. `scan --saved` scans the logged-in account's saved collection, and `get --saved` downloads saved posts already recorded in the database. `update` rescans known profiles and saved posts, then downloads incomplete items. Deleted profiles are marked and skipped by automatic rescans; their archived posts and media are kept. HTTP 429 stops a scan or download invocation with status 1; pending items remain available for a later retry.
+`scan` records a profile's posts; `get` downloads pending media. `scan --saved` scans the logged-in account's saved collection, and `get --saved` downloads saved posts already recorded in the database. `update` rescans known profiles and saved posts, then downloads incomplete items. Deleted profiles are marked and skipped by automatic rescans; their archived posts and media are kept. Malformed timeline responses stop the scan with an error. HTTP 429 stops a scan or download invocation with status 1; pending items remain available for a later retry.
 
 Use `ig --help` and `ig <command> --help` for all commands and options. Common options include `--live` to show Chromium, `--media-dir DIR` to change the media directory, and `-j N` to download posts concurrently. Global options include `--extension PATH`, `--no-ublock`, and `-v`; put global options before the subcommand.
 
-`ig get-post SHORTID` or `ig get-post URL` downloads one post through the direct-page debug path. `ig get-following @username` prints a cached list or fetches it; `--refresh` fetches again. `ig follow @username` follows an account. `ig import-db PATH` imports data from another database. `ig info` summarizes the archive, and `ig remove --dry-run @username` previews removing one profile's membership and files. Add `--saved` to `remove` to target saved-post membership.
+Archiving reads posts and downloads media without liking them.
 
-Successful direct-page downloads, including profile-download fallbacks, have
-a 1-in-20 chance of attempting to click a visible Like button in the logged-in
-account.
+`ig get-post SHORTID` or `ig get-post URL` downloads one post through the direct-page debug path. `ig get-following @username` prints a cached list or fetches it; `--refresh` fetches again. `ig follow @username` follows an account. `ig import-db PATH` imports data from another database. `ig info` summarizes the archive, and `ig remove --dry-run @username` previews removing one profile's membership and files. Add `--saved` to `remove` to target saved-post membership.
 
 ## Data and output
 
