@@ -4,7 +4,7 @@ The workflow records collection membership first, then downloads posts whose met
 
 ## Normal profiles
 
-`ig scan @username` first pages Instagram's authenticated profile posts query and stores ordered membership plus post metadata and selected media URLs. If that query is unavailable, it scrolls the profile grid and records post stubs. `--full` scans past known posts; the default stops at known posts, except that a known post without media metadata is still revisited.
+`ig scan @username` first pages Instagram's authenticated profile posts query and stores ordered membership plus post metadata and selected media URLs. If that query is unavailable, it scrolls the profile grid and records post stubs. Malformed timeline pagination or unrecognized entries stop the scan with an error instead of reporting completion. `--full` scans past known posts; the default stops at known posts, except that a known post without media metadata is still revisited.
 
 A profile whose page reports that it is deleted or removed is marked in `profile_scrape.deleted`. Automatic rescans and automatic downloads skip the marker, and the existing posts, media rows, and files remain in place. Run `ig scan @username` explicitly to retry a marked profile and clear the marker if it returns.
 

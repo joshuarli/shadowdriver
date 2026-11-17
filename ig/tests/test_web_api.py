@@ -155,22 +155,19 @@ def test_profile_id_uses_web_profile_info_endpoint():
     assert captured[0].full_url == "https://www.instagram.com/api/v1/users/web_profile_info/?username=source"
 
 
-def test_profile_id_falls_back_to_username_feed_after_rate_limit(monkeypatch):
-    calls: list[str] = []
-
-    def fake_request_json(url, *_args, **_kwargs):
-        calls.append(url)
-        if "web_profile_info" in url:
-            raise WebApiError("profile info HTTP 429", status=429, retry_after=60, url=url)
-        return {"user": {"pk": "123"}, "items": []}
-
-    monkeypatch.setattr("instagram.web_api.request_json", fake_request_json)
-
-    assert profile_id("source", _cookies()) == "123"
-    assert calls == [
-        "https://www.instagram.com/api/v1/users/web_profile_info/?username=source",
-        "https://www.instagram.com/api/v1/feed/user/source/username/?count=1",
-    ]
+@pytest.mark.parametrize("status", [400, 429])
+def test_profile_id_preserves_error_without_fallback(status):
+    calls = []
+    class DomainError(InstagramHttpError):
+        pass
+    def fake_urlopen(req, **kwargs):
+        calls.append(req.full_url)
+        raise urllib.error.HTTPError(req.full_url, status, "failed", {"retry-after": "60"}, None)
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen), pytest.raises(DomainError) as exc_info:
+        profile_id("source", _cookies(), error_cls=DomainError)
+    assert exc_info.value.status == status
+    assert exc_info.value.retry_after == 60
+    assert calls == ["https://www.instagram.com/api/v1/users/web_profile_info/?username=source"]
 
 
 def test_profile_id_raises_when_user_missing(monkeypatch):
