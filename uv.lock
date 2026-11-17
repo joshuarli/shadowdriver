@@ -13,7 +13,7 @@ supported-markers = [
 [[package]]
 name = "instagram"
 version = "0.1.0"
-source = { directory = "ig" }
+source = { editable = "ig" }
 dependencies = [
     { name = "shadowdriver" },
     { name = "uvloop" },
@@ -59,7 +59,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "instagram", directory = "ig" }]
+requires-dist = [{ name = "instagram", editable = "ig" }]
 
 [[package]]
 name = "uvloop"
