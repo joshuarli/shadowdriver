@@ -5,7 +5,7 @@
 ## Install
 
 This checkout requires Python 3.15 or newer, `uv`, and the Shadowdriver checkout at `..`.
-Run `make sync` to build and install the Shadowdriver Python extension and CLI.
+From the repository root, run `make setup` to install the runtime and CLI.
 
 ## Use
 
@@ -38,8 +38,33 @@ Build retains standalone downloads recorded in SQLite. Media pruning is
 skipped when durable media has no represented author scope; see
 [archive-site behavior](docs/archive-site.md).
 
-The browser uses a persistent, isolated Shadowdriver profile. Run `ig doctor` to inspect its location and `ig kill` to stop the managed browser.
+The browser uses a persistent, isolated profile. Run `ig doctor` for diagnostics and `ig kill` to stop the managed session.
 
 ## License
 
 The project uses the repository's [MIT license](../LICENSE).
+
+## Browser backends
+
+The default `bctl` backend uses the persistent guest profile and session
+`shadowdriver-ig`. From the repository root, run `make setup` first, then
+`uv run ig login`. Sign in through the dashboard and press Enter in the
+terminal to finish and flush the login session. Stop an existing IG session
+with `uv run ig kill` before login if it holds the profile. `ig doctor` reports
+the guest session; `ig kill` stops it without deleting the profile.
+
+Automation keeps a headed Helium guest running even without `--live` so login
+and guest extensions behave consistently. `--live` opens the dashboard viewer.
+Contexts close their own tabs and revoke their own control URLs; the guest stays
+running until `ig kill`. The guest image bundles uBlock, but existing profile
+settings determine whether it is enabled. Manage extensions in that profile;
+`--extension` and `--no-ublock` are only supported with `--backend native`.
+The bctl backend never downloads a host extension for the guest.
+
+Use `uv run ig --backend native login` and the same global option on subsequent
+commands to use the separate host Chromium profile and its existing extension
+options. Guest and native profiles do not share login state. `BCTL_HOME`, when
+set, is inherited by bctl.
+
+Python callers of `instagram.browser.browser_session` or `ensure_browser` may
+pass `backend="native"` to select the host profile; their default is bctl.
