@@ -31,9 +31,6 @@ class WebApiError(InstagramHttpError):
     """Authenticated Instagram web v1 API request failure."""
 
 
-_PROFILE_INFO_FALLBACK_STATUSES = frozenset({400, 429})
-
-
 def require_auth(
     cookies: dict[str, str],
     *,
@@ -100,27 +97,16 @@ def profile_id(
     *,
     error_cls: type[InstagramHttpError] = WebApiError,
 ) -> str:
-    """Resolve a username to an Instagram numeric user ID.
-
-    ``web_profile_info`` is still the preferred resolver, but Instagram now
-    returns account-specific 400s and broad 429s for that endpoint. The feed
-    endpoint exposes the same ID in its top-level ``user`` object, so use it as
-    a bounded fallback for those statuses (not for unrelated request errors).
-    """
+    """Resolve a username to an Instagram numeric user ID."""
     query = urllib.parse.urlencode({"username": username})
     url = f"https://www.instagram.com/api/v1/users/web_profile_info/?{query}"
-    try:
-        data = request_json(
-            url,
-            cookies,
-            f"https://www.instagram.com/{username}/",
-            "profile info",
-            error_cls=error_cls,
-        )
-    except InstagramHttpError as exc:
-        if exc.status not in _PROFILE_INFO_FALLBACK_STATUSES:
-            raise
-        return _profile_id_from_username_feed(username, cookies, error_cls=error_cls)
+    data = request_json(
+        url,
+        cookies,
+        f"https://www.instagram.com/{username}/",
+        "profile info",
+        error_cls=error_cls,
+    )
     user = data.get("data", {}).get("user") if isinstance(data, dict) else None
     if not isinstance(user, dict):
         raise error_cls(f"profile info did not include @{username}")
@@ -128,35 +114,3 @@ def profile_id(
     if not user_id:
         raise error_cls(f"profile info did not include an id for @{username}")
     return str(user_id)
-
-
-def _profile_id_from_username_feed(
-    username: str,
-    cookies: dict[str, str],
-    *,
-    error_cls: type[InstagramHttpError],
-) -> str:
-    """Resolve a profile ID from the username feed as a bounded fallback."""
-    encoded_username = urllib.parse.quote(username, safe="")
-    url = f"https://www.instagram.com/api/v1/feed/user/{encoded_username}/username/?count=1"
-    data = request_json(
-        url,
-        cookies,
-        f"https://www.instagram.com/{username}/",
-        "profile feed",
-        error_cls=error_cls,
-    )
-
-    candidates: list[Any] = []
-    if isinstance(data, dict):
-        candidates.append(data.get("user"))
-        items = data.get("items")
-        if isinstance(items, list):
-            candidates.extend(item.get("user") for item in items if isinstance(item, dict))
-    for candidate in candidates:
-        if not isinstance(candidate, dict):
-            continue
-        user_id = candidate.get("pk") or candidate.get("id")
-        if user_id:
-            return str(user_id)
-    raise error_cls(f"profile feed did not include an id for @{username}", url=url)

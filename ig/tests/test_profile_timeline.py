@@ -321,3 +321,41 @@ def test_timeline_node_to_video_post():
     assert post.post_type == "video"
     assert post.username == "alice"
     assert post.media_urls == ["https://cdn/high.mp4"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page_info", [None, {}, [], {"has_next_page": False}, {"has_next_page": "false", "end_cursor": None}, {"has_next_page": False, "end_cursor": 3}, {"has_next_page": True, "end_cursor": None}, {"has_next_page": True, "end_cursor": ""}])
+async def test_malformed_pagination_fails(page_info):
+    tab = AsyncMock()
+    response = _page([])
+    response["data"]["xdt_api__v1__feed__user_timeline_graphql_connection"]["page_info"] = page_info
+    tab.evaluate.return_value = response
+    with pytest.raises(ProfileTimelineUnavailableError):
+        await fetch_profile_posts_page(_session(tab))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("edge", [None, {}, {"node": {}}, {"node": {"code": "X"}}])
+async def test_unrecognized_edge_fails(edge):
+    tab = AsyncMock()
+    response = _page([])
+    response["data"]["xdt_api__v1__feed__user_timeline_graphql_connection"]["edges"] = [edge]
+    tab.evaluate.return_value = response
+    with pytest.raises(ProfileTimelineUnavailableError):
+        await fetch_profile_posts_page(_session(tab))
+
+
+@pytest.mark.asyncio
+async def test_empty_nonterminal_page_fails():
+    tab = AsyncMock()
+    tab.evaluate.return_value = _page([], cursor="NEXT", has_next=True)
+    with pytest.raises(ProfileTimelineUnavailableError):
+        await fetch_profile_posts_page(_session(tab))
+
+
+@pytest.mark.asyncio
+async def test_empty_terminal_page_succeeds():
+    tab = AsyncMock()
+    tab.evaluate.return_value = _page([])
+    page = await fetch_profile_posts_page(_session(tab))
+    assert page.posts == [] and page.has_next_page is False
