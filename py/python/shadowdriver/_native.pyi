@@ -661,6 +661,8 @@ class BrowserSessionContext:
         tb: object,
     ) -> Awaitable[bool]: ...
 
+def connect_browser(control_url: str, *, stealth: bool = True) -> Awaitable[tuple[Browser, Tab]]: ...
+
 def ensure_browser(
     *,
     binary: str | Path | None = None,

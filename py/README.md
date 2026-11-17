@@ -45,6 +45,26 @@ asyncio.run(main())
 
 ## Browser lifecycle
 
+### `connect_browser()`
+
+Attach to an externally owned browser using an HTTP CDP discovery endpoint or
+browser WebSocket endpoint:
+
+```python
+browser, tab = await shadowdriver.connect_browser(control_url, stealth=True)
+try:
+    await tab.navigate("about:blank")
+finally:
+    await browser.close()
+```
+
+This creates its own tab and does not discover or launch a local browser.
+Closing the attachment closes its tabs and connection, even when
+`terminate=True`, without terminating the external browser. `browser.profile_dir`
+raises `RuntimeError`: an external browser's profile is not a local filesystem path. Treat
+the endpoint as a secret capability. Attachment errors do not include it.
+
+
 ### `ensure_browser()`
 
 Returns a `(Browser, Tab)` pair. On first call it launches the browser and

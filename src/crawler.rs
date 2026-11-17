@@ -337,6 +337,15 @@ impl CrawlerSession {
         result
     }
 
+    pub async fn connect_external(control_url: String, stealth: bool) -> Result<Self, CrawlerError> {
+        let mut opts = ChromiumSessionOptions::new(PathBuf::new(), PathBuf::new());
+        opts.control_url = Some(control_url);
+        opts.stealth = stealth;
+        Self::ensure_chromium(opts).await.map_err(|_| {
+            CrawlerError::backend(BackendErrorKind::Startup, "external browser connection failed")
+        })
+    }
+
     pub async fn ensure_chromium(opts: ChromiumSessionOptions) -> Result<Self, CrawlerError> {
         if opts.instrumentation == crate::BrowserInstrumentation::Passive
             && opts.identity_mode == crate::BrowserIdentityMode::Emulated
@@ -353,13 +362,12 @@ impl CrawlerSession {
             opts.native_compatibility,
         )
         .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
-        process::wait_for_browser_cleanup(&opts.profile_dir).await;
         let mut provenance_config = CrawlerProvenanceConfig::from_options(&opts)?;
         if let Some(control_url) = &opts.control_url {
             let browser_ws_url = crate::chromium::resolve_browser_ws_url(control_url)
                 .await
                 .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
-            let conn = CdpConnection::connect(&browser_ws_url)
+            let conn = CdpConnection::connect_redacted(&browser_ws_url)
                 .await
                 .map_err(|message| {
                     CrawlerError::protocol(ProtocolErrorKind::ConnectionDead, message)
@@ -386,6 +394,7 @@ impl CrawlerSession {
             ));
         }
 
+        process::wait_for_browser_cleanup(&opts.profile_dir).await;
         if opts.persistent
             && let Some(port) = crate::chromium::read_devtools_port(&opts.profile_dir)
         {
@@ -617,6 +626,9 @@ impl CrawlerSession {
             }
         }
         inner.internal_handlers.lock().unwrap().clear();
+        if inner.control_url.is_some() {
+            inner.conn.close();
+        }
         let child = inner.child.lock().unwrap().take();
         if inner.control_url.is_none() && (terminate || !inner.persistent) {
             let profile = inner.profile_dir.clone();
@@ -1034,7 +1046,7 @@ fn connect_chromium(
             child: Mutex::new(child),
             targets: Mutex::new(FxHashMap::default()),
             tab_creation: crate::rt::sync::AsyncMutex::new(TabCreationState {
-                startup_target_claimed: false,
+                startup_target_claimed: control_url.is_some(),
             }),
             internal_handlers: Mutex::new(Vec::new()),
             persistent,
