@@ -431,27 +431,32 @@ async def test_oversize_streamed_body_is_rejected_without_content_length(servers
     assert temp_files() == before
 
 
-async def test_buffer_cap_accepts_exactly_one_byte_over_and_drops_whole_chunks(servers, downloaders) -> None:
-    """The buffered path checks ``max_bytes + 1`` and keeps whole chunks only.
+@pytest.mark.parametrize("sizes, cap, succeeds", [
+    ([99], 100, True), ([50, 50], 100, True),
+    ([101], 100, False), ([50, 51], 100, False),
+    ([100, 1], 100, False), ([40, 40, 40], 100, False),
+    ([40, 40, 40], 0, True),
+])
+async def test_buffer_cap_preserves_or_rejects_complete_body(sizes, cap, succeeds, downloaders) -> None:
+    class ResponseChunks:
+        status = 200
+        http_version = "HTTP/1.1"
+        headers = ResponseMetadata(status=200)
 
-    Ported as written (``download.rs:596-605``): a body one byte over the cap
-    is accepted, and the excess is dropped per chunk rather than truncated
-    mid-chunk, so what survives is the bytes that fit in complete chunks.
-    """
-    server = await servers(
-        {
-            "/quirk.css": Response(body=b"c" * 101, content_type="text/css", chunked=True, chunk_size=51),
-            "/over.css": Response(body=b"c" * 102, content_type="text/css", chunked=True, chunk_size=51),
-        }
-    )
-    downloader = await downloaders(max_bytes=100)
+        def header(self, name):
+            return "text/css" if name == "content-type" else None
 
-    result = await downloader.get(url_of(server, "/quirk.css"), "")
-    assert isinstance(result.body, MemoryBody)
-    assert result.body.data == b"c" * 51
+        async def aiter_bytes(self):
+            for size in sizes:
+                yield b"c" * size
 
-    with pytest.raises(TooLargeError):
-        await downloader.get(url_of(server, "/over.css"), "")
+    downloader = await downloaders(max_bytes=cap)
+    if succeeds:
+        result = await downloader._read(ResponseChunks(), Url.parse("https://example.com/a.css"))
+        assert result.body.data == b"c" * sum(sizes)
+    else:
+        with pytest.raises(TooLargeError):
+            await downloader._read(ResponseChunks(), Url.parse("https://example.com/a.css"))
 
 
 async def test_oversize_streamed_body_leaves_no_partial_temp_file(servers, downloaders) -> None:
