@@ -121,6 +121,7 @@ pyo3::create_exception!(
 #[derive(Clone)]
 struct PyBrowser {
     inner: CrawlerSession,
+    external: bool,
 }
 
 #[pyclass(name = "Tab", module = "shadowdriver")]
@@ -152,8 +153,11 @@ struct PyOptions {
 #[pymethods]
 impl PyBrowser {
     #[getter]
-    fn profile_dir(&self) -> PathBuf {
-        self.inner.profile_dir().to_path_buf()
+    fn profile_dir(&self) -> PyResult<PathBuf> {
+        if self.external {
+            return Err(PyRuntimeError::new_err("external browser has no local profile directory"));
+        }
+        Ok(self.inner.profile_dir().to_path_buf())
     }
 
     /// Immutable non-secret identity for the Chromium generation backing this
@@ -399,7 +403,7 @@ impl PyBrowserSessionContext {
             let options = self.options.clone();
             let (browser, tab) = ensure_browser_inner(options).await?;
             *self.state.lock().unwrap() = Some((browser.clone(), tab.clone()));
-            Ok((PyBrowser { inner: browser }, py_tab(tab)))
+            Ok((PyBrowser { inner: browser, external: false }, py_tab(tab)))
         })
         .await
     }
@@ -421,6 +425,45 @@ impl PyBrowserSessionContext {
         })
         .await
     }
+}
+
+struct PendingExternalBrowser(Option<(CrawlerSession, CrawlerTab)>);
+
+impl Drop for PendingExternalBrowser {
+    fn drop(&mut self) {
+        if let Some((browser, _tab)) = self.0.take() {
+            ::shadowdriver::rt::spawn(async move { browser.close(false).await; });
+        }
+    }
+}
+
+#[pyfunction]
+#[pyo3(signature = (control_url, *, stealth=true))]
+async fn connect_browser(control_url: String, stealth: bool) -> PyResult<(PyBrowser, PyTab)> {
+    relay_wakes(async move {
+        let (sender, receiver) = ::shadowdriver::rt::sync::oneshot::channel();
+        ::shadowdriver::rt::spawn(async move {
+            let result = async {
+                let browser = CrawlerSession::connect_external(control_url, stealth).await?;
+                let tab = match browser.new_tab(TabOptions {
+                    apply_stealth: stealth,
+                    ..TabOptions::default()
+                }).await {
+                    Ok(tab) => tab,
+                    Err(error) => {
+                        browser.close(false).await;
+                        return Err(error);
+                    }
+                };
+                Ok::<_, CrawlerError>(PendingExternalBrowser(Some((browser, tab))))
+            }.await;
+            let _ = sender.send(result);
+        });
+        let mut pending = receiver.await.map_err(|_| BackendError::new_err("external browser connection failed"))?
+            .map_err(|_| BackendError::new_err("external browser connection failed"))?;
+        let (browser, tab) = pending.0.take().expect("attachment result is present");
+        Ok((PyBrowser { inner: browser, external: true }, py_tab(tab)))
+    }).await
 }
 
 #[pyfunction]
@@ -450,7 +493,7 @@ async fn ensure_browser(
             native_compatibility,
         )?;
         let (browser, tab) = ensure_browser_inner(options).await?;
-        Ok((PyBrowser { inner: browser }, py_tab(tab)))
+        Ok((PyBrowser { inner: browser, external: false }, py_tab(tab)))
     })
     .await
 }
@@ -935,6 +978,7 @@ fn shadowdriver(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyNativeCompatibilityMode>()?;
     m.add_class::<PyTab>()?;
     m.add_class::<PyBrowserSessionContext>()?;
+    m.add_function(wrap_pyfunction!(connect_browser, m)?)?;
     m.add_function(wrap_pyfunction!(ensure_browser, m)?)?;
     m.add_function(wrap_pyfunction!(browser_session, m)?)?;
     m.add_function(wrap_pyfunction!(ensure_ublock_origin, m)?)?;

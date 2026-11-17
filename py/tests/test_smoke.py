@@ -32,6 +32,7 @@ class TestModule:
         "BrowserSessionContext",
         # Free functions
         "ensure_browser",
+        "connect_browser",
         "browser_session",
         "ensure_ublock_origin",
         "chromium_startup_environment",

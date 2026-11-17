@@ -4911,6 +4911,12 @@ impl CdpConnection {
         .await
     }
 
+    pub(crate) async fn connect_redacted(ws_url: &str) -> Result<Self, String> {
+        let dispatch = tracing::Dispatch::none();
+        let mut future = std::pin::pin!(Self::connect(ws_url));
+        std::future::poll_fn(|cx| tracing::dispatcher::with_default(&dispatch, || std::future::Future::poll(future.as_mut(), cx))).await
+    }
+
     /// Connect, registering the connection's telemetry with `registry`.
     async fn connect_with_metrics(
         ws_url: &str,
