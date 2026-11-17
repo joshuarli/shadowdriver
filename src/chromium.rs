@@ -3351,6 +3351,18 @@ impl BodyCapture {
     }
 }
 
+struct BodyReadMetricsGuard<'a> {
+    registry: &'a CdpMetricsRegistry,
+    transport: &'a CdpTransportMetrics,
+}
+
+impl Drop for BodyReadMetricsGuard<'_> {
+    fn drop(&mut self) {
+        self.transport.body_in_flight_finished();
+        self.registry.body_finished();
+    }
+}
+
 async fn read_response_body(
     conn: &CdpConnection,
     body_sem: &Arc<Semaphore>,
@@ -3359,17 +3371,22 @@ async fn read_response_body(
     request_id: &ResponseKey,
     meta: &ResponseMeta,
 ) -> Result<BodyReadResult, BrowserError> {
-    let _permit = Arc::clone(body_sem)
+    // A tab's queued reads must not occupy capacity shared with other tabs.
+    let _tab_permit = Arc::clone(tab_body_sem)
         .acquire_owned()
         .await
         .map_err(|_| BrowserError::PoolClosed)?;
-    let _tab_permit = Arc::clone(tab_body_sem)
+    let _permit = Arc::clone(body_sem)
         .acquire_owned()
         .await
         .map_err(|_| BrowserError::PoolClosed)?;
     metrics.body_started();
     conn.metrics().body_in_flight_started();
-    let result = match network::methods::GetResponseBody::new(network::types::RequestId::new(
+    let _metrics_guard = BodyReadMetricsGuard {
+        registry: metrics,
+        transport: conn.metrics(),
+    };
+    match network::methods::GetResponseBody::new(network::types::RequestId::new(
         request_id.request_id.clone(),
     ))
     .send(&conn.session(&request_id.session_id))
@@ -3395,10 +3412,7 @@ async fn read_response_body(
             mime_type: meta.mime_type.clone(),
             error: error.to_string(),
         }),
-    };
-    conn.metrics().body_in_flight_finished();
-    metrics.body_finished();
-    result
+    }
 }
 
 #[derive(Clone)]
@@ -6925,6 +6939,120 @@ mod tests {
                     .any(|arg| arg == "--disable-component-extensions-with-background-pages")
             );
             let _ = std::fs::remove_dir_all(root);
+        });
+    }
+
+    #[test]
+    fn response_body_fairness_queued_tab_does_not_block_other_tab_and_cancellation_releases_capacity() {
+        async_io::block_on(async {
+            let peer = FakePeer::start(Handshake::Valid);
+            let conn = CdpConnection::connect(peer.url()).await.unwrap();
+            peer.handshake().await;
+            let metrics = Arc::new(CdpMetricsRegistry::new());
+            let global = Arc::new(Semaphore::new(2));
+            let tab_a = Arc::new(Semaphore::new(1));
+            let tab_b = Arc::new(Semaphore::new(1));
+            let meta = ResponseMeta {
+                url: "https://example.com/image.png".into(),
+                mime_type: "image/png".into(),
+                resource_type: "Image".into(),
+                encoded_len: None,
+                metadata: ResponseMetadata::default(),
+                frame_id: None,
+                loader_id: None,
+                document_url: None,
+                status: Some(200),
+                from_disk_cache: None,
+                from_service_worker: None,
+                initiator: None,
+            };
+            let key_a = ResponseKey::new("tab-a", "active");
+            let key_wait = ResponseKey::new("tab-a", "queued");
+            let key_b = ResponseKey::new("tab-b", "other");
+            let mut active = Box::pin(read_response_body(
+                &conn, &global, &tab_a, &metrics, &key_a, &meta,
+            ));
+            assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(active.as_mut().poll(cx).is_pending())).await);
+            let first: deser_value::Value = deser_json::from_str(&peer.read_text().await).unwrap();
+            assert_eq!(first["params"]["requestId"].as_str(), Some("active"));
+
+            let mut queued = Box::pin(read_response_body(
+                &conn, &global, &tab_a, &metrics, &key_wait, &meta,
+            ));
+            assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(queued.as_mut().poll(cx).is_pending())).await);
+            let mut other = Box::pin(read_response_body(
+                &conn, &global, &tab_b, &metrics, &key_b, &meta,
+            ));
+            assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(other.as_mut().poll(cx).is_pending())).await);
+            let text = rt::timeout(Duration::from_secs(2), peer.read_text()).await
+                .unwrap_or_else(|_| panic!("other tab must send while the first tab has a queued read"));
+            let command: deser_value::Value = deser_json::from_str(&text).unwrap();
+            assert_eq!(command["params"]["requestId"].as_str(), Some("other"));
+            peer.reply(
+                command["id"].as_u64().unwrap(),
+                deser_value::value!({"body": "ok", "base64Encoded": false}),
+            ).await;
+            assert!(matches!(other.await.unwrap(), BodyReadResult::Captured(_)));
+            assert_eq!(metrics.snapshot().response_body_in_flight, 1);
+
+            drop(queued);
+            drop(active);
+            assert_eq!(metrics.snapshot().response_body_in_flight, 0);
+            let _global_one = global.try_acquire_owned().unwrap().expect("first global permit returned");
+            let _global_two = global.try_acquire_owned().unwrap().expect("second global permit returned");
+            let mut global_waiter = Box::pin(read_response_body(
+                &conn, &global, &tab_a, &metrics, &key_wait, &meta,
+            ));
+            assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(global_waiter.as_mut().poll(cx).is_pending())).await);
+            drop(global_waiter);
+            let tab_a_permit = tab_a.try_acquire_owned().unwrap().expect("tab A permit returned after cancellation");
+            drop(tab_a_permit);
+            global.close();
+            assert!(matches!(
+                read_response_body(&conn, &global, &tab_a, &metrics, &key_wait, &meta).await,
+                Err(BrowserError::PoolClosed)
+            ));
+            let _tab_a = tab_a.try_acquire_owned().unwrap().expect("tab A permit returned after error");
+            let _tab_b = tab_b.try_acquire_owned().unwrap().expect("tab B permit returned");
+            conn.transport().close();
+            conn.transport().closed().await;
+        });
+    }
+
+    #[test]
+    fn response_body_fairness_cancelled_read_releases_metrics_and_permits() {
+        async_io::block_on(async {
+            let peer = FakePeer::start(Handshake::Valid);
+            let conn = CdpConnection::connect(peer.url()).await.unwrap();
+            peer.handshake().await;
+            let metrics = Arc::new(CdpMetricsRegistry::new());
+            let global = Arc::new(Semaphore::new(1));
+            let tab = Arc::new(Semaphore::new(1));
+            let meta = ResponseMeta {
+                url: "https://example.com/image.png".into(),
+                mime_type: "image/png".into(),
+                resource_type: "Image".into(),
+                encoded_len: None,
+                metadata: ResponseMetadata::default(),
+                frame_id: None,
+                loader_id: None,
+                document_url: None,
+                status: Some(200),
+                from_disk_cache: None,
+                from_service_worker: None,
+                initiator: None,
+            };
+            let key = ResponseKey::new("tab", "active");
+            let mut read = Box::pin(read_response_body(&conn, &global, &tab, &metrics, &key, &meta));
+            assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(read.as_mut().poll(cx).is_pending())).await);
+            let _: deser_value::Value = deser_json::from_str(&peer.read_text().await).unwrap();
+            assert_eq!(metrics.snapshot().response_body_in_flight, 1);
+            drop(read);
+            assert!(global.try_acquire_owned().unwrap().is_some());
+            assert!(tab.try_acquire_owned().unwrap().is_some());
+            assert_eq!(metrics.snapshot().response_body_in_flight, 0);
+            conn.transport().close();
+            conn.transport().closed().await;
         });
     }
 
