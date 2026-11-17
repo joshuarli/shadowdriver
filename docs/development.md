@@ -54,3 +54,30 @@ member; Python package commands and the public API guide are in `py/README.md`.
 
 Build profile settings and workspace dependencies are visible in `Cargo.toml`;
 source locations are in the [architecture guide](architecture.md).
+
+## Root runtime setup
+
+`make setup` creates the root uv environment for the Python IG application;
+`uv run ig login` then resolves that environment from the repository root.
+The `py` and `ig` development environments remain independent. Setup requires
+`uv`, network access, and on macOS the Command Line Tools (`xcode-select --install`).
+On Linux, a working C compiler and system development tools are required.
+The current bctl release pin supports macOS arm64 only. Its headless-only
+release has a known missing image-kernel packaging issue, so a successful
+doctor check does not establish that headed login works. A replacement release
+is required for that workflow.
+
+Setup uses an existing installed pinned Rust toolchain when available. Otherwise
+it verifies and installs rustup and the pinned toolchain under `.work/setup/rust`;
+no shell profile or global toolchain is changed. Builds use at most two Cargo
+jobs. The verified bctl release cache and current link are under
+`.work/setup/bctl`; `.venv/bin/bctl` selects that release. Profile and daemon
+data live in `~/Library/Application Support/shadowdriver/bctl` on macOS or
+`${XDG_DATA_HOME:-~/.local/share}/shadowdriver/bctl` on Linux. An explicitly
+set `BCTL_HOME` overrides that location for both setup and the shim. Keep this
+data when removing `.work` or `.venv`.
+
+Setup stages image downloads and runs doctor in a temporary home before
+selecting the release. Existing images are linked into that staging directory;
+the pull replaces files there. If qualification fails, the selected release
+and installed images stay unchanged. Profiles are never copied into staging.

@@ -93,3 +93,9 @@ macOS and Linux only. Windows is not supported.
 ## Help and license
 
 Open an issue on the [GitHub repository](https://github.com/joshuarli/shadowdriver/issues). shadowdriver is licensed under [MIT](LICENSE).
+
+For the focused root Python runtime, install uv and run `make setup`, then use
+`uv run ig login` from this directory. Setup provisions the pinned Rust toolchain
+locally when needed and installs the pinned bctl release. See the
+[development guide](docs/development.md#root-runtime-setup) for prerequisites,
+supported platforms, and persistent profile storage.
