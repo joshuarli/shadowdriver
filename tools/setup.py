@@ -170,23 +170,47 @@ def install_bctl(pin, triple, cache, venv_bin, env, base_url=None):
                 raise SetupError("cached bctl release differs from the verified archive")
         else:
             os.rename(extracted, version)
-        bctl_env = env.copy()
-        bctl_env["BCTL_HOME"] = str(app_home(env))
-        binary = version / "bin" / "bctl"
-        run([str(binary), "image", "pull"], bctl_env)
-        run([str(binary), "doctor"], bctl_env)
+        home = app_home(env)
+        home.mkdir(parents=True, exist_ok=True, mode=0o700)
+        installed_images = home / "images"
+        if installed_images.is_symlink() or (installed_images.exists() and not installed_images.is_dir()):
+            raise SetupError("the managed image location must be a directory")
         venv_bin.mkdir(parents=True, exist_ok=True)
         shim = stage / "bctl-shim"
         default_env = env.copy()
         default_env.pop("BCTL_HOME", None)
-        home = shlex.quote(str(app_home(default_env)))
+        default_home = shlex.quote(str(app_home(default_env)))
         current_binary = shlex.quote(str(cache / "current" / "bin" / "bctl"))
-        shim.write_text(f'#!/bin/sh\nif [ "${{BCTL_HOME+x}}" != x ]; then BCTL_HOME={home}; export BCTL_HOME; fi\nexec {current_binary} "$@"\n')
+        shim.write_text(f'#!/bin/sh\nif [ "${{BCTL_HOME+x}}" != x ]; then BCTL_HOME={default_home}; export BCTL_HOME; fi\nexec {current_binary} "$@"\n')
         shim.chmod(0o755)
         link = stage / "current"
         link.symlink_to(version.name)
-        os.replace(shim, venv_bin / "bctl")
-        os.replace(link, cache / "current")
+        with tempfile.TemporaryDirectory(prefix=".setup-", dir=home) as candidate_home:
+            candidate = Path(candidate_home)
+            images = candidate / "images"
+            if installed_images.exists():
+                shutil.copytree(installed_images, images, copy_function=os.link, symlinks=True)
+            bctl_env = env.copy()
+            bctl_env["BCTL_HOME"] = str(candidate)
+            binary = version / "bin" / "bctl"
+            run([str(binary), "image", "pull"], bctl_env)
+            run([str(binary), "doctor"], bctl_env)
+            if not images.is_dir() or images.is_symlink():
+                raise SetupError("bctl did not provide an image directory")
+            previous = candidate / "previous-images"
+            had_images = installed_images.exists()
+            if had_images:
+                os.rename(installed_images, previous)
+            try:
+                os.rename(images, installed_images)
+                os.replace(shim, venv_bin / "bctl")
+                os.replace(link, cache / "current")
+            except BaseException:
+                if installed_images.exists():
+                    os.rename(installed_images, images)
+                if had_images:
+                    os.rename(previous, installed_images)
+                raise
 
 
 def main():

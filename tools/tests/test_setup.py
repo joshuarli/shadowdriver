@@ -28,6 +28,8 @@ class SetupTest(unittest.TestCase):
         self.home = self.root / "private home"
         self.env = os.environ.copy()
         self.env["BCTL_HOME"] = str(self.home)
+        self.env["SETUP_CALLS"] = str(self.root / "calls")
+        self.env["SETUP_STATUS_HOME"] = str(self.root / "status-home")
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(self.assets))
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.thread = threading.Thread(target=self.server.serve_forever)
@@ -47,7 +49,7 @@ class SetupTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def assets_for(self, extra=None):
-        script = b'#!/bin/sh\nmkdir -p "$BCTL_HOME"\nprintf "%s\\n" "$*" >> "$BCTL_HOME/calls"\n[ "$1" != doctor ] || [ "${FAIL_DOCTOR:-0}" != 1 ]\n'
+        script = b'#!/bin/sh\nmkdir -p "$BCTL_HOME/images"\nprintf "%s\\n" "$*" >> "$SETUP_CALLS"\nif [ "$1" = status ]; then printf "%s" "$BCTL_HOME" > "$SETUP_STATUS_HOME"; fi\nif [ "$1" = image ]; then rm -f "$BCTL_HOME/images/sample.img"; printf candidate > "$BCTL_HOME/images/sample.img"; fi\n[ "$1" != doctor ] || [ "${FAIL_DOCTOR:-0}" != 1 ]\n'
         files = {
             "bin/bctl": (script, 0o755),
             "runtime/nanos/nanos-krun": (b"runtime", 0o755),
@@ -80,7 +82,8 @@ class SetupTest(unittest.TestCase):
         self.install(pin)
         self.assertEqual(first, (self.cache / "current").readlink())
         subprocess.run([str(self.bin / "bctl"), "status"], env=self.env, check=True)
-        self.assertEqual((self.home / "calls").read_text().splitlines(), ["image pull", "doctor", "image pull", "doctor", "status"])
+        self.assertEqual((self.root / "status-home").read_text(), str(self.home))
+        self.assertEqual((self.root / "calls").read_text().splitlines(), ["image pull", "doctor", "image pull", "doctor", "status"])
 
     def test_default_home_is_shared_by_setup_and_shim(self):
         pin = self.assets_for()
@@ -91,7 +94,8 @@ class SetupTest(unittest.TestCase):
             self.install(pin)
             expected = setup.app_home(self.env)
         subprocess.run([str(self.bin / "bctl"), "status"], env=self.env, check=True)
-        self.assertEqual((expected / "calls").read_text().splitlines(), ["image pull", "doctor", "status"])
+        self.assertEqual((self.root / "status-home").read_text(), str(expected))
+        self.assertEqual((self.root / "calls").read_text().splitlines(), ["image pull", "doctor", "status"])
 
     def test_bad_digest_and_unsafe_member_preserve_current(self):
         pin = self.assets_for()
@@ -130,10 +134,13 @@ class SetupTest(unittest.TestCase):
         self.release = "release-" + self.commit
         self.name = f"bctl-0.1.0-{self.commit[:12]}-{self.triple}"
         pin = self.assets_for()
+        image = self.home / "images" / "sample.img"
+        image.write_text("previous")
         self.env["FAIL_DOCTOR"] = "1"
         with self.assertRaises(subprocess.CalledProcessError):
             self.install(pin)
         self.assertEqual(first, (self.cache / "current").readlink())
+        self.assertEqual(image.read_text(), "previous")
 
 
 if __name__ == "__main__":
