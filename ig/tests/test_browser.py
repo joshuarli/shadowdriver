@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from instagram import bctl
 from instagram import browser as browser_mod
 from instagram.browser import (
     ProtocolError,
@@ -100,6 +101,12 @@ class TestBrowserSession:
 
 @pytest.mark.asyncio
 class TestBrowserSetupCleanup:
+    @pytest.fixture(autouse=True)
+    def native_backend(self):
+        token = bctl.backend.set(bctl.Backend.NATIVE)
+        yield
+        bctl.backend.reset(token)
+
     def _tab(self, setup_started):
         handlers = {}
         tab = MagicMock()
