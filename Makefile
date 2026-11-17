@@ -1,4 +1,4 @@
-.PHONY: lint test test-node build install install-deps install-shims ts-browser-build ts-deps grab-deps ig-deps grab-ts-deps ig-ts-deps py-deps \
+.PHONY: setup lint test test-node build install install-deps install-shims ts-browser-build ts-deps grab-deps ig-deps grab-ts-deps ig-ts-deps py-deps \
 	browser-generated-check rust-check rust-test py-test ci ts-check grab-check ig-check grab-ts-check ig-ts-check ig-site ig-ts-site
 
 .NOTPARALLEL: ci
@@ -6,6 +6,9 @@
 PNPM ?= pnpm
 PREFIX ?= $(HOME)/.local
 BIN_DIR ?= $(PREFIX)/bin
+
+setup:
+	uv run --no-project --managed-python --python 3.15 python tools/setup.py
 
 lint: ts-deps grab-ts-deps ig-ts-deps
 	cargo clippy --all-targets --all-features -- --deny warnings
