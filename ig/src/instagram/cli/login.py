@@ -2,10 +2,15 @@ from __future__ import annotations
 
 import shadowdriver
 
+from instagram import bctl
 from instagram.browser import ig_profile_dir
 
 
 async def _login(ublock: bool = True) -> None:
+    if bctl.backend.get() == bctl.Backend.BCTL:
+        bctl.validate_extensions(None, ublock)
+        await bctl.command("profile", "login", bctl.SESSION, "--url", "https://www.instagram.com/", "--wait", interactive=True, timeout=86400)
+        return
     profile_dir = await ig_profile_dir()
     print(f"Profile: {profile_dir}", flush=True)
     print("Log in to Instagram, then close the window.", flush=True)

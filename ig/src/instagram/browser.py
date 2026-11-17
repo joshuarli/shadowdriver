@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import shadowdriver
 
+from instagram import bctl
 from instagram.errors import RateLimitError
 from instagram.hq_video import parse_retry_after
 
@@ -328,6 +329,7 @@ async def browser_session(
     terminate: bool = True,
     extensions: Sequence[Path | str] | None = None,
     ublock: bool = True,
+    backend: bctl.Backend | str | None = None,
 ):
     browser, tab = await ensure_browser(
         on_url_captured=on_url_captured,
@@ -337,6 +339,7 @@ async def browser_session(
         on_response_status=on_response_status,
         extensions=extensions,
         ublock=ublock,
+        backend=backend,
     )
     try:
         yield browser, tab
@@ -357,7 +360,38 @@ async def ensure_browser(
     on_response_status: Callable[[int, str, dict[str, str]], None] | None = None,
     extensions: Sequence[Path | str] | None = None,
     ublock: bool = True,
+    backend: bctl.Backend | str | None = None,
 ):
+    selected = bctl.Backend(backend) if backend is not None else bctl.backend.get()
+    if selected == bctl.Backend.BCTL:
+        bctl.validate_extensions(extensions, ublock)
+        url = await bctl.start(live=not headless)
+        try:
+            browser, tab = await shadowdriver.connect_browser(url, stealth=True)
+        except BaseException:
+            try:
+                await bctl.revoke(url)
+            except Exception:
+                _logger.exception("failed to revoke bctl capability")
+            raise
+        browser = bctl.AttachedBrowser(browser, url)
+    else:
+        browser, tab = await _ensure_native_browser(headless, extensions, ublock)
+    try:
+        await _setup_tab(
+            tab,
+            on_url_captured=on_url_captured,
+            url_filter=url_filter,
+            on_media_segment=on_media_segment,
+            on_response_status=on_response_status,
+        )
+    except BaseException:
+        await _close_preserving_primary_error(tab, browser)
+        raise
+    return browser, tab
+
+
+async def _ensure_native_browser(headless, extensions, ublock):
     ext_paths = [Path(p) if isinstance(p, str) else p for p in (extensions or [])]
     if ublock:
         try:
@@ -373,17 +407,6 @@ async def ensure_browser(
         profile_dir=await ig_profile_dir(),
         extensions=[str(p) for p in ext_paths] if ext_paths else None,
     )
-    try:
-        await _setup_tab(
-            tab,
-            on_url_captured=on_url_captured,
-            url_filter=url_filter,
-            on_media_segment=on_media_segment,
-            on_response_status=on_response_status,
-        )
-    except BaseException:
-        await _close_preserving_primary_error(tab, browser)
-        raise
     return browser, tab
 
 

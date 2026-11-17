@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sys
 
+from instagram import bctl
 from instagram.browser import browser_session
 from instagram.scraper import read_js
 
@@ -149,7 +150,9 @@ async def _fingerprint(*, live: bool = False, extensions: list[str] | None = Non
         fingerprint = await tab.evaluate(_FINGERPRINT_JS)
         host = _host_fingerprint()
         fingerprint["host"] = host
-        fingerprint["mode"] = "headful" if live else "headless"
+        fingerprint["mode"] = "headful" if live or bctl.backend.get() == bctl.Backend.BCTL else "headless"
         print(json.dumps(fingerprint, indent=2, sort_keys=True))
-        for warning in _fingerprint_warnings(fingerprint, host):
+        for warning in _fingerprint_warnings(
+            fingerprint, host if bctl.backend.get() == bctl.Backend.NATIVE else None
+        ):
             print(f"warning: {warning}", file=sys.stderr)
