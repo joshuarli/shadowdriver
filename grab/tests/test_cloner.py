@@ -74,6 +74,7 @@ from grab.asset.download import (
     FileBody,
     MemoryBody,
     ResponseMetadata,
+    StatusError,
     Url,
 )
 from grab.config import (
@@ -1388,6 +1389,136 @@ def test_a_page_keeps_only_the_collected_responses_its_rewrite_referenced(
     assert referenced in inner.dl.collected_cache
     assert unused not in inner.dl.collected_cache
     assert len(inner.dl.collected_cache) == 1, "only the rewritten page's asset stays cached"
+
+
+def test_shared_pending_asset_survives_duplicate_page_until_worker_publishes(tmp_path: Path) -> None:
+    asset_url = "https://example.com/shared.css"
+    def rendered(page):
+        return FakeRenderResult(
+            final_url=page,
+            html=page_html('<link rel="stylesheet" href="/shared.css">'),
+            collected_responses=[FakeCollectedResponse(asset_url, b"body{color:red}", "text/css")],
+        )
+    inner = make_inner(tmp_path, rendered)
+    inner.dl = _StubDownloader()
+
+    async def scenario():
+        await cloner.process_page(inner, cloner.PageItem(u=inner.seed, depth=0))
+        item = await inner.asset_queue.recv()
+        gate = asyncio.Event()
+        started = asyncio.Event()
+        async def worker():
+            started.set()
+            await gate.wait()
+            await cloner.process_asset(inner, item)
+        task = asyncio.create_task(worker())
+        await started.wait()
+        page_b = urlx.Url.parse("https://example.com/second")
+        await cloner.process_page(inner, cloner.PageItem(u=page_b, depth=0))
+        assert urlx.key(item.u) in inner.dl.collected_cache
+        gate.set()
+        await task
+        path = urlx.local_path(inner.seed_host, item.u, urlx.Kind.ASSET, inner.cfg.reserved)
+        assert (inner.canon_root / path).read_bytes() == b"body{color:red}"
+        assert inner.dl.reached_network == []
+        assert not inner.dl.collected_cache
+    run(scenario())
+
+
+def test_failed_page_publication_keeps_another_pages_pending_asset(tmp_path: Path, monkeypatch) -> None:
+    asset_url = "https://example.com/shared.css"
+    def rendered(page):
+        return FakeRenderResult(
+            final_url=page,
+            html=page_html('<link rel="stylesheet" href="/shared.css">'),
+            collected_responses=[FakeCollectedResponse(asset_url, b"body{}", "text/css")],
+        )
+    inner = make_inner(tmp_path, rendered)
+    async def scenario():
+        await cloner.process_page(inner, cloner.PageItem(u=inner.seed, depth=0))
+        def fail_write(*args):
+            raise cloner.PagePublicationError(tmp_path, "publish", OSError("failed"))
+        monkeypatch.setattr(cloner, "write_page", fail_write)
+        page_b = urlx.Url.parse("https://example.com/second")
+        await cloner.process_page(inner, cloner.PageItem(u=page_b, depth=0))
+        assert urlx.key(urlx.Url.parse(asset_url)) in inner.dl.collected_cache
+    run(scenario())
+
+
+@pytest.mark.parametrize("outcome", ["failure", "cancel"])
+def test_pending_asset_cache_is_released_after_worker_ends(tmp_path: Path, monkeypatch, outcome: str) -> None:
+    asset = urlx.Url.parse("https://example.com/shared.css")
+    key = urlx.key(asset)
+    inner = make_inner(tmp_path)
+    inner.dl = _StubDownloader()
+
+    async def scenario():
+        assert cloner.enqueue_asset(inner, asset, "", "html")
+        item = await inner.asset_queue.recv()
+        inner.dl.remember_collected(key, b"first{}", "text/css", ResponseMetadata(status=200))
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        async def blocked_finish(*args):
+            entered.set()
+            await release.wait()
+            raise RuntimeError("publication failed")
+        monkeypatch.setattr(cloner, "finish_asset", blocked_finish)
+        task = asyncio.create_task(cloner.process_asset(inner, item))
+        await entered.wait()
+        # Another page can capture the same asset while publication is active.
+        inner.dl.remember_collected(key, b"second{}", "text/css", ResponseMetadata(status=200))
+        if outcome == "cancel":
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        else:
+            release.set()
+            with pytest.raises(RuntimeError, match="publication failed"):
+                await task
+        assert key not in inner.pending_assets
+        assert key not in inner.dl.collected_cache
+    run(scenario())
+
+
+def test_abort_discards_pending_asset_bodies(tmp_path: Path) -> None:
+    inner = make_inner(tmp_path)
+    asset = urlx.Url.parse("https://example.com/shared.css")
+    key = urlx.key(asset)
+    assert cloner.enqueue_asset(inner, asset, "", "html")
+    inner.dl.remember_collected(key, b"body{}", "text/css", ResponseMetadata(status=200))
+    cloner.abort_pending_work(inner)
+    assert not inner.pending_assets
+    assert not inner.dl.collected_cache
+
+
+def test_retry_retains_pending_body_and_queue_closure_cleans_it(tmp_path: Path, monkeypatch) -> None:
+    class RetryDownloader(_StubDownloader):
+        async def try_fetch(self, url, referer):
+            raise StatusError(503)
+
+    inner = make_inner(tmp_path)
+    inner.dl = RetryDownloader()
+    asset = urlx.Url.parse("https://example.com/shared.css")
+    key = urlx.key(asset)
+
+    async def scenario():
+        gate = asyncio.Event()
+        async def wait_for_retry(_until):
+            await gate.wait()
+            return True
+        monkeypatch.setattr(cloner, "_slept_until", wait_for_retry)
+        monkeypatch.setattr(cloner, "backoff", lambda _attempt: timedelta(0))
+        assert cloner.enqueue_asset(inner, asset, "", "html")
+        item = await inner.asset_queue.recv()
+        await cloner.process_asset(inner, item)
+        assert key in inner.pending_assets
+        inner.dl.remember_collected(key, b"retry{}", "text/css", ResponseMetadata(status=200))
+        inner.asset_queue.close()
+        gate.set()
+        await asyncio.gather(*inner.background_tasks)
+        assert key not in inner.pending_assets
+        assert key not in inner.dl.collected_cache
+    run(scenario())
 
 
 def test_a_page_does_not_cache_a_collected_asset_over_the_configured_limit(tmp_path: Path) -> None:
