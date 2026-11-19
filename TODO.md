@@ -1,5 +1,5 @@
 Prefix: SHD
-Next: 43
+Next: 44
 
 
 
@@ -81,4 +81,14 @@ Next: 43
 - **Recommendation:** Inventory concrete consumers and choose one maintained browser-control owner. Preserve Grab capture and IG's narrow adapter and application-owned policy; freeze duplicate expansion, then propose the smallest consolidation with caller/parity evidence before implementation. Do not infer reliability or throughput advantage from language choice.
 - **Fix with:** `architect`
 - **Effort:** L
+
+
+### SHD-43 · P3 · Browser.close leaves a control-endpoint CDP socket open on a browser with extension service workers, so the process never exits
+
+- **Area:** Lifecycle
+- **Where:** ts/src/browser.ts Browser.close / #closeConnections / #reconnect (lines ~929-1000 at c5dea93)
+- **Problem:** Found by bctl tests/bench/external_workflows.py on 2026-11-19 against upstream Neko Chromium 155 (ghcr.io/m1k1o/neko/chromium@sha256:96c3b384dbb8..., force-installed uBlock Origin Lite and SponsorBlock with an extension service worker target). bctl tests/bench/shadowdriver_workflow.mjs with Browser.connect({control_url}) + new_tab + navigate + screenshot + tab.close + browser.close(false) prints its result, then node never exits: process._getActiveHandles() 2 s after close shows one Socket still connected to the control endpoint (127.0.0.1:19223), besides stdio. A plain ws client connecting and closing through the same relay closes in 1 ms, so the relay is not holding it. The same workflow exits normally against bctl Helium and native Chromium, which have no extension service worker target. Impact: callers that wait for exit hang until their own timeout; the bctl harness works around it by exiting after close.
+- **Recommendation:** Reproduce against any Chromium with a force-installed MV3 extension and a remote-debugging control URL; find which connection escapes #connections (likely one opened by #reconnect or target auto-attach for the service worker) and close it in Browser.close. Acceptance: a regression where connect+close against a browser exposing a service_worker target leaves no active socket handles and the process exits without process.exit.
+- **Fix with:** `root-cause`
+- **Effort:** S
 
