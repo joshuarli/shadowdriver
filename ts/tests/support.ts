@@ -126,13 +126,60 @@ import { lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, rmSync, 
 import type { Stats } from "node:fs";
 import { constants as signalNumbers } from "node:os";
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { createServer as createNetServer, type Socket } from "node:net";
+import { createConnection, createServer as createNetServer, type Socket } from "node:net";
 import { spawn, type ChildProcess } from "node:child_process";
 import { on } from "node:events";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 
 export type NodeNetAddress = { transport: "tcp"; port: number };
+
+export class FinWithholdingRelay {
+  readonly #server = createNetServer();
+  readonly #clients = new Set<Socket>();
+  readonly #clientClosed = new Map<Socket, Promise<void>>();
+
+  private constructor(upstreamPort: number) {
+    this.#server.on("connection", (client) => {
+      this.#clients.add(client);
+      this.#clientClosed.set(client, new Promise((resolve) => client.once("close", () => resolve())));
+      const upstream = createConnection(upstreamPort, "127.0.0.1");
+      client.on("data", (chunk) => upstream.write(chunk));
+      upstream.on("data", (chunk) => client.write(chunk));
+      client.on("end", () => upstream.end());
+      client.on("close", () => { this.#clients.delete(client); upstream.destroy(); });
+      client.on("error", () => upstream.destroy());
+      upstream.on("error", () => undefined);
+    });
+  }
+
+  static async start(upstreamPort: number): Promise<FinWithholdingRelay> {
+    const relay = new FinWithholdingRelay(upstreamPort);
+    relay.#server.listen(0, "127.0.0.1");
+    await once(relay.#server, "listening");
+    return relay;
+  }
+
+  get port(): number {
+    const address = this.#server.address();
+    assert(address !== null && typeof address !== "string");
+    return address.port;
+  }
+
+  get open_clients(): number { return this.#clients.size; }
+
+  async clients_closed(timeoutMs: number): Promise<boolean> {
+    const closed = Promise.all(this.#clientClosed.values()).then(() => true);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), timeoutMs); });
+    try { return await Promise.race([closed, expired]); } finally { clearTimeout(timer); }
+  }
+
+  async close(): Promise<void> {
+    for (const client of this.#clients) client.destroy();
+    await new Promise<void>((resolve) => this.#server.close(() => resolve()));
+  }
+}
 
 export class NodeConnection {
   constructor(readonly socket: Socket) {}

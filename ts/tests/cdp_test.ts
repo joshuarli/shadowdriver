@@ -1,7 +1,7 @@
 import { CdpConnection, ensureBrowserError } from "../src/cdp.ts";
 import { ProtocolError } from "../mod.ts";
 import type { JSONValue } from "../src/types.ts";
-import { CdpPeer, assert, equal, rejects } from "./support.ts";
+import { CdpPeer, FinWithholdingRelay, assert, equal, rejects } from "./support.ts";
 
 test("CdpConnection rejects a response without a result or an error", async () => {
   const peer = await CdpPeer.start((command, _peer, socket) => socket.send(JSON.stringify({ id: command.id })));
@@ -86,6 +86,22 @@ test("CdpConnection rejects unsupported, circular, and non-finite params before 
     equal(connection.stats().commands_started, 0);
   } finally {
     connection.close();
+    await peer.close();
+  }
+});
+
+test("CdpConnection.close releases the TCP socket when the peer never closes it after the close handshake", async () => {
+  const peer = await CdpPeer.start();
+  const relay = await FinWithholdingRelay.start(Number(new URL(peer.endpoint).port));
+  try {
+    const connection = await CdpConnection.connect(`ws://127.0.0.1:${relay.port}/devtools/browser/test`);
+    await connection.command("Browser.getVersion");
+    equal(relay.open_clients, 1);
+    connection.close();
+    assert(await relay.clients_closed(3000), "client socket stayed open after CdpConnection.close");
+    equal(relay.open_clients, 0);
+  } finally {
+    await relay.close();
     await peer.close();
   }
 });
