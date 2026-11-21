@@ -2,7 +2,7 @@
 
 > Prototype: the default `ig` command is the Python implementation in `../ig/`.
 > This `ig-ts/` package is an experiment; run `ig-ts` only to compare against
-> the Python archiver.
+> the Python archiver. It is frozen unless a concrete consumer needs work.
 
 The TypeScript Instagram archiver lives in this repository's `ig-ts/`
 directory. It uses the sibling `ts/` Shadowdriver SDK to drive Chromium over
@@ -11,10 +11,9 @@ CDP. Node.js 26 and Chromium are required at runtime.
 ## Setup
 
 Install Chromium and the Node.js and pnpm versions in [package.json](package.json).
-Run `make install` from the repository root
-to install dependencies in all packages and place the `ig-ts` and `grab-ts`
-prototype shims under `~/.local/bin` alongside the default Python `ig` and
-`grab` commands. Set `PREFIX` to change the install prefix, or `BIN_DIR`
+Run `make install-prototypes` from the repository root to install the
+TypeScript dependencies and place the `ig-ts` and `grab-ts` prototype shims
+under `~/.local/bin`. `make install` installs the default Python commands. Set `PREFIX` to change the install prefix, or `BIN_DIR`
 to choose another command directory. Add that directory to `PATH` if needed.
 Each TypeScript package has its own manifest and lockfile.
 Browser commands check Chromium before starting. Video downloads and archive
@@ -24,7 +23,7 @@ WebP thumbnails, using `sips` or `cwebp` when FFmpeg lacks `libwebp`. Run
 Set `SHADOWDRIVER_CHROMIUM_BINARY` to choose a Chromium executable.
 
 ```sh
-make -C ~/d/shadowdriver install
+make -C ~/d/shadowdriver install-prototypes
 ig-ts login
 ig-ts scan @username
 ig-ts get -j 2 @username

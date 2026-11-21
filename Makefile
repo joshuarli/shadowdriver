@@ -1,4 +1,4 @@
-.PHONY: setup lint test test-node build install install-deps install-shims ts-browser-build ts-deps grab-deps ig-deps grab-ts-deps ig-ts-deps py-deps \
+.PHONY: setup lint test test-node build install install-deps install-shims install-prototypes install-prototype-shims ts-browser-build ts-deps grab-deps ig-deps grab-ts-deps ig-ts-deps py-deps \
 	browser-generated-check rust-check rust-test py-test ci ts-check grab-check ig-check grab-ts-check ig-ts-check ig-site ig-ts-site
 
 .NOTPARALLEL: ci
@@ -31,7 +31,7 @@ grab-deps:
 ig-deps:
 	cd ig && uv sync --locked
 
-install-deps: py-deps grab-deps ig-deps ts-deps grab-ts-deps ig-ts-deps
+install-deps: py-deps grab-deps ig-deps ts-deps
 
 install-shims:
 	mkdir -p "$(BIN_DIR)"
@@ -39,13 +39,19 @@ install-shims:
 	chmod +x "$(BIN_DIR)/ig"
 	printf '%s\n' '#!/bin/sh' 'exec uv run --project "$(CURDIR)/grab" grab "$$@"' > "$(BIN_DIR)/grab"
 	chmod +x "$(BIN_DIR)/grab"
+	@printf 'Installed ig and grab (Python) in %s\n' "$(BIN_DIR)"
+
+install-prototype-shims:
+	mkdir -p "$(BIN_DIR)"
 	printf '%s\n' '#!/bin/sh' 'case "$$1" in' '  serve) shift; exec $(PNPM) --dir "$(CURDIR)/ig-ts" run serve "$$@" ;;' '  *) exec $(PNPM) --dir "$(CURDIR)/ig-ts" run start "$$@" ;;' 'esac' > "$(BIN_DIR)/ig-ts"
 	chmod +x "$(BIN_DIR)/ig-ts"
 	printf '%s\n' '#!/bin/sh' 'exec $(PNPM) --dir "$(CURDIR)/grab-ts" run start "$$@"' > "$(BIN_DIR)/grab-ts"
 	chmod +x "$(BIN_DIR)/grab-ts"
-	@printf 'Installed ig and grab (Python) plus ig-ts and grab-ts (TypeScript prototype) in %s\n' "$(BIN_DIR)"
+	@printf 'Installed ig-ts and grab-ts (TypeScript prototypes) in %s\n' "$(BIN_DIR)"
 
 install: install-deps install-shims
+
+install-prototypes: ts-deps grab-ts-deps ig-ts-deps install-prototype-shims
 
 ts-browser-build: ts-deps
 	$(PNPM) --dir ts run browser:build
