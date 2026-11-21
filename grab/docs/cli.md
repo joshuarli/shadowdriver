@@ -76,7 +76,7 @@ SIGINT and SIGTERM keep their existing shutdown behavior. With `--events`, an in
 - `grab status <root> [--cpu]` reports crawl state and recent run details.
 - `grab explain <root> <url-or-key>` joins current state with attempt, discovery, and policy evidence.
 - `grab check <root>` scans saved HTML and CSS for broken local visual resources without opening the database or Chromium. `--include-remote-links` includes remote dependencies; `--all-references` also includes metadata and navigation.
-- `grab verify <root> [--page <url-or-local-path>]` replays saved pages in Chromium and checks for external network use and missing local resources.
+- `grab verify <root> [--page <url-or-local-path>]` replays saved pages in Chromium and runs three checks: no external HTTP(S) request, no failed mirror-local stylesheet or image, and no gross visible-text loss. A pass is not a fidelity claim and does not cover fonts, layout or required-resource completeness; see [replay verification](evidence.md#replay-verification).
 - `grab diff [--check] <old-root> <new-root>` compares mirrors; `--check` returns failure when they differ.
 
 Use `--debug-trace DIR` to save Chromium readiness and network diagnostics for a crawl.

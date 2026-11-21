@@ -21,6 +21,30 @@ Two properties are the point of the command, and both are load-bearing:
   the ordering assumption are the workaround — moving it to another phase or
   restating it as a network policy defeats the purpose.
 
+What a pass means
+-----------------
+
+Verification runs exactly three replay checks, ranked in this order, and a page
+passes when none fires (:data:`REPLAY_CHECKS`):
+
+* ``external_request`` -- the replay asked for an HTTP(S) URL outside the
+  mirror, which the egress guard blocked.
+* ``local_resource`` -- a mirror-local *stylesheet or image* request failed or
+  answered HTTP 400 or above. Fonts, scripts, media, documents and fetches are
+  not graded.
+* ``visible_content_loss`` -- the source had at least 200 bytes of visible
+  text and the replay kept under 60% of it.
+
+``offline_load`` and ``source_fingerprint_missing`` mean the check could not
+run. Text hash equality, text similarity and the element, image, stylesheet and
+document-height comparisons are recorded and printed but never graded.
+
+A pass therefore does not establish visual fidelity, font or layout
+preservation, text equality, or that the mirror holds every resource the
+capture needed. Those are separate questions: required-resource preservation is
+judged at the end of a crawl (``grab.required``), and no check here compares
+rendering. Do not describe a pass as fidelity.
+
 The mirror server is intentionally private to this module: verification is an
 audit operation, and the crawler must not gain a production serving surface.
 """
@@ -61,6 +85,8 @@ __all__ = [
     "BLOCKED_BY_RENDER_NETWORK_POLICY",
     "MAX_ISSUE_SAMPLES",
     "NEUTRALIZE_REMOTE_NAVIGATION_HOOK_ID",
+    "REPLAY_CHECKS",
+    "REPLAY_NOT_CHECKED",
     "VERIFIER_VERSION",
     "Fingerprint",
     "MirrorServer",
@@ -91,6 +117,19 @@ __all__ = [
     "verify",
     "verify_pages",
 ]
+
+#: What a replay pass establishes, in the words the report and ``grab status``
+#: use. Keep it equal to the checks :func:`classify_replay` applies.
+REPLAY_CHECKS: Final[str] = (
+    "no external HTTP(S) request, no failed mirror-local stylesheet or image,"
+    " no gross visible-text loss"
+)
+
+#: What a replay pass does not establish.
+REPLAY_NOT_CHECKED: Final[str] = (
+    "fonts, scripts, media, layout, visual fidelity, text equality,"
+    " required-resource completeness"
+)
 
 #: How many samples of a repeated issue the report and diagnostics keep
 #: (``src/verify.rs:27``).
@@ -941,23 +980,27 @@ def print_verification(report: VerificationReport) -> None:
             case _:
                 print("SKIP")
         if page.source is not None and page.replay is not None:
-            print(f"text                 {'exact' if page.text_exact is True else 'different'}")
+            print(
+                f"text                 {'exact' if page.text_exact is True else 'different'}"
+                " (diagnostic)"
+            )
             if page.text_similarity is not None:
-                print(f"text similarity      {page.text_similarity:.3f}")
+                print(f"text similarity      {page.text_similarity:.3f} (diagnostic)")
             print(
                 f"elements             {page.source.element_count} -> {page.replay.element_count}"
+                " (diagnostic)"
             )
             print(
                 f"images loaded        {page.source.loaded_image_count}"
-                f" -> {page.replay.loaded_image_count}"
+                f" -> {page.replay.loaded_image_count} (diagnostic)"
             )
             print(
                 f"stylesheets          {page.source.stylesheet_count}"
-                f" -> {page.replay.stylesheet_count}"
+                f" -> {page.replay.stylesheet_count} (diagnostic)"
             )
             print(
                 f"document height      {page.source.document_height}"
-                f" -> {page.replay.document_height}"
+                f" -> {page.replay.document_height} (diagnostic)"
             )
         if page.failure_kind is not None:
             print(f"failure              {page.failure_kind.value}: {page.failure_reason}")
@@ -970,6 +1013,8 @@ def print_verification(report: VerificationReport) -> None:
         f"Verification: {report.pages_checked} checked, {report.pages_passed} passed,"
         f" {report.pages_failed} failed"
     )
+    print(f"Replay checks: {REPLAY_CHECKS}")
+    print(f"Not checked: {REPLAY_NOT_CHECKED}")
 
 
 def _debug_str(value: str | None) -> str:

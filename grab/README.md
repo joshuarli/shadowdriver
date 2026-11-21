@@ -69,7 +69,7 @@ Useful limits and controls include `--max-pages`, `--max-depth`, `--max-runtime`
 - `grab status <root>` summarizes persisted crawl state.
 - `grab check <root>` audits local visual resources without starting Chromium or reading crawl state.
 - `grab explain <root> <url-or-key>` explains a resource decision.
-- `grab verify <root>` replays pages offline in Chromium.
+- `grab verify <root>` replays pages offline in Chromium and checks external requests, mirror-local stylesheets and images, and gross text loss. It does not check fidelity.
 - `grab diff <old-root> <new-root>` compares two mirrors.
 
 See [troubleshooting](docs/debugging.md) for diagnosis and [capture evidence](docs/evidence.md) for the persisted audit data.

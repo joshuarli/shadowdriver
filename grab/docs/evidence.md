@@ -46,6 +46,22 @@ The line also counts pages with no recorded body capture (for example, captured 
     LEFT JOIN capture_manifest m ON m.kind='asset' AND m.key=o.asset_key
     ORDER BY o.page_key, o.url;
 
+## Replay verification
+
+`grab verify` replays saved pages in Chromium from a loopback server with every request outside the mirror blocked, and compares each replay with the fingerprint of the page's latest successful capture. A page passes when none of three replay checks fires, ranked in this order:
+
+| Check (`failure_kind`) | Fires when |
+| --- | --- |
+| `external_request` | The replay asked for an HTTP(S) URL outside the mirror and the egress guard blocked it. |
+| `local_resource` | A mirror-local stylesheet or image request failed or answered HTTP 400 or above. |
+| `visible_content_loss` | The source had at least 200 bytes of visible text and the replay kept under 60% of it. |
+
+`offline_load` (the replay could not render) and `source_fingerprint_missing` (no usable source fingerprint) mean the checks could not run. The report also prints text hash equality, text similarity and the element, loaded-image, stylesheet and document-height counts as diagnostics; none of them is graded, and the same values are kept in `verification_pages.diagnostics_json`.
+
+A pass is therefore not a fidelity claim. It does not establish that fonts, scripts or media loaded (only stylesheets and images are graded), that layout survived (a stylesheet that loads with its rules lost passes), that the text is equal, or that the mirror holds every resource the capture needed. Two failure examples that pass: a page whose web font returned 404, and a page whose stylesheet is present but empty so its document is a fraction of the source's height. A page whose stylesheet is missing fails `local_resource`. The tests in `tests/test_verify.py` pin these cases.
+
+Three conclusions are kept apart: page capture completion (the `capture_manifest` and attempt rows), [required-resource preservation](#required-resources) (decided when the crawl ends), and replay verification (this section, decided only when you run `grab verify`). None of them implies another.
+
 ## Queries
 
 Current state by kind and status:

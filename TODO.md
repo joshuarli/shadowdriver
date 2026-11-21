@@ -1,15 +1,6 @@
 Prefix: SHD
 Next: 47
 
-### SHD-38 · P3 · make grab verification claims match its offline health checks
-
-- **Area:** Verification
-- **Where:** grab/src/grab/verify.py:638-714; grab/docs/evidence.md; grab CLI verification output
-- **Problem:** Verification checks external requests, selected local stylesheet/image failures and gross text loss; font failures are excluded and text similarity is diagnostic. Passing these checks does not establish visual fidelity or complete preservation. This limitation is visible in source, not evidence that every passing mirror is defective.
-- **Recommendation:** Name and document the exact replay checks and separate them from capture completion and required-resource completeness. Add representative font/layout-loss cases to establish supported conclusions before deciding whether stronger visual validation is warranted; avoid renaming weak evidence as fidelity.
-- **Fix with:** `test-audit`
-- **Effort:** M
-
 ### SHD-41 · P3 · compare one ig read operation with agent-browser saved flows
 
 - **Area:** Architecture
