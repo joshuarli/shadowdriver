@@ -1,15 +1,6 @@
 Prefix: SHD
 Next: 47
 
-### SHD-37 · P3 · distinguish completed capture from required-resource preservation
-
-- **Area:** Capture
-- **Where:** docs/rendering.md:3-15; src/chromium.rs body collection; grab/src/grab/cloner.py:2282-2423; grab finalization
-- **Problem:** Capture deliberately omits some bodies after read failures, invalid payloads or backlog saturation. A completed render therefore does not establish required-resource preservation, and HTTP fallback may not reproduce the browser response. End-to-end required-resource completeness remains unproven by the supplied review.
-- **Recommendation:** Keep the capture engine's bounded best-effort contract explicit. Expose structured omissions and let Grab determine required-resource preservation after fallback/publication, with distinct result conclusions and bounded diagnostics. Audit existing result types before adding an interface; test one required body failure and successful fallback.
-- **Fix with:** `api-surface-and-module-boundaries`
-- **Effort:** M
-
 ### SHD-38 · P3 · make grab verification claims match its offline health checks
 
 - **Area:** Verification

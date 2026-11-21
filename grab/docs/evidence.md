@@ -17,8 +17,34 @@ Run the human-facing commands before querying SQLite:
 - `capture_attempts` records each page or asset attempt. A row can change while the attempt is open; after `finished_at` is set, it is finalized once and retained. Page attempts include policy, classifier, readiness, timing, hook, fingerprint, and browser-generation evidence.
 - `discovery_events` rolls repeated equivalent decisions into an occurrence count. `platform_detections` records rendered-markup detections and seed recapture.
 - `verification_runs` and `verification_pages` retain offline replay results and their browser session.
+- `body_capture_pages` and `body_omissions` record, for each captured page, the response bodies the browser capture tried to collect and dropped. See [Required resources](#required-resources).
 
 Browser resource observations are runtime-only; raw repeated request events are not stored in SQLite. Diagnostic payloads have explicit size bounds.
+
+## Required resources
+
+A completed page capture and a preserved resource are different facts. The browser capture collects response bodies on a best-effort, bounded basis: a body can be dropped after a read failure, an undecodable payload or a full per-tab backlog, and the page still captures. Grab records each drop in `body_omissions` (reason `read_failed`, `invalid_payload` or `backlog_saturated`; bounded to 256 per page, with `body_capture_pages` holding the engine's total and whether it was cut) and lets the asset workers recover what they can by HTTP fallback. When the crawl ends, after finalization, it joins each omission to the manifest row for the same asset key:
+
+| Outcome | Meaning |
+| --- | --- |
+| `unreferenced` | The mirror never asked for the URL. Nothing depends on it. |
+| `published` | An asset was published under the key. Its bytes came from HTTP fallback or another page's browser capture, and are not checked against what the browser received. |
+| `missing` | The mirror asked for the URL and no asset was published. |
+
+The crawl and `grab status` report one conclusion per mirror, separate from the page counts and from the integrity line:
+
+| Conclusion | Condition |
+| --- | --- |
+| `complete` | No omitted body is `missing`, and none was `published` after being dropped. |
+| `recovered` | No omitted body is `missing`, and at least one was `published` after being dropped. |
+| `incomplete` | At least one omitted body is `missing`. Up to five URLs are listed. |
+
+The line also counts pages with no recorded body capture (for example, captured by an earlier version) and pages whose omission list was truncated; neither is concluded about. The conclusion does not change the exit status, and it says nothing about resources the browser captured without omission or about whether a published replacement matches the original.
+
+    SELECT o.page_key, o.url, o.reason, o.detail, m.status AS asset_status
+    FROM body_omissions o
+    LEFT JOIN capture_manifest m ON m.kind='asset' AND m.key=o.asset_key
+    ORDER BY o.page_key, o.url;
 
 ## Queries
 

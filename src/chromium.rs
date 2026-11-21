@@ -28,7 +28,7 @@ use crate::cdp::{
 };
 use crate::process::{self, cleanup_chromium_profile};
 use crate::{
-    ActiveNetworkSnapshot, BrowserCommonOptions, BrowserError, BrowserLaunchPolicy,
+    ActiveNetworkSnapshot, BodyOmission, BodyOmissionReason, BrowserCommonOptions, BrowserError, BrowserLaunchPolicy,
     BrowserSessionProvenance, CaptureComponentProvenance, ChromiumLiveStats, ChromiumProcessStats,
     ChromiumStats, ChromiumTabStartupStats, ChromiumTabStats, CollectedResponse,
     ExtensionProvenance, HiddenContentBounds, HookPhase, NetworkObservation, PageFingerprint,
@@ -67,6 +67,8 @@ const MAX_TRACE_EVENTS: usize = 1000;
 const LOCK_WARN_AFTER: Duration = Duration::from_millis(50);
 const MAX_HOOK_RESULT_BYTES: usize = 16 * 1024;
 const MAX_NETWORK_OBSERVATIONS: usize = 4096;
+const MAX_BODY_OMISSIONS: usize = 256;
+const MAX_BODY_OMISSION_DETAIL_BYTES: usize = 256;
 const MAX_FINGERPRINT_TEXT_BYTES: usize = 256 * 1024;
 
 fn tab_startup_concurrency(workers: usize) -> usize {
@@ -2437,12 +2439,14 @@ impl Pool {
                     if let Some(ref meta) = meta && collect_body && should_collect_body(meta) {
                         let work_permit = match body_work_sem.try_acquire_owned() {
                             Ok(Some(permit)) => permit,
-                            Ok(None) => {
+                            Ok(None) | Err(_) => {
                                 body_capture.command_failures.fetch_add(1, Ordering::Relaxed);
-                                return;
-                            }
-                            Err(_) => {
-                                body_capture.command_failures.fetch_add(1, Ordering::Relaxed);
+                                body_capture.record_omission(
+                                    &meta.url,
+                                    &meta.resource_type,
+                                    BodyOmissionReason::BacklogSaturated,
+                                    "",
+                                );
                                 return;
                             }
                         };
@@ -2479,6 +2483,12 @@ impl Pool {
                                     body_capture
                                         .command_failures
                                         .fetch_add(1, Ordering::Relaxed);
+                                    body_capture.record_omission(
+                                        &url,
+                                        &resource_type,
+                                        BodyOmissionReason::ReadFailed,
+                                        &error,
+                                    );
                                     let target_context = lock_named(
                                         &target_contexts,
                                         "render.target_contexts",
@@ -2526,6 +2536,12 @@ impl Pool {
                                     mime_type,
                                 }) => {
                                     body_capture.parse_failures.fetch_add(1, Ordering::Relaxed);
+                                    body_capture.record_omission(
+                                        &url,
+                                        &resource_type,
+                                        BodyOmissionReason::InvalidPayload,
+                                        "",
+                                    );
                                     tracing::warn!(
                                         target: "cloner::cdp",
                                         %url,
@@ -2538,6 +2554,12 @@ impl Pool {
                                     body_capture
                                         .command_failures
                                         .fetch_add(1, Ordering::Relaxed);
+                                    body_capture.record_omission(
+                                        &meta.url,
+                                        &meta.resource_type,
+                                        BodyOmissionReason::ReadFailed,
+                                        &error.to_string(),
+                                    );
                                     tracing::warn!(
                                         target: "cloner::cdp",
                                         url = %meta.url,
@@ -2999,6 +3021,11 @@ impl Pool {
         }
         let (observations, observations_truncated, total_observation_count) =
             network_observations(&responses, &failures, &collected, &blocked_requests);
+        let (body_omissions, body_omissions_truncated, total_body_omission_count) =
+            body_capture.omissions();
+        diagnostics.body_omissions = body_omissions;
+        diagnostics.body_omissions_truncated = body_omissions_truncated;
+        diagnostics.total_body_omission_count = total_body_omission_count;
         diagnostics.network_observations = observations;
         diagnostics.network_observations_truncated = observations_truncated;
         diagnostics.total_network_observation_count = total_observation_count;
@@ -3380,6 +3407,8 @@ struct BodyCapture {
     command_failures: AtomicUsize,
     parse_failures: AtomicUsize,
     unmatched_finished: AtomicUsize,
+    omissions: Mutex<Vec<BodyOmission>>,
+    omission_total: AtomicUsize,
 }
 
 impl Default for BodyCapture {
@@ -3393,11 +3422,40 @@ impl Default for BodyCapture {
             command_failures: AtomicUsize::new(0),
             parse_failures: AtomicUsize::new(0),
             unmatched_finished: AtomicUsize::new(0),
+            omissions: Mutex::new(Vec::new()),
+            omission_total: AtomicUsize::new(0),
         }
     }
 }
 
 impl BodyCapture {
+    fn record_omission(
+        &self,
+        url: &str,
+        resource_type: &str,
+        reason: BodyOmissionReason,
+        detail: &str,
+    ) {
+        let index = self.omission_total.fetch_add(1, Ordering::Relaxed);
+        if index >= MAX_BODY_OMISSIONS {
+            return;
+        }
+        let (detail, _) = bounded_diagnostic_text(detail, MAX_BODY_OMISSION_DETAIL_BYTES);
+        lock_named(&self.omissions, "render.body_omissions").push(BodyOmission {
+            url: url.to_owned(),
+            resource_type: resource_type.to_owned(),
+            reason,
+            detail,
+        });
+    }
+
+    /// The bounded omission list, whether it was cut short, and the total.
+    fn omissions(&self) -> (Vec<BodyOmission>, bool, u64) {
+        let total = self.omission_total.load(Ordering::Relaxed);
+        let list = std::mem::take(&mut *lock_named(&self.omissions, "render.body_omissions"));
+        (list, total > MAX_BODY_OMISSIONS, total as u64)
+    }
+
     fn record_unmatched_finished(&self) {
         self.unmatched_finished.fetch_add(1, Ordering::Relaxed);
     }
@@ -7362,6 +7420,59 @@ mod tests {
         capture.record_unmatched_finished();
 
         assert_eq!(capture.unmatched_finished(), 1);
+    }
+
+    #[test]
+    fn body_omissions_keep_reason_and_bound_detail_and_count() {
+        let capture = BodyCapture::default();
+        capture.record_omission(
+            "https://a.test/font.woff2",
+            "Font",
+            BodyOmissionReason::ReadFailed,
+            &"x".repeat(MAX_BODY_OMISSION_DETAIL_BYTES * 2),
+        );
+        capture.record_omission(
+            "https://a.test/s.css",
+            "Stylesheet",
+            BodyOmissionReason::InvalidPayload,
+            "",
+        );
+        capture.record_omission(
+            "https://a.test/i.png",
+            "Image",
+            BodyOmissionReason::BacklogSaturated,
+            "",
+        );
+        let (omissions, truncated, total) = capture.omissions();
+        assert_eq!(total, 3);
+        assert!(!truncated);
+        assert_eq!(
+            omissions
+                .iter()
+                .map(|omission| (omission.url.as_str(), omission.reason))
+                .collect::<Vec<_>>(),
+            [
+                ("https://a.test/font.woff2", BodyOmissionReason::ReadFailed),
+                ("https://a.test/s.css", BodyOmissionReason::InvalidPayload),
+                ("https://a.test/i.png", BodyOmissionReason::BacklogSaturated),
+            ]
+        );
+        assert!(omissions[0].detail.ends_with("[truncated]"));
+        assert!(omissions[0].detail.len() < MAX_BODY_OMISSION_DETAIL_BYTES + 32);
+
+        let capture = BodyCapture::default();
+        for index in 0..MAX_BODY_OMISSIONS + 5 {
+            capture.record_omission(
+                &format!("https://a.test/{index}"),
+                "Image",
+                BodyOmissionReason::BacklogSaturated,
+                "",
+            );
+        }
+        let (omissions, truncated, total) = capture.omissions();
+        assert_eq!(omissions.len(), MAX_BODY_OMISSIONS);
+        assert!(truncated);
+        assert_eq!(total, (MAX_BODY_OMISSIONS + 5) as u64);
     }
 
     #[test]

@@ -61,6 +61,10 @@ __all__ = [
     "MAX_DISCOVERY_EVIDENCE_BYTES",
     "SCHEMA_VERSION",
     "AssetAttemptEvidence",
+    "BodyOmissionRecord",
+    "OmittedBodies",
+    "OmittedBodyRow",
+    "load_omitted_bodies",
     "AssetResumeEntry",
     "BrowserSessionProvenance",
     "CaptureAttemptFinish",
@@ -273,6 +277,45 @@ class CapturedResource:
     key: str
     local_path: str
     content_type: str
+
+
+@dataclass(frozen=True, slots=True)
+class BodyOmissionRecord:
+    """One response body the browser capture tried to collect and did not return.
+
+    ``asset_key`` is the key the mirror would publish the resource under, or
+    ``""`` when the URL cannot be normalized.
+    """
+
+    url: str
+    asset_key: str
+    resource_type: str
+    reason: str
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class OmittedBodyRow:
+    """An omitted body joined with the current state of its asset."""
+
+    page_key: str
+    url: str
+    resource_type: str
+    reason: str
+    detail: str
+    asset_status: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class OmittedBodies:
+    """Omitted bodies plus how much of the mirror they cover."""
+
+    rows: list[OmittedBodyRow]
+    #: Visited pages whose body-capture evidence was recorded.
+    pages_assessed: int
+    pages_visited: int
+    #: Assessed pages whose omission list the capture engine cut short.
+    pages_truncated: int
 
 
 @dataclass
@@ -990,6 +1033,22 @@ CREATE TABLE IF NOT EXISTS verification_pages (
 );
 CREATE INDEX IF NOT EXISTS verification_pages_status_idx
     ON verification_pages(verification_run_id, status);
+CREATE TABLE IF NOT EXISTS body_capture_pages (
+    page_key TEXT PRIMARY KEY,
+    omitted_total INTEGER NOT NULL DEFAULT 0,
+    truncated INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS body_omissions (
+    page_key TEXT NOT NULL,
+    url TEXT NOT NULL,
+    asset_key TEXT NOT NULL DEFAULT '',
+    resource_type TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY(page_key, url, reason)
+);
+CREATE INDEX IF NOT EXISTS body_omissions_asset_idx
+    ON body_omissions(asset_key);
 """
 
 
@@ -1022,6 +1081,38 @@ def _transaction(conn: sqlite3.Connection) -> Generator[None]:
         raise
     else:
         conn.execute("COMMIT")
+
+
+def load_omitted_bodies(conn: sqlite3.Connection) -> OmittedBodies:
+    """Omitted bodies with their asset's manifest status, plus page coverage.
+
+    Needs only ``conn``, so read-only commands can use it on their own
+    connection.
+    """
+    rows = [
+        OmittedBodyRow(
+            page_key=row[0],
+            url=row[1],
+            resource_type=row[2],
+            reason=row[3],
+            detail=row[4],
+            asset_status=row[5],
+        )
+        for row in conn.execute(
+            "SELECT o.page_key,o.url,o.resource_type,o.reason,o.detail,m.status"
+            " FROM body_omissions o"
+            " LEFT JOIN capture_manifest m ON m.kind='asset' AND m.key=o.asset_key AND o.asset_key != ''"
+            " ORDER BY o.page_key,o.url,o.reason"
+        )
+    ]
+    assessed, truncated = conn.execute(
+        "SELECT COUNT(*),COALESCE(SUM(b.truncated),0) FROM body_capture_pages b WHERE EXISTS"
+        " (SELECT 1 FROM capture_manifest m WHERE m.kind='page' AND m.key=b.page_key AND m.status='visited')"
+    ).fetchone()
+    visited = conn.execute(
+        "SELECT COUNT(*) FROM capture_manifest WHERE kind='page' AND status='visited' AND local_path != ''"
+    ).fetchone()[0]
+    return OmittedBodies(rows, assessed, visited, truncated)
 
 
 def _create_evidence_schema(conn: sqlite3.Connection) -> None:
@@ -2123,6 +2214,48 @@ class Seen:
                 failure_kind=row[6],
                 failure_reason=row[7],
             )
+
+    def record_body_capture(
+        self,
+        page_key: str,
+        omissions: Sequence[BodyOmissionRecord],
+        total: int,
+        truncated: bool,
+    ) -> None:
+        """Replace one page's body-capture evidence with this capture's.
+
+        A page with no omissions still gets its coverage row, so "nothing was
+        omitted" is distinguishable from "never assessed".
+        """
+        with self._lock:
+            db = self._db
+            try:
+                with _transaction(db):
+                    db.execute("DELETE FROM body_omissions WHERE page_key=?1", (page_key,))
+                    db.execute(
+                        "INSERT INTO body_capture_pages(page_key,omitted_total,truncated) VALUES(?1,?2,?3)"
+                        " ON CONFLICT(page_key) DO UPDATE SET omitted_total=excluded.omitted_total,"
+                        " truncated=excluded.truncated",
+                        (page_key, total, 1 if truncated else 0),
+                    )
+                    db.executemany(
+                        "INSERT OR IGNORE INTO body_omissions(page_key,url,asset_key,resource_type,reason,detail)"
+                        " VALUES(?1,?2,?3,?4,?5,?6)",
+                        [
+                            (page_key, o.url, o.asset_key, o.resource_type, o.reason, o.detail)
+                            for o in omissions
+                        ],
+                    )
+            except sqlite3.Error as error:
+                raise SeenError(f"record body capture: {error}") from error
+
+    def omitted_bodies(self) -> OmittedBodies:
+        """See :func:`load_omitted_bodies`."""
+        with self._lock:
+            try:
+                return load_omitted_bodies(self._db)
+            except sqlite3.Error as error:
+                raise SeenError(f"read omitted bodies: {error}") from error
 
     def completed_resources(self) -> list[CapturedResource]:
         """Terminal resources described by the manifest (``src/seen.rs:1216``).

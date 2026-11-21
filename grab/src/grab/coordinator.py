@@ -896,6 +896,12 @@ def _print_site_result(label: str, result: RunResult) -> None:
             if finalization.report_path:
                 print(f"[{label}] Integrity report: {finalization.report_path}", file=sys.stderr)
 
+    required_resources = result.required_resources
+    if required_resources is not None:
+        print(f"[{label}] Required resources: {required_resources.describe()}", file=sys.stderr)
+        for url in required_resources.missing_samples:
+            print(f"[{label}]   missing: {url}", file=sys.stderr)
+
     if result.failures:
         print(f"[{label}] Failures:", file=sys.stderr)
         for failure in result.failures:

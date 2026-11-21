@@ -64,7 +64,7 @@ from urllib.parse import urlsplit
 import pytest
 import shadowdriver
 
-from grab import admission, cloner, mirror_policy, robots, urlx
+from grab import admission, cloner, mirror_policy, required, robots, urlx
 from grab.admission import BrowserAdmission, RuntimeBudget, WaitGroup, WorkClaim, WorkQueue
 from grab.asset.download import (
     AssetResult,
@@ -3060,3 +3060,122 @@ def test_retry_failed_restores_pending_assets_without_resume(tmp_path: Path, ref
     run(resumed._resume(inner, path, "retry-failed", CrawlRunProvenance.empty()))
     assert inner.wg.count == 1
     assert run(drain(inner.asset_queue))[0].u == urlx.Url.parse(url)
+
+
+# ---------------------------------------------------------------------------
+# Required-resource preservation (SHD-37)
+# ---------------------------------------------------------------------------
+
+
+def omission(url: str, reason: str = "read_failed", resource_type: str = "Stylesheet") -> Any:
+    """One ``shadowdriver.BodyOmission``, which the binding cannot construct."""
+    return SimpleNamespace(
+        url=url,
+        resource_type=resource_type,
+        reason=FakeReason(reason),
+        detail="No resource with given identifier found",
+    )
+
+
+class _FallbackDownloader(Downloader):
+    """A `Downloader` whose HTTP fallback serves a fixed set of URLs."""
+
+    def __init__(self, served: dict[str, bytes]) -> None:
+        super().__init__("agent", 30.0, 1 << 20, 0, 0, 1, False)
+        self.served = served
+        self.reached_network: list[str] = []
+
+    async def try_fetch(self, url: Url, referer: str) -> AssetResult:
+        self.reached_network.append(str(url))
+        body = self.served.get(str(url))
+        if body is None:
+            raise DownloadError("http fallback has no such resource")
+        return AssetResult(
+            body=MemoryBody(body),
+            content_type="text/css",
+            is_css=str(url).endswith(".css"),
+            metadata=ResponseMetadata(status=200),
+        )
+
+
+def crawl_one_page_with_omissions(
+    tmp_path: Path, omissions: list[Any], served: dict[str, bytes]
+) -> cloner.Inner:
+    render_diagnostics = diagnostics()
+    render_diagnostics.body_omissions = omissions
+    render_diagnostics.total_body_omission_count = len(omissions)
+    result = FakeRenderResult(
+        html=page_html('<link rel="stylesheet" href="/style.css">', '<img src="/hero.png">'),
+        diagnostics=render_diagnostics,
+    )
+    inner = make_inner(tmp_path, result)
+    inner.dl = _FallbackDownloader(served)
+
+    async def scenario() -> None:
+        await cloner.process_page(inner, cloner.PageItem(u=inner.seed, depth=0))
+        for item in await drain(inner.asset_queue):
+            await cloner.process_asset(inner, item)
+
+    run(scenario())
+    return inner
+
+
+def test_a_failed_required_body_is_recovered_by_http_fallback(tmp_path: Path) -> None:
+    css = "https://example.com/style.css"
+    inner = crawl_one_page_with_omissions(
+        tmp_path, [omission(css)], {css: b"body{color:red}"}
+    )
+
+    summary = cloner.required_resources_summary(inner)
+
+    assert summary is not None
+    assert summary.conclusion is required.RequiredResourcesConclusion.RECOVERED
+    assert (summary.omitted, summary.published, summary.missing) == (1, 1, 0)
+    assert css in inner.dl.reached_network, "the body the browser omitted came over HTTP"
+    css_path = urlx.local_path(
+        inner.seed_host, urlx.Url.parse(css), urlx.Kind.ASSET, inner.cfg.reserved
+    )
+    assert (inner.canon_root / css_path).read_bytes() == b"body{color:red}"
+    assert inner.seen.is_visited(urlx.key(inner.seed)), "the page capture itself completed"
+
+
+def test_an_omitted_body_that_fallback_cannot_fetch_leaves_the_mirror_incomplete(
+    tmp_path: Path,
+) -> None:
+    css = "https://example.com/style.css"
+    hero = "https://example.com/hero.png"
+    beacon = "https://example.com/api/beacon"
+    inner = crawl_one_page_with_omissions(
+        tmp_path,
+        [
+            omission(css),
+            omission(hero, "invalid_payload", "Image"),
+            omission(beacon, "backlog_saturated", "Fetch"),
+        ],
+        {css: b"body{}"},
+    )
+
+    summary = cloner.required_resources_summary(inner)
+
+    assert summary is not None
+    assert summary.conclusion is required.RequiredResourcesConclusion.INCOMPLETE
+    assert (summary.omitted, summary.published, summary.missing, summary.unreferenced) == (3, 1, 1, 1)
+    assert summary.missing_samples == [hero]
+    assert inner.seen.is_visited(urlx.key(inner.seed)), "capture completion is a separate fact"
+
+
+def test_a_page_with_no_omissions_concludes_complete_and_unrecorded_pages_are_not_assessed(
+    tmp_path: Path,
+) -> None:
+    inner = crawl_one_page_with_omissions(tmp_path, [], {"https://example.com/style.css": b"a{}"})
+
+    summary = cloner.required_resources_summary(inner)
+
+    assert summary is not None
+    assert summary.conclusion is required.RequiredResourcesConclusion.COMPLETE
+    assert (summary.omitted, summary.pages_assessed, summary.pages_unassessed) == (0, 1, 0)
+
+    inner.seen._db.execute("DELETE FROM body_capture_pages")
+    unassessed = cloner.required_resources_summary(inner)
+    assert unassessed is not None
+    assert unassessed.pages_unassessed == 1
