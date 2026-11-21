@@ -21,6 +21,7 @@ class TestJsonRoundTrip:
     @pytest.mark.asyncio
     async def test_scalar_types(self, tmp_path) -> None:
         browser, tab = await shadowdriver.ensure_browser(
+            backend="native",
             profile_dir=tmp_path / "profile",
             persistent=False,
         )
@@ -40,6 +41,7 @@ class TestJsonRoundTrip:
     @pytest.mark.asyncio
     async def test_nested_containers(self, tmp_path) -> None:
         browser, tab = await shadowdriver.ensure_browser(
+            backend="native",
             profile_dir=tmp_path / "profile",
             persistent=False,
         )
@@ -53,6 +55,7 @@ class TestJsonRoundTrip:
     @pytest.mark.asyncio
     async def test_command_params_round_trip(self, tmp_path) -> None:
         browser, tab = await shadowdriver.ensure_browser(
+            backend="native",
             profile_dir=tmp_path / "profile",
             persistent=False,
         )
@@ -73,6 +76,7 @@ class TestConversionErrors:
     @pytest.mark.asyncio
     async def test_non_serializable_params_raise_type_error(self, tmp_path) -> None:
         browser, tab = await shadowdriver.ensure_browser(
+            backend="native",
             profile_dir=tmp_path / "profile",
             persistent=False,
         )
@@ -87,6 +91,7 @@ class TestConversionErrors:
     @pytest.mark.asyncio
     async def test_circular_params_raise_value_error(self, tmp_path) -> None:
         browser, tab = await shadowdriver.ensure_browser(
+            backend="native",
             profile_dir=tmp_path / "profile",
             persistent=False,
         )
@@ -102,6 +107,7 @@ class TestConversionErrors:
     @pytest.mark.asyncio
     async def test_non_finite_numbers_raise_value_error(self, tmp_path) -> None:
         browser, tab = await shadowdriver.ensure_browser(
+            backend="native",
             profile_dir=tmp_path / "profile",
             persistent=False,
         )
@@ -115,6 +121,7 @@ class TestConversionErrors:
     @pytest.mark.asyncio
     async def test_block_patterns_require_all_keys(self, tmp_path) -> None:
         browser, tab = await shadowdriver.ensure_browser(
+            backend="native",
             profile_dir=tmp_path / "profile",
             persistent=False,
         )
@@ -131,6 +138,7 @@ class TestConversionErrors:
     @pytest.mark.asyncio
     async def test_command_rejects_bad_timeout(self, tmp_path) -> None:
         browser, tab = await shadowdriver.ensure_browser(
+            backend="native",
             profile_dir=tmp_path / "profile",
             persistent=False,
         )

@@ -291,7 +291,9 @@ class ChromiumBackendOptions:
         debug_trace_dir: str | Path | None,
         user_agent: str,
         startup_environment: ChromiumStartupEnvironment | None,
+        backend: Literal["bctl", "native"] | None = None,
     ) -> None: ...
+    backend: Literal["bctl", "native"] | None
     @property
     def binary(self) -> Path: ...
     @binary.setter

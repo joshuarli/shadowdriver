@@ -1128,23 +1128,15 @@ fn options(
     native_compatibility: Option<PyNativeCompatibilityMode>,
     backend: Option<String>,
 ) -> PyResult<PyOptions> {
-    let backend = match backend.as_deref() {
-        Some("bctl") => ::shadowdriver::BrowserBackend::Bctl,
-        Some("native") => ::shadowdriver::BrowserBackend::Native,
-        None if binary.is_some() || std::env::var_os("SHADOWDRIVER_CHROMIUM_BINARY").is_some_and(|value| !value.is_empty()) => ::shadowdriver::BrowserBackend::Native,
-        None => ::shadowdriver::BrowserBackend::Bctl,
-        Some(_) => return Err(PyValueError::new_err("backend must be 'bctl' or 'native'")),
-    };
-    if backend == ::shadowdriver::BrowserBackend::Bctl && binary.is_some() {
-        return Err(BackendError::new_err("bctl cannot use a host binary; set SHADOWDRIVER_CHROMIUM_BINARY or backend=\"native\""));
-    }
-    if backend == ::shadowdriver::BrowserBackend::Bctl && profile_dir.is_some() {
-        return Err(BackendError::new_err("bctl cannot use a host profile directory; set SHADOWDRIVER_CHROMIUM_BINARY or backend='native'"));
-    }
+    let backend = ::shadowdriver::BrowserBackend::resolve(
+        parse_backend(backend.as_deref())?,
+        binary.as_deref(),
+    );
+    let bctl = backend == ::shadowdriver::BrowserBackend::Bctl;
     Ok(PyOptions {
         backend,
-        binary: binary.unwrap_or_else(|| if backend == ::shadowdriver::BrowserBackend::Bctl { PathBuf::new() } else { default_binary() }),
-        profile_dir: profile_dir.unwrap_or_else(|| if backend == ::shadowdriver::BrowserBackend::Bctl { PathBuf::new() } else { managed_profile_dir() }),
+        binary: binary.unwrap_or_else(|| if bctl { PathBuf::new() } else { default_binary() }),
+        profile_dir: profile_dir.unwrap_or_else(|| if bctl { PathBuf::new() } else { managed_profile_dir() }),
         headless,
         persistent,
         stealth,
@@ -1154,6 +1146,15 @@ fn options(
         terminate,
         extensions: extensions.unwrap_or_default(),
     })
+}
+
+pub(crate) fn parse_backend(name: Option<&str>) -> PyResult<Option<::shadowdriver::BrowserBackend>> {
+    match name {
+        None => Ok(None),
+        Some(name) => ::shadowdriver::BrowserBackend::parse(name)
+            .map(Some)
+            .ok_or_else(|| PyValueError::new_err("backend must be 'bctl' or 'native'")),
+    }
 }
 
 fn default_binary() -> PathBuf {
