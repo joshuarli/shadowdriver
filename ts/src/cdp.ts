@@ -10,6 +10,7 @@ import {
 import type { BrowserErrorKind, JSONValue } from "./types.ts";
 import type { CdpStats } from "./types.ts";
 import type { CdpCommand, CdpEvent } from "./protocol.ts";
+import type { Duplex } from "node:stream";
 
 export type CdpHandler = (params: JSONValue, sessionId?: string) => void | Promise<void>;
 
@@ -28,6 +29,42 @@ export type CdpConnectionRole = "browser_control" | "tab";
 
 const retainedClosedConnections = 256;
 const recordedCommandTimeouts = 128;
+const closeHandshakeGraceMs = 1000;
+
+interface UpgradeDispatcher {
+  dispatch(options: unknown, handler: object): boolean;
+}
+
+// Node's WebSocket (undici) waits without a deadline for the peer to close TCP
+// after the close handshake; RFC 6455 section 7.1.1 lets the client close it.
+// undici hands the upgraded socket only to its dispatcher, so connections wrap
+// the global dispatcher (Symbol.for("undici.globalDispatcher.2"), the default
+// WebSocketInit.dispatcher) to keep that socket.
+function upgradeSocketDispatcher(onSocket: (socket: Duplex) => void): UpgradeDispatcher | undefined {
+  if (typeof WebSocket !== "function") return undefined;
+  const base: unknown = Reflect.get(globalThis, Symbol.for("undici.globalDispatcher.2"));
+  if (base === null || typeof base !== "object" || typeof Reflect.get(base, "dispatch") !== "function") return undefined;
+  const capture = (handler: object): object => new Proxy(handler, {
+    get(target, property) {
+      const value: unknown = Reflect.get(target, property, target);
+      if (typeof value !== "function") return value;
+      if (property === "onRequestUpgrade") {
+        return (controller: unknown, statusCode: unknown, headers: unknown, socket: Duplex) => {
+          onSocket(socket);
+          return value.call(target, controller, statusCode, headers, socket);
+        };
+      }
+      return value.bind(target);
+    },
+  });
+  return new Proxy(base as UpgradeDispatcher, {
+    get(target, property) {
+      const value: unknown = Reflect.get(target, property, target);
+      if (property === "dispatch") return (options: unknown, handler: object) => target.dispatch(options, capture(handler));
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
 
 class CdpTransportError extends ProtocolError {
   constructor(message: string, cause?: unknown) {
@@ -193,6 +230,8 @@ function asJsonValue(value: unknown, description: string): JSONValue {
 
 export class CdpConnection {
   readonly #socket: WebSocket;
+  readonly #upgradedSocket: Duplex | undefined;
+  #closeDeadline: ReturnType<typeof setTimeout> | undefined;
   readonly endpoint: string;
   readonly #registry: CdpConnectionRegistry;
   readonly #pending = new Map<number, PendingCommand>();
@@ -205,14 +244,18 @@ export class CdpConnection {
   #nextId = 1;
   #closed = false;
 
-  private constructor(socket: WebSocket, registry: CdpConnectionRegistry, role: CdpConnectionRole) {
+  private constructor(socket: WebSocket, registry: CdpConnectionRegistry, role: CdpConnectionRole, upgradedSocket: Duplex | undefined) {
     this.#socket = socket;
+    this.#upgradedSocket = upgradedSocket;
     this.endpoint = socket.url;
     this.#registry = registry;
     this.#metrics = registry.createConnection(role);
     socket.addEventListener("message", (event) => this.#onMessage(event.data));
     socket.addEventListener("error", (event) => this.#failAll(new CdpTransportError("CDP WebSocket failed", event)));
-    socket.addEventListener("close", (event) => this.#failAll(new CdpTransportError("CDP WebSocket closed", event)));
+    socket.addEventListener("close", (event) => {
+      clearTimeout(this.#closeDeadline);
+      this.#failAll(new CdpTransportError("CDP WebSocket closed", event));
+    });
   }
 
   get closed(): boolean {
@@ -220,7 +263,11 @@ export class CdpConnection {
   }
 
   static async connect(endpoint: string, timeout = 15_000, registry = new CdpConnectionRegistry(), role: CdpConnectionRole = "browser_control"): Promise<CdpConnection> {
-    const socket = new WebSocket(endpoint);
+    let upgradedSocket: Duplex | undefined;
+    const dispatcher = upgradeSocketDispatcher((socket) => { upgradedSocket = socket; });
+    const socket = dispatcher === undefined
+      ? new WebSocket(endpoint)
+      : new (WebSocket as unknown as new (url: string, init: { dispatcher: UpgradeDispatcher }) => WebSocket)(endpoint, { dispatcher });
     const connected = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new CdpTransportError(`CDP WebSocket did not open: ${endpoint}`)), timeout);
       socket.addEventListener("open", () => {
@@ -238,7 +285,7 @@ export class CdpConnection {
       socket.close();
       throw error;
     }
-    return new CdpConnection(socket, registry, role);
+    return new CdpConnection(socket, registry, role, upgradedSocket);
   }
 
   command(method: string, params: JSONValue = {}, sessionId?: string, timeout = 30_000, signal?: AbortSignal, lateResult?: (value: JSONValue) => void): Promise<JSONValue> {
@@ -366,7 +413,7 @@ export class CdpConnection {
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
-    this.#socket.close();
+    this.#closeSocket();
     this.#failAll(new CdpTransportError("CDP connection closed"));
   }
 
@@ -476,9 +523,18 @@ export class CdpConnection {
     }
   }
 
+  #closeSocket(): void {
+    if (this.#socket.readyState === WebSocket.CLOSED) return;
+    this.#socket.close();
+    const upgradedSocket = this.#upgradedSocket;
+    if (upgradedSocket === undefined || this.#closeDeadline !== undefined) return;
+    this.#closeDeadline = setTimeout(() => upgradedSocket.destroy(), closeHandshakeGraceMs);
+    this.#closeDeadline.unref();
+  }
+
   #failAll(error: Error): void {
     this.#closed = true;
-    if (this.#socket.readyState !== WebSocket.CLOSED) this.#socket.close();
+    this.#closeSocket();
     for (const pending of this.#pending.values()) {
       pending.cleanup();
       this.#metrics.pending_commands -= 1;
