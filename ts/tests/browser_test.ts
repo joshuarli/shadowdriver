@@ -1,7 +1,7 @@
 import { node_is_error, node_make_temp_dir, node_mkdir, node_read_file_info, node_read_text_file, node_remove, node_write_text_file } from "./support.ts";
 import { BackendError, Browser, BrowserCrashedError, BrowserError, BrowserIdentityMode, BrowserInstrumentation, NativeCompatibilityMode, ChromiumStartupEnvironment, ProtocolError, browser_session, chromium_startup_environment, ensure_browser } from "../mod.ts";
 import { POOL_STEALTH } from "../src/browser_scripts.generated.ts";
-import { rejectBctlFileUrl, wait_browser_window_exit_with_processes } from "../src/browser.ts";
+import { bctlUnsupportedOptions, rejectBctlFileUrl, wait_browser_window_exit_with_processes } from "../src/browser.ts";
 import { browser_recovery_state } from "../src/browser.ts";
 import { CdpPeer, assert, equal, rejects } from "./support.ts";
 import * as publicApi from "../mod.ts";
@@ -792,18 +792,17 @@ test("Browser force_terminate disconnects an external browser and forbids furthe
 });
 
 test("bctl rejects host-only launch settings before starting", async () => {
-  const cases = [
-    { binary: "/host/chromium" },
-    { profile_dir: "/host/profile" },
-    { extensions: ["/host/extension"] },
-    { http_only: true },
-    { native_compatibility: NativeCompatibilityMode.ENABLED },
+  const cases: [string, Record<string, unknown>][] = [
+    ["a host binary", { binary: "/host/chromium" }],
+    ["a host profile directory", { profile_dir: "/host/profile" }],
+    ["host extensions", { extensions: ["/host/extension"] }],
+    ["http_only", { http_only: true }],
+    ["native_compatibility", { native_compatibility: NativeCompatibilityMode.ENABLED }],
   ];
-  for (const options of cases) {
-    await rejects(() => Browser.connect({ ...options, backend: "bctl" }), error => error instanceof BackendError && error.message.includes("SHADOWDRIVER_CHROMIUM_BINARY"));
+  for (const [name, options] of cases) {
+    await rejects(() => Browser.connect({ ...options, backend: "bctl" }), error => error instanceof BackendError && error.message.includes(name) && error.message.includes("SHADOWDRIVER_CHROMIUM_BINARY"));
   }
 });
-
 
 test("bctl rejects host file URLs", () => {
   rejectBctlFileUrl("https://example.com/");
@@ -819,5 +818,24 @@ test("bctl rejects the native renderer limit", async () => {
   } finally {
     if (previous === undefined) delete process.env.SHADOWDRIVER_RENDERER_PROCESS_LIMIT;
     else process.env.SHADOWDRIVER_RENDERER_PROCESS_LIMIT = previous;
+  }
+});
+
+test("bctlUnsupportedOptions names every requested option", () => {
+  equal(bctlUnsupportedOptions([["a", false], ["b", false]]), undefined);
+  const message = bctlUnsupportedOptions([["a", true], ["b", false], ["c", true]]);
+  assert(message?.includes("a, c") === true && message.includes("SHADOWDRIVER_CHROMIUM_BINARY"));
+});
+
+test("a missing bctl executable names the native alternative", async () => {
+  const previous = process.env.PATH;
+  const binary = process.env.SHADOWDRIVER_CHROMIUM_BINARY;
+  process.env.PATH = "";
+  delete process.env.SHADOWDRIVER_CHROMIUM_BINARY;
+  try {
+    await rejects(() => Browser.connect({ backend: "bctl" }), error => error instanceof BackendError && error.message.includes("make setup") && error.message.includes("SHADOWDRIVER_CHROMIUM_BINARY"));
+  } finally {
+    process.env.PATH = previous;
+    if (binary !== undefined) process.env.SHADOWDRIVER_CHROMIUM_BINARY = binary;
   }
 });

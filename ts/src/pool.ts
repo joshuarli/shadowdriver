@@ -171,6 +171,7 @@ export class Pool {
       load_deferred_before_frames: common.load_deferred_before_frames,
       collect_assets: common.collect_assets,
     };
+    if (backend.backend !== undefined) launchOptions.backend = backend.backend;
     if (backend.binary !== "") launchOptions.binary = backend.binary;
     if (backend.profile_dir !== "") launchOptions.profile_dir = backend.profile_dir;
     if (backend.control_url !== undefined) launchOptions.control_url = backend.control_url;

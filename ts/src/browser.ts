@@ -50,6 +50,9 @@ const execFileAsync = promisify(execFile);
 async function bctlCommand(...args: string[]): Promise<string> {
   try { return (await execFileAsync("bctl", args, { timeout: 180_000 })).stdout; }
   catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
+      throw new BackendError("cannot run bctl: not found on PATH; run make setup, or set SHADOWDRIVER_CHROMIUM_BINARY to use native Chromium", { cause: error });
+    }
     const detail = typeof error === "object" && error !== null && "stdout" in error && typeof error.stdout === "string" ? error.stdout : String(error);
     throw new BackendError(`bctl ${args[0]} failed: ${detail}`, { cause: error });
   }
@@ -196,7 +199,12 @@ async function open_fd_count(): Promise<number | undefined> {
 }
 
 export function rejectBctlFileUrl(url: string): void {
-  if (url.toLowerCase().startsWith("file:")) throw new BackendError("bctl cannot access host file URLs; set SHADOWDRIVER_CHROMIUM_BINARY or backend: 'native'");
+  if (url.toLowerCase().startsWith("file:")) throw new BackendError("bctl cannot access host file URLs; set SHADOWDRIVER_CHROMIUM_BINARY or select the native backend");
+}
+
+export function bctlUnsupportedOptions(requested: readonly (readonly [string, boolean])[]): string | undefined {
+  const names = requested.filter(([, set]) => set).map(([name]) => name);
+  return names.length === 0 ? undefined : `bctl cannot use ${names.join(", ")}; set SHADOWDRIVER_CHROMIUM_BINARY or select the native backend`;
 }
 
 export interface BrowserConnectOptions extends LaunchOptions {
@@ -585,6 +593,7 @@ export class Browser {
   readonly #controlUrl: string;
   readonly #child: ManagedProcess | undefined;
   readonly #bctlName: string | undefined;
+  #bctlReleased = false;
   readonly #profile_record: ProfileRecord | undefined;
   readonly #temporaryProfile: boolean;
   readonly #tabs = new Set<Tab>();
@@ -643,24 +652,32 @@ export class Browser {
       throw new BackendError("passive automation requires BrowserNative identity or stealth=false");
     }
     const cdpMetrics = new CdpConnectionRegistry();
-    let binary = options.binary ?? await default_chromium_binary();
-    let profileDir = expandHome(options.profile_dir ?? await default_profile_dir());
+    const backend = options.backend ?? ((options.binary || process.env.SHADOWDRIVER_CHROMIUM_BINARY || options.startup_environment) ? "native" : "bctl");
+    const bctl = options.control_url === undefined && backend === "bctl";
+    let binary = bctl ? "" : options.binary ?? await default_chromium_binary();
+    let profileDir = bctl ? "" : expandHome(options.profile_dir ?? await default_profile_dir());
     let child: ManagedProcess | undefined;
     let record: ProfileRecord | undefined;
     let controlUrl = options.control_url;
     let temporaryProfile = false;
     let bctlName: string | undefined;
-    const backend = options.backend ?? ((options.binary || process.env.SHADOWDRIVER_CHROMIUM_BINARY || options.startup_environment) ? "native" : "bctl");
-    if (controlUrl === undefined && backend === "bctl") {
-      if (options.binary !== undefined || options.startup_environment !== undefined || options.profile_dir !== undefined || (options.extensions?.length ?? 0) > 0 || options.http_only || process.env.SHADOWDRIVER_RENDERER_PROCESS_LIMIT || options.native_compatibility === NativeCompatibilityMode.ENABLED) {
-        throw new BackendError("bctl cannot use host binaries, startup environments, host profiles, extensions, http_only, SHADOWDRIVER_RENDERER_PROCESS_LIMIT, or native compatibility flags; set SHADOWDRIVER_CHROMIUM_BINARY or backend: 'native'");
-      }
+    if (bctl) {
+      const message = bctlUnsupportedOptions([
+        ["a host binary", options.binary !== undefined],
+        ["a host startup environment", options.startup_environment !== undefined],
+        ["a host profile directory", options.profile_dir !== undefined],
+        ["host extensions", (options.extensions?.length ?? 0) > 0],
+        ["http_only", options.http_only === true],
+        ["SHADOWDRIVER_RENDERER_PROCESS_LIMIT", Boolean(process.env.SHADOWDRIVER_RENDERER_PROCESS_LIMIT)],
+        ["native_compatibility", (options.native_compatibility ?? NativeCompatibilityMode.DISABLED) !== NativeCompatibilityMode.DISABLED],
+      ]);
+      if (message !== undefined) throw new BackendError(message);
     }
 
     applyNativeCompatibility([],identityMode,options.native_compatibility??NativeCompatibilityMode.DISABLED);
 
     try {
-      if (controlUrl === undefined && backend === "bctl") {
+      if (bctl) {
         bctlName = `sd-${process.pid}-${randomUUID().replaceAll("-", "").slice(0, 16)}`;
         await bctlCommand("up", bctlName, "--profile", bctlName, options.headless === false ? "--headed" : "--headless", "--allow-private", "127.0.0.1/32", "--json");
         const result: unknown = JSON.parse(await bctlCommand("cdp-url", bctlName, "--json"));
@@ -976,7 +993,7 @@ export class Browser {
     this.#closed = true;
     if (terminate) await this.terminate();
     this.#closeConnections();
-    if (this.#bctlName !== undefined && !terminate) await stopBctl(this.#bctlName);
+    await this.#releaseBctl();
   }
 
   force_terminate(): void {
@@ -991,7 +1008,8 @@ export class Browser {
       void this.#connection.send(BrowserProtocol.close(), undefined, 1000).catch(() => undefined);
     }
     this.#closeConnections();
-    if (this.#bctlName !== undefined) {
+    if (this.#bctlName !== undefined && !this.#bctlReleased) {
+      this.#bctlReleased = true;
       const stopped = spawnSync("bctl", ["down", this.#bctlName, "--json"]);
       if (stopped.status === 0) spawnSync("bctl", ["rm", this.#bctlName, "--json"]);
     }
@@ -1003,7 +1021,7 @@ export class Browser {
   async terminate(): Promise<void> {
     if (this.#child === undefined && this.#profile_record === undefined) {
       this.#closeConnections();
-      if (this.#bctlName !== undefined) await stopBctl(this.#bctlName);
+      await this.#releaseBctl();
       return;
     }
     try {
@@ -1019,6 +1037,12 @@ export class Browser {
     }
     this.#closeConnections();
     if (this.#temporaryProfile) await rm(this.profile_dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+
+  async #releaseBctl(): Promise<void> {
+    if (this.#bctlName === undefined || this.#bctlReleased) return;
+    this.#bctlReleased = true;
+    await stopBctl(this.#bctlName);
   }
 
   #closeConnections(): void {

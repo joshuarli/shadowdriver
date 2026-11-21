@@ -398,6 +398,7 @@ export class ChromiumStartupEnvironment {
 }
 
 export class ChromiumBackendOptions {
+  backend: "bctl" | "native" | undefined;
   binary: string;
   profile_dir: string;
   control_url: string | undefined;
@@ -409,6 +410,7 @@ export class ChromiumBackendOptions {
   startup_environment: ChromiumStartupEnvironment | undefined;
 
   constructor(options: Partial<ChromiumBackendOptions> = {}) {
+    this.backend = options.backend;
     this.binary = options.binary ?? "";
     this.profile_dir = options.profile_dir ?? "";
     this.control_url = options.control_url;
