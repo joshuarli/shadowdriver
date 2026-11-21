@@ -498,6 +498,8 @@ def test_fresh_schema_has_provenance_policy_and_verification_surfaces(seen: Seen
         "platform_detections",
         "verification_runs",
         "verification_pages",
+        "body_capture_pages",
+        "body_omissions",
     ):
         found = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1", (table,)).fetchone()
         assert found is not None, f"missing {table}"

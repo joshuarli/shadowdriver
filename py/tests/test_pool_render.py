@@ -52,6 +52,20 @@ COOKIE_PAGE = """<!doctype html>
 """
 
 
+MANY_IMAGES = 600
+
+MANY_IMAGES_PAGE = (
+    "<!doctype html><html><head><title>many images</title></head><body><main><h1>many images</h1>"
+    + "".join(f'<img src="/pixel-{index}.png" width="4" height="4">' for index in range(MANY_IMAGES))
+    + "</main></body></html>"
+)
+
+PIXEL = bytes.fromhex(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63"
+    "60f8cfc0f01f0005000201a5f645400000000049454e44ae426082"
+)
+
+
 class _Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -80,6 +94,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return
         if path == "/style.css":
             self._respond(200, "text/css", STYLESHEET.encode())
+            return
+        if path == "/many.html":
+            self._respond(200, "text/html", MANY_IMAGES_PAGE.encode())
+            return
+        if path.startswith("/pixel-"):
+            self._respond(200, "image/png", PIXEL)
             return
         self._respond(200, "text/html", PAGE.encode())
 
@@ -178,6 +198,34 @@ async def open_pool(tmp_path: Path, **common_overrides: Any):
 async def render(pool: shadowdriver.Pool, url: str, *, timeout: float = 60.0, **kwargs):
     """Render with a hard bound: a wedged event loop cannot pass silently."""
     return await asyncio.wait_for(pool.render(url, **kwargs), timeout=timeout)
+
+
+class TestBodyOmissions:
+    @pytest.mark.asyncio
+    async def test_a_render_reports_the_bodies_its_bounded_collection_dropped(
+        self, tmp_path: Path, server: FixtureServer
+    ) -> None:
+        async with open_pool(tmp_path, body_concurrency_per_tab=1) as pool:
+            result = await render(pool, server.url("/many.html"))
+
+        diagnostics = result.diagnostics
+        # The render succeeded and returned a page: omitted bodies never fail it.
+        assert "many images" in result.html
+        # More images finish at once than the per-tab backlog holds, so some
+        # bodies are dropped and named instead of vanishing.
+        assert diagnostics.body_omissions
+        # The list is bounded; the total and the flag say when it was cut.
+        assert diagnostics.total_body_omission_count >= len(diagnostics.body_omissions)
+        assert diagnostics.body_omissions_truncated == (
+            diagnostics.total_body_omission_count > len(diagnostics.body_omissions)
+        )
+        for omission in diagnostics.body_omissions:
+            assert isinstance(omission, shadowdriver.BodyOmission)
+            assert omission.url.startswith(server.url("/pixel-"))
+            assert omission.resource_type == "Image"
+            assert isinstance(omission.reason, shadowdriver.BodyOmissionReason)
+        reasons = {omission.reason.as_str() for omission in diagnostics.body_omissions}
+        assert reasons <= {"read_failed", "invalid_payload", "backlog_saturated"}
 
 
 class Ticker:

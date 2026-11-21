@@ -9,7 +9,7 @@ use ::shadowdriver::{
     ActiveNetworkSnapshot, BrowserCommonOptions, BrowserError, BrowserOptions, CdpCommandTimeout,
     CdpStats, ChromiumBackendOptions, ChromiumLiveStats, ChromiumProcessStats,
     ChromiumStartupEnvironment, ChromiumStats, ChromiumTabStartupStats, ChromiumTabStats,
-    CollectedResponse, HiddenContentBounds, HookFailurePolicy, HookPhase, HookResult,
+    BodyOmission, BodyOmissionReason, CollectedResponse, HiddenContentBounds, HookFailurePolicy, HookPhase, HookResult,
     NetworkAccessPolicy, NetworkObservation, PageFingerprint, Pool, ReadinessReason,
     ReadinessSnapshot, RenderDiagnostics, RenderFailure, RenderPolicy, RenderRequest, RenderResult,
     RenderStage, ResponseHeader, ResponseMetadata, ScriptHook, StageTiming, StylesheetSnapshot,
@@ -1083,6 +1083,72 @@ impl PyNetworkObservation {
     }
 }
 
+/// Why a response body the render tried to collect was not returned.
+#[pyclass(name = "BodyOmissionReason", module = "shadowdriver", eq, from_py_object)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PyBodyOmissionReason {
+    #[pyo3(name = "READ_FAILED")]
+    ReadFailed,
+    #[pyo3(name = "INVALID_PAYLOAD")]
+    InvalidPayload,
+    #[pyo3(name = "BACKLOG_SATURATED")]
+    BacklogSaturated,
+}
+
+impl PyBodyOmissionReason {
+    const fn from_rust(reason: BodyOmissionReason) -> Self {
+        match reason {
+            BodyOmissionReason::ReadFailed => Self::ReadFailed,
+            BodyOmissionReason::InvalidPayload => Self::InvalidPayload,
+            BodyOmissionReason::BacklogSaturated => Self::BacklogSaturated,
+        }
+    }
+
+    const fn to_rust(self) -> BodyOmissionReason {
+        match self {
+            Self::ReadFailed => BodyOmissionReason::ReadFailed,
+            Self::InvalidPayload => BodyOmissionReason::InvalidPayload,
+            Self::BacklogSaturated => BodyOmissionReason::BacklogSaturated,
+        }
+    }
+}
+
+#[pymethods]
+impl PyBodyOmissionReason {
+    /// Stable evidence string, identical to the Rust
+    /// `BodyOmissionReason::as_str()`.
+    fn as_str(&self) -> &'static str {
+        self.to_rust().as_str()
+    }
+}
+
+/// One response body the render tried to collect and did not return.
+#[pyclass(name = "BodyOmission", module = "shadowdriver", frozen, get_all)]
+#[derive(Debug, Clone)]
+pub struct PyBodyOmission {
+    pub url: String,
+    pub resource_type: String,
+    pub reason: PyBodyOmissionReason,
+    pub detail: String,
+}
+
+impl PyBodyOmission {
+    fn from_rust(omission: BodyOmission) -> Self {
+        let BodyOmission {
+            url,
+            resource_type,
+            reason,
+            detail,
+        } = omission;
+        Self {
+            url,
+            resource_type,
+            reason: PyBodyOmissionReason::from_rust(reason),
+            detail,
+        }
+    }
+}
+
 /// Compact, non-reversible page shape used for replay comparisons.
 #[pyclass(name = "PageFingerprint", module = "shadowdriver", frozen, get_all)]
 #[derive(Debug, Clone)]
@@ -1458,6 +1524,9 @@ pub struct PyRenderDiagnostics {
     pub network_observations: Vec<Py<PyNetworkObservation>>,
     pub network_observations_truncated: bool,
     pub total_network_observation_count: u64,
+    pub body_omissions: Vec<Py<PyBodyOmission>>,
+    pub body_omissions_truncated: bool,
+    pub total_body_omission_count: u64,
     pub fingerprint: Option<Py<PyPageFingerprint>>,
 }
 
@@ -1470,6 +1539,9 @@ impl PyRenderDiagnostics {
             network_observations,
             network_observations_truncated,
             total_network_observation_count,
+            body_omissions,
+            body_omissions_truncated,
+            total_body_omission_count,
             fingerprint,
         } = diagnostics;
         Ok(Self {
@@ -1488,6 +1560,12 @@ impl PyRenderDiagnostics {
                 .collect::<PyResult<Vec<_>>>()?,
             network_observations_truncated,
             total_network_observation_count,
+            body_omissions: body_omissions
+                .into_iter()
+                .map(|omission| Py::new(py, PyBodyOmission::from_rust(omission)))
+                .collect::<PyResult<Vec<_>>>()?,
+            body_omissions_truncated,
+            total_body_omission_count,
             fingerprint: fingerprint
                 .map(|fingerprint| Py::new(py, PyPageFingerprint::from_rust(fingerprint)))
                 .transpose()?,
@@ -2429,6 +2507,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyStageTiming>()?;
     m.add_class::<PyHookResult>()?;
     m.add_class::<PyNetworkObservation>()?;
+    m.add_class::<PyBodyOmissionReason>()?;
+    m.add_class::<PyBodyOmission>()?;
     m.add_class::<PyPageFingerprint>()?;
     m.add_class::<PyActiveNetworkSnapshot>()?;
     m.add_class::<PyHiddenContentBounds>()?;

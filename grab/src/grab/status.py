@@ -34,7 +34,9 @@ from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
 
-from grab import whitespace
+from grab import required, whitespace
+from grab.required import RequiredResourcesSummary
+from grab.seen import load_omitted_bodies
 
 __all__ = [
     "ChromiumLogSummary",
@@ -279,6 +281,7 @@ class StatusReport:
     site_policy: SitePolicySummary | None
     verification: VerificationSummary | None
     finalization: FinalizationStatus | None
+    required_resources: RequiredResourcesSummary | None = None
 
 
 # -- scalar formatting ----------------------------------------------------
@@ -965,6 +968,7 @@ def status(root: Path, show_cpu: bool) -> StatusReport:
         evidence = load_evidence_summary(conn)
         site_policy = load_site_policy_summary(conn)
         verification = load_latest_verification(conn)
+        required_resources = load_required_resources(conn)
     finally:
         conn.close()
     finalization = load_finalization_status(grab_dir / "diagnostics" / "integrity.json")
@@ -983,7 +987,19 @@ def status(root: Path, show_cpu: bool) -> StatusReport:
         site_policy=site_policy,
         verification=verification,
         finalization=finalization,
+        required_resources=required_resources,
     )
+
+
+def load_required_resources(conn: sqlite3.Connection) -> RequiredResourcesSummary | None:
+    """Judge omitted browser bodies against the manifest, when any page recorded them."""
+    try:
+        omitted = load_omitted_bodies(conn)
+    except sqlite3.Error:
+        return None
+    if omitted.pages_assessed == 0:
+        return None
+    return required.summarize(omitted)
 
 
 def _open_state(root: Path, state_path: Path) -> sqlite3.Connection:
@@ -1111,6 +1127,11 @@ def print_status(report: StatusReport) -> None:
                 f"Integrity: incomplete — {finalization.broken_local_references} broken local refs,"
                 f" {finalization.remote_resource_dependencies} remote resource dependencies"
             )
+
+    if report.required_resources is not None:
+        print(f"Required resources: {report.required_resources.describe()}")
+        for url in report.required_resources.missing_samples:
+            print(f"  missing: {url}")
 
     log = report.log
     print(f"Latest run: {format_duration(log.duration)}")

@@ -73,6 +73,8 @@ class TestNamespace:
         "RenderStage",
         "StylesheetSnapshot",
         "VisualStabilityMode",
+        "BodyOmission",
+        "BodyOmissionReason",
         "BrowserCommonOptions",
         "ChromiumBackendOptions",
         "ChromiumStartupEnvironment",
@@ -97,6 +99,8 @@ class TestNamespace:
     # Type-bearing classes the pool surface adds on top of the session API.
     POOL_TYPES: ClassVar[tuple[str, ...]] = (
         "ActiveNetworkSnapshot",
+        "BodyOmission",
+        "BodyOmissionReason",
         "BrowserCommonOptions",
         "BrowserError",
         "BrowserOptions",

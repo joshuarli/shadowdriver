@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any, Final, cast
 from urllib.parse import SplitResult, urlsplit
 
-from grab import finalize, mirror, mirror_policy, robots, runtime, urlx, whitespace
+from grab import finalize, mirror, mirror_policy, required, robots, runtime, urlx, whitespace
 from grab.admission import (
     BrowserAdmission,
     BrowserCircuit,
@@ -604,6 +604,7 @@ class Cloner:
                 )
             )
             finalization = finalize.FinalizationSummary.failed(reason)
+        required_resources = required_resources_summary(c)
         progress = c.stats.snapshot()
         try:
             c.seen.finish_run(cast("SeenProgress", progress))
@@ -619,6 +620,7 @@ class Cloner:
             out_dir=str(c.out_root),
             failures=c.stats.recorded_failures(),
             finalization=finalization,
+            required_resources=required_resources,
         )
 
     async def _resume(
@@ -1263,6 +1265,9 @@ class DefaultRenderDiagnostics:
     network_observations: list[Any] = field(default_factory=list)
     network_observations_truncated: bool = False
     total_network_observation_count: int = 0
+    body_omissions: list[Any] = field(default_factory=list)
+    body_omissions_truncated: bool = False
+    total_body_omission_count: int = 0
     fingerprint: Any | None = None
 
 
@@ -1504,6 +1509,30 @@ def finish_page_render_attempt(
         )
     except Exception as error:
         _log.warning("could not finish capture evidence for attempt %s: %s", attempt_id, error)
+
+
+def record_body_capture(c: Inner, page_key: str, result: Any) -> None:
+    """Keep what the browser capture omitted from this page's response bodies.
+
+    Capture is best effort and bounded, so these omissions do not fail the
+    page. They are judged against published assets when the crawl ends.
+    """
+    try:
+        records, total, truncated = required.omission_records(
+            result.diagnostics, c.cfg.sort_query, c.cfg.strip_www
+        )
+        c.seen.record_body_capture(page_key, records, total, truncated)
+    except Exception as error:
+        _log.warning("could not record body capture evidence for %s: %s", page_key, error)
+
+
+def required_resources_summary(c: Inner) -> required.RequiredResourcesSummary | None:
+    """Judge omitted bodies against what the finished crawl published."""
+    try:
+        return required.summarize(c.seen.omitted_bodies())
+    except Exception as error:
+        _log.warning("could not assess required resources: %s", error)
+        return None
 
 
 def finish_completed_page_render_attempt(
@@ -2551,6 +2580,7 @@ async def _render_page(inner: Inner, j: PageItem, page_key: str, started: float)
     )
     c.seen.record_readiness(page_key, readiness_mapping(result.readiness))
     c.seen.set_link_set_hash(page_key, link_set_hash)
+    record_body_capture(c, page_key, result)
     finish_completed_page_render_attempt(c, selected_attempt_id, result, hash_)
     link_page_attempt(c, page_key, selected_attempt_id)
     if c.cfg.update:

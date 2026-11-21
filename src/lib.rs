@@ -366,7 +366,46 @@ pub struct RenderDiagnostics {
     pub network_observations: Vec<NetworkObservation>,
     pub network_observations_truncated: bool,
     pub total_network_observation_count: u64,
+    /// Responses whose body the render attempted to collect and did not
+    /// return. Empty when asset collection is off. See [`BodyOmission`].
+    pub body_omissions: Vec<BodyOmission>,
+    pub body_omissions_truncated: bool,
+    pub total_body_omission_count: u64,
     pub fingerprint: Option<PageFingerprint>,
+}
+
+/// Why a response body the render tried to collect is absent from
+/// `RenderResult::collected_responses`. Body collection is best effort and
+/// bounded: none of these fail the render.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyOmissionReason {
+    /// `Network.getResponseBody` failed, or its read task did.
+    ReadFailed,
+    /// The command succeeded but its payload could not be decoded.
+    InvalidPayload,
+    /// The per-tab body-work backlog was full when the response finished, so
+    /// its body was never requested.
+    BacklogSaturated,
+}
+
+impl BodyOmissionReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ReadFailed => "read_failed",
+            Self::InvalidPayload => "invalid_payload",
+            Self::BacklogSaturated => "backlog_saturated",
+        }
+    }
+}
+
+/// One omitted response body. `detail` is bounded diagnostic text; it never
+/// carries a body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyOmission {
+    pub url: String,
+    pub resource_type: String,
+    pub reason: BodyOmissionReason,
+    pub detail: String,
 }
 
 /// Bounded metadata inventory from Chromium's network layer. It deliberately

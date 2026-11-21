@@ -14,6 +14,20 @@ invalid body payloads, and full body-work backlogs can omit responses without
 failing the render; TypeScript also ignores individual body-read errors. A
 successful render therefore does not guarantee a complete response list.
 
+The Rust and Python results name what was dropped. `RenderDiagnostics` carries
+`body_omissions`, each with the URL, resource type, a `BodyOmissionReason`
+(`read_failed`, `invalid_payload`, or `backlog_saturated`) and bounded detail
+text, plus `total_body_omission_count` and `body_omissions_truncated`. The list
+holds at most 256 entries; the total keeps counting past it. It is empty when
+`collect_assets` is off. An omitted URL can still appear in
+`collected_responses` when a later request for the same URL was read, so the
+list is evidence of attempts that failed, not a list of missing resources.
+Responses that finish with no matching `responseReceived` event cannot be
+attributed to a URL and are counted only in logs. The engine does not decide
+whether an omission matters: required-resource preservation is the consumer's
+judgment after its own fallback, as in [Grab's evidence](../grab/docs/evidence.md#required-resources).
+The TypeScript SDK does not report omissions.
+
 ## Render phases
 
 Each render installs document-start instrumentation before page scripts run,

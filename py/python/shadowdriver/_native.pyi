@@ -366,6 +366,18 @@ class NetworkObservation:
     from_cache: bool
     body_collected: bool
 
+class BodyOmissionReason:
+    READ_FAILED: BodyOmissionReason
+    INVALID_PAYLOAD: BodyOmissionReason
+    BACKLOG_SATURATED: BodyOmissionReason
+    def as_str(self) -> str: ...
+
+class BodyOmission:
+    url: str
+    resource_type: str
+    reason: BodyOmissionReason
+    detail: str
+
 class PageFingerprint:
     visible_text_sha256: str
     visible_text_simhash: int
@@ -475,6 +487,9 @@ class RenderDiagnostics:
     network_observations: list[NetworkObservation]
     network_observations_truncated: bool
     total_network_observation_count: int
+    body_omissions: list[BodyOmission]
+    body_omissions_truncated: bool
+    total_body_omission_count: int
     fingerprint: PageFingerprint | None
 
 class RenderResult:

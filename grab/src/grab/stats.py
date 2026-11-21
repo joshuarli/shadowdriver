@@ -15,6 +15,7 @@ from grab.errors import ErrorKind
 
 if TYPE_CHECKING:
     from grab.finalize import FinalizationSummary
+    from grab.required import RequiredResourcesSummary
 
 # Keep the recorded-failure list bounded so a pathological crawl cannot grow it
 # without limit. Mirrors ``config::MAX_RECORDED_FAILURES``.
@@ -53,6 +54,7 @@ class RunResult:
     out_dir: str
     failures: list[Failure] = field(default_factory=list)
     finalization: FinalizationSummary | None = None
+    required_resources: RequiredResourcesSummary | None = None
 
 
 class Stats:
