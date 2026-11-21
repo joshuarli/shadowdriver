@@ -522,12 +522,18 @@ def neutralize_remote_navigation_hook() -> ScriptHook:
 async def verification_browser_options(profile_dir: Path) -> BrowserOptions:
     """Options for the replay browser (``src/verify.rs:407``).
 
+    Native Chromium replays through a host profile with the HTTP-only launch
+    flag. The default bctl session needs neither: Chromium never upgrades the
+    IP-literal ``http://127.0.0.1`` mirror origin, and the session is started
+    with loopback access by the SDK.
+
     Async only because the binding resolves the default Chromium binary through
     an awaitable; the Rust read a compile-time constant.
     """
     import shadowdriver
 
-    binary = await shadowdriver.default_chromium_binary()
+    native = bool(os.environ.get("SHADOWDRIVER_CHROMIUM_BINARY"))
+    binary = await shadowdriver.default_chromium_binary() if native else ""
     return shadowdriver.BrowserOptions(
         common=shadowdriver.BrowserCommonOptions(
             headless=True,
@@ -540,7 +546,7 @@ async def verification_browser_options(profile_dir: Path) -> BrowserOptions:
             load_deferred_before_frames=True,
             document_start_hooks=[],
             pre_capture_hooks=[],
-            http_only=True,
+            http_only=native,
             collect_assets=False,
             body_concurrency_per_tab=1,
             ignored_target_url_prefixes=[],
@@ -550,7 +556,7 @@ async def verification_browser_options(profile_dir: Path) -> BrowserOptions:
         ),
         backend=shadowdriver.ChromiumBackendOptions(
             binary=str(binary),
-            profile_dir=str(profile_dir),
+            profile_dir=str(profile_dir) if native else "",
             control_url=None,
             fresh_browser=True,
             extensions=[],
@@ -558,6 +564,7 @@ async def verification_browser_options(profile_dir: Path) -> BrowserOptions:
             debug_trace_dir=None,
             user_agent=DEFAULT_USER_AGENT,
             startup_environment=None,
+            backend="native" if native else "bctl",
         ),
     )
 

@@ -187,6 +187,7 @@ async fn chromium_options(
             visual_stability_tolerance_bytes: 0,
         },
         backend: ChromiumBackendOptions {
+            backend: Some(shadowdriver::BrowserBackend::Native),
             binary: startup_environment.binary.clone(),
             profile_dir,
             control_url: None,

@@ -107,6 +107,7 @@ pub async fn render_pool(
             visual_stability_tolerance_bytes: 0,
         },
         backend: ChromiumBackendOptions {
+            backend: Some(shadowdriver::BrowserBackend::Native),
             binary: environment.binary.clone(),
             profile_dir: environment.profile_dir.clone(),
             control_url: None,

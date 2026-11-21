@@ -13,7 +13,7 @@ Headless Chromium automation for Rust, Python, and Node.js TypeScript callers, d
 
 ## Invariants
 
-- Chromium is the only backend; site-specific selectors, payloads, and policy belong in consuming applications. See [rendering](docs/rendering.md).
+- Chromium is the only browser engine. Sessions default to Hydrogen in a bctl Reactor VM; native host Chromium is the opt-in backend (a binary, `SHADOWDRIVER_CHROMIUM_BINARY`, or an explicit `backend` option), and options bctl cannot serve fail fast instead of switching. See [architecture](docs/architecture.md#browser-backends). Site-specific selectors, payloads, and policy belong in consuming applications. See [rendering](docs/rendering.md).
 - Known CDP commands and events use generated protocol types; dynamic calls remain on the reviewed allowlist. See [architecture](docs/architecture.md).
 - `ts/browser/src/` is the browser-script source and `ts/browser/generated/` is embedded compiler output; keep classic-script completion behavior intact. See [TypeScript](docs/typescript.md).
 - `ts/` is the TypeScript SDK; `grab-ts/` and `ig-ts/` are its prototype application packages.

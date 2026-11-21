@@ -401,6 +401,7 @@ async def _ensure_native_browser(headless, extensions, ublock):
             print(f"uBlock Origin setup failed: {exc}", flush=True)
 
     browser, tab = await shadowdriver.ensure_browser(
+        backend="native",
         headless=headless,
         persistent=True,
         stealth=True,

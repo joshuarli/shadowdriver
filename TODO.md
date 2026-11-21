@@ -1,5 +1,11 @@
 Prefix: SHD
-Next: 45
+Next: 47
+
+
+
+
+
+
 
 ### SHD-30 · P2 · `grab verify` fails pages with "Inspected target navigated or closed" under host load
 
@@ -55,3 +61,22 @@ Next: 45
 - **Fix with:** root-cause
 - **Effort:** S
 
+
+### SHD-45 · P3 · every SDK-owned bctl session leaves a profile record because bctl cannot remove profiles
+
+- **Area:** Lifecycle
+- **Where:** src/backend.rs `BctlSession::start`; ts/src/browser.ts `Browser.connect`
+- **Problem:** The default backend starts each session with a fresh profile named after the session. `bctl down` and `bctl rm` keep the profile, and the released bctl has no profile removal command, so every run adds an empty record (about 3 MiB of the sparse 2 GiB image) to the bctl home. Observed with a scratch `BCTL_HOME` on 2026-11-20.
+- **Recommendation:** When bctl ships profile removal, call it after `bctl rm` in both SDKs; until then consider a small pool of reusable profile names so repeated runs do not accumulate records.
+- **Fix with:** `design-cli`
+- **Effort:** S
+
+
+### SHD-46 · P3 · grab --interactive and --extension are unavailable on the default bctl backend
+
+- **Area:** Grab
+- **Where:** grab/src/grab/coordinator.py `run`
+- **Problem:** Grab rejects `--interactive`, `--extension`, `--profile-root`, `--preserve-native-extensions`, `--no-ublock`, and `--http-only` on bctl and asks for native Chromium. bctl main has `bctl control resume NAME` (bctl 0eced7a7) for handing a headed session back to automation, but Shadowdriver pins a released bctl that may not have it.
+- **Recommendation:** After the pinned bctl release includes `bctl control resume`, run `--interactive` on a headed bctl session through it and drop that option from the rejected list.
+- **Fix with:** `do`
+- **Effort:** M

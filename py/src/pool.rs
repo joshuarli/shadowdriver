@@ -21,7 +21,7 @@ use pyo3::types::PyBytes;
 
 use crate::{
     PyBrowserIdentityMode, PyBrowserInstrumentation, PyNativeCompatibilityMode, duration_secs,
-    with_gil,
+    parse_backend, with_gil,
 };
 
 /// Final visual-stability check performed by a render.
@@ -773,6 +773,7 @@ impl PyChromiumStartupEnvironment {
 )]
 #[derive(Debug)]
 pub struct PyChromiumBackendOptions {
+    pub backend: Option<String>,
     pub binary: PathBuf,
     pub profile_dir: PathBuf,
     pub control_url: Option<String>,
@@ -787,6 +788,7 @@ pub struct PyChromiumBackendOptions {
 #[pymethods]
 impl PyChromiumBackendOptions {
     #[new]
+    #[pyo3(signature = (binary, profile_dir, control_url, fresh_browser, extensions, stealth, debug_trace_dir, user_agent, startup_environment, backend=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         binary: PathBuf,
@@ -798,8 +800,11 @@ impl PyChromiumBackendOptions {
         debug_trace_dir: Option<PathBuf>,
         user_agent: String,
         startup_environment: Option<Py<PyChromiumStartupEnvironment>>,
-    ) -> Self {
-        Self {
+        backend: Option<String>,
+    ) -> PyResult<Self> {
+        parse_backend(backend.as_deref())?;
+        Ok(Self {
+            backend,
             binary,
             profile_dir,
             control_url,
@@ -809,13 +814,14 @@ impl PyChromiumBackendOptions {
             debug_trace_dir,
             user_agent,
             startup_environment,
-        }
+        })
     }
 }
 
 impl PyChromiumBackendOptions {
-    fn to_rust(&self, py: Python<'_>) -> ChromiumBackendOptions {
-        ChromiumBackendOptions {
+    fn to_rust(&self, py: Python<'_>) -> PyResult<ChromiumBackendOptions> {
+        Ok(ChromiumBackendOptions {
+            backend: parse_backend(self.backend.as_deref())?,
             binary: self.binary.clone(),
             profile_dir: self.profile_dir.clone(),
             control_url: self.control_url.clone(),
@@ -828,7 +834,7 @@ impl PyChromiumBackendOptions {
                 .startup_environment
                 .as_ref()
                 .map(|environment| environment.bind(py).borrow().to_rust()),
-        }
+        })
     }
 }
 
@@ -852,7 +858,7 @@ impl PyBrowserOptions {
     fn to_rust(&self, py: Python<'_>) -> PyResult<BrowserOptions> {
         Ok(BrowserOptions {
             common: self.common.bind(py).borrow().to_rust()?,
-            backend: self.backend.bind(py).borrow().to_rust(py),
+            backend: self.backend.bind(py).borrow().to_rust(py)?,
         })
     }
 }

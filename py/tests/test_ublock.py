@@ -39,6 +39,7 @@ class TestExtensionsParam:
     @pytest.mark.asyncio
     async def test_extensions_set_on_chromium_option(self) -> None:
         opts = shadowdriver.browser_session(
+            backend="native",
             extensions=[Path("/tmp/mock-extension")],
         )
         assert opts is not None

@@ -199,3 +199,53 @@ def test_collision_decisions_use_final_www_canonicalization_setting() -> None:
     ]
     plan = BatchPlan.build(unstripped, cfg(strip_www=False))
     assert [site.out_root.name for site in plan.sites] == ["example.com", "www.example.com"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("flags", "config", "option"), [
+    (BrowserFlags(interactive=True), {}, "--interactive"),
+    (BrowserFlags(extensions=[Path("/host/extension")]), {}, "--extension"),
+    (BrowserFlags(profile_root=Path("/host/profile")), {}, "--profile-root"),
+    (BrowserFlags(preserve_native_extensions=True), {}, "--preserve-native-extensions"),
+    (BrowserFlags(ublock=False), {}, "--no-ublock"),
+    (BrowserFlags(), {"http_only": True}, "--http-only"),
+])
+async def test_bctl_rejects_host_only_flags_before_start(monkeypatch, flags, config, option):
+    from grab.coordinator import run
+
+    monkeypatch.delenv("SHADOWDRIVER_CHROMIUM_BINARY", raising=False)
+    plan = BatchPlan.build(seeds(["example.com"]), cfg(**config))
+    with pytest.raises(CoordinatorError) as error:
+        await run(plan, flags, quiet=True)
+    assert option in str(error.value)
+    assert "SHADOWDRIVER_CHROMIUM_BINARY" in str(error.value)
+
+
+@pytest.mark.asyncio
+async def test_bctl_rejects_renderer_process_limit(monkeypatch):
+    from grab.coordinator import run
+
+    monkeypatch.delenv("SHADOWDRIVER_CHROMIUM_BINARY", raising=False)
+    monkeypatch.setenv("SHADOWDRIVER_RENDERER_PROCESS_LIMIT", "2")
+    plan = BatchPlan.build(seeds(["example.com"]), cfg())
+    with pytest.raises(CoordinatorError, match="SHADOWDRIVER_RENDERER_PROCESS_LIMIT"):
+        await run(plan, BrowserFlags(), quiet=True)
+
+
+@pytest.mark.asyncio
+async def test_verification_options_select_the_backend(monkeypatch):
+    from grab.verify import verification_browser_options
+
+    monkeypatch.delenv("SHADOWDRIVER_CHROMIUM_BINARY", raising=False)
+    bctl = await verification_browser_options(Path("/host/profile"))
+    assert bctl.backend.backend == "bctl"
+    assert str(bctl.backend.binary) in ("", ".")
+    assert str(bctl.backend.profile_dir) in ("", ".")
+    assert bctl.common.http_only is False
+
+    monkeypatch.setenv("SHADOWDRIVER_CHROMIUM_BINARY", "/host/chromium")
+    native = await verification_browser_options(Path("/host/profile"))
+    assert native.backend.backend == "native"
+    assert str(native.backend.binary) == "/host/chromium"
+    assert str(native.backend.profile_dir) == "/host/profile"
+    assert native.common.http_only is True

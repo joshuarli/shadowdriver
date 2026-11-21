@@ -2,6 +2,23 @@
 
 grab captures browser-rendered websites into folders that can be opened offline. Chromium runs each page so JavaScript-built content is present in the captured HTML; grab then rewrites that HTML and its resource URLs to local paths, and saves resources fetched by the browser or direct HTTP fallback.
 
+
+## Browser backend
+
+Grab starts Hydrogen in a bctl Reactor VM by default, on macOS and Linux. The `bctl` executable must be on `PATH`; run `make setup` in the repository. Native Chromium stays fully supported: set `SHADOWDRIVER_CHROMIUM_BINARY` or pass `--binary PATH` and grab launches it exactly as before. `--control-url` attaches to an existing browser. Grab has no flag that selects native discovery without a path.
+
+Bctl owns the guest profile, extensions, and adblock. These options therefore fail before any session starts, with an error that names them and tells you to set `SHADOWDRIVER_CHROMIUM_BINARY` or `--binary`; grab never switches to native silently:
+
+- `--interactive` (needs a headed host browser)
+- `--extension PATH`
+- `--profile-root PATH`
+- `--preserve-native-extensions`
+- `--no-ublock`
+- `--http-only` (a host Chromium launch flag)
+- the `SHADOWDRIVER_RENDERER_PROCESS_LIMIT` environment variable
+
+`grab verify` replays the mirror from a loopback HTTP server on `127.0.0.1`. On bctl it needs no host profile and no HTTP-only flag, because Chromium does not upgrade IP-literal hosts; with native Chromium it keeps the flag. Bctl sessions started by grab allow `127.0.0.1/32`, so pages in the guest can reach host loopback services.
+
 ## Availability
 
 This checkout resolves the runtime `shadowdriver` package from the sibling workspace at `../py`; it does not define a standalone install command. The current workspace setup is in [docs/development.md](docs/development.md).
@@ -12,9 +29,9 @@ This checkout resolves the runtime `shadowdriver` package from the sibling works
 
 For a site requiring login or an interactive browser challenge:
 
-    grab --interactive https://example.com
+    SHADOWDRIVER_CHROMIUM_BINARY=/path/to/chromium grab --interactive https://example.com
 
-A headed Chromium tab opens. Complete login or the challenge, then press Enter
+`--interactive` needs native Chromium, so set `SHADOWDRIVER_CHROMIUM_BINARY` or `--binary`. A headed Chromium tab opens. Complete login or the challenge, then press Enter
 in the terminal. The crawl continues in the same browser process and profile.
 Use `--cookies FILE` instead when an ordinary cookie export is sufficient.
 In either authenticated mode, same-host HTTP asset fallbacks receive matching

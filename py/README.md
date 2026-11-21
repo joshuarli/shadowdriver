@@ -11,10 +11,32 @@ uv add shadowdriver
 ```
 
 Python 3.15 or newer is required. Wheels support GIL-enabled CPython on macOS
-11 or newer, arm64 and x86_64. Chromium is installed separately; set
-`SHADOWDRIVER_CHROMIUM_BINARY` to its executable path when automatic discovery
-does not find it. A missing or unusable executable raises `BackendError` when
-a browser operation starts.
+11 or newer, arm64 and x86_64.
+
+## Browser backend
+
+By default, `ensure_browser()`, `browser_session()`, and `Pool.create()` start
+Hydrogen in a bctl Reactor VM and stop and remove that session when the
+browser closes. The `bctl` executable must be on `PATH`; run `make setup` in
+the repository. Native Chromium on the host stays supported and is selected
+when you pass a `binary`, set `SHADOWDRIVER_CHROMIUM_BINARY`, or pass
+`backend="native"`, which keeps native binary discovery and needs no path.
+`backend="bctl"` selects bctl even when `SHADOWDRIVER_CHROMIUM_BINARY` is set, and
+`ChromiumBackendOptions(..., backend=...)` does the same for pools.
+
+```python
+browser, tab = await shadowdriver.ensure_browser()  # bctl
+browser, tab = await shadowdriver.ensure_browser(backend="native")
+```
+
+Bctl owns its profile, extensions, and launch flags. These requests raise
+`BackendError` before any session starts, naming the option and the way out
+(set `SHADOWDRIVER_CHROMIUM_BINARY` or use `backend="native"`): `binary`,
+`profile_dir`, `extensions`, `native_compatibility`, pool `http_only`, and
+`SHADOWDRIVER_RENDERER_PROCESS_LIMIT`. Host `file:` URLs
+raise the same error on navigation. Pass `backend="native"` for any of
+these. An unusable native executable raises `BackendError` when a browser
+operation starts.
 
 ## Quick start
 
@@ -68,13 +90,13 @@ the endpoint as a secret capability. Attachment errors do not include it.
 ### `ensure_browser()`
 
 Returns a `(Browser, Tab)` pair. On first call it launches the browser and
-creates a fresh tab. On subsequent calls with `persistent=True` it reconnects
-to the existing browser and provides a new tab.
+creates a fresh tab. Native sessions with `persistent=True` can reconnect to an existing browser. Each SDK-owned bctl session stops on close.
 
 ```python
 browser, tab = await shadowdriver.ensure_browser(
-    binary=None,  # auto-detect from default install location
-    profile_dir=None,  # use managed profile directory
+    backend=None,  # "bctl" or "native"; None follows binary and the environment
+    binary=None,  # a binary selects native Chromium
+    profile_dir=None,  # native only: Chromium profile directory
     headless=True,
     persistent=True,
     stealth=True,

@@ -14,7 +14,7 @@ from conftest import requires_staged_chromium
 @pytest.mark.parametrize("endpoint_kind", ["http", "websocket"])
 async def test_attach_owns_only_its_tab(endpoint_kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     profile = tmp_path / "owner"
-    owner, owner_tab = await shadowdriver.ensure_browser(profile_dir=profile, persistent=False, stealth=False)
+    owner, owner_tab = await shadowdriver.ensure_browser(backend="native", profile_dir=profile, persistent=False, stealth=False)
     try:
         port = (profile / "devtools-port").read_text().strip()
         endpoint = f"http://127.0.0.1:{port}"
@@ -87,7 +87,7 @@ async def test_cancel_during_discovery_releases_connection() -> None:
 @pytest.mark.asyncio
 async def test_cancel_after_target_creation_closes_owned_target(tmp_path: Path) -> None:
     profile = tmp_path / "owner"
-    owner, owner_tab = await shadowdriver.ensure_browser(profile_dir=profile, persistent=False, stealth=False)
+    owner, owner_tab = await shadowdriver.ensure_browser(backend="native", profile_dir=profile, persistent=False, stealth=False)
     created = asyncio.Event()
     release = asyncio.Event()
     closed = asyncio.Event()

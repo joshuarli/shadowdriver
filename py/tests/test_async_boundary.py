@@ -122,6 +122,7 @@ class TestCancellation:
     async def test_cancellation_does_not_corrupt_session(self, tmp_path: Path) -> None:
         """Cancelling an unrelated awaitable leaves the browser usable."""
         browser, tab = await shadowdriver.ensure_browser(
+            backend="native",
             profile_dir=tmp_path / "profile",
             persistent=False,
         )
@@ -151,6 +152,7 @@ class TestErrorPropagation:
     async def test_bad_binary_raises_backend_error(self, tmp_path: Path) -> None:
         with pytest.raises(shadowdriver.BackendError):
             await shadowdriver.ensure_browser(
+                backend="native",
                 binary=Path("/nonexistent/path/to/chromium"),
                 profile_dir=tmp_path / "profile",
             )
@@ -162,6 +164,7 @@ class TestResponseBody:
     @pytest.mark.asyncio
     async def test_limit_is_required_by_keyword_and_must_be_positive(self, tmp_path: Path) -> None:
         browser, tab = await shadowdriver.ensure_browser(
+            backend="native",
             profile_dir=tmp_path / "profile",
             persistent=False,
         )
@@ -183,6 +186,7 @@ class TestCallbacks:
     @pytest.mark.asyncio
     async def test_raising_callback_does_not_crash(self, tmp_path: Path) -> None:
         browser, tab = await shadowdriver.ensure_browser(
+            backend="native",
             profile_dir=tmp_path / "profile",
             persistent=False,
         )
@@ -213,6 +217,7 @@ class TestCloseDuringOutstandingOp:
     @pytest.mark.asyncio
     async def test_close_with_outstanding_sleep(self, tmp_path: Path) -> None:
         browser, tab = await shadowdriver.ensure_browser(
+            backend="native",
             profile_dir=tmp_path / "profile",
             persistent=False,
         )
@@ -271,6 +276,7 @@ class TestLoopLifecycle:
 
         async def make() -> shadowdriver.BrowserSessionContext:
             return shadowdriver.browser_session(
+                backend="native",
                 profile_dir=tmp_path / "profile",
                 persistent=False,
             )

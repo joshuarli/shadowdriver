@@ -138,6 +138,7 @@ struct PyBrowserSessionContext {
 
 #[derive(Clone)]
 struct PyOptions {
+    backend: ::shadowdriver::BrowserBackend,
     binary: PathBuf,
     profile_dir: PathBuf,
     headless: bool,
@@ -401,9 +402,10 @@ impl PyBrowserSessionContext {
     async fn __aenter__(&self) -> PyResult<(PyBrowser, PyTab)> {
         relay_wakes(async move {
             let options = self.options.clone();
+            let external = options.backend == ::shadowdriver::BrowserBackend::Bctl;
             let (browser, tab) = ensure_browser_inner(options).await?;
             *self.state.lock().unwrap() = Some((browser.clone(), tab.clone()));
-            Ok((PyBrowser { inner: browser, external: false }, py_tab(tab)))
+            Ok((PyBrowser { inner: browser, external }, py_tab(tab)))
         })
         .await
     }
@@ -467,7 +469,7 @@ async fn connect_browser(control_url: String, stealth: bool) -> PyResult<(PyBrow
 }
 
 #[pyfunction]
-#[pyo3(signature = (*, binary=None, profile_dir=None, headless=true, persistent=true, stealth=true, extensions=None, identity_mode=None, instrumentation=None, native_compatibility=None))]
+#[pyo3(signature = (*, binary=None, profile_dir=None, headless=true, persistent=true, stealth=true, extensions=None, identity_mode=None, instrumentation=None, native_compatibility=None, backend=None))]
 async fn ensure_browser(
     binary: Option<PathBuf>,
     profile_dir: Option<PathBuf>,
@@ -478,6 +480,7 @@ async fn ensure_browser(
     identity_mode: Option<PyBrowserIdentityMode>,
     instrumentation: Option<PyBrowserInstrumentation>,
     native_compatibility: Option<PyNativeCompatibilityMode>,
+    backend: Option<String>,
 ) -> PyResult<(PyBrowser, PyTab)> {
     relay_wakes(async move {
         let options = options(
@@ -491,15 +494,17 @@ async fn ensure_browser(
             identity_mode,
             instrumentation,
             native_compatibility,
+            backend,
         )?;
+        let external = options.backend == ::shadowdriver::BrowserBackend::Bctl;
         let (browser, tab) = ensure_browser_inner(options).await?;
-        Ok((PyBrowser { inner: browser, external: false }, py_tab(tab)))
+        Ok((PyBrowser { inner: browser, external }, py_tab(tab)))
     })
     .await
 }
 
 #[pyfunction]
-#[pyo3(signature = (*, binary=None, profile_dir=None, headless=true, persistent=true, stealth=true, terminate=true, extensions=None, identity_mode=None, instrumentation=None, native_compatibility=None))]
+#[pyo3(signature = (*, binary=None, profile_dir=None, headless=true, persistent=true, stealth=true, terminate=true, extensions=None, identity_mode=None, instrumentation=None, native_compatibility=None, backend=None))]
 fn browser_session(
     binary: Option<PathBuf>,
     profile_dir: Option<PathBuf>,
@@ -511,6 +516,7 @@ fn browser_session(
     identity_mode: Option<PyBrowserIdentityMode>,
     instrumentation: Option<PyBrowserInstrumentation>,
     native_compatibility: Option<PyNativeCompatibilityMode>,
+    backend: Option<String>,
 ) -> PyResult<PyBrowserSessionContext> {
     Ok(PyBrowserSessionContext {
         options: options(
@@ -524,6 +530,7 @@ fn browser_session(
             identity_mode,
             instrumentation,
             native_compatibility,
+            backend,
         )?,
         state: Arc::new(Mutex::new(None)),
     })
@@ -1016,6 +1023,7 @@ where
 
 async fn ensure_browser_inner(options: PyOptions) -> PyResult<(CrawlerSession, CrawlerTab)> {
     let mut opts = ChromiumSessionOptions::new(options.binary, options.profile_dir);
+    opts.backend = options.backend;
     opts.headless = options.headless;
     opts.persistent = options.persistent;
     opts.stealth = options.stealth;
@@ -1118,10 +1126,17 @@ fn options(
     identity_mode: Option<PyBrowserIdentityMode>,
     instrumentation: Option<PyBrowserInstrumentation>,
     native_compatibility: Option<PyNativeCompatibilityMode>,
+    backend: Option<String>,
 ) -> PyResult<PyOptions> {
+    let backend = ::shadowdriver::BrowserBackend::resolve(
+        parse_backend(backend.as_deref())?,
+        binary.as_deref(),
+    );
+    let bctl = backend == ::shadowdriver::BrowserBackend::Bctl;
     Ok(PyOptions {
-        binary: binary.unwrap_or_else(default_binary),
-        profile_dir: profile_dir.unwrap_or_else(managed_profile_dir),
+        backend,
+        binary: binary.unwrap_or_else(|| if bctl { PathBuf::new() } else { default_binary() }),
+        profile_dir: profile_dir.unwrap_or_else(|| if bctl { PathBuf::new() } else { managed_profile_dir() }),
         headless,
         persistent,
         stealth,
@@ -1131,6 +1146,15 @@ fn options(
         terminate,
         extensions: extensions.unwrap_or_default(),
     })
+}
+
+pub(crate) fn parse_backend(name: Option<&str>) -> PyResult<Option<::shadowdriver::BrowserBackend>> {
+    match name {
+        None => Ok(None),
+        Some(name) => ::shadowdriver::BrowserBackend::parse(name)
+            .map(Some)
+            .ok_or_else(|| PyValueError::new_err("backend must be 'bctl' or 'native'")),
+    }
 }
 
 fn default_binary() -> PathBuf {
