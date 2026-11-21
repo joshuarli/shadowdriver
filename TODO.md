@@ -23,16 +23,6 @@ Next: 44
 
 
 
-### SHD-40 · P2 · exercise shipped Python applications in the standard verification path
-
-- **Area:** Tests
-- **Where:** .github/workflows/ci.yml:49-68; Makefile:63-111; docs/testing.md
-- **Problem:** The standard workflow invokes ts-check and ci, but ci covers generated browser code and Rust rather than Python SDK, Grab or IG pytest suites. Most real-browser Rust integration tests are ignored by default. Red runs with no executed steps do not establish a code-test failure; the source coverage gap itself is confirmed.
-- **Recommendation:** Make standard verification run the shipped Python SDK and application suites in a controlled supported environment, clearly distinguishing offline and browser-backed coverage. Keep optional browser requirements explicit and test target wiring. Follow repository restrictions when changing CI; do not add lint/formatter work.
-- **Fix with:** `test-audit`
-- **Effort:** M
-
-
 ### SHD-37 · P3 · distinguish completed capture from required-resource preservation
 
 - **Area:** Capture

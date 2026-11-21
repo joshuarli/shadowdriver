@@ -23,7 +23,7 @@ defaults:
 
 jobs:
   quality:
-    name: Rust and TypeScript checks
+    name: Rust, TypeScript, and Python checks
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -64,5 +64,5 @@ jobs:
       - name: Install pinned Rust toolchain
         run: rustup toolchain install "${{ steps.rust-toolchain.outputs.channel }}" --profile minimal --component rust-src,llvm-tools,rustfmt,clippy
 
-      - name: Run Rust checks
+      - name: Run Rust and Python checks
         run: make ci
