@@ -2,7 +2,7 @@
 
 > Prototype: the default `grab` command is the Python implementation in `../grab/`.
 > This `grab-ts/` package is an experiment; run `grab-ts` only to compare
-> against the Python mirror.
+> against the Python mirror. It is frozen unless a concrete consumer needs work.
 
 `grab-ts` captures rendered websites into local folders for offline viewing.
 It uses Chromium through the `shadowdriver` TypeScript SDK. This is a private
@@ -17,14 +17,14 @@ source checkout, not a published package.
 
 ## Install and run
 
-Run `make install` from the repository root. The target installs package
+Run `make install-prototypes` from the repository root. The target installs package
 dependencies and places the `grab-ts` prototype shim under `~/.local/bin`
-alongside the default Python `grab` command.
+along with the `ig-ts` prototype shim. `make install` installs the default Python commands.
 Set `PREFIX` to change the install prefix, or `BIN_DIR` to choose another
 command directory. Add that directory to `PATH` if needed.
 
 ```sh
-make install
+make install-prototypes
 grab-ts https://example.com
 ```
 

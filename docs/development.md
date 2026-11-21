@@ -11,6 +11,7 @@ Use the Rust toolchain pinned in [rust-toolchain.toml](../rust-toolchain.toml).
 | Debug Rust build | `cargo build` |
 | Optimized Rust build | `cargo build --profile dist` |
 | Install TypeScript package dependencies | `make ts-deps` |
+| Install prototype dependencies and shims | `make install-prototypes` |
 | Install TypeScript prototype dependencies | `make grab-ts-deps`, `make ig-ts-deps` |
 | Install Python package dependencies | `make py-deps`, `make grab-deps`, `make ig-deps` |
 | Build browser scripts | `make ts-browser-build` |
@@ -28,6 +29,10 @@ starting with [the SDK manifest](../ts/package.json). To refresh embedded browse
 `ts/browser/generated/` first, then run `pnpm --dir ts run scripts:generate`. Refresh
 protocol bindings from the pinned snapshots with
 `pnpm --dir ts run protocol:generate`.
+
+`make install` installs the Python applications and shared TypeScript SDK dependencies.
+The TypeScript application prototypes are frozen unless a concrete consumer needs work;
+install their dependencies and shims explicitly with `make install-prototypes`.
 
 TypeScript 7 provides the SDK typecheck.
 

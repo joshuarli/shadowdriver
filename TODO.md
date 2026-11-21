@@ -53,16 +53,6 @@ Next: 44
 - **Effort:** M
 
 
-### SHD-39 · P3 · exclude TypeScript application prototypes from default installation and parity work
-
-- **Area:** Scope
-- **Where:** Makefile:30-49; grab-ts/; ig-ts/; AGENTS.md; docs/typescript.md; docs/development.md
-- **Problem:** Default make install installs dependencies and commands for Python applications and both TypeScript prototypes, imposing duplicate application maintenance and installation work despite their prototype status. The review identifies no active owner requirement for default prototype parity.
-- **Recommendation:** Keep Python Grab and IG as defaults; make prototype installation explicit and document them as frozen unless a concrete consumer needs work. Keep shared browser-side TypeScript compilation intact. Verify default installation excludes prototype packages/shims and an explicit prototype path remains intentional.
-- **Fix with:** `design-cli`
-- **Effort:** S
-
-
 ### SHD-41 · P3 · compare one ig read operation with agent-browser saved flows
 
 - **Area:** Architecture
