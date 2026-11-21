@@ -382,11 +382,6 @@ async def _hard_refresh_profile_page(tab) -> None:
     await wait_ready(tab)
 
 
-async def _auto_follow_profile(tab, username: str) -> None:
-    """Legacy compatibility hook; automatic follows are intentionally disabled."""
-    del tab, username
-
-
 # -- Public API ----------------------------------------------------------------
 
 
