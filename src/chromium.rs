@@ -60,6 +60,8 @@ const TRANSIENT_DOCUMENT_RENDER_ATTEMPTS: usize = 3;
 const BODY_DRAIN_MAX_WAIT: Duration = Duration::from_secs(60);
 const NETWORK_IDLE: Duration = Duration::from_millis(200);
 const NETWORK_IDLE_MAX_WAIT: Duration = Duration::from_secs(5);
+const DOCUMENT_REPLACEMENT_MAX_WAIT: Duration = Duration::from_secs(15);
+const DOCUMENT_REPLACEMENT_POLL: Duration = Duration::from_millis(50);
 const NETWORK_REQUEST_MAX_AGE: Duration = Duration::from_secs(10);
 const MAX_TRACE_EVENTS: usize = 1000;
 const LOCK_WARN_AFTER: Duration = Duration::from_millis(50);
@@ -2860,7 +2862,8 @@ impl Pool {
 
         if policy.scroll {
             let scroll_started = Instant::now();
-            eval_await(conn, session_id, auto_scroll_js()).await?;
+            eval_await_across_navigation(conn, session_id, auto_scroll_js(), trace, "scroll")
+                .await?;
             wait_for_dom_settled(conn, session_id, policy.settle).await;
             trace.record_phase("scroll_settled");
             record_stage(diagnostics, RenderStage::Scroll, scroll_started);
@@ -2868,7 +2871,14 @@ impl Pool {
 
         let preload_started = Instant::now();
         trace.set_phase("resource_preload");
-        eval_await(conn, session_id, preload_assets_js()).await?;
+        eval_await_across_navigation(
+            conn,
+            session_id,
+            preload_assets_js(),
+            trace,
+            "resource_preload",
+        )
+        .await?;
         trace.record_phase("preload_complete");
         wait_for_network_idle(conn, &active).await;
         record_stage(diagnostics, RenderStage::ResourcePreload, preload_started);
@@ -5245,6 +5255,64 @@ async fn eval_await(
         .map(|_| ())
 }
 
+/// Chromium answers an awaited evaluation with this error when the document
+/// it ran in is replaced, or its target closes, before the promise settles.
+fn is_inspected_target_navigated(error: &CdpError) -> bool {
+    error.kind() == CdpErrorKind::Protocol
+        && error.code() == Some(-32000)
+        && error.message() == "Inspected target navigated or closed"
+}
+
+/// Like [`eval_await`], for a step that must complete before capture. A page
+/// can replace its own document (a refresh, a client redirect) while the step
+/// is in flight, and the step then fails through no fault of the render. Wait
+/// for the replacement document to finish loading and run the step once more
+/// against it. A second failure, a closed target and a replacement that never
+/// finishes loading all surface unchanged.
+async fn eval_await_across_navigation(
+    conn: &CdpConnection,
+    session_id: &str,
+    expression: &str,
+    trace: &DebugTrace,
+    phase: &str,
+) -> Result<(), CdpError> {
+    let error = match eval_await(conn, session_id, expression).await {
+        Err(error) if is_inspected_target_navigated(&error) => error,
+        outcome => return outcome,
+    };
+    let mut extra = json::Object::new();
+    extra.insert("phase".into(), str(phase));
+    trace.record("Runtime.evaluate.document_replaced", Some(session_id), extra);
+    if !wait_for_replacement_document(conn, session_id).await {
+        return Err(error);
+    }
+    eval_await(conn, session_id, expression).await
+}
+
+/// Poll until the target's current document has finished loading. Returns
+/// false when the target is gone or no document completes within
+/// [`DOCUMENT_REPLACEMENT_MAX_WAIT`].
+async fn wait_for_replacement_document(conn: &CdpConnection, session_id: &str) -> bool {
+    let deadline = Instant::now() + DOCUMENT_REPLACEMENT_MAX_WAIT;
+    loop {
+        match eval_string(conn, session_id, "document.readyState").await {
+            Ok(state) if state == "complete" => return true,
+            Ok(_) => {}
+            Err(error)
+                if error.kind() == CdpErrorKind::Protocol
+                    && !matches!(
+                        error.message(),
+                        "No session with given id" | "No target with given id"
+                    ) => {}
+            Err(_) => return false,
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        rt::sleep(DOCUMENT_REPLACEMENT_POLL).await;
+    }
+}
+
 /// Optional capture fixups must never make an otherwise renderable page fail,
 /// but a timed-out CDP evaluation is still actionable transport evidence. In
 /// particular, retaining the phase in a trace prevents a best-effort `.ok()`
@@ -6103,6 +6171,141 @@ mod tests {
             );
             let stray = rt::timeout(Duration::from_millis(200), peer.read_text()).await;
             assert!(stray.is_err(), "failed setup must stop before release");
+            transport.close();
+            transport.closed().await;
+        });
+    }
+
+    async fn reply_to_next_command(peer: &FakePeer, method: &str, expression: &str) -> u64 {
+        let request = peer.read_text().await;
+        let command: deser_value::Value = deser_json::from_str(&request).unwrap();
+        assert_eq!(command["method"], method);
+        assert!(
+            command["params"]["expression"]
+                .as_str()
+                .is_some_and(|sent| sent.contains(expression)),
+            "unexpected expression in {request}"
+        );
+        command["id"].as_u64().expect("command id")
+    }
+
+    #[test]
+    fn awaited_step_reruns_once_on_the_document_that_replaced_it() {
+        async_io::block_on(async {
+            let peer = FakePeer::start(Handshake::Valid);
+            let conn = CdpConnection::connect(peer.url()).await.unwrap();
+            peer.handshake().await;
+            let transport = conn.transport().clone();
+            let operation = rt::spawn(async move {
+                let trace = DebugTrace::new("http://fixture.test/", None);
+                eval_await_across_navigation(&conn, "session", "step()", &trace, "test").await
+            });
+            let id = reply_to_next_command(&peer, "Runtime.evaluate", "step()").await;
+            peer.reply_error(id, -32000, "Inspected target navigated or closed")
+                .await;
+            for state in ["loading", "complete"] {
+                let id = reply_to_next_command(&peer, "Runtime.evaluate", "document.readyState").await;
+                peer.reply(
+                    id,
+                    deser_value::value!({"result": {"type": "string", "value": state}}),
+                )
+                .await;
+            }
+            let id = reply_to_next_command(&peer, "Runtime.evaluate", "step()").await;
+            peer.reply(id, deser_value::value!({"result": {"type": "undefined"}}))
+                .await;
+            operation
+                .await
+                .expect("step task")
+                .expect("the rerun on the replacement document succeeds");
+            transport.close();
+            transport.closed().await;
+        });
+    }
+
+    #[test]
+    fn awaited_step_fails_when_the_rerun_is_replaced_again() {
+        async_io::block_on(async {
+            let peer = FakePeer::start(Handshake::Valid);
+            let conn = CdpConnection::connect(peer.url()).await.unwrap();
+            peer.handshake().await;
+            let transport = conn.transport().clone();
+            let operation = rt::spawn(async move {
+                let trace = DebugTrace::new("http://fixture.test/", None);
+                eval_await_across_navigation(&conn, "session", "step()", &trace, "test").await
+            });
+            let id = reply_to_next_command(&peer, "Runtime.evaluate", "step()").await;
+            peer.reply_error(id, -32000, "Inspected target navigated or closed")
+                .await;
+            let id = reply_to_next_command(&peer, "Runtime.evaluate", "document.readyState").await;
+            peer.reply(
+                id,
+                deser_value::value!({"result": {"type": "string", "value": "complete"}}),
+            )
+            .await;
+            let id = reply_to_next_command(&peer, "Runtime.evaluate", "step()").await;
+            peer.reply_error(id, -32000, "Inspected target navigated or closed")
+                .await;
+            let error = operation
+                .await
+                .expect("step task")
+                .expect_err("a second replacement is not retried");
+            assert!(is_inspected_target_navigated(&error), "{error:?}");
+            let stray = rt::timeout(Duration::from_millis(200), peer.read_text()).await;
+            assert!(stray.is_err(), "the step runs at most twice");
+            transport.close();
+            transport.closed().await;
+        });
+    }
+
+    #[test]
+    fn awaited_step_is_not_rerun_for_an_unrelated_error() {
+        async_io::block_on(async {
+            let peer = FakePeer::start(Handshake::Valid);
+            let conn = CdpConnection::connect(peer.url()).await.unwrap();
+            peer.handshake().await;
+            let transport = conn.transport().clone();
+            let operation = rt::spawn(async move {
+                let trace = DebugTrace::new("http://fixture.test/", None);
+                eval_await_across_navigation(&conn, "session", "step()", &trace, "test").await
+            });
+            let id = reply_to_next_command(&peer, "Runtime.evaluate", "step()").await;
+            peer.reply_error(id, -32000, "boom").await;
+            let error = operation
+                .await
+                .expect("step task")
+                .expect_err("an unrelated protocol error is returned as is");
+            assert_eq!(error.message(), "boom");
+            let stray = rt::timeout(Duration::from_millis(200), peer.read_text()).await;
+            assert!(stray.is_err(), "no readiness poll or rerun follows");
+            transport.close();
+            transport.closed().await;
+        });
+    }
+
+    #[test]
+    fn awaited_step_keeps_the_original_failure_when_the_target_is_gone() {
+        async_io::block_on(async {
+            let peer = FakePeer::start(Handshake::Valid);
+            let conn = CdpConnection::connect(peer.url()).await.unwrap();
+            peer.handshake().await;
+            let transport = conn.transport().clone();
+            let operation = rt::spawn(async move {
+                let trace = DebugTrace::new("http://fixture.test/", None);
+                eval_await_across_navigation(&conn, "session", "step()", &trace, "test").await
+            });
+            let id = reply_to_next_command(&peer, "Runtime.evaluate", "step()").await;
+            peer.reply_error(id, -32000, "Inspected target navigated or closed")
+                .await;
+            let id = reply_to_next_command(&peer, "Runtime.evaluate", "document.readyState").await;
+            peer.reply_error(id, -32000, "No target with given id").await;
+            let error = operation
+                .await
+                .expect("step task")
+                .expect_err("a closed target keeps the original failure");
+            assert!(is_inspected_target_navigated(&error), "{error:?}");
+            let stray = rt::timeout(Duration::from_millis(200), peer.read_text()).await;
+            assert!(stray.is_err(), "a closed target is not retried");
             transport.close();
             transport.closed().await;
         });

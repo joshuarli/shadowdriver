@@ -38,6 +38,16 @@ then follows this sequence:
 8. Return `RenderResult` with HTML, collected response bodies, canvas data
    URIs, a `ReadinessSnapshot`, and bounded render diagnostics.
 
+A page can replace its own document (a refresh, a client redirect) while a
+render step is in flight. Chromium then fails the awaited scroll or preload
+evaluation with `-32000 Inspected target navigated or closed`. Those two steps
+wait for the replacement document to finish loading and run once more against
+it; a second failure, a closed target, or a replacement that never finishes
+loading fails the render as before. The render then captures the document the
+page ended on: `final_url` names it, while `document_metadata` still describes
+the response the render navigated to. The earlier lazy-load and settle phases
+are not repeated for the replacement document.
+
 Callers should use `BrowserCommonOptions` and the typed result instead of
 reconstructing readiness from logs.
 
