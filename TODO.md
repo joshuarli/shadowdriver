@@ -1,21 +1,6 @@
 Prefix: SHD
 Next: 47
 
-
-
-
-
-
-
-### SHD-30 · P2 · `grab verify` fails pages with "Inspected target navigated or closed" under host load
-
-- **Area:** Concurrency
-- **Where:** `grab/src/grab/verify.py:429`, `grab/src/grab/verify.py:435`
-- **Problem:** On a loaded Linux host (load average about 12), `grab verify` of a freshly written mirror fails its first page with `offline_load: chromium protocol error -32000: Inspected target navigated or closed`. It failed 8 of 8 and then about 1 in 3 over the same minutes, including when run standalone on a saved mirror with no bctl involved. Every crawl that bctl runs ends in `grab verify`, so bctl's `runs` suite and real grab runs fail verification on a busy host though the mirror is complete. Seen with Helium 0.20.3.1 as `SHADOWDRIVER_CHROMIUM_BINARY`; unproven whether other Chromium builds hit it.
-- **Recommendation:** Find which replay step issues a CDP command after the replay target navigates (likely a preload or hook racing the initial navigation in `pool.render`), and make that step wait for the committed document or retry once on -32000 for the same document. Add a regression that renders under induced CPU contention.
-- **Fix with:** `root-cause`
-- **Effort:** M
-
 ### SHD-37 · P3 · distinguish completed capture from required-resource preservation
 
 - **Area:** Capture
@@ -61,7 +46,6 @@ Next: 47
 - **Fix with:** root-cause
 - **Effort:** S
 
-
 ### SHD-45 · P3 · every SDK-owned bctl session leaves a profile record because bctl cannot remove profiles
 
 - **Area:** Lifecycle
@@ -70,7 +54,6 @@ Next: 47
 - **Recommendation:** When bctl ships profile removal, call it after `bctl rm` in both SDKs; until then consider a small pool of reusable profile names so repeated runs do not accumulate records.
 - **Fix with:** `design-cli`
 - **Effort:** S
-
 
 ### SHD-46 · P3 · grab --interactive and --extension are unavailable on the default bctl backend
 

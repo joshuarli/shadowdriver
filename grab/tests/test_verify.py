@@ -14,9 +14,16 @@ observations and fingerprints a real Chromium session would produce.
 
 from __future__ import annotations
 
+import contextlib
 import http.client
+import http.server
+import os
 import re
 import sqlite3
+import subprocess
+import sys
+import threading
+import time
 import types
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -36,7 +43,7 @@ from grab.seen import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
 
     from shadowdriver import Pool
 
@@ -1080,3 +1087,107 @@ async def test_loopback_replay_reports_gross_visible_content_loss(tmp_path: Path
 
     report = await verify.verify(root, None)
     assert report.pages[0].failure_kind is verify.VerificationFailureKind.VISIBLE_CONTENT_LOSS
+
+
+# ---------------------------------------------------------------------------
+# Replay under host load (SHD-30)
+# ---------------------------------------------------------------------------
+
+_SELF_NAVIGATING_PAGE = (
+    '<!doctype html><html><head><meta http-equiv="refresh" content="4;url=/landed.html">'
+    "<title>Redirecting</title></head><body><main><h1>Redirecting soon</h1>"
+    '<p>This page replaces itself after a short delay.</p><a href="/slow">slow</a></main>'
+    "</body></html>"
+)
+_LANDED_PAGE = (
+    "<!doctype html><html><head><title>Landed</title></head><body><main><h1>Landed</h1>"
+    "<p>The page the redirect lands on.</p></main></body></html>"
+)
+_SLOW_RESPONSE_SECONDS = 4.0
+
+
+class _SelfNavigatingSite(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), _SelfNavigatingHandler)
+
+    @property
+    def origin(self) -> str:
+        return f"http://127.0.0.1:{self.server_address[1]}"
+
+
+class _SelfNavigatingHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self) -> None:
+        path = self.path.split("?", 1)[0]
+        if path == "/slow":
+            time.sleep(_SLOW_RESPONSE_SECONDS)
+            body, content_type = b"slow", "text/plain"
+        elif path == "/landed.html":
+            body, content_type = _LANDED_PAGE.encode(), "text/html; charset=utf-8"
+        elif path == "/index.html":
+            body, content_type = _SELF_NAVIGATING_PAGE.encode(), "text/html; charset=utf-8"
+        else:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        with contextlib.suppress(OSError):
+            self.wfile.write(body)
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+
+@contextlib.contextmanager
+def _cpu_contention(per_core: int = 2) -> Iterator[int]:
+    """Start busy-loop processes, ``per_core`` for each CPU, for the duration."""
+    count = (os.cpu_count() or 1) * per_core
+    burners = [
+        subprocess.Popen([sys.executable, "-I", "-c", "while True: pass"]) for _ in range(count)
+    ]
+    try:
+        yield count
+    finally:
+        for burner in burners:
+            burner.kill()
+        for burner in burners:
+            burner.wait()
+
+
+@pytest.mark.browser
+async def test_replay_survives_the_document_navigating_during_a_render_step(
+    tmp_path: Path,
+) -> None:
+    """A document that replaces itself mid-render is replayed, not failed.
+
+    The page's own refresh fires while the render's awaited preload step is in
+    flight, which Chromium answers with ``-32000 Inspected target navigated or
+    closed``. Host load only widens that window, so the test runs under CPU
+    contention to cover the reported conditions.
+    """
+    site = _SelfNavigatingSite()
+    server_thread = threading.Thread(target=site.serve_forever, daemon=True)
+    server_thread.start()
+    pool = await shadowdriver.Pool.create(
+        await verify.verification_browser_options(tmp_path / "profile")
+    )
+    try:
+        page = verify.SourcePage(
+            key=KEY, url=KEY, local_path="index.html", fingerprint=fingerprint(0)
+        )
+        with _cpu_contention():
+            result = await verify.replay_page(pool, site.origin, page, fingerprint(0))
+    finally:
+        await pool.terminate()
+        site.shutdown()
+        site.server_close()
+
+    assert result.failure_reason in ("", None), result.failure_reason
+    assert result.failure_kind is None
+    assert result.replay is not None
