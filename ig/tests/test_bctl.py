@@ -53,6 +53,7 @@ async def test_attaches_and_revokes_only_its_capability(fake_bctl, monkeypatch):
     tab = MagicMock(context="guest")
     tab.close = AsyncMock()
     tab.clear_handlers = AsyncMock()
+    tab.clear_viewport = AsyncMock()
     sdk_browser = MagicMock()
     sdk_browser.close = AsyncMock()
     connect = AsyncMock(return_value=(sdk_browser, tab))
@@ -61,7 +62,11 @@ async def test_attaches_and_revokes_only_its_capability(fake_bctl, monkeypatch):
     monkeypatch.setattr(browser.shadowdriver, "ensure_ublock_origin", AsyncMock(side_effect=AssertionError))
     async with browser.browser_session(headless=False) as (attached, _):
         assert attached is not sdk_browser
-    connect.assert_awaited_once_with("ws://secret.localhost/capability", stealth=True)
+    connect.assert_awaited_once_with(
+        "ws://secret.localhost/capability", stealth=False,
+        instrumentation=browser.shadowdriver.BrowserInstrumentation.PASSIVE,
+    )
+    tab.clear_viewport.assert_awaited_once()
     tab.close.assert_awaited_once()
     sdk_browser.close.assert_awaited_once_with()
     assert calls(fake_bctl) == [
@@ -122,6 +127,7 @@ async def test_two_contexts_revoke_independently(fake_bctl, monkeypatch):
     tab = MagicMock(context="guest")
     tab.close = AsyncMock()
     tab.clear_handlers = AsyncMock()
+    tab.clear_viewport = AsyncMock()
     sdk_browser = MagicMock(close=AsyncMock())
     monkeypatch.setattr(browser.shadowdriver, "connect_browser", AsyncMock(return_value=(sdk_browser, tab)))
     monkeypatch.setattr(browser, "_setup_tab", AsyncMock())
@@ -176,3 +182,13 @@ async def test_login_passes_enter_and_eof_to_bctl(fake_bctl, monkeypatch, input_
     _, stderr = await asyncio.wait_for(process.communicate(input_data), 5)
     assert process.returncode == 0, stderr.decode()
     assert calls(fake_bctl)[1] == ["input", input_data.decode()]
+
+
+@pytest.mark.asyncio
+async def test_bctl_new_tab_restores_native_viewport(monkeypatch):
+    tab = MagicMock(context="guest", clear_viewport=AsyncMock())
+    sdk_browser = MagicMock(new_tab=AsyncMock(return_value=tab))
+    attached = bctl.AttachedBrowser(sdk_browser, "capability")
+    monkeypatch.setattr(browser, "_setup_tab", AsyncMock())
+    assert await browser.new_tab(attached) is tab
+    tab.clear_viewport.assert_awaited_once()

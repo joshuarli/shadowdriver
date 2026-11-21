@@ -362,9 +362,14 @@ impl CrawlerSession {
     }
 
     pub async fn connect_external(control_url: String, stealth: bool) -> Result<Self, CrawlerError> {
+        Self::connect_external_with_instrumentation(control_url, stealth, crate::BrowserInstrumentation::InstrumentedCapture).await
+    }
+
+    pub async fn connect_external_with_instrumentation(control_url: String, stealth: bool, instrumentation: crate::BrowserInstrumentation) -> Result<Self, CrawlerError> {
         let mut opts = ChromiumSessionOptions::new(PathBuf::new(), PathBuf::new());
         opts.control_url = Some(control_url);
         opts.stealth = stealth;
+        opts.instrumentation = instrumentation;
         Self::ensure_chromium(opts).await.map_err(|_| {
             CrawlerError::backend(BackendErrorKind::Startup, "external browser connection failed")
         })
@@ -888,6 +893,14 @@ impl CrawlerTab {
 
     async fn add_preload_source(&self, source: &str) -> Result<(), CrawlerError> {
         page::methods::AddScriptToEvaluateOnNewDocument::new(source)
+            .send(&self.session.inner.conn.session(&self.context))
+            .await
+            .map(|_| ())
+            .map_err(CrawlerError::from)
+    }
+
+    pub async fn clear_viewport(&self) -> Result<(), CrawlerError> {
+        emulation::methods::ClearDeviceMetricsOverride::default()
             .send(&self.session.inner.conn.session(&self.context))
             .await
             .map(|_| ())

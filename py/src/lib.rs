@@ -253,6 +253,10 @@ impl PyTab {
         .await
     }
 
+    async fn clear_viewport(&self) -> PyResult<()> {
+        relay_wakes(async move { self.inner.clear_viewport().await.map_err(to_py_err) }).await
+    }
+
     #[pyo3(signature = (url, wait="none".to_string(), timeout=15.0))]
     async fn navigate(&self, url: String, wait: String, timeout: f64) -> PyResult<()> {
         relay_wakes(async move {
@@ -440,13 +444,13 @@ impl Drop for PendingExternalBrowser {
 }
 
 #[pyfunction]
-#[pyo3(signature = (control_url, *, stealth=true))]
-async fn connect_browser(control_url: String, stealth: bool) -> PyResult<(PyBrowser, PyTab)> {
+#[pyo3(signature = (control_url, *, stealth=true, instrumentation=None))]
+async fn connect_browser(control_url: String, stealth: bool, instrumentation: Option<PyBrowserInstrumentation>) -> PyResult<(PyBrowser, PyTab)> {
     relay_wakes(async move {
         let (sender, receiver) = ::shadowdriver::rt::sync::oneshot::channel();
         ::shadowdriver::rt::spawn(async move {
             let result = async {
-                let browser = CrawlerSession::connect_external(control_url, stealth).await?;
+                let browser = CrawlerSession::connect_external_with_instrumentation(control_url, stealth, instrumentation.unwrap_or(PyBrowserInstrumentation::InstrumentedCapture).to_rust()).await?;
                 let tab = match browser.new_tab(TabOptions {
                     apply_stealth: stealth,
                     ..TabOptions::default()

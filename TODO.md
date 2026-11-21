@@ -11,14 +11,10 @@ Next: 57
 - **Fix with:** reference-parity
 - **Effort:** S
 
-### SHD-48 · P1 · Measure and minimize what the IG controller changes in browser observables
+### SHD-48 · Done · Measure and minimize what the IG controller changes in browser observables
 
-- **Area:** IG / Browser identity
-- **Where:** ig/src/instagram/browser.py:370,407 (`connect_browser(..., stealth=True)`); ts/browser/src/crawler/stealth.ts; src/chromium.rs:415,1126 (identity mode Emulated and stealth); src/lib.rs:53
-- **Problem:** The Python IG path attaches with stealth enabled. The crawler stealth script overrides webdriver, notification permission, visibility and screen/window geometry (fixed 1920x1080), and the Emulated identity mode may override UA, platform, locale and timezone. A browser that is coherent on its own can become incoherent when only part of its observable state is changed. No measurement separates the appliance's own differences from the ones the controller introduces.
-- **Recommendation:** On one bctl Hydrogen session, collect `fingerprint.js` output bare, after the IG controller attaches, after a new tab and navigation, and after a reconnect, then diff property values, descriptors, headers and worker values. Remove each override that native behavior already satisfies. Keep only those that fix a measured inconsistency, and record why. Gate P0.3.
-- **Fix with:** reference-parity
-- **Effort:** M
+- **Result:** IG's bctl attachment uses passive instrumentation and restores the browser's viewport. The measured captures and comparison are in [the identity record](docs/identity/2026-11-21-ig-attach/README.md).
+- **Gate:** P0.3.
 
 ### SHD-49 · P1 · Account warnings must park the whole IG job across restarts
 

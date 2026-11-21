@@ -1,0 +1,26 @@
+[
+  {
+    "kind": "changed",
+    "path": "$.fetch",
+    "before": true,
+    "after": false
+  },
+  {
+    "kind": "changed",
+    "path": "$.grab",
+    "before": false,
+    "after": true
+  },
+  {
+    "kind": "changed",
+    "path": "$.shadow",
+    "before": true,
+    "after": false
+  },
+  {
+    "kind": "changed",
+    "path": "$.timer",
+    "before": true,
+    "after": false
+  }
+]

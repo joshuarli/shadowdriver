@@ -386,7 +386,9 @@ async def ensure_browser(
         bctl.validate_extensions(extensions, ublock)
         url = await bctl.start(live=not headless)
         try:
-            browser, tab = await shadowdriver.connect_browser(url, stealth=True)
+            browser, tab = await shadowdriver.connect_browser(
+                url, stealth=False, instrumentation=shadowdriver.BrowserInstrumentation.PASSIVE
+            )
         except BaseException:
             try:
                 await bctl.revoke(url)
@@ -397,6 +399,8 @@ async def ensure_browser(
     else:
         browser, tab = await _ensure_native_browser(headless, extensions, ublock)
     try:
+        if isinstance(browser, bctl.AttachedBrowser):
+            await tab.clear_viewport()
         await _setup_tab(
             tab,
             on_url_captured=on_url_captured,
@@ -442,6 +446,8 @@ async def new_tab(
     del block_types, on_body_captured
     tab = await browser.new_tab()
     try:
+        if isinstance(browser, bctl.AttachedBrowser):
+            await tab.clear_viewport()
         await _setup_tab(
             tab,
             on_url_captured=on_url_captured,

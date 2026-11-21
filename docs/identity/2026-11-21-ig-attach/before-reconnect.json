@@ -1,0 +1,177 @@
+{
+  "audio": {
+    "hash": "acb8979d",
+    "length": 44100,
+    "sampleRate": 44100
+  },
+  "automationGlobals": [],
+  "canvas": {
+    "dataUrlLength": 8322,
+    "hash": "c776fd1c"
+  },
+  "descriptors": {
+    "deviceMemory": {
+      "configurable": true,
+      "enumerable": true,
+      "getterNative": true,
+      "getterPreview": "function get deviceMemory() { [native code] }",
+      "owner": "prototype",
+      "valueType": "undefined"
+    },
+    "hardwareConcurrency": {
+      "configurable": true,
+      "enumerable": true,
+      "getterNative": true,
+      "getterPreview": "function get hardwareConcurrency() { [native code] }",
+      "owner": "prototype",
+      "valueType": "undefined"
+    },
+    "language": {
+      "configurable": true,
+      "enumerable": true,
+      "getterNative": true,
+      "getterPreview": "function get language() { [native code] }",
+      "owner": "prototype",
+      "valueType": "undefined"
+    },
+    "languages": {
+      "configurable": true,
+      "enumerable": true,
+      "getterNative": true,
+      "getterPreview": "function get languages() { [native code] }",
+      "owner": "prototype",
+      "valueType": "undefined"
+    },
+    "maxTouchPoints": {
+      "configurable": true,
+      "enumerable": true,
+      "getterNative": true,
+      "getterPreview": "function get maxTouchPoints() { [native code] }",
+      "owner": "prototype",
+      "valueType": "undefined"
+    },
+    "mimeTypes": {
+      "configurable": true,
+      "enumerable": true,
+      "getterNative": true,
+      "getterPreview": "function get mimeTypes() { [native code] }",
+      "owner": "prototype",
+      "valueType": "undefined"
+    },
+    "platform": {
+      "configurable": true,
+      "enumerable": true,
+      "getterNative": true,
+      "getterPreview": "function get platform() { [native code] }",
+      "owner": "prototype",
+      "valueType": "undefined"
+    },
+    "plugins": {
+      "configurable": true,
+      "enumerable": true,
+      "getterNative": true,
+      "getterPreview": "function get plugins() { [native code] }",
+      "owner": "prototype",
+      "valueType": "undefined"
+    },
+    "webdriver": {
+      "configurable": true,
+      "enumerable": true,
+      "getterNative": true,
+      "getterPreview": "function get webdriver() { [native code] }",
+      "owner": "prototype",
+      "valueType": "undefined"
+    }
+  },
+  "deviceMemory": 4,
+  "devicePixelRatio": 1,
+  "fonts": {
+    "base": {
+      "monospace": 249.60055541992188,
+      "sans-serif": 323.9686279296875,
+      "serif": 332.480712890625
+    },
+    "measured": {
+      "-apple-system": 249.601,
+      "Arial": 249.601,
+      "BlinkMacSystemFont": 249.601,
+      "Helvetica Neue": 249.601,
+      "Noto Sans": 323.969,
+      "Segoe UI": 249.601,
+      "Ubuntu": 249.601
+    }
+  },
+  "hardwareConcurrency": 2,
+  "headers": {
+    "headers": {
+      "Accept": "*/*",
+      "Accept-Encoding": "gzip, deflate, br, zstd",
+      "Accept-Language": "en-US,en;q=0.9",
+      "Cache-Control": "no-cache",
+      "Host": "httpbin.org",
+      "Origin": "http://127.0.0.1:18764",
+      "Pragma": "no-cache",
+      "Priority": "u=1, i",
+      "Referer": "http://127.0.0.1:18764/",
+      "Sec-Ch-Ua": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156\"",
+      "Sec-Ch-Ua-Mobile": "?0",
+      "Sec-Ch-Ua-Platform": "\"Linux\"",
+      "Sec-Fetch-Dest": "empty",
+      "Sec-Fetch-Mode": "cors",
+      "Sec-Fetch-Site": "cross-site",
+      "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36"
+    }
+  },
+  "hidden": false,
+  "inner": [
+    1920,
+    1080
+  ],
+  "language": "en-US",
+  "languages": [
+    "en-US",
+    "en"
+  ],
+  "maxTouchPoints": 0,
+  "mediaDevices": [],
+  "mimeTypes": [],
+  "mimeTypesClass": "[object MimeTypeArray]",
+  "mimeTypesInstance": true,
+  "notificationPermission": "prompt",
+  "outer": [
+    780,
+    580
+  ],
+  "platform": "Linux x86_64",
+  "plugins": [],
+  "pluginsClass": "[object PluginArray]",
+  "pluginsInstance": true,
+  "screen": [
+    800,
+    600,
+    800,
+    600,
+    24,
+    24
+  ],
+  "timezone": "UTC",
+  "timezoneOffset": 0,
+  "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36",
+  "visibilityState": "visible",
+  "webdriver": false,
+  "webgl": {
+    "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)",
+    "vendor": "Google Inc. (Google)"
+  },
+  "worker": {
+    "deviceMemory": 4,
+    "hardwareConcurrency": 2,
+    "language": "en-US",
+    "languages": [
+      "en-US",
+      "en"
+    ],
+    "platform": "Linux x86_64",
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36"
+  }
+}

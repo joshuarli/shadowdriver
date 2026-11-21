@@ -86,6 +86,10 @@ Closing the attachment closes its tabs and connection, even when
 raises `RuntimeError`: an external browser's profile is not a local filesystem path. Treat
 the endpoint as a secret capability. Attachment errors do not include it.
 
+Pass `instrumentation=shadowdriver.BrowserInstrumentation.PASSIVE` with
+`stealth=False` to omit the document-start capture instrumentation on attached
+tabs. `await tab.clear_viewport()` restores the browser's own device metrics.
+
 
 ### `ensure_browser()`
 
