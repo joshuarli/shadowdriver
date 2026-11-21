@@ -2,7 +2,18 @@
 
 Headless Chromium automation for Rust, Python, and Node.js TypeScript callers. It drives Chromium directly through CDP; Selenium and a WebDriver server are not required.
 
-By default, sessions start Hydrogen in a bctl Reactor VM. Install bctl with `make setup`. Set `SHADOWDRIVER_CHROMIUM_BINARY` to use native Chromium, or choose native explicitly in session options. Use `ChromiumSessionOptions::native()` in Rust, `backend="native"` in Python, or `backend: "native"` in TypeScript to select native discovery without a binary path. Existing control URL attachments remain supported.
+## Browser backends
+
+Sessions run in a bctl session by default: Hydrogen, the appliance Chromium, in a Reactor VM on macOS and Linux. Install bctl with `make setup`. The SDK starts a session with a fresh profile, allows `127.0.0.1/32` so pages can reach local servers, and stops and removes the session when the browser closes.
+
+Native Chromium on the host stays fully supported. It is used when you supply a binary, set `SHADOWDRIVER_CHROMIUM_BINARY`, or select it explicitly, which needs no binary path and keeps native discovery:
+
+- Rust: `ChromiumSessionOptions::native()`, or `backend: Some(BrowserBackend::Native)` in `ChromiumBackendOptions`.
+- Python: `backend="native"` on `ensure_browser` and `browser_session`, or on `ChromiumBackendOptions`.
+- TypeScript: `backend: "native"` in `Browser.connect` options or `ChromiumBackendOptions`.
+- Grab: `--binary PATH` or `SHADOWDRIVER_CHROMIUM_BINARY`.
+
+An explicit control URL attaches to an existing browser and never starts a session. Options bctl cannot serve fail before any session starts, naming the option; they are listed in [architecture](docs/architecture.md#browser-backends). Existing code that relied on automatic native discovery must now set `backend="native"` or `SHADOWDRIVER_CHROMIUM_BINARY`.
 
 ## Rust
 
