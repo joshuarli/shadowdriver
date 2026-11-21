@@ -345,8 +345,6 @@ async def run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> None:
             unsupported.append("--no-ublock")
         if plan.sites[0].cfg.http_only:
             unsupported.append("--http-only")
-        if any(str(site.seed).lower().startswith("file:") for site in plan.sites):
-            unsupported.append("file URLs")
         if unsupported:
             raise CoordinatorError(
                 f"bctl cannot use {', '.join(unsupported)}; set SHADOWDRIVER_CHROMIUM_BINARY or --binary to use native Chromium"
@@ -483,6 +481,7 @@ async def run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> None:
             debug_trace_dir=str(flags.debug_trace_dir) if flags.debug_trace_dir else None,
             user_agent=common_cfg.user_agent,
             startup_environment=chromium_startup,
+            backend="bctl" if use_bctl else "native",
         ),
     )
 

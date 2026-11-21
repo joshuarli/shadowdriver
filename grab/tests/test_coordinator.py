@@ -233,9 +233,19 @@ async def test_bctl_rejects_renderer_process_limit(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_verification_requires_native_http_only(monkeypatch):
-    from grab.verify import VerifyError, verification_browser_options
+async def test_verification_options_select_the_backend(monkeypatch):
+    from grab.verify import verification_browser_options
 
     monkeypatch.delenv("SHADOWDRIVER_CHROMIUM_BINARY", raising=False)
-    with pytest.raises(VerifyError, match="SHADOWDRIVER_CHROMIUM_BINARY"):
-        await verification_browser_options(Path("/host/profile"))
+    bctl = await verification_browser_options(Path("/host/profile"))
+    assert bctl.backend.backend == "bctl"
+    assert str(bctl.backend.binary) in ("", ".")
+    assert str(bctl.backend.profile_dir) in ("", ".")
+    assert bctl.common.http_only is False
+
+    monkeypatch.setenv("SHADOWDRIVER_CHROMIUM_BINARY", "/host/chromium")
+    native = await verification_browser_options(Path("/host/profile"))
+    assert native.backend.backend == "native"
+    assert str(native.backend.binary) == "/host/chromium"
+    assert str(native.backend.profile_dir) == "/host/profile"
+    assert native.common.http_only is True

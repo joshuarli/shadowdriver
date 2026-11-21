@@ -431,9 +431,12 @@ async def test_replay_appends_the_hook_to_the_pool_default_policy() -> None:
     ]
 
 
-def test_verification_browser_options_are_single_worker_and_headless() -> None:
+def test_verification_browser_options_are_single_worker_and_headless(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import asyncio
 
+    monkeypatch.setenv("SHADOWDRIVER_CHROMIUM_BINARY", "/host/chromium")
     options = asyncio.run(verify.verification_browser_options(Path("/tmp/grab-verify-test")))
     common = options.common
     assert common.headless is True
@@ -446,6 +449,7 @@ def test_verification_browser_options_are_single_worker_and_headless() -> None:
     assert common.tab_jitter == 0.0
     assert options.backend.stealth is True
     assert options.backend.profile_dir == Path("/tmp/grab-verify-test")
+    assert options.backend.backend == "native"
 
 
 # ---------------------------------------------------------------------------
@@ -821,6 +825,7 @@ async def test_verify_runs_without_captured_pages(tmp_path: Path) -> None:
 async def test_verify_records_and_finishes_a_run_without_chromium(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("SHADOWDRIVER_CHROMIUM_BINARY", "/host/chromium")
     root = tmp_path / "mirror"
     seed_visited_page(root, "<html><body>offline</body></html>", fingerprint(1_000))
     pool = FakePool(fingerprint=fingerprint(1_050))
