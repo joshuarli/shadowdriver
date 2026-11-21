@@ -524,13 +524,10 @@ class TestProfileScanStubs:
             afters.append(after)
             return pages.pop(0)
 
-        async def fail_auto_follow(*_):
-            raise AssertionError("profile scans must not auto-follow")
 
         monkeypatch.setattr("instagram.profile_scan.browser_session", _browser_session_for(tab))
         monkeypatch.setattr("instagram.profile_scan.open_profile_timeline", fake_open)
         monkeypatch.setattr("instagram.profile_scan.fetch_profile_posts_page", fake_fetch)
-        monkeypatch.setattr("instagram.profile_scan._auto_follow_profile", fail_auto_follow)
 
         await scan_profile("alice", db)
 
@@ -552,11 +549,6 @@ class TestProfileScanStubs:
         async def noop(*_):
             pass
 
-        auto_follows = []
-
-        async def record_auto_follow(_tab, username):
-            auto_follows.append(username)
-
         monkeypatch.setattr("instagram.profile_scan.browser_session", _browser_session_for(tab))
         monkeypatch.setattr("instagram.profile_scan.navigate_to", fake_navigate)
         monkeypatch.setattr("instagram.profile_scan.wait_ready", noop)
@@ -565,14 +557,12 @@ class TestProfileScanStubs:
             "instagram.profile_scan._wait_scroll_height_growth",
             lambda tab, scroll_h, **_: tab.grow(scroll_h),
         )
-        monkeypatch.setattr("instagram.profile_scan._auto_follow_profile", record_auto_follow)
 
         await scan_profile("alice", db, saved=True)
 
         assert navigated == ["https://www.instagram.com/saved/all-posts/"]
         assert scanned_profile_shortids(db, "alice") == ["S0"]
         assert scanned_profile_shortids(db, "alice", saved=True) == ["S0", "S1", "S2"]
-        assert auto_follows == []
 
     @pytest.mark.asyncio
     async def test_scan_profiles_reuses_one_browser_session(self, monkeypatch):
@@ -590,14 +580,8 @@ class TestProfileScanStubs:
         async def fake_scan_profile_in_tab(got_tab, username, got_db, **kwargs):
             calls.append((got_tab, username, got_db, kwargs["saved"], kwargs["stop_at_known"]))
 
-        auto_follows = []
-
-        async def record_auto_follow(_tab, username):
-            auto_follows.append(username)
-
         monkeypatch.setattr("instagram.profile_scan.browser_session", fake_browser_session)
         monkeypatch.setattr("instagram.profile_scan._scan_profile_in_tab", fake_scan_profile_in_tab)
-        monkeypatch.setattr("instagram.profile_scan._auto_follow_profile", record_auto_follow)
 
         await scan_profiles(["alice", "bob"], db, saved=True, stop_at_known=False)
 
@@ -606,7 +590,6 @@ class TestProfileScanStubs:
             (tab, "alice", db, True, False),
             (tab, "bob", db, True, False),
         ]
-        assert auto_follows == []
 
     @pytest.mark.asyncio
     async def test_scan_profiles_restarts_browser_after_connection_loss(self, monkeypatch, capsys):
@@ -660,50 +643,38 @@ class TestProfileScanStubs:
         assert "scan: failed to scan @broken" in capsys.readouterr().err
 
     @pytest.mark.asyncio
-    async def test_download_saved_profile_does_not_auto_follow(self, monkeypatch):
+    async def test_download_saved_profile_downloads_the_saved_scope(self, monkeypatch):
         db = init_db(":memory:")
         save_profile_shortids(db, "alice", ["SAVED1"], saved=True)
         tab = _DownloadTab()
         downloaded_scopes = []
-        auto_follows = []
 
         async def download_scope(_browser, _tab, scope, *_args, **_kwargs):
             downloaded_scopes.append(scope)
 
-        async def record_auto_follow(_tab, username):
-            auto_follows.append(username)
-
         monkeypatch.setattr("instagram.profile_scan.browser_session", _browser_session_for(tab))
         monkeypatch.setattr("instagram.profile_scan._download_scope_posts", download_scope)
-        monkeypatch.setattr("instagram.profile_scan._auto_follow_profile", record_auto_follow)
 
         await download_scanned_profile("alice", db, saved=True)
 
         assert downloaded_scopes == [ProfileScope("alice", saved=True)]
-        assert auto_follows == []
 
     @pytest.mark.asyncio
-    async def test_download_saved_profiles_does_not_auto_follow(self, monkeypatch):
+    async def test_download_saved_profiles_downloads_each_saved_scope(self, monkeypatch):
         db = init_db(":memory:")
         save_profile_shortids(db, "alice", ["SAVED1"], saved=True)
         tab = _DownloadTab()
         downloaded_scopes = []
-        auto_follows = []
 
         async def download_scope(_browser, _tab, scope, *_args, **_kwargs):
             downloaded_scopes.append(scope)
 
-        async def record_auto_follow(_tab, username):
-            auto_follows.append(username)
-
         monkeypatch.setattr("instagram.profile_scan.browser_session", _browser_session_for(tab))
         monkeypatch.setattr("instagram.profile_scan._download_scope_posts", download_scope)
-        monkeypatch.setattr("instagram.profile_scan._auto_follow_profile", record_auto_follow)
 
         await download_scanned_profiles([("alice", True)], db)
 
         assert downloaded_scopes == [ProfileScope("alice", saved=True)]
-        assert auto_follows == []
 
     @pytest.mark.asyncio
     async def test_download_scope_aborts_remaining_posts_on_connection_loss(self, tmp_path, monkeypatch):
@@ -840,7 +811,6 @@ class TestProfileScanStubs:
         monkeypatch.setattr("instagram.profile_scan.browser_session", browser_session)
         monkeypatch.setattr("instagram.profile_scan.new_tab", new_tab)
         monkeypatch.setattr("instagram.profile_scan.scrape_post_in_tab", scrape_then_fail)
-        monkeypatch.setattr("instagram.profile_scan._auto_follow_profile", noop)
 
         async def no_sleep(*_args, **_kwargs):
             pass
@@ -1033,7 +1003,6 @@ class TestProfileScanStubs:
         monkeypatch.setattr("instagram.profile_scan.raise_if_login", lambda _href: None)
         monkeypatch.setattr("instagram.profile_scan.save_post", stale_save_post)
         monkeypatch.setattr("instagram.profile_scan.scrape_post_in_tab", scrape_post)
-        monkeypatch.setattr("instagram.profile_scan._auto_follow_profile", noop)
 
         async def no_sleep(*_args, **_kwargs):
             pass
@@ -1100,7 +1069,6 @@ class TestProfileScanStubs:
         monkeypatch.setattr("instagram.profile_scan.browser_session", browser_session)
         monkeypatch.setattr("instagram.profile_scan.new_tab", new_tab)
         monkeypatch.setattr("instagram.profile_scan.scrape_post_in_tab", scrape_post)
-        monkeypatch.setattr("instagram.profile_scan._auto_follow_profile", noop)
 
         pace = Pace(inter_post=(0, 0), skip_post=(0, 0), resume_cooldown=(0, 0), modal_think=(0, 0), slide_render=0)
         await download_scanned_profile("alice", db, media_dir=media_dir, jobs=2, pace=pace)
@@ -1145,7 +1113,6 @@ class TestProfileScanStubs:
         monkeypatch.setattr("instagram.profile_scan.browser_session", browser_session)
         monkeypatch.setattr("instagram.profile_scan.new_tab", new_tab)
         monkeypatch.setattr("instagram.profile_scan.scrape_post_in_tab", scrape_post)
-        monkeypatch.setattr("instagram.profile_scan._auto_follow_profile", noop)
 
         pace = Pace(inter_post=(0, 0), skip_post=(0, 0), resume_cooldown=(0, 0), modal_think=(0, 0), slide_render=0)
         with pytest.raises(RateLimitError) as exc_info:
@@ -1213,7 +1180,6 @@ class TestProfileScanStubs:
         monkeypatch.setattr("instagram.profile_scan.browser_session", browser_session)
         monkeypatch.setattr("instagram.profile_scan.new_tab", new_tab)
         monkeypatch.setattr("instagram.profile_scan.scrape_post_in_tab", scrape_post)
-        monkeypatch.setattr("instagram.profile_scan._auto_follow_profile", noop)
 
         pace = Pace(inter_post=(0, 0), skip_post=(0, 0), resume_cooldown=(0, 0), modal_think=(0, 0), slide_render=0)
         with pytest.raises(RateLimitError) as exc_info:

@@ -96,10 +96,10 @@ and build commands accept `--media-dir`; `get` and `update` accept
 `-j/--jobs`. The supported pace is `fast`. Unknown or inapplicable options
 fail before browser or database work starts.
 
-Direct post downloads retain the occasional Like action
-(a 1-in-20 chance after a successful save). `follow` changes the logged-in
-account's following state. Profile scans and saved downloads do not follow
-accounts automatically.
+`follow` is the only command that changes the logged-in account's state.
+Scans, downloads and following sync only read: they never like, follow,
+comment, message or post. `tests/account_actions.test.ts` fails on any new
+synthetic click outside carousel navigation and `follow`.
 
 ## Storage and downloads
 

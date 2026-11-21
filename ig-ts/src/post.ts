@@ -7,30 +7,13 @@ import { save_post } from "./save_post.ts";
 import type { SaveOptions } from "./save_post.ts";
 import { download_and_mux_av, resolve_audio_url, save_video_post_media } from "./video_save.ts";
 import { dest_path, media_url_ext, profile_key, MEDIA_DIR } from "./media.ts";
-import { check_abort, delay } from "./errors.ts";
+import { delay } from "./errors.ts";
 import type { Pace, ScrapedPost } from "./types.ts";
 import { FAST, reporter, text } from "./types.ts";
 
 export interface PostOptions extends SaveOptions {
   readonly pace?: Pace;
   readonly hq_video?: boolean;
-}
-
-async function maybe_like(tab: Tab, options: SaveOptions): Promise<void> {
-  if (Math.random() >= 0.05) return;
-  check_abort(options.signal);
-  try {
-    const liked = await tab.evaluate(`(() => {
-      for (const svg of document.querySelectorAll('svg[aria-label="Like"]')) {
-        const target = svg.closest('button,[role="button"]'); if (!target) continue;
-        const r=target.getBoundingClientRect();
-        if (!r.width || !r.height || r.bottom<=0 || r.right<=0 || r.top>=innerHeight || r.left>=innerWidth) continue;
-        target.click(); return true;
-      }
-      return false;
-    })()`);
-    if (liked) { options.reporter?.detail("liked"); await delay(300 + Math.random() * 500, options.signal); }
-  } catch (error) { check_abort(options.signal); options.reporter?.detail(`like skipped: ${String(error)}`); }
 }
 
 export async function scrape_post_in_tab(tab: Tab, db: DatabaseSync, shortid: string, options: PostOptions = {}): Promise<void> {
@@ -76,7 +59,6 @@ export async function scrape_post_in_tab(tab: Tab, db: DatabaseSync, shortid: st
     }
     await save_post(db, post, { ...saveOptions, fresh_files });
   }
-  await maybe_like(tab, { ...options, reporter: output });
   await capture.drain();
 }
 

@@ -26,7 +26,7 @@ Use `ig --help` and `ig <command> --help` for all commands and options. Common o
 
 Archiving reads posts and downloads media without liking them.
 
-`ig get-post SHORTID` or `ig get-post URL` downloads one post through the direct-page debug path. `ig get-following @username` prints a cached list or fetches it; `--refresh` fetches again. `ig follow @username` follows an account. `ig import-db PATH` imports data from another database. `ig info` summarizes the archive, and `ig remove --dry-run @username` previews removing one profile's membership and files. Add `--saved` to `remove` to target saved-post membership.
+`ig get-post SHORTID` or `ig get-post URL` downloads one post through the direct-page debug path. `ig get-following @username` prints a cached list or fetches it; `--refresh` fetches again. `ig follow @username` follows an account; it is the only command that changes the logged-in account's state, and every other command only reads (`tests/test_account_actions.py` enforces this). `ig import-db PATH` imports data from another database. `ig info` summarizes the archive, and `ig remove --dry-run @username` previews removing one profile's membership and files. Add `--saved` to `remove` to target saved-post membership.
 
 ## Data and output
 

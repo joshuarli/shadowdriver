@@ -150,7 +150,6 @@ test("failed stored metadata refreshes through a direct post tab", async () => {
           if (expression.includes("article video,main video")) return false;
           if (expression.includes("document.querySelector('article')")) return true;
           if (expression === read_script("modal_imgs")) return [stored_image];
-          if (expression.includes('svg[aria-label="Like"]')) return false;
           return null;
         },
         fetch_bytes: async () => {
@@ -293,7 +292,6 @@ test("direct post jobs scrape concurrently while database saves remain consisten
           if (expression.includes("article video,main video")) return false;
           if (expression.includes("document.querySelector('article')")) return true;
           if (expression === read_script("modal_imgs")) return [image_url];
-          if (expression.includes('svg[aria-label="Like"]')) return false;
           return null;
         },
         fetch_bytes: async () => image,
