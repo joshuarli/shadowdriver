@@ -1,11 +1,5 @@
 Prefix: SHD
-Next: 44
-
-
-
-
-
-
+Next: 45
 
 ### SHD-30 · P2 · `grab verify` fails pages with "Inspected target navigated or closed" under host load
 
@@ -16,13 +10,6 @@ Next: 44
 - **Fix with:** `root-cause`
 - **Effort:** M
 
-
-
-
-
-
-
-
 ### SHD-37 · P3 · distinguish completed capture from required-resource preservation
 
 - **Area:** Capture
@@ -31,7 +18,6 @@ Next: 44
 - **Recommendation:** Keep the capture engine's bounded best-effort contract explicit. Expose structured omissions and let Grab determine required-resource preservation after fallback/publication, with distinct result conclusions and bounded diagnostics. Audit existing result types before adding an interface; test one required body failure and successful fallback.
 - **Fix with:** `api-surface-and-module-boundaries`
 - **Effort:** M
-
 
 ### SHD-38 · P3 · make grab verification claims match its offline health checks
 
@@ -42,7 +28,6 @@ Next: 44
 - **Fix with:** `test-audit`
 - **Effort:** M
 
-
 ### SHD-41 · P3 · compare one ig read operation with agent-browser saved flows
 
 - **Area:** Architecture
@@ -52,7 +37,6 @@ Next: 44
 - **Fix with:** `reference-parity`
 - **Effort:** M
 
-
 ### SHD-42 · P3 · choose one maintained browser-control implementation while preserving capture
 
 - **Area:** Architecture
@@ -61,3 +45,13 @@ Next: 44
 - **Recommendation:** Inventory concrete consumers and choose one maintained browser-control owner. Preserve Grab capture and IG's narrow adapter and application-owned policy; freeze duplicate expansion, then propose the smallest consolidation with caller/parity evidence before implementation. Do not infer reliability or throughput advantage from language choice. Draft design: [RFC 0001](docs/rfc/0001-browser-control-owner.md) (Status: Draft; recommends Rust as sole process/pool/recovery/capture owner and an attach-only TypeScript client, staged behind evidence gates).
 - **Fix with:** `architect`
 - **Effort:** L
+
+### SHD-44 · P3 · one TS SDK unit test fails intermittently through the expected-error helper
+
+- **Area:** Tests
+- **Where:** ts/tests/support.ts:24
+- **Problem:** On 2026-11-20 `make ts-check` at f5c4ac9 on macOS reported 1 failed of 110 tests, failing inside the expected-error helper (`assert(check(error), \`unexpected error: ...\`)` at ts/tests/support.ts:24), while another lane was running live bctl VMs on the same host. Eight later runs at the same commit passed 110/110 (`pnpm --dir ts run test` once, `pnpm exec vitest run` six times, plus the lane's own run). The failing test's name was not captured, so the test and the unexpected error are unknown.
+- **Recommendation:** Run the TS unit suite repeatedly under CPU contention (for example alongside a busy loop per core) with `--reporter=verbose` saved to a log until it fails, identify the test and the unexpected error, then fix the race or the timing assumption rather than raising a timeout.
+- **Fix with:** root-cause
+- **Effort:** S
+
