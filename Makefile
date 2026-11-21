@@ -106,7 +106,7 @@ ig-site:
 ig-ts-site:
 	$(MAKE) -C ig-ts build-site
 
-ci: browser-generated-check rust-check rust-test
+ci: browser-generated-check rust-check rust-test py-test
 
 # `test` installs dependencies serially, then fans out to
 # tools/test-parallel.sh: rust, py, and node lanes run side by side with

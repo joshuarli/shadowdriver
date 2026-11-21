@@ -10,6 +10,24 @@ both settings and records this narrower acceptance scope.
 
 ## Standard commands
 
+The standard CI workflow runs `make ts-check` and `make ci` on Ubuntu with the
+pinned Rust toolchain, Node and pnpm, and uv-managed Python. `ts-check` runs the
+TypeScript SDK typecheck and tests. `ci` checks generated browser programs,
+runs Clippy, Rust workspace tests and the CDP generator check, then builds the
+Python extension and runs the Python SDK, Grab and IG pytest suites. The Python
+projects require Python 3.15 or newer. CI does not configure a Chromium binary:
+SDK tests gated by `SHADOWDRIVER_CHROMIUM_BINARY` are skipped, and Grab's
+browser, network and stress markers are excluded by its default pytest selection.
+IG's suite uses fakes for browser interactions. These runs do not establish
+live-browser coverage.
+
+For SDK tests gated by `SHADOWDRIVER_CHROMIUM_BINARY`, set it to the intended
+executable before `make py-test`. The SDK pool round-trip tests use a separate
+gate: set `SHADOWDRIVER_POOL_BROWSER=1` and select an intended Chromium executable. Grab
+browser-marked tests require an explicit marker selection, for example
+`cd grab && uv run --locked pytest -m browser`; network or stress tests have
+their own markers and prerequisites.
+
 - `cargo test --locked --workspace` runs Rust unit and integration tests for
   every workspace member that do not require a live Chromium instance.
 - `cd py && uv sync --locked && uv run --locked maturin develop && uv run --locked pytest tests` runs the Python SDK suite.
