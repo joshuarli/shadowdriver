@@ -1,7 +1,7 @@
 import { node_read_text_file, node_remove, node_serve } from "../support.ts";
 import { Browser, BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, Pool, default_chromium_binary, kill, profile_process_commands } from "../../mod.ts";
 import { browser_recovery_state } from "../../src/browser.ts";
-import { CdpPeer, assert, equal, tempProfileDirectory } from "../support.ts";
+import { CdpPeer, assert, equal, rejects, tempProfileDirectory } from "../support.ts";
 
 async function controlServer(endpoint: () => string): Promise<{ url: string; close(): Promise<void> }> {
   const server = await node_serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, (request) => {
@@ -106,7 +106,7 @@ test("Pool advances generation when reconnecting to a changed CDP endpoint", asy
   }
 });
 
-test("Pool reattaches through a saved profile after a non-owned control socket fails", async () => {
+test("Pool does not replace a failed explicit control URL with a saved profile", async () => {
   const firstPeer = await CdpPeer.start();
   const profile = await tempProfileDirectory("shadowdriver-ts-profile-recovery-");
   const binary = await default_chromium_binary();
@@ -134,9 +134,7 @@ test("Pool reattaches through a saved profile after a non-owned control socket f
     await firstPeer.disconnect();
     endpoint = "ws://127.0.0.1:1/devtools/browser/disconnected";
 
-    const second = await pool.render(origin);
-    equal(second.browser_generation, 2);
-    equal((await pool.provenance()).generation, 2);
+    await rejects(() => pool!.render(origin), error => String(error).includes("Attached browser reconnect failed"));
   } finally {
     await pool?.terminate();
     await savedBrowser?.close(true);

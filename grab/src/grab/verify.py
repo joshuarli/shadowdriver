@@ -527,6 +527,8 @@ async def verification_browser_options(profile_dir: Path) -> BrowserOptions:
     """
     import shadowdriver
 
+    if not os.environ.get("SHADOWDRIVER_CHROMIUM_BINARY"):
+        raise VerifyError("bctl cannot apply the HTTP-only launch flag used by verification; set SHADOWDRIVER_CHROMIUM_BINARY to use native Chromium")
     binary = await shadowdriver.default_chromium_binary()
     return shadowdriver.BrowserOptions(
         common=shadowdriver.BrowserCommonOptions(

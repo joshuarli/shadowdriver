@@ -1,3 +1,4 @@
+mod backend;
 pub mod blocking;
 pub(crate) mod cdp;
 pub mod chromium;
@@ -8,6 +9,8 @@ pub mod provenance;
 pub mod rt;
 pub mod ublock;
 mod url;
+
+pub use backend::BrowserBackend;
 
 pub use chromium::{
     ChromiumStartupEnvironment, ChromiumStartupOptions, chromium_startup_environment,

@@ -2,6 +2,9 @@
 
 grab captures browser-rendered websites into folders that can be opened offline. Chromium runs each page so JavaScript-built content is present in the captured HTML; grab then rewrites that HTML and its resource URLs to local paths, and saves resources fetched by the browser or direct HTTP fallback.
 
+
+Grab starts Hydrogen in a bctl Reactor VM by default. Run `make setup` to install bctl. Set `SHADOWDRIVER_CHROMIUM_BINARY` or pass `--binary PATH` for native Chromium; `--control-url` attaches to an existing browser. Bctl uses guest profile and adblock settings. It cannot use `--interactive`, `--extension`, `--profile-root`, `--preserve-native-extensions`, `--no-ublock`, `--http-only`, `SHADOWDRIVER_RENDERER_PROCESS_LIMIT`, or host `file:` seeds. These options fail before a bctl session starts and remain available with native Chromium. Verification also requires native Chromium because its replay browser uses the HTTP-only launch flag.
+
 ## Availability
 
 This checkout resolves the runtime `shadowdriver` package from the sibling workspace at `../py`; it does not define a standalone install command. The current workspace setup is in [docs/development.md](docs/development.md).

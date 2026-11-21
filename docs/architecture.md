@@ -1,8 +1,6 @@
 # Architecture
 
-shadowdriver is a Chromium-only browser automation library. The Rust crate
-owns Chromium launch, CDP transport, page rendering, crawler sessions, and
-process cleanup. Two workspace members produce the typed CDP protocol
+Shadowdriver drives Chromium over CDP. By default it starts Hydrogen in a bctl Reactor VM and stops that session on close. Set `SHADOWDRIVER_CHROMIUM_BINARY`, supply a binary, or select the native backend to launch host Chromium. Native binary discovery remains available. An explicit control URL attaches to an existing browser. Two workspace members produce the typed CDP protocol
 boundary; see [CDP protocol generation](cdp-protocol.md).
 
 The `py/` package exposes the Rust session and pool APIs through PyO3. Its
@@ -27,6 +25,9 @@ programs with Rust. Its runtime boundary and checks are in
 `typescript.md`.
 
 ## Browser lifecycle
+
+Bctl uses its guest profile and cannot load host unpacked extensions, host profile directories, native compatibility or sandbox flags, or host-only Chromium launch flags such as `http_only` and `SHADOWDRIVER_RENDERER_PROCESS_LIMIT`. Host `file:` URLs are unavailable. Grab rejects `--interactive`, `--extension`, `--profile-root`, `--preserve-native-extensions`, `--no-ublock`, `--http-only`, and file seeds on bctl. Grab verification requires the native HTTP-only launch flag and fails before starting bctl. Set `SHADOWDRIVER_CHROMIUM_BINARY` or Grab's `--binary` to use these native features. The bctl guest uses its own adblock and profile settings. An explicit control URL attaches without starting or stopping a VM. SDK-started bctl sessions allow `127.0.0.1/32` so they can reach local fixture servers; guest pages can consequently reach host loopback services.
+
 
 Managed sessions use one Chromium child process and one browser-control CDP
 connection. A pool semaphore bounds concurrent renders. Each render creates a

@@ -8,6 +8,8 @@ omits the product harness's visible-window check and reports it as not run.
 The chromium-build `test-staged --headed-reference PATH` command coordinates
 both settings and records this narrower acceptance scope.
 
+Bctl is the default browser backend. Use an isolated `BCTL_HOME` and scratch profile when testing; set `SHADOWDRIVER_CHROMIUM_BINARY` to exercise native Chromium. Local fixture servers require bctl private-loopback access.
+
 ## Standard commands
 
 - `cargo test --locked --workspace` runs Rust unit and integration tests for

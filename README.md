@@ -2,7 +2,7 @@
 
 Headless Chromium automation for Rust, Python, and Node.js TypeScript callers. It drives Chromium directly through CDP; Selenium and a WebDriver server are not required.
 
-Chromium is installed separately. Set `SHADOWDRIVER_CHROMIUM_BINARY` to its executable path when it is not found automatically.
+By default, sessions start Hydrogen in a bctl Reactor VM. Install bctl with `make setup`. Set `SHADOWDRIVER_CHROMIUM_BINARY` to use native Chromium, or choose native explicitly in session options. Use `ChromiumSessionOptions::native()` in Rust, `backend="native"` in Python, or `backend: "native"` in TypeScript to select native discovery without a binary path. Existing control URL attachments remain supported.
 
 ## Rust
 
@@ -18,15 +18,12 @@ The blocking API can be used without adding an async runtime:
 ```rust
 use std::{error::Error, time::Duration};
 use shadowdriver::{
-    ChromiumSessionOptions, CrawlerSession, TabOptions, default_chromium_binary,
+    ChromiumSessionOptions, CrawlerSession, TabOptions,
 };
 
 fn main() -> Result<(), Box<dyn Error>> {
     let session = CrawlerSession::ensure_chromium_blocking(
-        ChromiumSessionOptions::new(
-            default_chromium_binary(),
-            std::env::temp_dir().join("shadowdriver-profile"),
-        ),
+        ChromiumSessionOptions::default(),
     )?;
     let tab = session.new_tab_blocking(TabOptions::default())?;
     tab.navigate_blocking("https://example.com", "complete", Duration::from_secs(20))?;
@@ -40,7 +37,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 ## Python applications (default)
 
 The default `grab` and `ig` commands are the Python applications in `grab/`
-and `ig/`. They require Python 3.15 or newer, `uv`, and Chromium. Installing
+and `ig/`. They require Python 3.15 or newer, `uv`, and bctl. Installing
 from this checkout also builds the Rust extension and installs the TypeScript
 prototypes; use the Rust, Node.js, and pnpm versions in the
 [development guide](docs/development.md). Run `make install` to install

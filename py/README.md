@@ -11,10 +11,8 @@ uv add shadowdriver
 ```
 
 Python 3.15 or newer is required. Wheels support GIL-enabled CPython on macOS
-11 or newer, arm64 and x86_64. Chromium is installed separately; set
-`SHADOWDRIVER_CHROMIUM_BINARY` to its executable path when automatic discovery
-does not find it. A missing or unusable executable raises `BackendError` when
-a browser operation starts.
+11 or newer, arm64 and x86_64. Sessions default to Hydrogen in a bctl Reactor VM. Install bctl with `make setup`. Set
+`SHADOWDRIVER_CHROMIUM_BINARY` to use host Chromium, or pass `backend="native"` to use native discovery. A missing or unusable executable raises `BackendError` when a browser operation starts.
 
 ## Quick start
 
@@ -68,13 +66,12 @@ the endpoint as a secret capability. Attachment errors do not include it.
 ### `ensure_browser()`
 
 Returns a `(Browser, Tab)` pair. On first call it launches the browser and
-creates a fresh tab. On subsequent calls with `persistent=True` it reconnects
-to the existing browser and provides a new tab.
+creates a fresh tab. Native sessions with `persistent=True` can reconnect to an existing browser. Each SDK-owned bctl session stops on close.
 
 ```python
 browser, tab = await shadowdriver.ensure_browser(
-    binary=None,  # auto-detect from default install location
-    profile_dir=None,  # use managed profile directory
+    binary=None,  # bctl by default; a binary selects native Chromium
+    profile_dir=None,  # optional native Chromium profile directory
     headless=True,
     persistent=True,
     stealth=True,

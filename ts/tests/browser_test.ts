@@ -1,7 +1,7 @@
 import { node_is_error, node_make_temp_dir, node_mkdir, node_read_file_info, node_read_text_file, node_remove, node_write_text_file } from "./support.ts";
 import { BackendError, Browser, BrowserCrashedError, BrowserError, BrowserIdentityMode, BrowserInstrumentation, NativeCompatibilityMode, ChromiumStartupEnvironment, ProtocolError, browser_session, chromium_startup_environment, ensure_browser } from "../mod.ts";
 import { POOL_STEALTH } from "../src/browser_scripts.generated.ts";
-import { wait_browser_window_exit_with_processes } from "../src/browser.ts";
+import { rejectBctlFileUrl, wait_browser_window_exit_with_processes } from "../src/browser.ts";
 import { browser_recovery_state } from "../src/browser.ts";
 import { CdpPeer, assert, equal, rejects } from "./support.ts";
 import * as publicApi from "../mod.ts";
@@ -789,4 +789,35 @@ test("Browser force_terminate disconnects an external browser and forbids furthe
     await rejects(() => browser.new_tab(), (error) => error instanceof Error);
     assert(!peer.commands.some((command) => command.method === "Browser.close"));
   } finally { await browser.close(); await peer.close(); }
+});
+
+test("bctl rejects host-only launch settings before starting", async () => {
+  const cases = [
+    { binary: "/host/chromium" },
+    { profile_dir: "/host/profile" },
+    { extensions: ["/host/extension"] },
+    { http_only: true },
+    { native_compatibility: NativeCompatibilityMode.ENABLED },
+  ];
+  for (const options of cases) {
+    await rejects(() => Browser.connect({ ...options, backend: "bctl" }), error => error instanceof BackendError && error.message.includes("SHADOWDRIVER_CHROMIUM_BINARY"));
+  }
+});
+
+
+test("bctl rejects host file URLs", () => {
+  rejectBctlFileUrl("https://example.com/");
+  try { rejectBctlFileUrl("FILE:///host/path"); throw new Error("expected failure"); }
+  catch (error) { assert(error instanceof BackendError && error.message.includes("SHADOWDRIVER_CHROMIUM_BINARY")); }
+});
+
+test("bctl rejects the native renderer limit", async () => {
+  const previous = process.env.SHADOWDRIVER_RENDERER_PROCESS_LIMIT;
+  process.env.SHADOWDRIVER_RENDERER_PROCESS_LIMIT = "2";
+  try {
+    await rejects(() => Browser.connect({ backend: "bctl" }), error => error instanceof BackendError && error.message.includes("SHADOWDRIVER_RENDERER_PROCESS_LIMIT"));
+  } finally {
+    if (previous === undefined) delete process.env.SHADOWDRIVER_RENDERER_PROCESS_LIMIT;
+    else process.env.SHADOWDRIVER_RENDERER_PROCESS_LIMIT = previous;
+  }
 });

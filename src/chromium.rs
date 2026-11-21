@@ -1152,6 +1152,7 @@ async fn observed_extension_ids(conn: &CdpConnection) -> Result<Vec<String>, Str
 type PoolTermination = Arc<crate::rt::sync::AsyncMutex<Option<rt::JoinHandle<()>>>>;
 
 pub struct Pool {
+    bctl: Mutex<Option<crate::backend::BctlSession>>,
     opts: Options,
     sem: Arc<Semaphore>,
     get_body_sem: Arc<Semaphore>,
@@ -1224,11 +1225,27 @@ impl Pool {
                 opts.common.identity_mode.as_str(),
             ));
         }
+        let mut owned_bctl = None;
+        if opts.control_url.is_none() && opts.startup_environment.is_none()
+            && crate::backend::select_backend(None, Some(&opts.binary), std::env::var_os("SHADOWDRIVER_CHROMIUM_BINARY").as_deref()) == crate::BrowserBackend::Bctl
+        {
+            if !opts.extensions.is_empty() || !opts.profile_dir.as_os_str().is_empty() || opts.common.http_only || std::env::var_os("SHADOWDRIVER_RENDERER_PROCESS_LIMIT").is_some_and(|value| !value.is_empty()) || opts.common.native_compatibility != crate::NativeCompatibilityMode::Disabled {
+                return Err("bctl cannot use host profiles, extensions, http_only, SHADOWDRIVER_RENDERER_PROCESS_LIMIT, or native compatibility flags; set SHADOWDRIVER_CHROMIUM_BINARY or specify a native binary".into());
+            }
+            let headless = opts.common.headless;
+            let (session, url) = rt::spawn_blocking(move || crate::backend::BctlSession::start(headless))
+                .await.map_err(|_| "bctl startup task failed".to_string())??;
+            owned_bctl = Some(session);
+            opts.control_url = Some(url);
+        }
         apply_native_compatibility(
             &mut Vec::new(),
             opts.common.identity_mode,
             opts.common.native_compatibility,
         )?;
+        if opts.binary.as_os_str().is_empty() && owned_bctl.is_none() && opts.control_url.is_none() {
+            opts.binary = crate::default_chromium_binary();
+        }
         let cdp_metrics = Arc::new(CdpMetricsRegistry::default());
         let mut state = if let Some(control_url) = &opts.control_url {
             let browser_ws_url = resolve_browser_ws_url(control_url).await?;
@@ -1326,6 +1343,7 @@ impl Pool {
         provenance_by_generation.insert(initial_provenance.generation, initial_provenance);
         let tab_startup_concurrency = tab_startup_concurrency(opts.common.workers);
         let pool = Pool {
+            bctl: Mutex::new(owned_bctl),
             sem: Arc::new(Semaphore::new(opts.common.workers)),
             get_body_sem: Arc::new(Semaphore::new(
                 opts.common
@@ -1366,6 +1384,13 @@ impl Pool {
     }
 
     pub async fn render_with(&self, request: RenderRequest) -> Result<RenderResult, RenderFailure> {
+        if crate::backend::host_file_url(&request.url) && self.bctl.lock().unwrap().is_some() {
+            return Err(RenderFailure {
+                error: BrowserError::Backend { backend: "bctl", message: "bctl cannot access host file URLs; set SHADOWDRIVER_CHROMIUM_BINARY or specify a native binary".into() },
+                browser_generation: None,
+                diagnostics: RenderDiagnostics::default(),
+            });
+        }
         let trace = DebugTrace::new(&request.url, self.opts.debug_trace_dir.clone());
         trace.set_phase("render_queued");
         let mut diagnostics = RenderDiagnostics {
@@ -3248,6 +3273,10 @@ impl Pool {
             tracing::error!(%error, "browser teardown worker failed");
         }
         *pending = None;
+        let bctl = self.bctl.lock().unwrap().take();
+        if let Some(bctl) = bctl {
+            let _ = rt::spawn_blocking(move || drop(bctl)).await;
+        }
     }
 }
 
@@ -6221,6 +6250,7 @@ mod tests {
     fn ownership_test_pool(profile: PathBuf, child: process::BrowserChild) -> Pool {
         let pid = child.id();
         Pool {
+            bctl: Mutex::new(None),
             opts: Options {
                 common: BrowserCommonOptions {
                     instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,

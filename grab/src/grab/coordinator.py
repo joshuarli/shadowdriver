@@ -328,6 +328,29 @@ async def run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> None:
     """
     import shadowdriver
 
+    use_bctl = flags.control_url is None and flags.binary is None and not os.environ.get("SHADOWDRIVER_CHROMIUM_BINARY")
+    if use_bctl:
+        unsupported = []
+        if os.environ.get("SHADOWDRIVER_RENDERER_PROCESS_LIMIT"):
+            unsupported.append("SHADOWDRIVER_RENDERER_PROCESS_LIMIT")
+        if flags.interactive:
+            unsupported.append("--interactive")
+        if flags.extensions:
+            unsupported.append("--extension")
+        if flags.profile_root is not None:
+            unsupported.append("--profile-root")
+        if flags.preserve_native_extensions:
+            unsupported.append("--preserve-native-extensions")
+        if not flags.ublock:
+            unsupported.append("--no-ublock")
+        if plan.sites[0].cfg.http_only:
+            unsupported.append("--http-only")
+        if any(str(site.seed).lower().startswith("file:") for site in plan.sites):
+            unsupported.append("file URLs")
+        if unsupported:
+            raise CoordinatorError(
+                f"bctl cannot use {', '.join(unsupported)}; set SHADOWDRIVER_CHROMIUM_BINARY or --binary to use native Chromium"
+            )
     if flags.interactive and not sys.stdin.isatty():
         raise CoordinatorError("--interactive requires a terminal on standard input")
     common_cfg = plan.sites[0].cfg
@@ -402,7 +425,7 @@ async def run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> None:
     keep_browser_extensions = preserve_native_extensions(flags)
 
     chromium_startup = None
-    if flags.control_url is None:
+    if flags.control_url is None and not use_bctl:
         extensions = [str(path) for path in flags.extensions]
         chromium_startup = await shadowdriver.chromium_startup_environment(
             profile_root=str(profile_root),
@@ -417,12 +440,12 @@ async def run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> None:
     backend_binary = (
         chromium_startup.binary
         if chromium_startup is not None
-        else (flags.binary or await shadowdriver.default_chromium_binary())
+        else ("" if use_bctl else (flags.binary or await shadowdriver.default_chromium_binary()))
     )
     backend_profile = (
         chromium_startup.profile_dir
         if chromium_startup is not None
-        else profile_root
+        else ("" if use_bctl else profile_root)
     )
     backend_extensions = (
         [str(path) for path in chromium_startup.extensions]
