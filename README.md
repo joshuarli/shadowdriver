@@ -2,7 +2,18 @@
 
 Headless Chromium automation for Rust, Python, and Node.js TypeScript callers. It drives Chromium directly through CDP; Selenium and a WebDriver server are not required.
 
-Chromium is installed separately. Set `SHADOWDRIVER_CHROMIUM_BINARY` to its executable path when it is not found automatically.
+## Browser backends
+
+Sessions run in a bctl session by default: Hydrogen, the appliance Chromium, in a Reactor VM on macOS and Linux. Install bctl with `make setup`. The SDK starts a session with a fresh profile, allows `127.0.0.1/32` so pages can reach local servers, and stops and removes the session when the browser closes.
+
+Native Chromium on the host stays fully supported. It is used when you supply a binary, set `SHADOWDRIVER_CHROMIUM_BINARY`, or select it explicitly, which needs no binary path and keeps native discovery:
+
+- Rust: `ChromiumSessionOptions::native()`, or `backend: Some(BrowserBackend::Native)` in `ChromiumBackendOptions`.
+- Python: `backend="native"` on `ensure_browser` and `browser_session`, or on `ChromiumBackendOptions`.
+- TypeScript: `backend: "native"` in `Browser.connect` options or `ChromiumBackendOptions`.
+- Grab: `--binary PATH` or `SHADOWDRIVER_CHROMIUM_BINARY`.
+
+An explicit control URL attaches to an existing browser and never starts a session. Options bctl cannot serve fail before any session starts, naming the option; they are listed in [architecture](docs/architecture.md#browser-backends). Existing code that relied on automatic native discovery must now set `backend="native"` or `SHADOWDRIVER_CHROMIUM_BINARY`.
 
 ## Rust
 
@@ -18,15 +29,12 @@ The blocking API can be used without adding an async runtime:
 ```rust
 use std::{error::Error, time::Duration};
 use shadowdriver::{
-    ChromiumSessionOptions, CrawlerSession, TabOptions, default_chromium_binary,
+    ChromiumSessionOptions, CrawlerSession, TabOptions,
 };
 
 fn main() -> Result<(), Box<dyn Error>> {
     let session = CrawlerSession::ensure_chromium_blocking(
-        ChromiumSessionOptions::new(
-            default_chromium_binary(),
-            std::env::temp_dir().join("shadowdriver-profile"),
-        ),
+        ChromiumSessionOptions::default(),
     )?;
     let tab = session.new_tab_blocking(TabOptions::default())?;
     tab.navigate_blocking("https://example.com", "complete", Duration::from_secs(20))?;
@@ -40,7 +48,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 ## Python applications (default)
 
 The default `grab` and `ig` commands are the Python applications in `grab/`
-and `ig/`. They require Python 3.15 or newer, `uv`, and Chromium. Installing
+and `ig/`. They require Python 3.15 or newer, `uv`, and bctl. Installing
 from this checkout also builds the Rust extension and installs the TypeScript
 prototypes; use the Rust, Node.js, and pnpm versions in the
 [development guide](docs/development.md). Run `make install` to install

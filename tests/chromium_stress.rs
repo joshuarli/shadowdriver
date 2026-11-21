@@ -100,6 +100,7 @@ fn run_stress(pages: usize) -> Result<(), Box<dyn std::error::Error>> {
                     visual_stability_tolerance_bytes: 0,
                 },
                 backend: ChromiumBackendOptions {
+                    backend: Some(shadowdriver::BrowserBackend::Native),
                     binary: startup.binary.clone(),
                     profile_dir: profile,
                     control_url: None,

@@ -1,8 +1,9 @@
 # Architecture
 
-shadowdriver is a Chromium-only browser automation library. The Rust crate
-owns Chromium launch, CDP transport, page rendering, crawler sessions, and
-process cleanup. Two workspace members produce the typed CDP protocol
+Shadowdriver is a Chromium-only browser automation library. The Rust crate
+owns browser startup, CDP transport, page rendering, crawler sessions, and
+process cleanup. By default it starts Hydrogen in a bctl Reactor VM; see
+[Browser backends](#browser-backends). Two workspace members produce the typed CDP protocol
 boundary; see [CDP protocol generation](cdp-protocol.md).
 
 The `py/` package exposes the Rust session and pool APIs through PyO3. Its
@@ -25,6 +26,32 @@ process APIs. Its public operations return promises, while Effect 4 scopes
 browser and tab lifetimes inside the implementation. The SDK shares browser capture
 programs with Rust. Its runtime boundary and checks are in
 `typescript.md`.
+
+## Browser backends
+
+Two backends serve every SDK. The choice is made once, when a session starts.
+
+| Caller specifies | Backend |
+| --- | --- |
+| a control URL | attach to that browser; nothing is started or stopped |
+| `backend` native | host Chromium: the given binary, else `SHADOWDRIVER_CHROMIUM_BINARY`, else `default_chromium_binary()` discovery |
+| `backend` bctl | bctl session |
+| a binary path, or `SHADOWDRIVER_CHROMIUM_BINARY` set and non-empty | host Chromium |
+| nothing | bctl session |
+
+`ChromiumSessionOptions::new(binary, profile)` stays native; `ChromiumSessionOptions::default()` follows the table. Pool options carry `backend: Option<BrowserBackend>` where `None` follows the table.
+
+A bctl session is started with `bctl up NAME --profile NAME --headless|--headed --allow-private 127.0.0.1/32`, attached through `bctl cdp-url NAME`, and released with `bctl down` and `bctl rm` when the session or pool closes or drops. Each SDK-owned session has a fresh profile. Bctl has no profile removal command, so every session leaves one small sparse profile record in the bctl home. The `bctl` executable is found on `PATH`; `make setup` installs a shim in `.venv/bin`. Because `127.0.0.1/32` is allowed, pages in the guest can reach host loopback services.
+
+Bctl owns the guest profile, extensions, adblock, and launch flags, so these requests fail before any session starts. The error names each option and says to set `SHADOWDRIVER_CHROMIUM_BINARY` or select the native backend. Nothing falls back to native silently.
+
+| Unsupported on bctl | Where it is rejected |
+| --- | --- |
+| host binary, host profile directory, host extensions, `no_sandbox`, native compatibility, `SHADOWDRIVER_RENDERER_PROCESS_LIMIT` | Rust `CrawlerSession::ensure_chromium` (`src/crawler.rs`), Rust `Pool::new` (`src/chromium.rs`), also `http_only` for pools; Python `ensure_browser`, `browser_session`, `Pool.create` through the same code; TypeScript `Browser.connect` (`ts/src/browser.ts`) |
+| `file:` URLs | Rust `CrawlerTab::navigate`, `fetch_bytes`, `Pool::render_with`; TypeScript `Tab.navigate`, `fetch_bytes`, `Pool.render_with` |
+| Grab `--interactive`, `--extension`, `--profile-root`, `--preserve-native-extensions`, `--no-ublock`, `--http-only`, file seeds | `grab/src/grab/coordinator.py` `run` |
+
+Grab verification replays the mirror from a loopback HTTP server on `127.0.0.1`. Native Chromium needs its HTTP-only launch flag so the `http://` mirror is not upgraded. Chromium does not upgrade IP-literal hosts, so on bctl verification uses neither the flag nor a host profile.
 
 ## Browser lifecycle
 

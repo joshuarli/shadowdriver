@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { Effect } from "effect";
-import { BROWSER_CHROMIUM_SNAPSHOT, BROWSER_LIVE_SNAPSHOT, BROWSER_NEW_TAB_WITH_STARTUP_TELEMETRY, Browser, DEFAULT_USER_AGENT, browser_recovery_state } from "./browser.ts";
+import { BROWSER_CHROMIUM_SNAPSHOT, BROWSER_LIVE_SNAPSHOT, BROWSER_NEW_TAB_WITH_STARTUP_TELEMETRY, Browser, DEFAULT_USER_AGENT, browser_recovery_state, rejectBctlFileUrl } from "./browser.ts";
 import type { BrowserConnectOptions } from "./browser.ts";
 import { CdpConnection, delay, ensureBrowserError, isRecord, jsonArray, jsonNumber, jsonString, validateDuration } from "./cdp.ts";
 import { run_effect, try_promise } from "./effect.ts";
@@ -171,6 +171,7 @@ export class Pool {
       load_deferred_before_frames: common.load_deferred_before_frames,
       collect_assets: common.collect_assets,
     };
+    if (backend.backend !== undefined) launchOptions.backend = backend.backend;
     if (backend.binary !== "") launchOptions.binary = backend.binary;
     if (backend.profile_dir !== "") launchOptions.profile_dir = backend.profile_dir;
     if (backend.control_url !== undefined) launchOptions.control_url = backend.control_url;
@@ -220,6 +221,7 @@ export class Pool {
 
   async render_with(input: RenderRequest): Promise<RenderResult> {
     const request = new RenderRequest(input.url, snapshotPolicy(input.policy));
+    if (this.#browser._usesBctl()) rejectBctlFileUrl(request.url);
     validateDuration(request.policy.render_timeout, "render_timeout");
     validateDuration(request.policy.settle, "settle");
     const controller = new AbortController();

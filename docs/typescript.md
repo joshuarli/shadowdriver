@@ -1,7 +1,7 @@
 # TypeScript SDK
 
 The SDK in `ts/` implements browser, tab, and pooled-render APIs in Node.js.
-It speaks CDP over WebSockets. Chromium is the only backend. The `grab-ts/` and
+It speaks CDP over WebSockets. Chromium is the only engine; `Browser.connect`, `ensure_browser`, `browser_session`, and `Pool.create` start a bctl session by default and use host Chromium when given a `binary`, `startup_environment`, `SHADOWDRIVER_CHROMIUM_BINARY`, or `backend: "native"`. See [browser backends](architecture.md#browser-backends). The `grab-ts/` and
 `ig-ts/` packages are explicit TypeScript prototypes in the same repository;
 the default `grab/` and `ig/` applications are Python. The prototypes are
 frozen unless a concrete consumer needs work. Install them explicitly with

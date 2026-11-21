@@ -144,6 +144,7 @@ class TestErrorPaths:
         a descriptive message — not a TypeError or empty str."""
         with pytest.raises(shadowdriver.BackendError) as exc_info:
             await shadowdriver.ensure_browser(
+                backend="native",
                 binary=Path("/nonexistent/path/to/chromium"),
                 profile_dir=tmp_path / "profile",
             )
@@ -169,6 +170,7 @@ class TestBrowserSessionAsync:
         """Using browser_session with a bad binary raises BackendError on
         __aenter__, with a meaningful message."""
         ctx = shadowdriver.browser_session(
+            backend="native",
             binary=Path("/nonexistent/path/to/chromium"),
             profile_dir=tmp_path / "profile",
         )
@@ -186,6 +188,7 @@ class TestBrowserSessionAsync:
         than implementation details such as a profile path or a CDP port.
         """
         browser, tab = await shadowdriver.ensure_browser(
+            backend="native",
             profile_dir=tmp_path / "profile",
             persistent=False,
         )
@@ -207,6 +210,7 @@ class TestBrowserSessionAsync:
     @pytest.mark.asyncio
     async def test_new_tabs_remain_independent_when_initially_blank(self, tmp_path: Path) -> None:
         browser, startup = await shadowdriver.ensure_browser(
+            backend="native",
             profile_dir=tmp_path / "profile",
             persistent=False,
         )
@@ -327,7 +331,7 @@ class TestBrowserWindowLifecycle:
 @requires_staged_chromium
 async def test_raw_command_timeout_reaches_browser_and_tab(tmp_path):
     import asyncio
-    browser, tab = await shadowdriver.ensure_browser(profile_dir=tmp_path / "profile", persistent=False)
+    browser, tab = await shadowdriver.ensure_browser(backend="native", profile_dir=tmp_path / "profile", persistent=False)
     try:
         with pytest.raises(shadowdriver.ProtocolError):
             await asyncio.wait_for(tab.command("Runtime.evaluate", {

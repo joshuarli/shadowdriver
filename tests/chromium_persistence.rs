@@ -165,6 +165,7 @@ fn attached_pool_fails_instead_of_replacing_a_dead_browser()
                 visual_stability_tolerance_bytes: 0,
             },
             backend: shadowdriver::ChromiumBackendOptions {
+                backend: Some(shadowdriver::BrowserBackend::Native),
                 binary: environment.binary.clone(),
                 profile_dir: profile.clone(),
                 control_url: Some(control_url.clone()),

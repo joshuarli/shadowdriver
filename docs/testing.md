@@ -8,6 +8,27 @@ omits the product harness's visible-window check and reports it as not run.
 The chromium-build `test-staged --headed-reference PATH` command coordinates
 both settings and records this narrower acceptance scope.
 
+## Backend selection in tests
+
+Bctl is the default browser backend, so a test that sets nothing starts a bctl
+session. Tests of native-only features (host profile directories, extensions,
+`file:` URLs, launch flags, `http_only`, native compatibility) select the
+native backend explicitly (`backend="native"`, `backend: "native"`,
+`BrowserBackend::Native`, or `SHADOWDRIVER_CHROMIUM_BINARY`). Tests that
+exercise the bctl failure paths pass `backend` bctl and assert the error names
+the option and `SHADOWDRIVER_CHROMIUM_BINARY`; they fail before `bctl` runs.
+
+Any test that can start a bctl session needs `bctl` on `PATH` and its own
+`BCTL_HOME`, never the developer's real one. Unix socket paths must fit in 104
+bytes on macOS, so keep it short, for example `.work/t/h`, with the runtime and
+image links the bctl release expects. Every session an SDK starts is named
+`shadowdriver-PID-RANDOM` (`sd-PID-RANDOM` in TypeScript); a clean run leaves
+none in `bctl status`, and bctl keeps one empty profile record per session.
+Local fixture servers listen on `127.0.0.1`, which SDK-started sessions allow.
+
+Suites that launch native Chromium run when `SHADOWDRIVER_CHROMIUM_BINARY` points at the
+executable; with it unset, tests that need a staged Chromium are skipped.
+
 ## Standard commands
 
 The standard CI workflow runs `make ts-check` and `make ci` on Ubuntu with the
@@ -51,7 +72,7 @@ need a local Chromium binary, extra time, or public internet access. The
 uBlock smoke test and download checks are especially environment-dependent.
 Use the narrowest target while investigating a failure.
 
-Python package tests that launch Chromium also require `SHADOWDRIVER_CHROMIUM_BINARY`
+Python package tests that launch native Chromium also require `SHADOWDRIVER_CHROMIUM_BINARY`
 to point to the intended executable. The SDK's package and wheel-metadata checks
 do not launch a browser.
 

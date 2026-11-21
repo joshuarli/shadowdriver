@@ -26,6 +26,7 @@ const DEFAULT_WIDTH: u64 = 1920;
 const DEFAULT_HEIGHT: u64 = 1080;
 #[derive(Debug, Clone)]
 pub struct ChromiumSessionOptions {
+    pub backend: crate::BrowserBackend,
     pub native_compatibility: crate::NativeCompatibilityMode,
     pub instrumentation: crate::BrowserInstrumentation,
     pub binary: PathBuf,
@@ -41,9 +42,31 @@ pub struct ChromiumSessionOptions {
     pub no_sandbox: bool,
 }
 
+impl Default for ChromiumSessionOptions {
+    fn default() -> Self {
+        if crate::backend::environment_binary().is_some() {
+            Self::native()
+        } else {
+            Self::bctl()
+        }
+    }
+}
+
 impl ChromiumSessionOptions {
+    pub fn native() -> Self {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        Self::new(crate::default_chromium_binary(), home.join(".cache/shadowdriver/chromium-profile"))
+    }
+
+    pub fn bctl() -> Self {
+        let mut options = Self::new(PathBuf::new(), PathBuf::new());
+        options.backend = crate::BrowserBackend::Bctl;
+        options
+    }
+
     pub fn new(binary: PathBuf, profile_dir: PathBuf) -> Self {
         ChromiumSessionOptions {
+            backend: crate::BrowserBackend::Native,
             instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,
             native_compatibility: crate::NativeCompatibilityMode::Disabled,
             binary,
@@ -203,6 +226,7 @@ pub struct CrawlerSession {
 
 struct ChromiumSessionInner {
     conn: CdpConnection,
+    bctl: Mutex<Option<crate::backend::BctlSession>>,
     profile_dir: PathBuf,
     child: Mutex<Option<std::process::Child>>,
     targets: Mutex<FxHashMap<String, String>>,
@@ -346,7 +370,7 @@ impl CrawlerSession {
         })
     }
 
-    pub async fn ensure_chromium(opts: ChromiumSessionOptions) -> Result<Self, CrawlerError> {
+    pub async fn ensure_chromium(mut opts: ChromiumSessionOptions) -> Result<Self, CrawlerError> {
         if opts.instrumentation == crate::BrowserInstrumentation::Passive
             && opts.identity_mode == crate::BrowserIdentityMode::Emulated
             && opts.stealth
@@ -355,6 +379,38 @@ impl CrawlerSession {
                 BackendErrorKind::Startup,
                 "passive automation requires BrowserNative identity or stealth=false",
             ));
+        }
+        if opts.control_url.is_none() && opts.backend == crate::BrowserBackend::Native {
+            let defaults = ChromiumSessionOptions::native();
+            if opts.binary.as_os_str().is_empty() {
+                opts.binary = defaults.binary;
+            }
+            if opts.profile_dir.as_os_str().is_empty() {
+                opts.profile_dir = defaults.profile_dir;
+            }
+        }
+        let mut owned_bctl = None;
+        if opts.control_url.is_none() && opts.backend == crate::BrowserBackend::Bctl {
+            if let Some(message) = crate::backend::unsupported_options(&[
+                ("a host binary", !opts.binary.as_os_str().is_empty()),
+                ("a host profile directory", !opts.profile_dir.as_os_str().is_empty()),
+                ("host extensions", !opts.extensions.is_empty()),
+                ("no_sandbox", opts.no_sandbox),
+                (crate::backend::RENDERER_PROCESS_LIMIT_ENV, crate::backend::renderer_process_limit_set()),
+                (
+                    "native_compatibility",
+                    opts.native_compatibility != crate::NativeCompatibilityMode::Disabled,
+                ),
+            ]) {
+                return Err(CrawlerError::backend(BackendErrorKind::Startup, message));
+            }
+            let headless = opts.headless;
+            let (session, url) = rt::spawn_blocking(move || crate::backend::BctlSession::start(headless))
+                .await
+                .map_err(|_| CrawlerError::backend(BackendErrorKind::Startup, "bctl startup task failed"))?
+                .map_err(|error| CrawlerError::backend(BackendErrorKind::Startup, error))?;
+            owned_bctl = Some(session);
+            opts.control_url = Some(url);
         }
         crate::chromium::apply_native_compatibility(
             &mut Vec::new(),
@@ -384,14 +440,16 @@ impl CrawlerSession {
             crate::chromium::verify_native_compatibility(&conn, opts.native_compatibility)
                 .await
                 .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
-            return Ok(connect_chromium(
+            let session = connect_chromium(
                 conn,
                 &opts.profile_dir,
                 None,
                 opts.persistent,
                 opts.control_url.clone(),
                 provenance_config,
-            ));
+            );
+            *session.inner.bctl.lock().unwrap() = owned_bctl;
+            return Ok(session);
         }
 
         process::wait_for_browser_cleanup(&opts.profile_dir).await;
@@ -629,6 +687,10 @@ impl CrawlerSession {
         if inner.control_url.is_some() {
             inner.conn.close();
         }
+        let bctl = inner.bctl.lock().unwrap().take();
+        if let Some(bctl) = bctl {
+            let _ = rt::spawn_blocking(move || drop(bctl)).await;
+        }
         let child = inner.child.lock().unwrap().take();
         if inner.control_url.is_none() && (terminate || !inner.persistent) {
             let profile = inner.profile_dir.clone();
@@ -688,6 +750,9 @@ impl CrawlerTab {
         wait: &str,
         timeout: Duration,
     ) -> Result<(), CrawlerError> {
+        if crate::backend::host_file_url(url) && self.session.inner.bctl.lock().unwrap().is_some() {
+            return Err(CrawlerError::backend(BackendErrorKind::Startup, crate::backend::FILE_URL_ERROR));
+        }
         let navigation = page::methods::Navigate::new(url)
             .send(&self.session.inner.conn.session(&self.context))
             .await
@@ -881,6 +946,9 @@ impl CrawlerTab {
     }
 
     pub async fn fetch_bytes(&self, url: &str) -> Result<Vec<u8>, CrawlerError> {
+        if crate::backend::host_file_url(url) && self.session.inner.bctl.lock().unwrap().is_some() {
+            return Err(CrawlerError::backend(BackendErrorKind::Startup, crate::backend::FILE_URL_ERROR));
+        }
         let js = fetch_bytes_js(url);
         let value = self.evaluate(&js).await?;
         let encoded = match value {
@@ -1042,6 +1110,7 @@ fn connect_chromium(
     CrawlerSession {
         inner: Arc::new(ChromiumSessionInner {
             conn,
+            bctl: Mutex::new(None),
             profile_dir: profile_dir.to_path_buf(),
             child: Mutex::new(child),
             targets: Mutex::new(FxHashMap::default()),
@@ -1714,6 +1783,7 @@ mod tests {
             session: CrawlerSession {
                 inner: Arc::new(ChromiumSessionInner {
                     conn,
+                    bctl: Mutex::new(None),
                     profile_dir: PathBuf::new(),
                     child: Mutex::new(None),
                     targets: Mutex::new(FxHashMap::default()),

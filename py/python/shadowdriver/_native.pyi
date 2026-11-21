@@ -291,7 +291,9 @@ class ChromiumBackendOptions:
         debug_trace_dir: str | Path | None,
         user_agent: str,
         startup_environment: ChromiumStartupEnvironment | None,
+        backend: Literal["bctl", "native"] | None = None,
     ) -> None: ...
+    backend: Literal["bctl", "native"] | None
     @property
     def binary(self) -> Path: ...
     @binary.setter
@@ -674,6 +676,7 @@ def ensure_browser(
     identity_mode: BrowserIdentityMode | None = None,
     instrumentation: BrowserInstrumentation | None = None,
     native_compatibility: NativeCompatibilityMode | None = None,
+    backend: Literal["bctl", "native"] | None = None,
 ) -> Awaitable[tuple[Browser, Tab]]: ...
 def browser_session(
     *,
@@ -687,6 +690,7 @@ def browser_session(
     identity_mode: BrowserIdentityMode | None = None,
     instrumentation: BrowserInstrumentation | None = None,
     native_compatibility: NativeCompatibilityMode | None = None,
+    backend: Literal["bctl", "native"] | None = None,
 ) -> BrowserSessionContext: ...
 def navigate(tab: Tab, url: str, timeout: float | None = None) -> Awaitable[None]: ...
 def fetch_bytes(tab: Tab, url: str) -> Awaitable[bytes]: ...

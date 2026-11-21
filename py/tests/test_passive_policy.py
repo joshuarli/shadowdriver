@@ -23,6 +23,7 @@ window.firstObservation = {
 };
 </script>"""
     browser, tab = await shadowdriver.ensure_browser(
+        backend="native",
         binary=binary,
         profile_dir=tmp_path / "profile",
         persistent=False,
