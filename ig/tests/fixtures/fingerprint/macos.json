@@ -1,0 +1,208 @@
+{
+  "audio": {
+    "hash": "8874dd42",
+    "length": 44100,
+    "sampleRate": 44100
+  },
+  "automationGlobals": [],
+  "canvas": {
+    "dataUrlLength": 8810,
+    "hash": "dc20dbde"
+  },
+  "descriptors": {
+    "deviceMemory": {
+      "configurable": true,
+      "enumerable": true,
+      "getterNative": true,
+      "getterPreview": "function get deviceMemory() { [native code] }",
+      "owner": "prototype",
+      "valueType": "undefined"
+    },
+    "hardwareConcurrency": {
+      "configurable": true,
+      "enumerable": true,
+      "getterNative": true,
+      "getterPreview": "function get hardwareConcurrency() { [native code] }",
+      "owner": "prototype",
+      "valueType": "undefined"
+    },
+    "language": {
+      "configurable": true,
+      "enumerable": true,
+      "getterNative": true,
+      "getterPreview": "function get language() { [native code] }",
+      "owner": "prototype",
+      "valueType": "undefined"
+    },
+    "languages": {
+      "configurable": true,
+      "enumerable": true,
+      "getterNative": true,
+      "getterPreview": "function get languages() { [native code] }",
+      "owner": "prototype",
+      "valueType": "undefined"
+    },
+    "maxTouchPoints": {
+      "configurable": true,
+      "enumerable": true,
+      "getterNative": true,
+      "getterPreview": "function get maxTouchPoints() { [native code] }",
+      "owner": "prototype",
+      "valueType": "undefined"
+    },
+    "mimeTypes": {
+      "configurable": true,
+      "enumerable": true,
+      "getterNative": true,
+      "getterPreview": "function get mimeTypes() { [native code] }",
+      "owner": "prototype",
+      "valueType": "undefined"
+    },
+    "platform": {
+      "configurable": true,
+      "enumerable": true,
+      "getterNative": true,
+      "getterPreview": "function get platform() { [native code] }",
+      "owner": "prototype",
+      "valueType": "undefined"
+    },
+    "plugins": {
+      "configurable": true,
+      "enumerable": true,
+      "getterNative": true,
+      "getterPreview": "function get plugins() { [native code] }",
+      "owner": "prototype",
+      "valueType": "undefined"
+    },
+    "webdriver": {
+      "configurable": true,
+      "enumerable": true,
+      "getterNative": true,
+      "getterPreview": "function get webdriver() { [native code] }",
+      "owner": "prototype",
+      "valueType": "undefined"
+    }
+  },
+  "deviceMemory": 32,
+  "devicePixelRatio": 1,
+  "fonts": {
+    "base": {
+      "monospace": 250.453125,
+      "sans-serif": 287.890625,
+      "serif": 275.578125
+    },
+    "measured": {
+      "-apple-system": 250.453,
+      "Arial": 287.891,
+      "BlinkMacSystemFont": 281.969,
+      "Helvetica Neue": 294.272,
+      "Noto Sans": 250.453,
+      "Segoe UI": 250.453,
+      "Ubuntu": 250.453
+    }
+  },
+  "hardwareConcurrency": 18,
+  "headers": {
+    "headers": {
+      "Accept-Language": "en-US,en;q=0.9",
+      "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+    }
+  },
+  "hidden": false,
+  "inner": [
+    1920,
+    1080
+  ],
+  "language": "en-US",
+  "languages": [
+    "en-US",
+    "en"
+  ],
+  "maxTouchPoints": 0,
+  "mediaDevices": [
+    {
+      "deviceId": "",
+      "groupId": "",
+      "kind": "audioinput",
+      "label": ""
+    },
+    {
+      "deviceId": "",
+      "groupId": "",
+      "kind": "videoinput",
+      "label": ""
+    },
+    {
+      "deviceId": "",
+      "groupId": "",
+      "kind": "audiooutput",
+      "label": ""
+    }
+  ],
+  "mimeTypes": [
+    "application/pdf",
+    "text/pdf"
+  ],
+  "mimeTypesClass": "[object MimeTypeArray]",
+  "mimeTypesInstance": true,
+  "notificationPermission": "prompt",
+  "outer": [
+    1680,
+    1050
+  ],
+  "platform": "MacIntel",
+  "plugins": [
+    "PDF Viewer",
+    "Chrome PDF Viewer",
+    "Chromium PDF Viewer",
+    "Microsoft Edge PDF Viewer",
+    "WebKit built-in PDF"
+  ],
+  "pluginsClass": "[object PluginArray]",
+  "pluginsInstance": true,
+  "screen": [
+    800,
+    600,
+    800,
+    600,
+    24,
+    24
+  ],
+  "timezone": "America/Los_Angeles",
+  "timezoneOffset": 480,
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "userAgentData": {
+    "architecture": "arm",
+    "bitness": "64",
+    "brands": [
+      {
+        "brand": "Chromium",
+        "version": "158"
+      },
+      {
+        "brand": "Not.A/Brand",
+        "version": "24"
+      },
+      {
+        "brand": "Google Chrome",
+        "version": "158"
+      }
+    ],
+    "mobile": false,
+    "platform": "macOS"
+  },
+  "visibilityState": "visible",
+  "webdriver": false,
+  "webgl": null,
+  "worker": {
+    "deviceMemory": 32,
+    "hardwareConcurrency": 18,
+    "language": "en-US",
+    "languages": [
+      "en-US",
+      "en"
+    ],
+    "platform": "MacIntel",
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+  }
+}

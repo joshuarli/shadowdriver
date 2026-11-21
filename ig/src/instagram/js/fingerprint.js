@@ -252,6 +252,7 @@
 
   return {
     userAgent: navigator.userAgent,
+    userAgentData: navigator.userAgentData ? { ...navigator.userAgentData.toJSON(), ...(await navigator.userAgentData.getHighEntropyValues(["architecture", "bitness"])) } : null,
     webdriver: navigator.webdriver,
     platform: navigator.platform,
     language: navigator.language,

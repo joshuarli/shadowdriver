@@ -66,3 +66,5 @@ set, is inherited by bctl.
 
 Python callers of `instagram.browser.browser_session` or `ensure_browser` may
 pass `backend="native"` to select the host profile; their default is bctl.
+
+`ig fingerprint` reports the selected backend and categorizes measured surfaces as expected, unsupported, intentionally altered, unexpectedly inconsistent, or not measured. Comparisons use the browser capture and backend rather than fixed screen, locale, or plugin values. A category is a diagnostic, not a fingerprint score; a failed or missing probe is not a pass. The raw capture may include request headers, so review it before sharing.

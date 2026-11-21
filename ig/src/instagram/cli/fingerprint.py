@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import platform
+import re
 import sys
 
 from instagram import bctl
@@ -11,148 +13,114 @@ _FINGERPRINT_JS = read_js("fingerprint.js")
 
 
 def _host_fingerprint() -> dict:
-    import platform
+    return {"system": platform.system(), "machine": platform.machine(), "release": platform.release()}
 
-    machine = platform.machine()
-    system = platform.system()
-    return {
-        "system": system,
-        "machine": machine,
-        "processor": platform.processor(),
-        "release": platform.release(),
-        "version": platform.version(),
-        "macosArm": system == "Darwin" and machine.lower() in {"arm64", "aarch64"},
-    }
+
+def _fingerprint_report(fp: dict, backend: str, host: dict) -> dict:
+    results = {}
+
+    def record(name, category, detail):
+        results[name] = {"category": category, "detail": detail}
+
+    def check(name, keys, predicate, detail):
+        if any(key not in fp or fp[key] is None for key in keys):
+            record(name, "not_measured", "required capture field missing")
+        else:
+            record(name, "expected" if predicate() else "unexpectedly_inconsistent", detail)
+
+    check("webdriver", ["webdriver"], lambda: fp["webdriver"] is False,
+          "navigator.webdriver should be false")
+    for prop in ("webdriver", "language", "languages", "platform", "hardwareConcurrency", "deviceMemory", "plugins", "mimeTypes"):
+        descriptor = fp.get("descriptors", {}).get(prop)
+        if not isinstance(descriptor, dict) or descriptor.get("getterNative") is None:
+            record("descriptor." + prop, "not_measured", "getter descriptor unavailable")
+        else:
+            record("descriptor." + prop, "expected" if descriptor["getterNative"] else "unexpectedly_inconsistent", "native getter")
+
+    system = "Linux" if backend == "bctl" else host.get("system")
+    def identity_matches():
+        ua, nav, ch = fp["userAgent"], fp["platform"], fp["userAgentData"]
+        expected = {"Linux": ("Linux", "Linux", "Linux"), "Darwin": ("Macintosh", "MacIntel", "macOS"), "Windows": ("Windows", "Win", "Windows")}.get(system)
+        version = re.search(r"(?:Chrome|Chromium)/(\d+)", ua)
+        brands = ch.get("brands", [])
+        chromium = [item.get("version") for item in brands if item.get("brand") == "Chromium"]
+        return bool(expected and expected[0] in ua and nav.startswith(expected[1]) and ch.get("platform") == expected[2] and version and version.group(1) in chromium)
+    check("identity", ["userAgent", "platform", "userAgentData"], identity_matches, f"UA, platform and UA-CH agree with {system}")
+    ch = fp.get("userAgentData")
+    arch = ch.get("architecture") if isinstance(ch, dict) else None
+    bits = ch.get("bitness") if isinstance(ch, dict) else None
+    machine = host.get("machine", "").lower()
+    expected_arch = "arm" if machine in {"arm64", "aarch64"} else "x86" if machine in {"x86_64", "amd64"} else None
+    if not arch or not bits or not expected_arch:
+        record("architecture", "not_measured", "UA-CH architecture or host architecture unavailable")
+    else:
+        record("architecture", "expected" if arch == expected_arch and bits == "64" else "unexpectedly_inconsistent", "UA-CH architecture agrees with backend host")
+    check("language", ["language", "languages"], lambda: bool(fp["languages"]) and fp["language"] == fp["languages"][0], "language is first navigator language")
+    check("geometry", ["inner", "outer", "screen", "devicePixelRatio"],
+          lambda: len(fp["inner"]) >= 2 and len(fp["outer"]) >= 2 and len(fp["screen"]) >= 2 and all(x > 0 for x in fp["inner"][:2] + fp["screen"][:2]) and all(a >= b for a, b in zip(fp["outer"][:2], fp["inner"][:2])) and fp["devicePixelRatio"] > 0,
+          "positive dimensions and outer window contains viewport")
+    check("automationGlobals", ["automationGlobals"], lambda: not fp["automationGlobals"], "automation globals absent")
+    check("visibility", ["hidden", "visibilityState"], lambda: fp["hidden"] is False and fp["visibilityState"] == "visible", "document is visible")
+    worker = fp.get("worker")
+    for key in ("userAgent", "platform", "language", "languages", "hardwareConcurrency", "deviceMemory", "maxTouchPoints"):
+        name = "worker." + key
+        if not isinstance(worker, dict) or worker.get("error") or key not in worker or key not in fp:
+            record(name, "not_measured", "page or worker value unavailable")
+        else:
+            record(name, "expected" if worker[key] == fp[key] else "unexpectedly_inconsistent", "worker agrees with page")
+    headers = fp.get("headers", {})
+    headers = headers.get("headers", {}) if isinstance(headers, dict) else {}
+    headers = {k.lower(): v for k, v in headers.items()} if isinstance(headers, dict) else {}
+    for key, field in (("user-agent", "userAgent"), ("accept-language", "languages")):
+        name = "headers." + key
+        if key not in headers or field not in fp or not fp[field]:
+            record(name, "not_measured", "request header or navigator value unavailable")
+        else:
+            actual = headers[key]
+            matches = actual == fp[field] if key == "user-agent" else [v.split(";", 1)[0].strip().lower() for v in actual.split(",")] == [v.lower() for v in fp[field]]
+            record(name, "expected" if matches else "unexpectedly_inconsistent", "request agrees with navigator")
+    for prop, cls in (("plugins", "[object PluginArray]"), ("mimeTypes", "[object MimeTypeArray]")):
+        check(prop + ".structure", [prop + "Class", prop + "Instance"],
+              lambda prop=prop, cls=cls: fp[prop + "Class"] == cls and fp[prop + "Instance"] is True,
+              "native array structure")
+    webgl = fp.get("webgl")
+    if not isinstance(webgl, dict):
+        record("webgl", "not_measured", "WebGL probe unavailable")
+    elif webgl.get("error") or not webgl.get("renderer"):
+        record("webgl", "unsupported", "WebGL renderer unavailable")
+    elif backend == "bctl":
+        renderer = webgl["renderer"].lower()
+        record("webgl", "expected" if "angle" in renderer and "swiftshader" in renderer else "unexpectedly_inconsistent", "Hydrogen uses ANGLE and SwiftShader")
+    else:
+        record("webgl", "expected", "renderer observed")
+    for key in ("canvas", "audio", "mediaDevices", "fonts", "plugins", "mimeTypes", "hardwareConcurrency", "deviceMemory", "maxTouchPoints", "notificationPermission", "timezone", "timezoneOffset"):
+        value = fp.get(key)
+        if key not in fp:
+            record(key, "not_measured", "capture field missing")
+        elif value is None or isinstance(value, dict) and value.get("error"):
+            record(key, "unsupported", "surface unavailable")
+        else:
+            record(key, "expected", "surface observed; no fixed fingerprint assumed")
+    return {"backend": backend, "host": host, "surfaces": results}
 
 
 def _fingerprint_warnings(fp: dict, host: dict | None = None) -> list[str]:
-    warnings = []
-    if host is not None and not host.get("macosArm"):
-        warnings.append("host is not macOS ARM; Mac laptop fingerprint is not a trusted baseline")
-    if fp.get("webdriver") is not None:
-        warnings.append("navigator.webdriver is exposed")
-    automation_globals = fp.get("automationGlobals") or []
-    if automation_globals:
-        warnings.append("automation globals are exposed")
-    if fp.get("hidden") is not False or fp.get("visibilityState") != "visible":
-        warnings.append("document visibility does not look foregrounded")
-    languages = fp.get("languages") or []
-    if fp.get("language") != "en-US" or languages[:2] != ["en-US", "en"]:
-        warnings.append("navigator language surface is unexpected")
-    if fp.get("platform") != "MacIntel":
-        warnings.append("navigator.platform is unexpected")
-    if (fp.get("hardwareConcurrency") or 0) < 2:
-        warnings.append("hardwareConcurrency is implausibly low")
-    elif host is not None and host.get("macosArm") and fp.get("hardwareConcurrency") not in {8, 10, 12, 14, 16, 20, 24}:
-        warnings.append("hardwareConcurrency is unusual for Apple Silicon")
-    device_memory = fp.get("deviceMemory")
-    if device_memory is not None and device_memory < 4:
-        warnings.append("deviceMemory is implausibly low for a Mac laptop")
-    if fp.get("maxTouchPoints") != 0:
-        warnings.append("maxTouchPoints is unexpected for desktop Chrome")
-    if "PDF Viewer" not in (fp.get("plugins") or []):
-        warnings.append("PDF plugin is missing")
-    if "application/pdf" not in (fp.get("mimeTypes") or []):
-        warnings.append("PDF mimeType is missing")
-    if fp.get("pluginsInstance") is False or fp.get("pluginsClass") not in (None, "[object PluginArray]"):
-        warnings.append("navigator.plugins does not look like a native PluginArray")
-    if fp.get("mimeTypesInstance") is False or fp.get("mimeTypesClass") not in (None, "[object MimeTypeArray]"):
-        warnings.append("navigator.mimeTypes does not look like a native MimeTypeArray")
-    if fp.get("notificationPermission") not in {"default", "prompt"}:
-        warnings.append("notification permission surface is unexpected")
-    inner = fp.get("inner") or []
-    outer = fp.get("outer") or []
-    screen = fp.get("screen") or []
-    if inner[:2] != [1920, 1080]:
-        warnings.append("viewport size is unexpected")
-    if len(outer) < 2 or outer[0] < inner[0] or outer[1] < inner[1]:
-        warnings.append("outer window size is smaller than viewport")
-    if len(screen) < 6 or screen[:2] != [1920, 1080] or screen[4:] != [24, 24]:
-        warnings.append("screen metrics are unexpected")
-    if fp.get("devicePixelRatio") != 1:
-        warnings.append("devicePixelRatio is unexpected")
-    descriptors = fp.get("descriptors") or {}
-    descriptor_props = (
-        "webdriver",
-        "language",
-        "languages",
-        "platform",
-        "hardwareConcurrency",
-        "deviceMemory",
-        "plugins",
-        "mimeTypes",
-    )
-    for prop in descriptor_props:
-        descriptor = descriptors.get(prop) or {}
-        if descriptor.get("getterNative") is False:
-            warnings.append(f"navigator.{prop} getter does not look native")
-    user_agent = fp.get("userAgent") or ""
-    if "Chrome/" not in user_agent:
-        warnings.append("userAgent does not look Chrome-family")
-    headers = fp.get("headers") or {}
-    request_headers = headers.get("headers") if isinstance(headers, dict) else None
-    if isinstance(request_headers, dict):
-        header_ua = request_headers.get("User-Agent")
-        header_language = request_headers.get("Accept-Language")
-        if header_ua and header_ua != user_agent:
-            warnings.append("request User-Agent does not match navigator.userAgent")
-        if header_language and not header_language.startswith("en-US"):
-            warnings.append("request Accept-Language does not match navigator.languages")
-    worker = fp.get("worker") or {}
-    if isinstance(worker, dict) and not worker.get("error"):
-        warnings.extend(
-            f"worker navigator.{key} does not match page context"
-            for key in ("userAgent", "platform", "language", "hardwareConcurrency")
-            if key in worker and key in fp and worker.get(key) != fp.get(key)
-        )
-        if worker.get("deviceMemory") is not None and worker.get("deviceMemory") != fp.get("deviceMemory"):
-            warnings.append("worker navigator.deviceMemory does not match page context")
-        if worker.get("maxTouchPoints") is not None and worker.get("maxTouchPoints") != fp.get("maxTouchPoints"):
-            warnings.append("worker navigator.maxTouchPoints does not match page context")
-        if worker.get("languages") is not None and worker.get("languages") != fp.get("languages"):
-            warnings.append("worker navigator.languages does not match page context")
-    elif isinstance(worker, dict) and worker.get("error"):
-        warnings.append("worker fingerprint probe failed")
-    if isinstance(fp.get("canvas"), dict) and fp["canvas"].get("error"):
-        warnings.append("canvas fingerprint probe failed")
-    if isinstance(fp.get("audio"), dict) and fp["audio"].get("error"):
-        warnings.append("audio fingerprint probe failed")
-    if isinstance(fp.get("mediaDevices"), dict) and fp["mediaDevices"].get("error"):
-        warnings.append("media device fingerprint probe failed")
-    elif host is not None and host.get("macosArm") and isinstance(fp.get("mediaDevices"), list):
-        device_kinds = {device.get("kind") for device in fp["mediaDevices"] if isinstance(device, dict)}
-        if "audioinput" not in device_kinds or "videoinput" not in device_kinds:
-            warnings.append("media devices do not look like a Mac laptop")
-    fonts = fp.get("fonts") or {}
-    measured_fonts = fonts.get("measured") if isinstance(fonts, dict) else None
-    base_fonts = fonts.get("base") if isinstance(fonts, dict) else None
-    if host is not None and host.get("macosArm") and isinstance(measured_fonts, dict) and isinstance(base_fonts, dict):
-        monospace_width = base_fonts.get("monospace")
-        mac_font_widths = [measured_fonts.get("-apple-system"), measured_fonts.get("Helvetica Neue")]
-        if monospace_width is not None and all(width == monospace_width for width in mac_font_widths):
-            warnings.append("Mac system font probes look absent")
-    webgl = fp.get("webgl")
-    if not isinstance(webgl, dict) or webgl.get("error") or not webgl.get("vendor") or not webgl.get("renderer"):
-        warnings.append("WebGL renderer surface is unavailable")
-    elif host is not None and host.get("macosArm"):
-        webgl_text = f"{webgl.get('vendor', '')} {webgl.get('renderer', '')}".lower()
-        if "apple" not in webgl_text:
-            warnings.append("WebGL renderer does not look Apple-backed on macOS ARM host")
-        if any(term in webgl_text for term in ("software", "swiftshader", "llvmpipe")):
-            warnings.append("WebGL renderer looks software-backed")
-    return warnings
+    report = _fingerprint_report(fp, "native" if host else "bctl", host or {})
+    return [f"{name}: {result['detail']}" for name, result in report["surfaces"].items() if result["category"] == "unexpectedly_inconsistent"]
 
 
-async def _fingerprint(*, live: bool = False, extensions: list[str] | None = None, ublock: bool = True) -> None:
+async def _fingerprint(*, live: bool = False, extensions: list[str] | None = None, ublock: bool = True, url: str = "https://example.com/") -> None:
     async with browser_session(headless=not live, extensions=extensions, ublock=ublock) as (_browser, tab):
         await tab.activate()
-        await tab.navigate("https://example.com/", wait="complete")
+        await tab.navigate(url, wait="complete")
         fingerprint = await tab.evaluate(_FINGERPRINT_JS)
         host = _host_fingerprint()
+        backend = bctl.backend.get().value
         fingerprint["host"] = host
-        fingerprint["mode"] = "headful" if live or bctl.backend.get() == bctl.Backend.BCTL else "headless"
+        fingerprint["backend"] = backend
+        fingerprint["mode"] = "headful" if live or backend == "bctl" else "headless"
+        fingerprint["report"] = _fingerprint_report(fingerprint, backend, host)
         print(json.dumps(fingerprint, indent=2, sort_keys=True))
-        for warning in _fingerprint_warnings(
-            fingerprint, host if bctl.backend.get() == bctl.Backend.NATIVE else None
-        ):
-            print(f"warning: {warning}", file=sys.stderr)
+        for name, result in fingerprint["report"]["surfaces"].items():
+            if result["category"] == "unexpectedly_inconsistent":
+                print(f"warning: {name}: {result['detail']}", file=sys.stderr)

@@ -1,0 +1,218 @@
+{
+  "bctl_sha256": "02a99fc918481a49650f803a1af7a6284aa6ec0215bcd77a7666163c2163faeb",
+  "capture": {
+    "inner": [
+      1920,
+      1080
+    ],
+    "outer": [
+      1280,
+      800
+    ],
+    "platform": "Linux x86_64",
+    "screen": [
+      1280,
+      800,
+      1280,
+      800,
+      24,
+      24
+    ],
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "userAgentData": {
+      "architecture": "arm",
+      "bitness": "64",
+      "brands": [
+        {
+          "brand": "Not:A-Brand",
+          "version": "8"
+        },
+        {
+          "brand": "Chromium",
+          "version": "156"
+        }
+      ],
+      "mobile": false,
+      "platform": "Linux"
+    },
+    "webdriver": false,
+    "webgl": {
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)",
+      "vendor": "Google Inc. (Google)"
+    }
+  },
+  "command": "cd ig && PATH=\"/Users/developer/repos/bctl/target/release:$PATH\" BCTL_HOME=\"$PWD/../.work/b\" TMPDIR=\"$PWD/../.work/tmp\" uv run --locked python -c 'import asyncio; from instagram.cli.fingerprint import _fingerprint; asyncio.run(_fingerprint(url=\"http://127.0.0.1:18747/\"))'",
+  "date": "2026-11-21",
+  "framebuffer": [
+    1280,
+    800
+  ],
+  "image_disk_sha256": "56ee115f4337cba54ae66e9955c06093f556d439864af980c41de521432e683b",
+  "note": "Headers redacted except User-Agent and Accept-Language; no account or cookies used. The controller attaches with stealth enabled.",
+  "report": {
+    "backend": "bctl",
+    "host": {
+      "machine": "arm64",
+      "release": "27.2.0",
+      "system": "Darwin"
+    },
+    "surfaces": {
+      "architecture": {
+        "category": "expected",
+        "detail": "UA-CH architecture agrees with backend host"
+      },
+      "audio": {
+        "category": "expected",
+        "detail": "surface observed; no fixed fingerprint assumed"
+      },
+      "automationGlobals": {
+        "category": "expected",
+        "detail": "automation globals absent"
+      },
+      "canvas": {
+        "category": "expected",
+        "detail": "surface observed; no fixed fingerprint assumed"
+      },
+      "descriptor.deviceMemory": {
+        "category": "expected",
+        "detail": "native getter"
+      },
+      "descriptor.hardwareConcurrency": {
+        "category": "expected",
+        "detail": "native getter"
+      },
+      "descriptor.language": {
+        "category": "expected",
+        "detail": "native getter"
+      },
+      "descriptor.languages": {
+        "category": "expected",
+        "detail": "native getter"
+      },
+      "descriptor.mimeTypes": {
+        "category": "expected",
+        "detail": "native getter"
+      },
+      "descriptor.platform": {
+        "category": "expected",
+        "detail": "native getter"
+      },
+      "descriptor.plugins": {
+        "category": "expected",
+        "detail": "native getter"
+      },
+      "descriptor.webdriver": {
+        "category": "expected",
+        "detail": "native getter"
+      },
+      "deviceMemory": {
+        "category": "expected",
+        "detail": "surface observed; no fixed fingerprint assumed"
+      },
+      "fonts": {
+        "category": "expected",
+        "detail": "surface observed; no fixed fingerprint assumed"
+      },
+      "geometry": {
+        "category": "unexpectedly_inconsistent",
+        "detail": "positive dimensions and outer window contains viewport"
+      },
+      "hardwareConcurrency": {
+        "category": "expected",
+        "detail": "surface observed; no fixed fingerprint assumed"
+      },
+      "headers.accept-language": {
+        "category": "expected",
+        "detail": "request agrees with navigator"
+      },
+      "headers.user-agent": {
+        "category": "expected",
+        "detail": "request agrees with navigator"
+      },
+      "identity": {
+        "category": "expected",
+        "detail": "UA, platform and UA-CH agree with Linux"
+      },
+      "language": {
+        "category": "expected",
+        "detail": "language is first navigator language"
+      },
+      "maxTouchPoints": {
+        "category": "expected",
+        "detail": "surface observed; no fixed fingerprint assumed"
+      },
+      "mediaDevices": {
+        "category": "expected",
+        "detail": "surface observed; no fixed fingerprint assumed"
+      },
+      "mimeTypes": {
+        "category": "expected",
+        "detail": "surface observed; no fixed fingerprint assumed"
+      },
+      "mimeTypes.structure": {
+        "category": "expected",
+        "detail": "native array structure"
+      },
+      "notificationPermission": {
+        "category": "expected",
+        "detail": "surface observed; no fixed fingerprint assumed"
+      },
+      "plugins": {
+        "category": "expected",
+        "detail": "surface observed; no fixed fingerprint assumed"
+      },
+      "plugins.structure": {
+        "category": "expected",
+        "detail": "native array structure"
+      },
+      "timezone": {
+        "category": "expected",
+        "detail": "surface observed; no fixed fingerprint assumed"
+      },
+      "timezoneOffset": {
+        "category": "expected",
+        "detail": "surface observed; no fixed fingerprint assumed"
+      },
+      "visibility": {
+        "category": "expected",
+        "detail": "document is visible"
+      },
+      "webdriver": {
+        "category": "expected",
+        "detail": "navigator.webdriver should be false"
+      },
+      "webgl": {
+        "category": "expected",
+        "detail": "Hydrogen uses ANGLE and SwiftShader"
+      },
+      "worker.deviceMemory": {
+        "category": "expected",
+        "detail": "worker agrees with page"
+      },
+      "worker.hardwareConcurrency": {
+        "category": "expected",
+        "detail": "worker agrees with page"
+      },
+      "worker.language": {
+        "category": "expected",
+        "detail": "worker agrees with page"
+      },
+      "worker.languages": {
+        "category": "expected",
+        "detail": "worker agrees with page"
+      },
+      "worker.maxTouchPoints": {
+        "category": "not_measured",
+        "detail": "page or worker value unavailable"
+      },
+      "worker.platform": {
+        "category": "expected",
+        "detail": "worker agrees with page"
+      },
+      "worker.userAgent": {
+        "category": "expected",
+        "detail": "worker agrees with page"
+      }
+    }
+  }
+}
