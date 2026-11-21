@@ -1,4 +1,5 @@
 use std::ffi::OsStr;
+use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrowserBackend {
@@ -6,9 +7,26 @@ pub enum BrowserBackend {
     Native,
 }
 
+impl BrowserBackend {
+    /// Resolves an unspecified backend: native when a binary path or `SHADOWDRIVER_CHROMIUM_BINARY` is supplied, bctl otherwise.
+    pub fn resolve(selected: Option<BrowserBackend>, binary: Option<&Path>) -> BrowserBackend {
+        select_backend(selected, binary, environment_binary().as_deref())
+    }
+
+    pub fn parse(name: &str) -> Option<BrowserBackend> {
+        match name {
+            "bctl" => Some(BrowserBackend::Bctl),
+            "native" => Some(BrowserBackend::Native),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) const RENDERER_PROCESS_LIMIT_ENV: &str = "SHADOWDRIVER_RENDERER_PROCESS_LIMIT";
+
 pub(crate) fn select_backend(
     selected: Option<BrowserBackend>,
-    binary: Option<&std::path::Path>,
+    binary: Option<&Path>,
     environment_binary: Option<&OsStr>,
 ) -> BrowserBackend {
     selected.unwrap_or_else(|| {
@@ -22,24 +40,33 @@ pub(crate) fn select_backend(
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::Path;
+pub(crate) fn environment_binary() -> Option<std::ffi::OsString> {
+    std::env::var_os("SHADOWDRIVER_CHROMIUM_BINARY").filter(|value| !value.is_empty())
+}
 
-    #[test]
-    fn selection_respects_explicit_backend_and_binary() {
-        assert_eq!(select_backend(None, None, None), BrowserBackend::Bctl);
-        assert_eq!(select_backend(None, Some(Path::new("/chromium")), None), BrowserBackend::Native);
-        assert_eq!(select_backend(None, None, Some(OsStr::new("/chromium"))), BrowserBackend::Native);
-        assert_eq!(select_backend(None, None, Some(OsStr::new(""))), BrowserBackend::Bctl);
-        assert_eq!(select_backend(Some(BrowserBackend::Bctl), Some(Path::new("/chromium")), None), BrowserBackend::Bctl);
-        assert_eq!(select_backend(Some(BrowserBackend::Native), None, None), BrowserBackend::Native);
-    }
+pub(crate) fn renderer_process_limit_set() -> bool {
+    std::env::var_os(RENDERER_PROCESS_LIMIT_ENV).is_some_and(|value| !value.is_empty())
 }
 
 pub(crate) fn host_file_url(url: &str) -> bool {
-    url.to_ascii_lowercase().starts_with("file:")
+    url.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
+}
+
+pub(crate) const FILE_URL_ERROR: &str = "bctl cannot access host file URLs; set SHADOWDRIVER_CHROMIUM_BINARY or select the native backend";
+
+/// Names every host-only option that was requested, or `None` when bctl can serve the request.
+pub(crate) fn unsupported_options(requested: &[(&str, bool)]) -> Option<String> {
+    let names: Vec<&str> = requested
+        .iter()
+        .filter_map(|(name, set)| set.then_some(*name))
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "bctl cannot use {}; set SHADOWDRIVER_CHROMIUM_BINARY or select the native backend",
+        names.join(", ")
+    ))
 }
 
 pub(crate) struct BctlSession {
@@ -50,10 +77,17 @@ impl BctlSession {
     pub(crate) fn start(headless: bool) -> Result<(Self, String), String> {
         let name = format!("shadowdriver-{}-{:016x}", std::process::id(), fastrand::u64(..));
         let session = Self { name };
-        session.command(&["up", &session.name, "--profile", &session.name,
+        session.run(&[
+            "up",
+            &session.name,
+            "--profile",
+            &session.name,
             if headless { "--headless" } else { "--headed" },
-            "--allow-private", "127.0.0.1/32", "--json"])?;
-        let output = session.command(&["cdp-url", &session.name, "--json"])?;
+            "--allow-private",
+            "127.0.0.1/32",
+            "--json",
+        ])?;
+        let output = session.run(&["cdp-url", &session.name, "--json"])?;
         let value = miniserde::json::from_str::<miniserde::json::Value>(&output)
             .map_err(|_| "bctl cdp-url returned invalid JSON".to_string())?;
         let url = match value {
@@ -66,9 +100,11 @@ impl BctlSession {
         Ok((session, url))
     }
 
-    fn command(&self, args: &[&str]) -> Result<String, String> {
-        let output = std::process::Command::new("bctl").args(args).output()
-            .map_err(|error| format!("cannot run bctl: {error}; run make setup"))?;
+    fn run(&self, args: &[&str]) -> Result<String, String> {
+        let output = std::process::Command::new("bctl")
+            .args(args)
+            .output()
+            .map_err(|error| format!("cannot run bctl: {error}; run make setup, or set SHADOWDRIVER_CHROMIUM_BINARY to use native Chromium"))?;
         if !output.status.success() {
             let detail = if output.stderr.is_empty() { &output.stdout } else { &output.stderr };
             return Err(format!("bctl {} failed: {}", args[0], String::from_utf8_lossy(detail)));
@@ -79,50 +115,72 @@ impl BctlSession {
 
 impl Drop for BctlSession {
     fn drop(&mut self) {
-        match self.command(&["down", &self.name, "--json"]) {
-            Ok(_) => if let Err(error) = self.command(&["rm", &self.name, "--json"]) {
-                tracing::error!(%error, "failed to remove bctl session");
-            },
+        match self.run(&["down", &self.name, "--json"]) {
+            Ok(_) => {
+                if let Err(error) = self.run(&["rm", &self.name, "--json"]) {
+                    tracing::error!(%error, "failed to remove bctl session");
+                }
+            }
             Err(error) => tracing::error!(%error, "failed to stop bctl session"),
         }
     }
 }
 
 #[cfg(test)]
-mod option_tests {
+mod tests {
+    use super::*;
     use crate::{ChromiumSessionOptions, CrawlerSession, NativeCompatibilityMode};
     use std::path::PathBuf;
 
     #[test]
-    fn host_file_urls_are_detected() {
-        assert!(super::host_file_url("FILE:///host/path"));
-        assert!(!super::host_file_url("https://example.com/"));
+    fn selection_respects_explicit_backend_and_binary() {
+        assert_eq!(select_backend(None, None, None), BrowserBackend::Bctl);
+        assert_eq!(select_backend(None, Some(Path::new("/chromium")), None), BrowserBackend::Native);
+        assert_eq!(select_backend(None, None, Some(OsStr::new("/chromium"))), BrowserBackend::Native);
+        assert_eq!(select_backend(None, None, Some(OsStr::new(""))), BrowserBackend::Bctl);
+        assert_eq!(select_backend(Some(BrowserBackend::Bctl), Some(Path::new("/chromium")), None), BrowserBackend::Bctl);
+        assert_eq!(select_backend(Some(BrowserBackend::Native), None, None), BrowserBackend::Native);
     }
 
     #[test]
-    fn bctl_rejects_native_options_before_start() {
-        let mut cases = Vec::new();
+    fn host_file_urls_are_detected() {
+        assert!(host_file_url("FILE:///host/path"));
+        assert!(!host_file_url("https://example.com/"));
+        assert!(!host_file_url("fil"));
+    }
+
+    #[test]
+    fn unsupported_options_name_each_requested_option() {
+        assert_eq!(unsupported_options(&[("a", false), ("b", false)]), None);
+        let message = unsupported_options(&[("a", true), ("b", false), ("c", true)]).unwrap();
+        assert!(message.contains("a, c") && message.contains("SHADOWDRIVER_CHROMIUM_BINARY"));
+    }
+
+    #[test]
+    fn crawler_session_rejects_host_options_on_bctl_before_start() {
+        let mut cases: Vec<(&str, ChromiumSessionOptions)> = Vec::new();
         let mut binary = ChromiumSessionOptions::bctl();
         binary.binary = PathBuf::from("/host/chromium");
-        cases.push(binary);
+        cases.push(("a host binary", binary));
         let mut profile = ChromiumSessionOptions::bctl();
         profile.profile_dir = PathBuf::from("/host/profile");
-        cases.push(profile);
+        cases.push(("a host profile directory", profile));
         let mut extensions = ChromiumSessionOptions::bctl();
         extensions.extensions.push(PathBuf::from("/host/extension"));
-        cases.push(extensions);
+        cases.push(("host extensions", extensions));
         let mut sandbox = ChromiumSessionOptions::bctl();
         sandbox.no_sandbox = true;
-        cases.push(sandbox);
+        cases.push(("no_sandbox", sandbox));
         let mut compatibility = ChromiumSessionOptions::bctl();
         compatibility.native_compatibility = NativeCompatibilityMode::Enabled;
-        cases.push(compatibility);
-        for options in cases {
+        cases.push(("native_compatibility", compatibility));
+        for (name, options) in cases {
             let error = match async_io::block_on(CrawlerSession::ensure_chromium(options)) {
-                Ok(_) => panic!("native option was accepted"),
-                Err(error) => error,
+                Ok(_) => panic!("{name} was accepted on bctl"),
+                Err(error) => error.to_string(),
             };
-            assert!(error.to_string().contains("SHADOWDRIVER_CHROMIUM_BINARY"));
+            assert!(error.contains(name), "{error}");
+            assert!(error.contains("SHADOWDRIVER_CHROMIUM_BINARY"), "{error}");
         }
     }
 }

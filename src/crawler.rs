@@ -44,7 +44,7 @@ pub struct ChromiumSessionOptions {
 
 impl Default for ChromiumSessionOptions {
     fn default() -> Self {
-        if std::env::var_os("SHADOWDRIVER_CHROMIUM_BINARY").is_some_and(|value| !value.is_empty()) {
+        if crate::backend::environment_binary().is_some() {
             Self::native()
         } else {
             Self::bctl()
@@ -382,18 +382,32 @@ impl CrawlerSession {
         }
         if opts.control_url.is_none() && opts.backend == crate::BrowserBackend::Native {
             let defaults = ChromiumSessionOptions::native();
-            if opts.binary.as_os_str().is_empty() { opts.binary = defaults.binary; }
-            if opts.profile_dir.as_os_str().is_empty() { opts.profile_dir = defaults.profile_dir; }
+            if opts.binary.as_os_str().is_empty() {
+                opts.binary = defaults.binary;
+            }
+            if opts.profile_dir.as_os_str().is_empty() {
+                opts.profile_dir = defaults.profile_dir;
+            }
         }
         let mut owned_bctl = None;
         if opts.control_url.is_none() && opts.backend == crate::BrowserBackend::Bctl {
-            if !opts.binary.as_os_str().is_empty() || !opts.extensions.is_empty() || !opts.profile_dir.as_os_str().is_empty() || opts.no_sandbox || std::env::var_os("SHADOWDRIVER_RENDERER_PROCESS_LIMIT").is_some_and(|value| !value.is_empty()) || opts.native_compatibility != crate::NativeCompatibilityMode::Disabled {
-                return Err(CrawlerError::backend(BackendErrorKind::Startup,
-                    "bctl cannot use host binaries, profiles, extensions, no_sandbox, SHADOWDRIVER_RENDERER_PROCESS_LIMIT, or native compatibility flags; set SHADOWDRIVER_CHROMIUM_BINARY or select the native backend"));
+            if let Some(message) = crate::backend::unsupported_options(&[
+                ("a host binary", !opts.binary.as_os_str().is_empty()),
+                ("a host profile directory", !opts.profile_dir.as_os_str().is_empty()),
+                ("host extensions", !opts.extensions.is_empty()),
+                ("no_sandbox", opts.no_sandbox),
+                (crate::backend::RENDERER_PROCESS_LIMIT_ENV, crate::backend::renderer_process_limit_set()),
+                (
+                    "native_compatibility",
+                    opts.native_compatibility != crate::NativeCompatibilityMode::Disabled,
+                ),
+            ]) {
+                return Err(CrawlerError::backend(BackendErrorKind::Startup, message));
             }
             let headless = opts.headless;
             let (session, url) = rt::spawn_blocking(move || crate::backend::BctlSession::start(headless))
-                .await.map_err(|_| CrawlerError::backend(BackendErrorKind::Startup, "bctl startup task failed"))?
+                .await
+                .map_err(|_| CrawlerError::backend(BackendErrorKind::Startup, "bctl startup task failed"))?
                 .map_err(|error| CrawlerError::backend(BackendErrorKind::Startup, error))?;
             owned_bctl = Some(session);
             opts.control_url = Some(url);
@@ -737,7 +751,7 @@ impl CrawlerTab {
         timeout: Duration,
     ) -> Result<(), CrawlerError> {
         if crate::backend::host_file_url(url) && self.session.inner.bctl.lock().unwrap().is_some() {
-            return Err(CrawlerError::backend(BackendErrorKind::Startup, "bctl cannot access host file URLs; set SHADOWDRIVER_CHROMIUM_BINARY or select the native backend"));
+            return Err(CrawlerError::backend(BackendErrorKind::Startup, crate::backend::FILE_URL_ERROR));
         }
         let navigation = page::methods::Navigate::new(url)
             .send(&self.session.inner.conn.session(&self.context))
@@ -933,7 +947,7 @@ impl CrawlerTab {
 
     pub async fn fetch_bytes(&self, url: &str) -> Result<Vec<u8>, CrawlerError> {
         if crate::backend::host_file_url(url) && self.session.inner.bctl.lock().unwrap().is_some() {
-            return Err(CrawlerError::backend(BackendErrorKind::Startup, "bctl cannot access host file URLs; set SHADOWDRIVER_CHROMIUM_BINARY or select the native backend"));
+            return Err(CrawlerError::backend(BackendErrorKind::Startup, crate::backend::FILE_URL_ERROR));
         }
         let js = fetch_bytes_js(url);
         let value = self.evaluate(&js).await?;

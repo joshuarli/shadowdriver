@@ -754,6 +754,7 @@ async fn lock_async_named<'a, T>(
 
 #[derive(Debug, Clone)]
 pub struct Options {
+    pub backend: Option<crate::BrowserBackend>,
     pub common: BrowserCommonOptions,
     pub binary: PathBuf,
     pub profile_dir: PathBuf,
@@ -1226,15 +1227,32 @@ impl Pool {
             ));
         }
         let mut owned_bctl = None;
-        if opts.control_url.is_none() && opts.startup_environment.is_none()
-            && crate::backend::select_backend(None, Some(&opts.binary), std::env::var_os("SHADOWDRIVER_CHROMIUM_BINARY").as_deref()) == crate::BrowserBackend::Bctl
-        {
-            if !opts.extensions.is_empty() || !opts.profile_dir.as_os_str().is_empty() || opts.common.http_only || std::env::var_os("SHADOWDRIVER_RENDERER_PROCESS_LIMIT").is_some_and(|value| !value.is_empty()) || opts.common.native_compatibility != crate::NativeCompatibilityMode::Disabled {
-                return Err("bctl cannot use host profiles, extensions, http_only, SHADOWDRIVER_RENDERER_PROCESS_LIMIT, or native compatibility flags; set SHADOWDRIVER_CHROMIUM_BINARY or specify a native binary".into());
+        let backend = crate::BrowserBackend::resolve(
+            opts.backend.or(opts
+                .startup_environment
+                .is_some()
+                .then_some(crate::BrowserBackend::Native)),
+            Some(&opts.binary),
+        );
+        if opts.control_url.is_none() && backend == crate::BrowserBackend::Bctl {
+            if let Some(message) = crate::backend::unsupported_options(&[
+                ("a host binary", !opts.binary.as_os_str().is_empty()),
+                ("a host startup environment", opts.startup_environment.is_some()),
+                ("a host profile directory", !opts.profile_dir.as_os_str().is_empty()),
+                ("host extensions", !opts.extensions.is_empty()),
+                ("http_only", opts.common.http_only),
+                (crate::backend::RENDERER_PROCESS_LIMIT_ENV, crate::backend::renderer_process_limit_set()),
+                (
+                    "native_compatibility",
+                    opts.common.native_compatibility != crate::NativeCompatibilityMode::Disabled,
+                ),
+            ]) {
+                return Err(message);
             }
             let headless = opts.common.headless;
             let (session, url) = rt::spawn_blocking(move || crate::backend::BctlSession::start(headless))
-                .await.map_err(|_| "bctl startup task failed".to_string())??;
+                .await
+                .map_err(|_| "bctl startup task failed".to_string())??;
             owned_bctl = Some(session);
             opts.control_url = Some(url);
         }
@@ -1386,7 +1404,7 @@ impl Pool {
     pub async fn render_with(&self, request: RenderRequest) -> Result<RenderResult, RenderFailure> {
         if crate::backend::host_file_url(&request.url) && self.bctl.lock().unwrap().is_some() {
             return Err(RenderFailure {
-                error: BrowserError::Backend { backend: "bctl", message: "bctl cannot access host file URLs; set SHADOWDRIVER_CHROMIUM_BINARY or specify a native binary".into() },
+                error: BrowserError::Backend { backend: "bctl", message: crate::backend::FILE_URL_ERROR.into() },
                 browser_generation: None,
                 diagnostics: RenderDiagnostics::default(),
             });
@@ -6252,6 +6270,7 @@ mod tests {
         Pool {
             bctl: Mutex::new(None),
             opts: Options {
+                backend: None,
                 common: BrowserCommonOptions {
                     instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,
                     native_compatibility: crate::NativeCompatibilityMode::Disabled,
@@ -7312,6 +7331,7 @@ mod tests {
     #[test]
     fn test_user_agent_is_threaded_through_options() {
         let opts = Options {
+            backend: None,
             common: BrowserCommonOptions {
                 instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,
                 native_compatibility: crate::NativeCompatibilityMode::Disabled,
@@ -7349,6 +7369,71 @@ mod tests {
         // after the Options is moved into the Pool.
         let cloned = opts.clone();
         assert_eq!(cloned.user_agent, "test-ua/1.0");
+    }
+
+    fn bctl_pool_options() -> Options {
+        Options {
+            backend: Some(crate::BrowserBackend::Bctl),
+            common: BrowserCommonOptions {
+                instrumentation: crate::BrowserInstrumentation::InstrumentedCapture,
+                native_compatibility: crate::NativeCompatibilityMode::Disabled,
+                identity_mode: crate::BrowserIdentityMode::Emulated,
+                headless: true,
+                workers: 1,
+                settle: Duration::from_secs(1),
+                render_timeout: Duration::from_secs(30),
+                scroll: false,
+                locale: "en-US".to_string(),
+                timezone_id: "America/Los_Angeles".to_string(),
+                load_deferred_before_frames: true,
+                document_start_hooks: Vec::new(),
+                pre_capture_hooks: Vec::new(),
+                http_only: false,
+                collect_assets: true,
+                body_concurrency_per_tab: 2,
+                ignored_target_url_prefixes: Vec::new(),
+                tab_jitter: Duration::ZERO,
+                visual_stability: crate::VisualStabilityMode::LayoutOnly,
+                visual_stability_tolerance_bytes: 0,
+            },
+            binary: PathBuf::new(),
+            profile_dir: PathBuf::new(),
+            control_url: None,
+            fresh_browser: true,
+            extensions: Vec::new(),
+            stealth: true,
+            debug_trace_dir: None,
+            user_agent: "test-ua/1.0".to_string(),
+            startup_environment: None,
+        }
+    }
+
+    #[test]
+    fn pool_rejects_host_options_on_bctl_before_start() {
+        let mut cases: Vec<(&str, Options)> = Vec::new();
+        let mut binary = bctl_pool_options();
+        binary.binary = PathBuf::from("/host/chromium");
+        cases.push(("a host binary", binary));
+        let mut profile = bctl_pool_options();
+        profile.profile_dir = PathBuf::from("/host/profile");
+        cases.push(("a host profile directory", profile));
+        let mut extensions = bctl_pool_options();
+        extensions.extensions.push(PathBuf::from("/host/extension"));
+        cases.push(("host extensions", extensions));
+        let mut http_only = bctl_pool_options();
+        http_only.common.http_only = true;
+        cases.push(("http_only", http_only));
+        let mut compatibility = bctl_pool_options();
+        compatibility.common.native_compatibility = crate::NativeCompatibilityMode::Enabled;
+        cases.push(("native_compatibility", compatibility));
+        for (name, options) in cases {
+            let error = match async_io::block_on(Pool::new(options)) {
+                Ok(_) => panic!("{name} was accepted on bctl"),
+                Err(error) => error,
+            };
+            assert!(error.contains(name), "{error}");
+            assert!(error.contains("SHADOWDRIVER_CHROMIUM_BINARY"), "{error}");
+        }
     }
 
     #[test]

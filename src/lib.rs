@@ -490,6 +490,8 @@ pub struct BrowserOptions {
 
 #[derive(Debug, Clone)]
 pub struct ChromiumBackendOptions {
+    /// `None` selects native Chromium when `binary` or `SHADOWDRIVER_CHROMIUM_BINARY` is set and bctl otherwise.
+    pub backend: Option<BrowserBackend>,
     pub binary: PathBuf,
     pub profile_dir: PathBuf,
     pub control_url: Option<String>,
@@ -971,6 +973,7 @@ pub struct Pool {
 impl Pool {
     pub async fn new(opts: BrowserOptions) -> Result<Self, BrowserError> {
         let opts = chromium::Options {
+            backend: opts.backend.backend,
             common: opts.common,
             binary: opts.backend.binary,
             profile_dir: opts.backend.profile_dir,
