@@ -712,12 +712,12 @@ def test_print_verification_reports_pages_and_the_summary(capsys: pytest.Capture
     assert capsys.readouterr().out == (
         "index.html\n"
         "PASS\n"
-        "text                 exact\n"
-        "text similarity      1.000\n"
-        "elements             10 -> 10\n"
-        "images loaded        1 -> 1\n"
-        "stylesheets          1 -> 1\n"
-        "document height      100 -> 100\n"
+        "text                 exact (diagnostic)\n"
+        "text similarity      1.000 (diagnostic)\n"
+        "elements             10 -> 10 (diagnostic)\n"
+        "images loaded        1 -> 1 (diagnostic)\n"
+        "stylesheets          1 -> 1 (diagnostic)\n"
+        "document height      100 -> 100 (diagnostic)\n"
         "\n"
         "about/index.html\n"
         "FAIL\n"
@@ -726,6 +726,8 @@ def test_print_verification_reports_pages_and_the_summary(capsys: pytest.Capture
         f"local resource       {ORIGIN}/missing.css (HTTP 404)\n"
         "\n"
         "Verification: 2 checked, 1 passed, 1 failed\n"
+        f"Replay checks: {verify.REPLAY_CHECKS}\n"
+        f"Not checked: {verify.REPLAY_NOT_CHECKED}\n"
     )
 
 
@@ -1191,3 +1193,126 @@ async def test_replay_survives_the_document_navigating_during_a_render_step(
     assert result.failure_reason in ("", None), result.failure_reason
     assert result.failure_kind is None
     assert result.replay is not None
+
+
+# ---------------------------------------------------------------------------
+# What a replay pass does and does not conclude (SHD-38)
+# ---------------------------------------------------------------------------
+
+
+def _fingerprint_with(base: verify.PageFingerprint, **changes: Any) -> verify.PageFingerprint:
+    fields = {name: getattr(base, name) for name in verify.PageFingerprint.__dataclass_fields__}
+    fields.update(changes)
+    return verify.PageFingerprint(**fields)
+
+
+def test_a_pass_says_nothing_about_layout_text_equality_or_media() -> None:
+    source = fingerprint(1_000)
+    replay = _fingerprint_with(
+        source,
+        visible_text_sha256="different",
+        visible_text_simhash=0xFFFF_FFFF,
+        visible_text_bytes=600,
+        element_count=3,
+        loaded_image_count=0,
+        stylesheet_count=0,
+        document_height=10,
+    )
+
+    assert verify.classify_replay(source, replay, [], []) == (None, "")
+    assert verify.simhash_similarity(source.visible_text_simhash, replay.visible_text_simhash) < 0.6
+
+
+def test_only_failed_mirror_local_stylesheets_and_images_are_graded() -> None:
+    failed = [
+        observation(f"{ORIGIN}/font.woff2", "Font", 404),
+        observation(f"{ORIGIN}/font-blocked.woff2", "Font", failed=True, failure_reason="net::ERR_FAILED"),
+        observation(f"{ORIGIN}/app.js", "Script", 500),
+        observation(f"{ORIGIN}/clip.mp4", "Media", 404),
+        observation(f"{ORIGIN}/api", "Fetch", 500),
+        observation(f"{ORIGIN}/other.html", "Document", 404),
+        observation(f"{ORIGIN}/app.css", "Stylesheet", 404),
+        observation(f"{ORIGIN}/logo.png", "Image", failed=True, failure_reason="net::ERR_FAILED"),
+    ]
+
+    assert verify.local_resource_failures(ORIGIN, failed) == [
+        f"{ORIGIN}/app.css (HTTP 404)",
+        f"{ORIGIN}/logo.png (net::ERR_FAILED)",
+    ]
+
+
+_LAYOUT_PAGE = (
+    '<!doctype html><html><head><link rel="stylesheet" href="/layout.css"></head><body><main>'
+    '<h1>Replay layout fixture</h1><div class="column"><p>This page has enough stable local text'
+    " for the visible-text comparison to be meaningful, and its look comes from one stylesheet."
+    " Nothing on it is interactive and nothing leaves the mirror.</p></div></main></body></html>"
+)
+_LAYOUT_CSS = ".column { height: 3000px; background: #eee; } h1 { font-size: 48px; }"
+_FONT_PAGE = (
+    "<!doctype html><html><head><style>"
+    '@font-face { font-family: "Fixture"; src: url("/missing.woff2") format("woff2"); }'
+    'body { font-family: "Fixture", serif; }</style></head><body><main><h1>Replay font fixture</h1>'
+    "<p>This page has enough stable local text for the visible-text comparison to be meaningful,"
+    " and it asks for a web font the mirror does not hold. Nothing else leaves the mirror.</p>"
+    "</main></body></html>"
+)
+
+
+async def _replay_observations(root: Path, tmp_path: Path) -> tuple[Any, list[Any]]:
+    """Replay ``index.html`` once, returning the page's fingerprint and every
+    network observation, exactly as :func:`verify.replay_page` renders it."""
+    pool = await shadowdriver.Pool.create(
+        await verify.verification_browser_options(tmp_path / "observe-profile")
+    )
+    try:
+        with verify.MirrorServer.start(root) as server:
+            policy = pool.default_render_policy()
+            policy.collect_assets = False
+            policy.hooks = [*policy.hooks, verify.neutralize_remote_navigation_hook()]
+            policy.network_access = verify._loopback_only_network_access(server.origin)
+            render = await pool.render(verify.replay_url(server.origin, "index.html"), policy=policy)
+        return render.diagnostics.fingerprint, list(render.diagnostics.network_observations)
+    finally:
+        await pool.terminate()
+
+
+@pytest.mark.browser
+async def test_replay_passes_a_page_whose_web_font_was_lost(tmp_path: Path) -> None:
+    root = tmp_path / "mirror"
+    seed_replay_fixture(root, _FONT_PAGE, fingerprint(0))
+
+    _, observations = await _replay_observations(root, tmp_path)
+    report = await verify.verify(root, None)
+
+    fonts = [item for item in observations if item.resource_type == "Font"]
+    assert fonts
+    assert all(item.failed or (item.status or 0) >= 400 for item in fonts), "the font really was lost"
+    page = report.pages[0]
+    assert page.failure_kind is None, "fonts are not graded, so the page passes"
+    assert page.local_resource_failures == []
+
+
+@pytest.mark.browser
+async def test_replay_passes_a_page_whose_layout_rules_were_lost_but_not_one_missing_its_stylesheet(
+    tmp_path: Path,
+) -> None:
+    source_root = tmp_path / "source"
+    seed_replay_fixture(source_root, _LAYOUT_PAGE, fingerprint(0))
+    (source_root / "layout.css").write_text(_LAYOUT_CSS, encoding="utf-8")
+    source_fingerprint, _ = await _replay_observations(source_root, tmp_path)
+    assert source_fingerprint.document_height > 3000
+
+    lost_root = tmp_path / "lost-rules"
+    seed_visited_page(lost_root, _LAYOUT_PAGE, source_fingerprint)
+    (lost_root / "layout.css").write_text("/* every rule was lost */", encoding="utf-8")
+    absent_root = tmp_path / "absent-stylesheet"
+    seed_visited_page(absent_root, _LAYOUT_PAGE, source_fingerprint)
+
+    lost = (await verify.verify(lost_root, None)).pages[0]
+    absent = (await verify.verify(absent_root, None)).pages[0]
+
+    assert lost.text_exact is True
+    assert lost.replay is not None
+    assert lost.replay.document_height < source_fingerprint.document_height // 2
+    assert lost.failure_kind is None, "a stylesheet that loads passes even with its layout gone"
+    assert absent.failure_kind is verify.VerificationFailureKind.LOCAL_RESOURCE

@@ -37,6 +37,7 @@ from pathlib import Path
 from grab import required, whitespace
 from grab.required import RequiredResourcesSummary
 from grab.seen import load_omitted_bodies
+from grab.verify import REPLAY_CHECKS, REPLAY_NOT_CHECKED
 
 __all__ = [
     "ChromiumLogSummary",
@@ -1104,6 +1105,8 @@ def print_status(report: StatusReport) -> None:
             f" {verification.pages_passed} passed, {verification.pages_failed} failed,"
             f" {verification.external_request_failures} external dependency failure{suffix}"
         )
+        print(f"Verification replay checks: {REPLAY_CHECKS}")
+        print(f"Verification does not check: {REPLAY_NOT_CHECKED}")
         if verification.browser_generation is not None:
             product = f" ({verification.browser_product})" if verification.browser_product else ""
             print(f"Verification browser: generation {verification.browser_generation}{product}")
