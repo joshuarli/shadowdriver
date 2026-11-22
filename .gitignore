@@ -10,3 +10,9 @@ node_modules/
 # files. Recovery artifacts (`.shadowdriver-cdp-stage-*` / `-backup-*`) are
 # deliberately not ignored: they mean an interrupted publication.
 .shadowdriver-cdp-codegen.lock
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.tox/
+.venv/
+__pycache__/
