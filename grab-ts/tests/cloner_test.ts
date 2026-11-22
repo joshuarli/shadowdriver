@@ -1006,24 +1006,32 @@ test("Cloner requeues exhausted assets only when retry_failed is enabled", async
   } finally { await server.close(); await node_remove(root, { recursive: true }); }
 });
 
-test("Cloner reports malformed durable queue URLs after draining pending rows", async () => {
+test("Cloner reports malformed durable queue URLs without replaying or deleting pending rows", async () => {
   const root = await node_make_temp_dir({ prefix: "grab-invalid-queue-url-" });
-  const browser: CrawlBrowser = { render: (url) => Promise.resolve(capture(url, "<html><body>seed</body></html>")) };
+  const rendered: string[] = [];
+  const browser: CrawlBrowser = { render: (url) => {
+    rendered.push(url);
+    return Promise.resolve(capture(url, "<html><body>seed</body></html>"));
+  } };
   try {
     await new Cloner("https://example.com/", { out_dir: root, follow_sitemap: false }, browser).run();
+    equal(rendered, ["https://example.com/"]);
+    rendered.length = 0;
     const db = new DatabaseSync(`${root}/_grab/state.db`);
     db.prepare("INSERT INTO pages(key,url,status) VALUES('bad-page-key','not a URL','seen')").run();
     db.prepare("INSERT INTO assets(key,url,status) VALUES('bad-asset-key','not an absolute URL','seen')").run();
     db.close();
 
     const result = await new Cloner("https://example.com/", { out_dir: root, follow_sitemap: false }, browser).run();
-    assert(result.failures.some((failure) => failure.includes("invalid durable pending page URL")));
-    assert(result.failures.some((failure) => failure.includes("invalid durable pending asset URL")));
+    equal(rendered, []);
+    equal(result.failures.length, 2);
+    assert(result.failures.some((failure) => failure.includes('invalid durable pending page URL "bad-page-key"')));
+    assert(result.failures.some((failure) => failure.includes('invalid durable pending asset URL "bad-asset-key"')));
 
     const check = new DatabaseSync(`${root}/_grab/state.db`, { readOnly: true });
     try {
-      equal(check.prepare("SELECT status FROM pages WHERE key='bad-page-key'").get(), undefined);
-      equal(check.prepare("SELECT status FROM assets WHERE key='bad-asset-key'").get(), undefined);
+      equal(check.prepare("SELECT url,status FROM pages WHERE key='bad-page-key'").get(), { url: "not a URL", status: "seen" });
+      equal(check.prepare("SELECT url,status FROM assets WHERE key='bad-asset-key'").get(), { url: "not an absolute URL", status: "seen" });
     } finally { check.close(); }
   } finally { await node_remove(root, { recursive: true }); }
 });

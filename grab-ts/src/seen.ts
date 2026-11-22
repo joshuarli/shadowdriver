@@ -354,7 +354,7 @@ export class Seen {
         boundedEvidenceText(decision.reason, 128));
   }
 
-  /** Open persistent state and drain pending scheduler rows into the returned load. */
+  /** Open persistent state and return pending scheduler rows without removing them. */
   open(path: string): LoadResult {
     this.#assertOpen();
     const stateFound = exists(path);
