@@ -4,6 +4,8 @@ Headless Chromium automation for Rust, Python, and Node.js TypeScript callers, d
 
 ## Commands
 
+`make clean` removes this checkout’s build output in `./target`. It refuses symlinks and ordinary files at those paths.
+
 - Build: `cargo build`; browser scripts: `make ts-browser-build`.
 - Test: `make test` runs Rust, Python (SDK plus Grab and IG), and TypeScript (SDK plus Grab-TS and IG-TS prototype) suites.
 - Check browser scripts: `pnpm --dir ts run browser:check`; check TypeScript packages with `make test-node`.

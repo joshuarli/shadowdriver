@@ -125,3 +125,10 @@ build:
 release: py-deps
 	PATH="$(CURDIR)/py/.venv/bin:$$PATH" cargo build --locked --workspace --profile dist \
 		-Z build-std=std -Z build-std-features= --target "$(TARGET)"
+
+.PHONY: clean
+clean:
+	@if test -L ./target || { test -e ./target && ! test -d ./target; }; then \
+	  printf '%s\n' 'make clean: ./target must be a local build directory' >&2; exit 1; \
+	fi
+	rm -rf -- ./target
