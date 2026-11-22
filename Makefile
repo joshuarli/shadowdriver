@@ -122,5 +122,6 @@ test-node: ts-check grab-ts-check ig-ts-check
 build:
 	cargo build
 
-release:
-	cargo build --locked --workspace --profile dist -Z build-std=std -Z build-std-features= --target "$(TARGET)"
+release: py-deps
+	PATH="$(CURDIR)/py/.venv/bin:$$PATH" cargo build --locked --workspace --profile dist \
+		-Z build-std=std -Z build-std-features= --target "$(TARGET)"
