@@ -9,7 +9,7 @@
 #                            grab-ts and ig-ts rebuild the shared ts/dist, so
 #                            running them side by side races concurrent tsc emits)
 #
-# Each lane streams to .work/tmp/test-<lane>.log. While lanes run, the
+# Each lane streams to a distinct log in the invocation’s scratch directory. While lanes run, the
 # terminal shows only this script's own lines. Afterwards, failing lanes
 # print their full log sequentially, followed by a PASS/FAIL summary. The
 # exit status is nonzero when any lane fails.
@@ -20,17 +20,17 @@
 set -u
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-LOG_DIR="$ROOT/.work/tmp"
 MAKE_BIN=${MAKE:-make}
 
-mkdir -p "$LOG_DIR"
+mkdir -p "$ROOT/.work/tmp" || exit 1
+LOG_DIR=$(mktemp -d "$ROOT/.work/tmp/test.XXXXXX") || exit 1
+LOG_RELATIVE=${LOG_DIR#"$ROOT"/}
 
 lane() {
   name=$1
   shift
   log="$LOG_DIR/test-$name.log"
   result="$LOG_DIR/test-$name.result"
-  rm -f "$log" "$result"
   start=$(date +%s)
   "$@" >"$log" 2>&1
   code=$?
@@ -38,7 +38,7 @@ lane() {
 }
 
 printf 'test lanes running in parallel: rust py node\n'
-printf 'lane logs: .work/tmp/test-<lane>.log\n'
+printf 'lane logs: %s/test-<lane>.log\n' "$LOG_RELATIVE"
 
 lane rust "$MAKE_BIN" -C "$ROOT" rust-test &
 lane py "$MAKE_BIN" -C "$ROOT" py-test &
@@ -58,7 +58,7 @@ for name in rust py node; do
   if [ "$code" -eq 0 ]; then
     printf 'PASS %s (%ss)\n' "$name" "$duration"
   else
-    printf 'FAIL %s (%ss, exit %s): see .work/tmp/test-%s.log\n' "$name" "$duration" "$code" "$name"
+    printf 'FAIL %s (%ss, exit %s): see %s/test-%s.log\n' "$name" "$duration" "$code" "$LOG_RELATIVE" "$name"
     fail=1
   fi
 done

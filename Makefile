@@ -115,6 +115,7 @@ ci: browser-generated-check rust-check rust-test py-test
 # the shared ts/dist. The py lane runs the Python SDK plus the Python grab and
 # ig suites.
 test: py-deps ts-deps grab-deps ig-deps grab-ts-deps ig-ts-deps
+	sh tools/test-parallel-test.sh
 	sh tools/test-parallel.sh
 
 test-node: ts-check grab-ts-check ig-ts-check
