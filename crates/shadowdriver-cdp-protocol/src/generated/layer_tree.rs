@@ -28,7 +28,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ScrollRectType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "RepaintsOnScroll" => Ok(Self::RepaintsOnScroll),
@@ -88,7 +88,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for LayerId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))
@@ -145,7 +145,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for SnapshotId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))

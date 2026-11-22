@@ -102,7 +102,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for CookieExclusionReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "ExcludeSameSiteUnspecifiedTreatedAsLax" => Ok(Self::ExcludeSameSiteUnspecifiedTreatedAsLax),
@@ -166,7 +166,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for CookieWarningReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "WarnSameSiteUnspecifiedCrossSiteContext" => Ok(Self::WarnSameSiteUnspecifiedCrossSiteContext),
@@ -211,7 +211,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for CookieOperation {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "SetCookie" => Ok(Self::SetCookie),
@@ -247,7 +247,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for InsightType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "GitHubResource" => Ok(Self::GitHubResource),
@@ -318,7 +318,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for MixedContentResolutionStatus {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "MixedContentBlocked" => Ok(Self::MixedContentBlocked),
@@ -406,7 +406,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for MixedContentResourceType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "AttributionSrc" => Ok(Self::AttributionSrc),
@@ -501,7 +501,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for BlockedByResponseReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "CoepFrameResourceNeedsCoepHeader" => Ok(Self::CoepFrameResourceNeedsCoepHeader),
@@ -552,7 +552,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for HeavyAdResolutionStatus {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "HeavyAdBlocked" => Ok(Self::HeavyAdBlocked),
@@ -587,7 +587,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for HeavyAdReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "NetworkTotalLimit" => Ok(Self::NetworkTotalLimit),
@@ -642,7 +642,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ContentSecurityPolicyViolationType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "kInlineViolation" => Ok(Self::KInlineViolation),
@@ -709,7 +709,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for SharedArrayBufferIssueType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "TransferIssue" => Ok(Self::TransferIssue),
@@ -822,7 +822,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for AttributionReportingIssueType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "PermissionPolicyDisabled" => Ok(Self::PermissionPolicyDisabled),
@@ -920,7 +920,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for SharedDictionaryError {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "UseErrorCrossOriginNoCorsRequest" => Ok(Self::UseErrorCrossOriginNoCorsRequest),
@@ -1014,7 +1014,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for SRIMessageSignatureError {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "MissingSignatureHeader" => Ok(Self::MissingSignatureHeader),
@@ -1070,7 +1070,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for UnencodedDigestError {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "MalformedDictionary" => Ok(Self::MalformedDictionary),
@@ -1188,7 +1188,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for GenericIssueErrorType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "FormLabelForNameError" => Ok(Self::FormLabelForNameError),
@@ -1279,7 +1279,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ClientHintIssueReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "MetaTagAllowListInvalidOrigin" => Ok(Self::MetaTagAllowListInvalidOrigin),
@@ -1411,7 +1411,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for FederatedAuthRequestIssueReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "ShouldEmbargo" => Ok(Self::ShouldEmbargo),
@@ -1511,7 +1511,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for FederatedAuthUserInfoRequestIssueReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "NotSameOrigin" => Ok(Self::NotSameOrigin),
@@ -1570,7 +1570,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for PartitioningBlobURLInfo {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "BlockedCrossPartitionFetching" => Ok(Self::BlockedCrossPartitionFetching),
@@ -1621,7 +1621,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ElementAccessibilityIssueReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "DisallowedSelectChild" => Ok(Self::DisallowedSelectChild),
@@ -1667,7 +1667,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for StyleSheetLoadingIssueReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "LateImportRule" => Ok(Self::LateImportRule),
@@ -1717,7 +1717,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for PropertyRuleIssueReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "InvalidSyntax" => Ok(Self::InvalidSyntax),
@@ -1767,7 +1767,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for UserReidentificationIssueType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "BlockedFrameNavigation" => Ok(Self::BlockedFrameNavigation),
@@ -1853,7 +1853,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for PermissionElementIssueType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "InvalidType" => Ok(Self::InvalidType),
@@ -1985,7 +1985,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for InspectorIssueCode {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "CookieIssue" => Ok(Self::CookieIssue),
@@ -2131,7 +2131,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for IssueId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))

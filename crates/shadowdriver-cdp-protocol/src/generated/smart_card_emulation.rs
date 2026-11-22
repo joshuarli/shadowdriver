@@ -181,7 +181,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ShareMode {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "shared" => Ok(Self::Shared),
@@ -220,7 +220,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for Disposition {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "leave-card" => Ok(Self::LeaveCard),
@@ -346,7 +346,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for Protocol {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "t0" => Ok(Self::T0),

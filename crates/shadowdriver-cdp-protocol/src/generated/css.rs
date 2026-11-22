@@ -30,7 +30,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for CssMediaSource {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "mediaRule" => Ok(Self::MediaRule),
@@ -67,7 +67,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for CssAtRuleType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "font-face" => Ok(Self::FontFace),
@@ -109,7 +109,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for CssAtRuleSubsection {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "swash" => Ok(Self::Swash),
@@ -151,7 +151,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for StyleSheetOrigin {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "injected" => Ok(Self::Injected),
@@ -402,7 +402,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for CSSRuleType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "MediaRule" => Ok(Self::MediaRule),

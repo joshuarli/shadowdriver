@@ -2,6 +2,7 @@
 name = "shadowdriver-cdp-codegen"
 version.workspace = true
 edition = "2024"
+rust-version.workspace = true
 publish = false
 description = "Maintainer-only CDP protocol code generator (no runtime dependency)"
 license = "MIT OR Apache-2.0"

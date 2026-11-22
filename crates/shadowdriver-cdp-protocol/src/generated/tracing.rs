@@ -141,7 +141,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for StreamFormat {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "json" => Ok(Self::Json),
@@ -176,7 +176,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for StreamCompression {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "none" => Ok(Self::None),

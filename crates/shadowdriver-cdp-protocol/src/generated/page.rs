@@ -325,7 +325,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for FileChooserOpenedMode {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "selectSingle" => Ok(Self::SelectSingle),
@@ -358,7 +358,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for FrameDetachedReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "remove" => Ok(Self::Remove),
@@ -403,7 +403,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for FrameStartedNavigatingNavigationType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "reload" => Ok(Self::Reload),
@@ -444,7 +444,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for DownloadProgressState {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "inProgress" => Ok(Self::InProgress),
@@ -480,7 +480,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for NavigatedWithinDocumentNavigationType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "fragment" => Ok(Self::Fragment),
@@ -540,7 +540,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for FrameId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))
@@ -575,7 +575,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for AdFrameType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "none" => Ok(Self::None),
@@ -612,7 +612,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for AdFrameExplanation {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "ParentIsAd" => Ok(Self::ParentIsAd),
@@ -685,7 +685,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for SecureContextType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Secure" => Ok(Self::Secure),
@@ -724,7 +724,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for CrossOriginIsolatedContextType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Isolated" => Ok(Self::Isolated),
@@ -763,7 +763,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for GatedAPIFeatures {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "SharedArrayBuffers" => Ok(Self::SharedArrayBuffers),
@@ -1016,7 +1016,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for PermissionsPolicyFeature {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "accelerometer" => Ok(Self::Accelerometer),
@@ -1163,7 +1163,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for PermissionsPolicyBlockReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Header" => Ok(Self::Header),
@@ -1238,7 +1238,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for OriginTrialTokenStatus {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Success" => Ok(Self::Success),
@@ -1287,7 +1287,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for OriginTrialStatus {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Enabled" => Ok(Self::Enabled),
@@ -1323,7 +1323,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for OriginTrialUsageRestriction {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "None" => Ok(Self::None),
@@ -1525,7 +1525,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for ScriptIdentifier {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))
@@ -1579,7 +1579,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for TransitionType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "link" => Ok(Self::Link),
@@ -1667,7 +1667,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for DialogType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "alert" => Ok(Self::Alert),
@@ -1847,7 +1847,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ClientNavigationReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "anchorClick" => Ok(Self::AnchorClick),
@@ -1893,7 +1893,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ClientNavigationDisposition {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "currentTab" => Ok(Self::CurrentTab),
@@ -2187,7 +2187,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for NavigationType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Navigation" => Ok(Self::Navigation),
@@ -2508,7 +2508,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for BackForwardCacheNotRestoredReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "NotPrimaryMainFrame" => Ok(Self::NotPrimaryMainFrame),
@@ -2688,7 +2688,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for BackForwardCacheNotRestoredReasonType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "SupportPending" => Ok(Self::SupportPending),

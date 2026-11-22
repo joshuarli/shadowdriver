@@ -67,7 +67,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for DownloadProgressState {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "inProgress" => Ok(Self::InProgress),
@@ -127,7 +127,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for BrowserContextID {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))
@@ -167,7 +167,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for WindowState {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "normal" => Ok(Self::Normal),

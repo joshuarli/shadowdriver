@@ -63,7 +63,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for GATTOperationType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "connection" => Ok(Self::Connection),
@@ -99,7 +99,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for CharacteristicWriteType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "write-default-deprecated" => Ok(Self::WriteDefaultDeprecated),
@@ -138,7 +138,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for CharacteristicOperationType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "read" => Ok(Self::Read),
@@ -174,7 +174,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for DescriptorOperationType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "read" => Ok(Self::Read),

@@ -32,7 +32,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for MixedContentType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "blockable" => Ok(Self::Blockable),
@@ -75,7 +75,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for SecurityState {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "unknown" => Ok(Self::Unknown),
@@ -160,7 +160,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for SafetyTipStatus {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "badReputation" => Ok(Self::BadReputation),

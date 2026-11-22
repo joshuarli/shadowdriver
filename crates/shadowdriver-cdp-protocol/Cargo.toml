@@ -2,6 +2,7 @@
 name = "shadowdriver-cdp-protocol"
 version.workspace = true
 edition = "2024"
+rust-version.workspace = true
 description = "Generated, runtime-neutral Chrome DevTools Protocol bindings for shadowdriver"
 license = "MIT"
 

@@ -38,7 +38,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for RequestReferrerPolicy {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "unsafe-url" => Ok(Self::UnsafeUrl),
@@ -77,7 +77,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for TrustTokenParamsRefreshPolicy {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "UseCached" => Ok(Self::UseCached),
@@ -120,7 +120,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for InitiatorType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "parser" => Ok(Self::Parser),
@@ -158,7 +158,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for AuthChallengeSource {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Server" => Ok(Self::Server),
@@ -234,7 +234,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for DeviceBoundSessionWithUsageUsage {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "NotInScope" => Ok(Self::NotInScope),
@@ -271,7 +271,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for DeviceBoundSessionUrlRuleRuleType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Exclude" => Ok(Self::Exclude),
@@ -314,7 +314,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for RefreshEventDetailsRefreshResult {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Refreshed" => Ok(Self::Refreshed),
@@ -364,7 +364,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for TerminationEventDetailsDeletionReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Expired" => Ok(Self::Expired),
@@ -407,7 +407,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ChallengeEventDetailsChallengeResult {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Success" => Ok(Self::Success),
@@ -464,7 +464,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for TrustTokenOperationDoneStatus {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Ok" => Ok(Self::Ok),
@@ -543,7 +543,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ResourceType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Document" => Ok(Self::Document),
@@ -619,7 +619,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for LoaderId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))
@@ -676,7 +676,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for RequestId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))
@@ -733,7 +733,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for InterceptionId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))
@@ -789,7 +789,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ErrorReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Failed" => Ok(Self::Failed),
@@ -906,7 +906,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for CookieSameSite {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Strict" => Ok(Self::Strict),
@@ -944,7 +944,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for CookiePriority {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Low" => Ok(Self::Low),
@@ -982,7 +982,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for CookieSourceScheme {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Unset" => Ok(Self::Unset),
@@ -1082,7 +1082,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ResourcePriority {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "VeryLow" => Ok(Self::VeryLow),
@@ -1126,7 +1126,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for RenderBlockingBehavior {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Blocking" => Ok(Self::Blocking),
@@ -1282,7 +1282,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for CertificateTransparencyCompliance {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "unknown" => Ok(Self::Unknown),
@@ -1345,7 +1345,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for BlockedReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "other" => Ok(Self::Other),
@@ -1445,7 +1445,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for CorsError {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "DisallowedByMode" => Ok(Self::DisallowedByMode),
@@ -1516,7 +1516,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ServiceWorkerResponseSource {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "cache-storage" => Ok(Self::CacheStorage),
@@ -1567,7 +1567,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for TrustTokenOperationType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Issuance" => Ok(Self::Issuance),
@@ -1615,7 +1615,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for AlternateProtocolUsage {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "alternativeJobWonWithoutRace" => Ok(Self::AlternativeJobWonWithoutRace),
@@ -1661,7 +1661,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ServiceWorkerRouterSource {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "network" => Ok(Self::Network),
@@ -1968,7 +1968,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for SetCookieBlockedReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "SecureOnly" => Ok(Self::SecureOnly),
@@ -2053,7 +2053,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for CookieBlockedReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "SecureOnly" => Ok(Self::SecureOnly),
@@ -2122,7 +2122,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for CookieExemptionReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "None" => Ok(Self::None),
@@ -2387,7 +2387,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for SignedExchangeErrorField {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "signatureSig" => Ok(Self::SignatureSig),
@@ -2537,7 +2537,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for DirectSocketDnsQueryType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "ipv4" => Ok(Self::Ipv4),
@@ -2640,7 +2640,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for LocalNetworkAccessRequestPolicy {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Allow" => Ok(Self::Allow),
@@ -2681,7 +2681,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for IPAddressSpace {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Loopback" => Ok(Self::Loopback),
@@ -2745,7 +2745,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for CrossOriginOpenerPolicyValue {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "SameOrigin" => Ok(Self::SameOrigin),
@@ -2798,7 +2798,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for CrossOriginEmbedderPolicyValue {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "None" => Ok(Self::None),
@@ -2845,7 +2845,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ContentSecurityPolicySource {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "HTTP" => Ok(Self::Http),
@@ -2905,7 +2905,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ReportStatus {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Queued" => Ok(Self::Queued),
@@ -2966,7 +2966,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for ReportId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))
@@ -3147,7 +3147,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for DeviceBoundSessionEventId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))
@@ -3312,7 +3312,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for DeviceBoundSessionFetchResult {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Success" => Ok(Self::Success),

@@ -51,7 +51,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for RemoteObjectId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))

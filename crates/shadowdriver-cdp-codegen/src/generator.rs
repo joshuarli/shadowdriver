@@ -177,7 +177,7 @@ fn strip_module_wrapper(body: &str, module_name: &str) -> String {
         .expect("each domain block ends with its module wrapper");
     let mut stripped = String::with_capacity(inner.len());
     for line in inner.split_inclusive('\n') {
-        let trimmed = line.strip_prefix("    ").unwrap_or(line);
+        let trimmed = line.trim_prefix("    ");
         stripped.push_str(trimmed);
     }
     stripped
@@ -547,7 +547,7 @@ fn generate_type(
             type_name
         ));
         if is_open {
-            output.push_str("            type Err = std::convert::Infallible;\n");
+            output.push_str("            type Err = !;\n");
         } else {
             output.push_str("            type Err = String;\n");
         }
@@ -756,7 +756,7 @@ impl AsRef<str> for {name} {
 }
 
 impl std::str::FromStr for {name} {
-    type Err = std::convert::Infallible;
+    type Err = !;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         Ok(Self(value.to_string()))
@@ -1538,7 +1538,7 @@ fn generate_enum_impls(
         "        impl std::str::FromStr for {type_name} {{\n"
     ));
     output.push_str(if is_open {
-        "            type Err = std::convert::Infallible;\n"
+        "            type Err = !;\n"
     } else {
         "            type Err = String;\n"
     });

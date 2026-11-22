@@ -67,7 +67,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for KeyPathType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "null" => Ok(Self::Null),

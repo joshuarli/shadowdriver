@@ -27,7 +27,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for LoginState {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "SignIn" => Ok(Self::SignIn),
@@ -65,7 +65,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for DialogType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "AccountChooser" => Ok(Self::AccountChooser),

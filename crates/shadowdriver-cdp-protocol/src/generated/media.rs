@@ -30,7 +30,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for PlayerMessageLevel {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "error" => Ok(Self::Error),
@@ -91,7 +91,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for PlayerId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))

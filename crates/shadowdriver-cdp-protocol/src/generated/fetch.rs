@@ -26,7 +26,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for AuthChallengeSource {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Server" => Ok(Self::Server),
@@ -120,7 +120,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for RequestId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))

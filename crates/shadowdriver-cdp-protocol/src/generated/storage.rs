@@ -51,7 +51,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for StorageType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "cookies" => Ok(Self::Cookies),
@@ -140,7 +140,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for InterestGroupAuctionId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))
@@ -190,7 +190,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for InterestGroupAccessType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "join" => Ok(Self::Join),
@@ -233,7 +233,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for InterestGroupAuctionEventType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "started" => Ok(Self::Started),
@@ -273,7 +273,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for InterestGroupAuctionFetchType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "bidderJs" => Ok(Self::BidderJs),
@@ -314,7 +314,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for SharedStorageAccessScope {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "window" => Ok(Self::Window),
@@ -376,7 +376,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for SharedStorageAccessMethod {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "addModule" => Ok(Self::AddModule),
@@ -536,7 +536,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for StorageBucketsDurability {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "relaxed" => Ok(Self::Relaxed),
@@ -591,7 +591,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for AttributionReportingSourceType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "navigation" => Ok(Self::Navigation),
@@ -678,7 +678,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for AttributionReportingTriggerDataMatching {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "exact" => Ok(Self::Exact),
@@ -815,7 +815,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for AttributionReportingSourceRegistrationResult {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "success" => Ok(Self::Success),
@@ -863,7 +863,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for AttributionReportingSourceRegistrationTimeConfig {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "include" => Ok(Self::Include),
@@ -1010,7 +1010,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for AttributionReportingEventLevelResult {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "success" => Ok(Self::Success),
@@ -1087,7 +1087,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for AttributionReportingAggregatableResult {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "success" => Ok(Self::Success),
@@ -1138,7 +1138,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for AttributionReportingReportResult {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "sent" => Ok(Self::Sent),

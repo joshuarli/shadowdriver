@@ -52,7 +52,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for RuleSetId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))
@@ -113,7 +113,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for RuleSetErrorType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "SourceIsNotJsonObject" => Ok(Self::SourceIsNotJsonObject),
@@ -150,7 +150,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for SpeculationAction {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Prefetch" => Ok(Self::Prefetch),
@@ -185,7 +185,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for SpeculationTargetHint {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Blank" => Ok(Self::Blank),
@@ -264,7 +264,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for PreloadPipelineId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))
@@ -440,7 +440,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for PrerenderFinalStatus {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Activated" => Ok(Self::Activated),
@@ -554,7 +554,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for PreloadingStatus {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Pending" => Ok(Self::Pending),
@@ -656,7 +656,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for PrefetchStatus {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "PrefetchAllowed" => Ok(Self::PrefetchAllowed),

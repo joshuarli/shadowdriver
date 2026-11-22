@@ -52,7 +52,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for GraphObjectId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))
@@ -84,7 +84,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ContextType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "realtime" => Ok(Self::Realtime),
@@ -122,7 +122,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ContextState {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "suspended" => Ok(Self::Suspended),
@@ -163,7 +163,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ChannelCountMode {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "clamped-max" => Ok(Self::ClampedMax),
@@ -198,7 +198,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ChannelInterpretation {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "discrete" => Ok(Self::Discrete),
@@ -235,7 +235,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for AutomationRate {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "a-rate" => Ok(Self::ARate),

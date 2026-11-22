@@ -51,7 +51,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for TargetID {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))

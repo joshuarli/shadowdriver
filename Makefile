@@ -1,9 +1,10 @@
 .PHONY: setup lint test test-node build install install-deps install-shims install-prototypes install-prototype-shims ts-browser-build ts-deps grab-deps ig-deps grab-ts-deps ig-ts-deps py-deps \
-	browser-generated-check rust-check rust-test py-test ci ts-check grab-check ig-check grab-ts-check ig-ts-check ig-site ig-ts-site
+	browser-generated-check rust-check rust-test release py-test ci ts-check grab-check ig-check grab-ts-check ig-ts-check ig-site ig-ts-site
 
 .NOTPARALLEL: ci
 
 PNPM ?= pnpm
+TARGET ?= $(shell rustc -vV | awk '/^host:/ {print $$2}')
 PREFIX ?= $(HOME)/.local
 BIN_DIR ?= $(PREFIX)/bin
 
@@ -120,3 +121,6 @@ test-node: ts-check grab-ts-check ig-ts-check
 
 build:
 	cargo build
+
+release:
+	cargo build --locked --workspace --profile dist -Z build-std=std -Z build-std-features= --target "$(TARGET)"

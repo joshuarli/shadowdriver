@@ -9,7 +9,7 @@ Use the Rust toolchain pinned in [rust-toolchain.toml](../rust-toolchain.toml).
 | Goal | Command |
 |---|---|
 | Debug Rust build | `cargo build` |
-| Optimized Rust build | `cargo build --profile dist` |
+| Optimized Rust build | `make release` (rebuilds Rust std from source and writes to `target/<triple>/dist/`) |
 | Install TypeScript package dependencies | `make ts-deps` |
 | Install prototype dependencies and shims | `make install-prototypes` |
 | Install TypeScript prototype dependencies | `make grab-ts-deps`, `make ig-ts-deps` |
