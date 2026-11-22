@@ -48,7 +48,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for LogEntrySource {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "xml" => Ok(Self::Xml),
@@ -96,7 +96,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for LogEntryLevel {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "verbose" => Ok(Self::Verbose),
@@ -129,7 +129,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for LogEntryCategory {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "cors" => Ok(Self::Cors),

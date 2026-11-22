@@ -42,7 +42,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ScopeType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "global" => Ok(Self::Global),
@@ -85,7 +85,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for BreakLocationType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "debuggerStatement" => Ok(Self::DebuggerStatement),
@@ -121,7 +121,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for DebugSymbolsType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "SourceMap" => Ok(Self::SourceMap),
@@ -289,7 +289,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for SetScriptSourceStatus {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Ok" => Ok(Self::Ok),
@@ -347,7 +347,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for PausedReason {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "ambiguous" => Ok(Self::Ambiguous),
@@ -417,7 +417,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for BreakpointId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))
@@ -474,7 +474,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for CallFrameId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))
@@ -621,7 +621,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ScriptLanguage {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "JavaScript" => Ok(Self::JavaScript),

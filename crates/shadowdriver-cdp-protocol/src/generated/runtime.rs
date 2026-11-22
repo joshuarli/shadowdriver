@@ -105,7 +105,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for DeepSerializedValueType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "undefined" => Ok(Self::Undefined),
@@ -172,7 +172,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for RemoteObjectType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "object" => Ok(Self::Object),
@@ -247,7 +247,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for RemoteObjectSubtype {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "array" => Ok(Self::Array),
@@ -310,7 +310,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ObjectPreviewType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "object" => Ok(Self::Object),
@@ -385,7 +385,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ObjectPreviewSubtype {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "array" => Ok(Self::Array),
@@ -450,7 +450,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for PropertyPreviewType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "object" => Ok(Self::Object),
@@ -526,7 +526,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for PropertyPreviewSubtype {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "array" => Ok(Self::Array),
@@ -609,7 +609,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ConsoleApiCalledType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "log" => Ok(Self::Log),
@@ -684,7 +684,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for ScriptId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))
@@ -769,7 +769,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for RemoteObjectId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))
@@ -1104,7 +1104,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for UniqueDebuggerId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))

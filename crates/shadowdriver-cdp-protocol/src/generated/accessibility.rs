@@ -52,7 +52,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for AXNodeId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))
@@ -114,7 +114,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for AXValueType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "boolean" => Ok(Self::Boolean),
@@ -171,7 +171,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for AXValueSourceType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "attribute" => Ok(Self::Attribute),
@@ -225,7 +225,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for AXValueNativeSourceType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "description" => Ok(Self::Description),
@@ -453,7 +453,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for AXPropertyName {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "actions" => Ok(Self::Actions),

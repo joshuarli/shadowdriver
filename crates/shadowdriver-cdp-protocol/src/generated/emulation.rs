@@ -30,7 +30,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ScreenOrientationType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "portraitPrimary" => Ok(Self::PortraitPrimary),
@@ -577,7 +577,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for ScreenId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))

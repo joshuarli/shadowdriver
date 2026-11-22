@@ -124,7 +124,7 @@ pub mod types {
     }
 
     impl std::str::FromStr for StyleSheetId {
-        type Err = std::convert::Infallible;
+        type Err = !;
 
         fn from_str(value: &str) -> Result<Self, Self::Err> {
             Ok(Self(value.to_string()))
@@ -243,7 +243,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for PseudoType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "first-line" => Ok(Self::FirstLine),
@@ -317,7 +317,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ShadowRootType {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "user-agent" => Ok(Self::UserAgent),
@@ -354,7 +354,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for CompatibilityMode {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "QuirksMode" => Ok(Self::QuirksMode),
@@ -391,7 +391,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for PhysicalAxes {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Horizontal" => Ok(Self::Horizontal),
@@ -428,7 +428,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for LogicalAxes {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "Inline" => Ok(Self::Inline),
@@ -463,7 +463,7 @@ pub mod types {
         }
     }
     impl std::str::FromStr for ScrollOrientation {
-        type Err = std::convert::Infallible;
+        type Err = !;
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             match s {
                 "horizontal" => Ok(Self::Horizontal),

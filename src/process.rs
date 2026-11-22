@@ -762,20 +762,6 @@ fn reap_browser(mut child: std::process::Child, profile: PathBuf) {
     }
 }
 
-// Completion removes tracking even when a cancelled caller never acquires
-// this profile again. The registry lock covers insertion and thread spawn,
-// so a fast worker cannot finish before its record is present.
-struct CleanupCompletion(std::sync::Arc<()>);
-
-impl Drop for CleanupCompletion {
-    fn drop(&mut self) {
-        CLEANUP_JOBS
-            .lock()
-            .unwrap()
-            .retain(|(_, token, _)| !std::sync::Arc::ptr_eq(token, &self.0));
-    }
-}
-
 impl Drop for BrowserChild {
     fn drop(&mut self) {
         if let Some(child) = self.child.take() {
@@ -783,9 +769,15 @@ impl Drop for BrowserChild {
             let cleanup_profile = profile.clone();
             let token = std::sync::Arc::new(());
             let completion_token = token.clone();
+            // Hold the registry lock through insertion so a fast worker cannot finish first.
             let mut jobs = CLEANUP_JOBS.lock().unwrap();
             let job = crate::rt::spawn_blocking(move || {
-                let _completion = CleanupCompletion(completion_token);
+                let _completion = std::mem::DropGuard::new(completion_token, |token| {
+                    CLEANUP_JOBS
+                        .lock()
+                        .unwrap()
+                        .retain(|(_, entry, _)| !std::sync::Arc::ptr_eq(entry, &token));
+                });
                 reap_browser(child, cleanup_profile);
             });
             jobs.push((
