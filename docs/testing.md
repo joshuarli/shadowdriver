@@ -60,7 +60,7 @@ their own markers and prerequisites.
 - `make test` runs the Rust, Python (SDK plus Grab and IG), and TypeScript
   (SDK plus Grab-TS and IG-TS) suites in
   three parallel lanes (rust, py, node), each logging to
-  `.work/tmp/test-<lane>.log`. The node lane runs the TypeScript SDK, Grab-TS,
+  `.work/tmp/test.*/test-<lane>.log`. The node lane runs the TypeScript SDK, Grab-TS,
   and IG-TS checks sequentially because Grab-TS and IG-TS rebuild the shared
   `ts/dist`. The py lane runs the Python SDK plus the Python Grab and IG
   suites.
