@@ -23,7 +23,7 @@ WebP thumbnails, using `sips` or `cwebp` when FFmpeg lacks `libwebp`. Run
 Set `SHADOWDRIVER_CHROMIUM_BINARY` to choose a Chromium executable.
 
 ```sh
-make -C ~/d/shadowdriver install-prototypes
+make -C ~/repos/shadowdriver install-prototypes
 ig-ts login
 ig-ts scan @username
 ig-ts get -j 2 @username
