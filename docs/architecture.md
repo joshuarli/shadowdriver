@@ -20,6 +20,10 @@ keeping Python's GIL acquisition off the runtime thread that holds the lock.
 Cancelling a pooled Python operation signals its owning worker to drop the
 native future; termination continues independently once started.
 
+Rust is the only maintained browser-control implementation (owner decision,
+2026-11-22). The Node SDK in `ts/src`, with `grab-ts` and `ig-ts`, is frozen and
+is deleted once IG's port to the extensions repository reaches parity;
+`ts/browser/src` stays, because it holds the browser-side programs Rust embeds.
 The `ts/` package implements the browser, tab, and pooled-render APIs in
 Node.js. It speaks CDP over WebSockets and starts Chromium through Node's
 process APIs. Its public operations return promises, while Effect 4 scopes
