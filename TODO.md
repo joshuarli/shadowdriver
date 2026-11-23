@@ -1,5 +1,5 @@
 Prefix: SHD
-Next: 51
+Next: 52
 
 ### SHD-47 · P1 · ig fingerprint's checker assumes a Mac and misreads navigator.webdriver
 
@@ -28,30 +28,12 @@ Next: 51
 - **Fix with:** error-model
 - **Effort:** M
 
-### SHD-50 · P3 · The Chromium Pool stealth script fakes MacIntel, plugins and canvas noise
-
-- **Area:** Browser identity
-- **Where:** ts/browser/src/chromium/stealth.ts
-- **Problem:** The Pool stealth script hardcodes `MacIntel`, synthesizes plugins, and randomly modifies small canvases before `toDataURL()`/`toBlob()`, writing the changed pixels back. It contradicts the honest-persona ruling, and canvas noise is itself detectable through expected pixel values and API consistency. It is not on the current Python IG path.
-- **Recommendation:** Inventory its consumers. Remove the fabricated platform, plugins and canvas noise, or confine them to an explicitly named non-default mode with a recorded reason. Measure with SHD-48's diff.
-- **Fix with:** delete
-- **Effort:** S
-
-### SHD-41 · P3 · compare one ig read operation with agent-browser saved flows
-
-- **Area:** Architecture
-- **Where:** ig/src/instagram/browser_types.py; ig/src/instagram/js/profile_posts_query.js; ig/src/instagram/profile_timeline.py; docs/architecture.md; agent-browser saved-flow model/send/page implementation at b06e253
-- **Problem:** Saved flows overlaps with request reuse but does not provide archive pagination, durable state or completeness. IG persisted-query POSTs may be conservatively treated as writes, and generic in-page fetch does not reproduce application-aware request preparation. No representative comparison establishes equivalent outcomes or lower maintenance cost.
-- **Recommendation:** After correctness and live login acceptance, compare one authorized read with the current adapter and optional saved flows: exact results, pagination, session expiry, drift, write classification, cleanup and code size. Preserve conservative write/uncertain-outcome handling. Keep capture and application policy; adopt only on demonstrated parity and meaningful simplification.
-- **Fix with:** `reference-parity`
-- **Effort:** M
-
 ### SHD-42 · P3 · choose one maintained browser-control implementation while preserving capture
 
 - **Area:** Architecture
 - **Where:** src/chromium.rs; src/crawler.rs; ts/src/browser.ts; ts/src/tab.ts; ts/src/pool.ts; docs/architecture.md; ig/src/instagram/browser_types.py
 - **Problem:** Rust and TypeScript independently implement browser/process/tab/transport/pool lifecycle despite sharing browser-side programs. This duplicates cancellation, recovery, capture and ownership contracts. Grab needs the rendered capture engine; IG needs a much narrower session/tab boundary. A replacement or binding design has not been qualified.
-- **Recommendation:** Inventory concrete consumers and choose one maintained browser-control owner. Preserve Grab capture and IG's narrow adapter and application-owned policy; freeze duplicate expansion, then propose the smallest consolidation with caller/parity evidence before implementation. Do not infer reliability or throughput advantage from language choice. Draft design: [RFC 0001](docs/rfc/0001-browser-control-owner.md) (Status: Draft; recommends Rust as sole process/pool/recovery/capture owner and an attach-only TypeScript client, staged behind evidence gates).
+- **Recommendation:** Decided 2026-11-22 (owner): Rust stays the sole browser-control, process, pool, recovery and capture owner. IG moves to the extensions repository as instagram-archive-core and instagram-archive-cli on that repository's own CDP session layer, so the Node SDK keeps no consumer. Freeze ts/src, grab-ts and ig-ts now; delete them in the ticket that removes IG after its port reaches parity. Keep ts/browser/src, which holds the browser-side programs Rust embeds.
 - **Fix with:** `architect`
 - **Effort:** L
 
@@ -81,3 +63,22 @@ Next: 51
 - **Recommendation:** After the pinned bctl release includes `bctl control resume`, run `--interactive` on a headed bctl session through it and drop that option from the rejected list.
 - **Fix with:** `do`
 - **Effort:** M
+
+### SHD-50 · P3 · The Chromium Pool stealth script fakes MacIntel, plugins and canvas noise
+
+- **Area:** Browser identity
+- **Where:** ts/browser/src/chromium/stealth.ts
+- **Problem:** The Pool stealth script hardcodes `MacIntel`, synthesizes plugins, and randomly modifies small canvases before `toDataURL()`/`toBlob()`, writing the changed pixels back. It contradicts the honest-persona ruling, and canvas noise is itself detectable through expected pixel values and API consistency. It is not on the current Python IG path.
+- **Recommendation:** Inventory its consumers. Remove the fabricated platform, plugins and canvas noise, or confine them to an explicitly named non-default mode with a recorded reason. Measure with SHD-48's diff.
+- **Fix with:** delete
+- **Effort:** S
+
+### SHD-51 · P3 · Delete Python IG, ig-ts, the Node SDK and grab-ts once IG's extensions port reaches parity
+
+- **Area:** Architecture
+- **Where:** ig/; ig-ts/; grab-ts/; ts/src and ts/tests (keep ts/browser/src); Makefile install targets; docs/architecture.md; docs/typescript.md; ts/browser/src/crawler/stealth.ts and ts/browser/src/chromium/stealth.ts
+- **Problem:** After the 2026-11-22 decision, IG is ported to ~/repos/extensions (instagram-archive-core and instagram-archive-cli) and Grab is the only Shadowdriver application. Python IG, the ig-ts and grab-ts prototypes and the Node SDK then duplicate maintained code with no consumer, and the IG stealth scripts (SHD-48, SHD-50) only serve the departing path.
+- **Recommendation:** When the extensions port passes its parity spike and replaces daily use, delete these trees, their install and CI targets, and the stealth scripts no remaining consumer uses. Keep ts/browser/src and anything Grab or the Rust driver embeds. Close SHD-47, SHD-48 and SHD-50 against the deletion if the port attaches without stealth; carry SHD-49's account-warning parking into the port before deleting.
+- **Fix with:** delete
+- **Effort:** M
+
