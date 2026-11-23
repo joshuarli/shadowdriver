@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 IG_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_DB_PATH = IG_ROOT / "instagram.db"
-DEFAULT_MEDIA_DIR = IG_ROOT / "site" / "images"
-DEFAULT_SITE_DIR = IG_ROOT / "site"
+DATA_ROOT = Path(os.environ["IG_DATA_DIR"]).expanduser() if "IG_DATA_DIR" in os.environ else IG_ROOT
+DEFAULT_DB_PATH = DATA_ROOT / "instagram.db"
+DEFAULT_MEDIA_DIR = DATA_ROOT / "site" / "images"
+DEFAULT_SITE_DIR = DATA_ROOT / "site"
 
 
 def confined_path(root: str | Path, relative: str | Path, *, follow_leaf: bool = True) -> Path:

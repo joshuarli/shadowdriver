@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from urllib.parse import urlsplit
 
 import uvloop
 
@@ -51,10 +52,22 @@ def _positive_int(raw: str) -> int:
     return value
 
 
+def _cdp_url(value: str) -> str:
+    try:
+        parts = urlsplit(value)
+        if parts.scheme not in {"http", "https", "ws", "wss"} or not parts.hostname or parts.username or parts.password:
+            raise ValueError
+        _ = parts.port
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected an HTTP or WebSocket CDP URL without credentials") from None
+    return value
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ig")
     parser.add_argument("--backend", choices=list(bctl.Backend), default=bctl.Backend.BCTL,
                         help="browser backend (default: bctl; native uses a host profile)")
+    parser.add_argument("--cdp-url", type=_cdp_url, default="http://127.0.0.1:9222", help="existing browser CDP endpoint")
     parser.add_argument(
         "--extension",
         action="append",
@@ -159,8 +172,11 @@ async def main() -> None:
     parser = _build_parser()
     args = parser.parse_args()
     bctl.backend.set(bctl.Backend(args.backend))
+    bctl.cdp_url.set(args.cdp_url)
+    if bctl.backend.get() == bctl.Backend.CDP and args.cmd in {"login", "kill", "doctor"}:
+        parser.error(f"{args.cmd} is unavailable for the attach-only CDP backend")
     extensions = args.extension or None
-    if bctl.backend.get() == bctl.Backend.BCTL and (extensions or not args.ublock):
+    if bctl.backend.get() != bctl.Backend.NATIVE and (extensions or not args.ublock):
         parser.error("--extension and --no-ublock require --backend native; configure the guest profile instead")
     ublock = args.ublock
     set_network_verbose(args.verbose)

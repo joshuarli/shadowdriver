@@ -319,6 +319,20 @@ async def _close_preserving_primary_error(tab, browser=None, *, terminate: bool 
             _logger.exception("failed to close browser while handling a browser operation error")
 
 
+class CdpBrowser:
+    def __init__(self, browser):
+        self._browser = browser
+
+    def __getattr__(self, name):
+        return getattr(self._browser, name)
+
+    async def new_tab(self):
+        return await self._browser.new_tab(apply_stealth=False)
+
+    async def close(self, *, terminate: bool = False):
+        await self._browser.close(terminate=False)
+
+
 @asynccontextmanager
 async def browser_session(
     on_url_captured: Callable[[str], None] | None = None,
@@ -363,7 +377,12 @@ async def ensure_browser(
     backend: bctl.Backend | str | None = None,
 ):
     selected = bctl.Backend(backend) if backend is not None else bctl.backend.get()
-    if selected == bctl.Backend.BCTL:
+    if selected == bctl.Backend.CDP:
+        if extensions or not ublock:
+            raise ValueError("CDP attachment cannot configure extensions")
+        browser, tab = await shadowdriver.connect_browser(bctl.cdp_url.get(), stealth=False)
+        browser = CdpBrowser(browser)
+    elif selected == bctl.Backend.BCTL:
         bctl.validate_extensions(extensions, ublock)
         url = await bctl.start(live=not headless)
         try:

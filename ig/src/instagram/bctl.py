@@ -10,9 +10,11 @@ from enum import StrEnum
 class Backend(StrEnum):
     BCTL = "bctl"
     NATIVE = "native"
+    CDP = "cdp"
 
 
 backend: ContextVar[Backend] = ContextVar("ig_backend", default=Backend.BCTL)
+cdp_url: ContextVar[str] = ContextVar("ig_cdp_url", default="http://127.0.0.1:9222")
 SESSION = "shadowdriver-ig"
 _logger = logging.getLogger(__name__)
 
