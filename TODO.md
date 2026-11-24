@@ -1,21 +1,6 @@
 Prefix: SHD
 Next: 57
 
-### SHD-47 · P1 · ig fingerprint's checker assumes a Mac and misreads navigator.webdriver
-
-- **Area:** IG / Diagnostics
-- **Where:** ig/src/instagram/cli/fingerprint.py:32-113; ig/src/instagram/js/fingerprint.js (collector, keep)
-- **Problem:** The checker expects `navigator.platform === "MacIntel"`, a 1920x1080 viewport and screen, devicePixelRatio 1, `en-US` languages and a PDF plugin on every backend, including bctl's Linux Hydrogen. It warns whenever `navigator.webdriver` is non-null, but WebDriver defines `false` as the normal value. On the default bctl backend its warnings indict the checker, not the browser.
-- **Recommendation:** Derive expectations from the backend and browser under test: bctl Hydrogen (Linux, with its actual architecture and renderer) or native host Chromium. Warn on `webdriver === true` or a non-native descriptor, not on `false`. Report each surface as expected, unsupported, intentionally altered, unexpectedly inconsistent or not measured. Keep the collector. Gate P0.2 of bctl's account readiness campaign (bctl docs/CAMPAIGN-ACCOUNT-READINESS.md).
-- **Landed:** Backend-aware categorized diagnostics, recorded Linux and macOS captures, and a redacted Hydrogen live report in `ig/docs/fingerprint/`. The live run exposed a viewport/outer-window mismatch for SHD-48.
-- **Fix with:** reference-parity
-- **Effort:** S
-
-### SHD-48 · Done · Measure and minimize what the IG controller changes in browser observables
-
-- **Result:** IG's bctl attachment uses passive instrumentation and restores the browser's viewport. The measured captures and comparison are in [the identity record](docs/identity/2026-11-21-ig-attach/README.md).
-- **Gate:** P0.3.
-
 ### SHD-49 · P1 · Account warnings must park the whole IG job across restarts
 
 - **Area:** IG / Safety
