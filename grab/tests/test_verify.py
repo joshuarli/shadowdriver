@@ -1,14 +1,11 @@
 """Tests for offline replay verification.
 
-Port of ``mod tests`` in ``src/verify.rs``. The Rust tests built throwaway
-directories under the system temp dir; ``tmp_path`` gives the same isolation
-with cleanup owned by pytest.
+Tests build throwaway directories under ``tmp_path``,
+which pytest cleans up.
 
-The four Rust tests marked ``#[ignore = "requires local Chromium"]`` become
-``@pytest.mark.browser`` tests and are excluded from the default run, exactly as
-``cargo test`` excludes the ``--ignored`` set. Because the binding's
-``Pool.render()`` currently deadlocks, the same comparisons are also driven
-deterministically by :class:`FakePool`, which feeds the replay logic the
+The browser-marked tests are excluded from the default run. Because the
+binding's ``Pool.render()`` currently deadlocks, the same comparisons are also
+driven deterministically by :class:`FakePool`, which feeds the replay logic the
 observations and fingerprints a real Chromium session would produce.
 """
 
@@ -57,7 +54,7 @@ ORIGIN = "http://127.0.0.1:9"
 
 
 def fingerprint(text_bytes: int) -> verify.PageFingerprint:
-    """The Rust test's ``fingerprint(text_bytes)`` (``src/verify.rs:866``)."""
+    """A page fingerprint with ``visible_text_bytes`` set and the rest fixed."""
     return verify.PageFingerprint(
         visible_text_sha256="source",
         visible_text_simhash=0,
@@ -78,7 +75,7 @@ def fingerprint(text_bytes: int) -> verify.PageFingerprint:
 
 
 def fingerprint_json(fingerprint: verify.Fingerprint) -> str:
-    """The Rust test's ``fingerprint_json`` (``src/verify.rs:897``)."""
+    """The persisted JSON form of a page fingerprint."""
     return (
         f'{{"visible_text_sha256":"{fingerprint.visible_text_sha256}",'
         f'"visible_text_simhash":{fingerprint.visible_text_simhash},'
@@ -106,7 +103,7 @@ def seed_visited_page(
     key: str = KEY,
     local_path: str = "index.html",
 ) -> None:
-    """Write one captured page with a successful attempt (``src/verify.rs:918``)."""
+    """Write one captured page with a successful attempt."""
     (root / "_grab").mkdir(parents=True, exist_ok=True)
     target = root / local_path
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -158,11 +155,6 @@ def seed_visited_page(
         ),
     )
     seen.set_manifest_latest_attempt(CaptureAttemptKind.PAGE, key, attempt)
-
-
-def seed_replay_fixture(root: Path, html: str, source: verify.Fingerprint) -> None:
-    """ ``seed_replay_fixture`` (``src/verify.rs:918``)."""
-    seed_visited_page(root, html, source)
 
 
 def source_page(local_path: str = "index.html") -> verify.SourcePage:
@@ -317,11 +309,11 @@ def as_pool(fake: FakePool) -> Pool:
 
 
 # ---------------------------------------------------------------------------
-# Ported Rust unit tests
+# Unit tests
 # ---------------------------------------------------------------------------
 
 
-# Port of `replay_comparison_keeps_minor_text_differences_diagnostic_only` (src/verify.rs:977).
+# replay_comparison_keeps_minor_text_differences_diagnostic_only.
 def test_replay_comparison_keeps_minor_text_differences_diagnostic_only() -> None:
     source = fingerprint(1_000)
     assert verify.classify_replay(source, fingerprint(800), [], []) == (None, "")
@@ -330,7 +322,7 @@ def test_replay_comparison_keeps_minor_text_differences_diagnostic_only() -> Non
     )
 
 
-# Port of `replay_comparison_prioritizes_egress_and_local_resource_failures` (src/verify.rs:991).
+# replay_comparison_prioritizes_egress_and_local_resource_failures.
 def test_replay_comparison_prioritizes_egress_and_local_resource_failures() -> None:
     source = fingerprint(1_000)
     replay = fingerprint(1_000)
@@ -346,7 +338,7 @@ def test_replay_comparison_prioritizes_egress_and_local_resource_failures() -> N
     )[0] is verify.VerificationFailureKind.EXTERNAL_REQUEST
 
 
-# Port of `mirror_path_decodes_once_and_rejects_traversal` (src/verify.rs:1011).
+# mirror_path_decodes_once_and_rejects_traversal.
 def test_mirror_path_decodes_once_and_rejects_traversal() -> None:
     assert verify.safe_mirror_relative("folder/a%20b.html") == "folder/a b.html"
     assert verify.safe_mirror_relative("folder/a%252Fb.html") == "folder/a%2Fb.html"
@@ -363,7 +355,7 @@ def test_mirror_path_decodes_once_and_rejects_traversal() -> None:
     assert verify.safe_mirror_relative("/") == ""
 
 
-# Port of `fingerprint_json_round_trip_reads_persisted_shape` (src/verify.rs:1025).
+# fingerprint_json_round_trip_reads_persisted_shape.
 def test_fingerprint_json_round_trip_reads_persisted_shape() -> None:
     encoded = (
         '{"visible_text_sha256":"hash","visible_text_simhash":1,"visible_text_bytes":2,'
@@ -491,27 +483,6 @@ async def test_replay_reports_missing_local_css_and_image() -> None:
     assert page.failure_reason == "2 local stylesheet/image requests failed"
     assert f"{ORIGIN}/missing.css (HTTP 404)" in page.local_resource_failures
     assert f"{ORIGIN}/missing.png (net::ERR_FAILED)" in page.local_resource_failures
-
-
-def test_local_resource_failures_ignores_remote_and_non_rendering_resources() -> None:
-    # A successful local stylesheet, a remote failure, a local script failure,
-    # and a local image failure: only the last is a local rendering failure.
-    assert verify.local_resource_failures(
-        ORIGIN,
-        [
-            observation(f"{ORIGIN}/ok.css", "Stylesheet", 200),
-            observation(
-                "https://cdn.example.test/a.css",
-                "Stylesheet",
-                None,
-                failed=True,
-                failure_reason="net::ERR_FAILED",
-            ),
-            observation(f"{ORIGIN}/app.js", "Script", 500),
-            observation(f"{ORIGIN}/logo.png", "Image", 500),
-            observation(f"{ORIGIN}:not-a-url", "Image", 500),
-        ],
-    ) == [f"{ORIGIN}/logo.png (HTTP 500)"]
 
 
 async def test_replay_reports_gross_visible_content_loss() -> None:
@@ -1013,7 +984,7 @@ def test_mirror_server_serves_the_mirror_and_404s_everything_else(tmp_path: Path
             "text/html; charset=utf-8",
         )
         # A directory without a trailing slash serves its index; with one, the
-        # empty path segment is rejected exactly as the Rust rejects it.
+        # An empty path segment is rejected.
         assert _request(server.origin, "/nested")[1] == b"<html>nested</html>"
         assert _request(server.origin, "/nested/")[0] == 404
         assert _request(server.origin, "/app.css")[2] == "text/css; charset=utf-8"
@@ -1026,7 +997,7 @@ def test_mirror_server_serves_the_mirror_and_404s_everything_else(tmp_path: Path
             b"",
             "text/css; charset=utf-8",
         )
-        # Everything else is a 404 with the same body the Rust writes.
+        # Everything else is a 404.
         assert _request(server.origin, "/missing.html") == (
             404,
             b"not found\n",
@@ -1036,8 +1007,8 @@ def test_mirror_server_serves_the_mirror_and_404s_everything_else(tmp_path: Path
         assert _request(server.origin, "/../state.db")[0] == 404
         assert _request(server.origin, "/%2e%2e/state.db")[0] == 404
         assert _request(server.origin, "/nested//index.html")[0] == 404
-        # A percent-decoded NUL is a path no filesystem will open: the Rust maps
-        # every read failure to 404, so the answer is a 404 rather than a closed
+        # A percent-decoded NUL is a path no filesystem will open: every read
+        # failure maps to 404, so the answer is a 404 rather than a closed
         # connection and a traceback from the serving thread.
         assert _request(server.origin, "/%00")[0] == 404
 
@@ -1064,7 +1035,7 @@ def test_mirror_server_binds_a_loopback_port_and_stops() -> None:
 # ---------------------------------------------------------------------------
 
 
-# Port of `loopback_replay_persists_a_passing_verification_run` (src/verify.rs:1034).
+# loopback_replay_persists_a_passing_verification_run.
 @pytest.mark.browser
 async def test_loopback_replay_persists_a_passing_verification_run(tmp_path: Path) -> None:
     root = tmp_path / "mirror"
@@ -1090,11 +1061,11 @@ async def test_loopback_replay_persists_a_passing_verification_run(tmp_path: Pat
         connection.close()
 
 
-# Port of `loopback_replay_reports_blocked_remote_image` (src/verify.rs:1116).
+# loopback_replay_reports_blocked_remote_image.
 @pytest.mark.browser
 async def test_loopback_replay_reports_blocked_remote_image(tmp_path: Path) -> None:
     root = tmp_path / "mirror"
-    seed_replay_fixture(
+    seed_visited_page(
         root,
         '<!doctype html><main>offline content'
         '<img src="https://outside.example.invalid/pixel.png"></main>',
@@ -1107,11 +1078,11 @@ async def test_loopback_replay_reports_blocked_remote_image(tmp_path: Path) -> N
     assert page.external_requests == ["https://outside.example.invalid/pixel.png"]
 
 
-# Port of `loopback_replay_reports_missing_local_css_and_image` (src/verify.rs:1140).
+# loopback_replay_reports_missing_local_css_and_image.
 @pytest.mark.browser
 async def test_loopback_replay_reports_missing_local_css_and_image(tmp_path: Path) -> None:
     root = tmp_path / "mirror"
-    seed_replay_fixture(
+    seed_visited_page(
         root,
         '<!doctype html><link rel="stylesheet" href="/missing.css">'
         '<main>offline content<img src="/missing.png"></main>',
@@ -1125,11 +1096,11 @@ async def test_loopback_replay_reports_missing_local_css_and_image(tmp_path: Pat
     assert any("missing.png" in failure for failure in page.local_resource_failures)
 
 
-# Port of `loopback_replay_reports_gross_visible_content_loss` (src/verify.rs:1170).
+# loopback_replay_reports_gross_visible_content_loss.
 @pytest.mark.browser
 async def test_loopback_replay_reports_gross_visible_content_loss(tmp_path: Path) -> None:
     root = tmp_path / "mirror"
-    seed_replay_fixture(root, "<!doctype html><main>tiny</main>", fingerprint(1_000))
+    seed_visited_page(root, "<!doctype html><main>tiny</main>", fingerprint(1_000))
 
     report = await verify.verify(root, None)
     assert report.pages[0].failure_kind is verify.VerificationFailureKind.VISIBLE_CONTENT_LOSS
@@ -1269,6 +1240,14 @@ def test_a_pass_says_nothing_about_layout_text_equality_or_media() -> None:
 
 def test_only_failed_mirror_local_stylesheets_and_images_are_graded() -> None:
     failed = [
+        observation(f"{ORIGIN}/ok.css", "Stylesheet", 200),
+        observation(
+            "https://cdn.example.test/a.css",
+            "Stylesheet",
+            None,
+            failed=True,
+            failure_reason="net::ERR_FAILED",
+        ),
         observation(f"{ORIGIN}/font.woff2", "Font", 404),
         observation(f"{ORIGIN}/font-blocked.woff2", "Font", failed=True, failure_reason="net::ERR_FAILED"),
         observation(f"{ORIGIN}/app.js", "Script", 500),
@@ -1277,6 +1256,7 @@ def test_only_failed_mirror_local_stylesheets_and_images_are_graded() -> None:
         observation(f"{ORIGIN}/other.html", "Document", 404),
         observation(f"{ORIGIN}/app.css", "Stylesheet", 404),
         observation(f"{ORIGIN}/logo.png", "Image", failed=True, failure_reason="net::ERR_FAILED"),
+        observation(f"{ORIGIN}:not-a-url", "Image", 500),
     ]
 
     assert verify.local_resource_failures(ORIGIN, failed) == [
@@ -1323,7 +1303,7 @@ async def _replay_observations(root: Path, tmp_path: Path) -> tuple[Any, list[An
 @pytest.mark.browser
 async def test_replay_passes_a_page_whose_web_font_was_lost(tmp_path: Path) -> None:
     root = tmp_path / "mirror"
-    seed_replay_fixture(root, _FONT_PAGE, fingerprint(0))
+    seed_visited_page(root, _FONT_PAGE, fingerprint(0))
 
     _, observations = await _replay_observations(root, tmp_path)
     report = await verify.verify(root, None)
@@ -1341,7 +1321,7 @@ async def test_replay_passes_a_page_whose_layout_rules_were_lost_but_not_one_mis
     tmp_path: Path,
 ) -> None:
     source_root = tmp_path / "source"
-    seed_replay_fixture(source_root, _LAYOUT_PAGE, fingerprint(0))
+    seed_visited_page(source_root, _LAYOUT_PAGE, fingerprint(0))
     (source_root / "layout.css").write_text(_LAYOUT_CSS, encoding="utf-8")
     source_fingerprint, _ = await _replay_observations(source_root, tmp_path)
     assert source_fingerprint.document_height > 3000

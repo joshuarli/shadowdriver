@@ -1,8 +1,7 @@
 """Tests for the narrow post-drain finalization stage.
 
-Port of ``mod tests`` in ``src/finalize.rs``. The Rust suite read golden
-fixtures from ``tests/fixtures``; the image fixtures here are generated with
-Pillow instead, so each case states its own input:
+The image fixtures are generated with Pillow instead of reading golden files,
+so each case states its own input:
 
 * ``gradient_jpeg`` re-encodes far smaller as WebP (a beneficial conversion);
 * ``noise_png`` is incompressible, so lossless WebP is *larger* and the source
@@ -64,7 +63,7 @@ def noise_png(size: tuple[int, int] = (16, 16), seed: int = 0) -> bytes:
 
 
 def solid_webp() -> bytes:
-    """Stand-in for the Rust suite's ``one-by-one.webp``."""
+    """A minimal valid WebP."""
     buffer = io.BytesIO()
     Image.new("RGBA", (1, 1), (9, 8, 7, 255)).save(buffer, "WEBP")
     return buffer.getvalue()
@@ -106,7 +105,7 @@ def tracked_mirror(
     content_type: str = "image/jpeg",
     payload: bytes | None = None,
 ) -> Seen:
-    """The same three-resource mirror the Rust ``tracked_mirror`` built."""
+    """The same three-resource mirror every finalization test builds."""
     (root / _PHOTO_DIR).mkdir(parents=True, exist_ok=True)
     (root / "index.html").write_text(mirror_html(name), encoding="utf-8")
     (root / _PHOTO_DIR / "style.css").write_text(f".card{{background:url({name})}}", encoding="utf-8")
@@ -507,7 +506,7 @@ def test_integrity_report_rejects_a_symlink_parent(tmp_path: Path) -> None:
 def test_already_finalized_documents_are_byte_preserved() -> None:
     """Finalization must not reformat what it does not rewrite.
 
-    The committed golden mirror is what the Rust implementation produced; with
+    The committed golden mirror is the expected finalization output; with
     nothing left to map, both the HTML and the CSS passes have to return it
     byte for byte, including its already-normalized ``<style>`` block.
     """

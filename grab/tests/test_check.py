@@ -1,8 +1,7 @@
 """Tests for the offline reference audit.
 
-Port of ``mod tests`` in ``src/check.rs``. The Rust tests built throwaway
-directories under the system temp dir; ``tmp_path`` gives the same isolation
-with cleanup owned by pytest.
+``tmp_path`` gives each test an isolated mirror directory with cleanup owned by
+pytest.
 """
 
 from __future__ import annotations
@@ -10,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from grab import check
-from grab.seen import CapturedResource, ResourceMeta
+from grab.seen import CapturedResource
 
 
 def test_resolver_handles_local_suffixes_and_escaping() -> None:
@@ -222,4 +221,3 @@ def test_textual_resource_classification() -> None:
     assert not check.is_html_resource(stylesheet)
     assert check.is_textual_resource(stylesheet)
     assert not check.is_textual_resource(image)
-    assert ResourceMeta().content_length is None
