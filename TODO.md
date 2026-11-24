@@ -28,24 +28,6 @@ Next: 57
 - **Fix with:** error-model
 - **Effort:** M
 
-### SHD-53 · P2 · A stylesheet the source site 404s fails grab verify on every page that links it
-
-- **Area:** Grab / Verify
-- **Where:** grab/src/grab/verify.py (local_resource check); grab/src/grab/cloner.py (asset rewriting)
-- **Problem:** On 2026-11-24 a 117-page crawl of shopstoriedobjects.com recorded `asset-http ... vendor-flickity.css — HTTP 404` from the live site, yet rewrote every page's link to a mirror-local `vendor-flickity__q-15996b.css` that was never written. `grab verify` then failed 116 of 118 pages with `local_resource`, so a faithful mirror of a site with one broken asset can never verify.
-- **Recommendation:** Decide one rule and test it with a fixture site that 404s one stylesheet: either keep the original remote URL for assets the source failed (and have verify treat a source-recorded failure as not a mirror defect), or have verify exempt references whose capture attempt recorded a source HTTP error. Do not rewrite references to files the crawl never wrote.
-- **Fix with:** root-cause
-- **Effort:** S
-
-### SHD-54 · P2 · A relative url() rewritten inside a CSS custom property resolves against the wrong stylesheet
-
-- **Area:** Grab / Rewriting
-- **Where:** grab/src/grab/cloner.py:3205 and grab/src/grab/css.py (url() rewriting in inline <style> and stylesheets); grab/src/grab/urlx.py:1584 (relative links)
-- **Problem:** Pages of shopstoriedobjects.com declare `--select-arrow-bg: url(...select-arrow.png)` in an inline <style>. Grab rewrote it relative to the page (`url(../../_grab/shopstoriedobjects.com/cdn/shop/t/26/assets/select-arrow__q-c102f9.png)`), and the file exists. But an unregistered custom property's url() is resolved where `var()` substitutes it, here in a theme stylesheet under `_grab/shopstoriedobjects.com/cdn/shop/t/26/assets/`, so replay requested `/_grab/shopstoriedobjects.com/cdn/shop/t/_grab/.../select-arrow__q-c102f9.png` (HTTP 404). A relative URL inside a custom property has no single correct base.
-- **Recommendation:** Rewrite url() values inside custom-property declarations (`--name: ...url(...)`) to a form that does not depend on the resolving stylesheet, such as a mirror-root-absolute path, and keep ordinary declarations relative. Test with an inline-style custom property used from a nested mirrored stylesheet, replayed through the verify server.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### SHD-56 · P2 · Grab retries most pages several times because Runtime.evaluate hits a detached CDP session
 
 - **Area:** Grab / Browser
@@ -115,15 +97,6 @@ Next: 57
 - **Where:** ig/src/instagram/post.py:225 (username fallback); ig/src/instagram/scraper.py (post author extraction)
 - **Problem:** On 2026-11-24, `ig get-post https://www.instagram.com/p/DgCltrokj3X` on a freshly logged-in bctl Hydrogen profile scraped the 6-image carousel and saved all six originals, but the scrape returned no author, so the post was recorded as `unknown` and filed under site/images/by-profile/unknown/. Neither the database nor an earlier scan had the author either.
 - **Recommendation:** Reproduce with the same post on the bctl backend and on native Chromium to see whether author extraction fails only on bctl or on the current page layout. Fix the extractor rather than the fallback, and add a fixture test with that page's author markup.
-- **Fix with:** root-cause
-- **Effort:** S
-
-### SHD-55 · P3 · A page saved under a percent-encoded directory name cannot be replayed by grab verify
-
-- **Area:** Grab / Verify
-- **Where:** grab/src/grab/verify.py:799 (replay_url) and :1230 (safe_mirror_relative); grab's local-path mapping for non-ASCII URL paths
-- **Problem:** On 2026-11-24 grab saved `/blogs/journal/hitotoki-時-sayuri-fukuda-exhibition-recap` as the directory `hitotoki-%E6%99%82-sayuri-fukuda-exhibition-recap/` with a literal `%E6%99%82` in its name. `replay_url` uses that local path as an already-encoded URL, and the mirror server decodes one percent pass to `時`, which names no file, so the page answers 404 text/plain and fails with `offline_load: non-HTML`. Any ordinary static server would decode the same way.
-- **Recommendation:** Decide which side owns the encoding: either replay_url escapes `%` in the on-disk name (`%25E6...`) and the mirror's own links do the same, or grab writes decoded names. Check what the mirror's HTML links reference so the mirror also works under an ordinary static server, and add a fixture test with a non-ASCII path.
 - **Fix with:** root-cause
 - **Effort:** S
 
