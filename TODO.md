@@ -1,5 +1,5 @@
 Prefix: SHD
-Next: 53
+Next: 55
 
 ### SHD-47 · P1 · ig fingerprint's checker assumes a Mac and misreads navigator.webdriver
 
@@ -27,6 +27,24 @@ Next: 53
 - **Recommendation:** Add controlled fixtures for each warning shape. On any of them, park the job with its reason and the last completed item, stop queued work, and refuse to resume until a deliberate resume. Add bounded-operation limits, one controller per profile, takeover that stops automation first, and log redaction. Gates P0.6 and P1.8.
 - **Fix with:** error-model
 - **Effort:** M
+
+### SHD-53 · P2 · A stylesheet the source site 404s fails grab verify on every page that links it
+
+- **Area:** Grab / Verify
+- **Where:** grab/src/grab/verify.py (local_resource check); grab/src/grab/cloner.py (asset rewriting)
+- **Problem:** On 2026-11-24 a 117-page crawl of shopstoriedobjects.com recorded `asset-http ... vendor-flickity.css — HTTP 404` from the live site, yet rewrote every page's link to a mirror-local `vendor-flickity__q-15996b.css` that was never written. `grab verify` then failed 116 of 118 pages with `local_resource`, so a faithful mirror of a site with one broken asset can never verify.
+- **Recommendation:** Decide one rule and test it with a fixture site that 404s one stylesheet: either keep the original remote URL for assets the source failed (and have verify treat a source-recorded failure as not a mirror defect), or have verify exempt references whose capture attempt recorded a source HTTP error. Do not rewrite references to files the crawl never wrote.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### SHD-54 · P2 · CSS url() rewriting doubles the _grab prefix for theme assets
+
+- **Area:** Grab / Rewriting
+- **Where:** grab/src/grab/cloner.py and grab/src/grab/urlx.py (CSS url() resolution)
+- **Problem:** In the same 2026-11-24 shopstoriedobjects.com mirror, replay requested `/_grab/shopstoriedobjects.com/cdn/shop/t/_grab/shopstoriedobjects.com/cdn/shop/t/26/assets/select-arrow__q-c102f9.png` (HTTP 404). A url() inside a mirrored stylesheet appears to be resolved against an already-rewritten path, or rewritten twice.
+- **Recommendation:** Reproduce with a fixture stylesheet under a nested theme path that references a sibling image by relative url(), assert the rewritten reference resolves to the written file, then fix the resolution base.
+- **Fix with:** root-cause
+- **Effort:** S
 
 ### SHD-42 · P3 · choose one maintained browser-control implementation while preserving capture
 
