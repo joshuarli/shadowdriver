@@ -109,12 +109,12 @@ Next: 56
 - **Fix with:** root-cause
 - **Effort:** S
 
-### SHD-55 · P3 · grab verify's mirror server does not percent-decode request paths
+### SHD-55 · P3 · A page saved under a percent-encoded directory name cannot be replayed by grab verify
 
 - **Area:** Grab / Verify
-- **Where:** grab/src/grab/verify.py:1207 (mirror_response)
-- **Problem:** `mirror_response` maps the raw request target to a file without percent-decoding, so a page saved under a non-ASCII path (`blogs/journal/hitotoki-時-sayuri-fukuda-exhibition-recap/index.html`, requested as `%E6%99%82`) answers 404 text/plain and fails verify with `offline_load: non-HTML`.
-- **Recommendation:** Percent-decode the path before `safe_mirror_relative`, keep the traversal guard on the decoded path, and add a test with a non-ASCII and an encoded `..` segment.
+- **Where:** grab/src/grab/verify.py:799 (replay_url) and :1230 (safe_mirror_relative); grab's local-path mapping for non-ASCII URL paths
+- **Problem:** On 2026-11-24 grab saved `/blogs/journal/hitotoki-時-sayuri-fukuda-exhibition-recap` as the directory `hitotoki-%E6%99%82-sayuri-fukuda-exhibition-recap/` with a literal `%E6%99%82` in its name. `replay_url` uses that local path as an already-encoded URL, and the mirror server decodes one percent pass to `時`, which names no file, so the page answers 404 text/plain and fails with `offline_load: non-HTML`. Any ordinary static server would decode the same way.
+- **Recommendation:** Decide which side owns the encoding: either replay_url escapes `%` in the on-disk name (`%25E6...`) and the mirror's own links do the same, or grab writes decoded names. Check what the mirror's HTML links reference so the mirror also works under an ordinary static server, and add a fixture test with a non-ASCII path.
 - **Fix with:** root-cause
 - **Effort:** S
 
