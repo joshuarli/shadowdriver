@@ -21,7 +21,7 @@ Cancelling a pooled Python operation signals its owning worker to drop the
 native future; termination continues independently once started.
 
 Rust is the only maintained browser-control implementation (owner decision,
-2026-11-22). The Node SDK in `ts/src`, with `grab-ts` and `ig-ts`, is frozen and
+2026-11-22). The Node SDK in `ts/src`, with `ig-ts`, is frozen and
 is deleted once IG's port to the extensions repository reaches parity;
 `ts/browser/src` stays, because it holds the browser-side programs Rust embeds.
 The `ts/` package implements the browser, tab, and pooled-render APIs in
@@ -260,6 +260,5 @@ SHA-256, and caches the unpacked extension under
 | `ts/src/pool.ts` | Bounded rendering, resource collection, readiness, and TypeScript telemetry. |
 | `grab/` | Python website mirror CLI and crawler application (default). |
 | `ig/` | Python Instagram archive application (default). |
-| `grab-ts/` | TypeScript website mirror prototype (explicitly experimental). |
 | `ig-ts/` | TypeScript Instagram archive prototype (explicitly experimental). |
 | `tests/` | Rust integration tests, fixtures, stress diagnostics, the migration-guard and no-Tokio audits, and managed-browser cleanup. |

@@ -12,7 +12,7 @@ CDP. Node.js 26 and Chromium are required at runtime.
 
 Install Chromium and the Node.js and pnpm versions in [package.json](package.json).
 Run `make install-prototypes` from the repository root to install the
-TypeScript dependencies and place the `ig-ts` and `grab-ts` prototype shims
+TypeScript dependencies and place the `ig-ts` prototype shim
 under `~/.local/bin`. `make install` installs the default Python commands. Set `PREFIX` to change the install prefix, or `BIN_DIR`
 to choose another command directory. Add that directory to `PATH` if needed.
 Each TypeScript package has its own manifest and lockfile.

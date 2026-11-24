@@ -55,14 +55,12 @@ their own markers and prerequisites.
 - `make ts-check` checks the TypeScript SDK.
 - `make grab-check` checks the default Python grab.
 - `make ig-check` checks the default Python ig.
-- `make grab-ts-check` checks the TypeScript grab prototype.
 - `make ig-ts-check` checks the TypeScript ig prototype.
 - `make test` runs the Rust, Python (SDK plus Grab and IG), and TypeScript
-  (SDK plus Grab-TS and IG-TS) suites in
+  (SDK plus IG-TS) suites in
   three parallel lanes (rust, py, node), each logging to
-  `.work/tmp/test.*/test-<lane>.log`. The node lane runs the TypeScript SDK, Grab-TS,
-  and IG-TS checks sequentially because Grab-TS and IG-TS rebuild the shared
-  `ts/dist`. The py lane runs the Python SDK plus the Python Grab and IG
+  `.work/tmp/test.*/test-<lane>.log`. The node lane runs the TypeScript SDK and IG-TS
+  checks sequentially because both rebuild the shared `ts/dist`. The py lane runs the Python SDK plus the Python Grab and IG
   suites.
 - `cargo test --test <name> -- --ignored --nocapture` runs a selected ignored
   browser or stress test when its prerequisites are available.
@@ -108,7 +106,7 @@ Chromium processes.
 ## Browser tests
 
 Install the Node.js and pnpm versions in [the SDK manifest](../ts/package.json). Run
-`pnpm --dir ts run test:browser` or `pnpm --dir grab-ts run test:browser` from the
+`pnpm --dir ts run test:browser` from the
 repository root. These suites use local Chromium, disposable profiles, and
 local HTTP servers. Set `SHADOWDRIVER_CHROMIUM_BINARY` to select their
 executable. Their profiles live under `.work/tmp/`.

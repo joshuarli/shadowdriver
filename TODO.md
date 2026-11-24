@@ -33,7 +33,7 @@ Next: 53
 - **Area:** Architecture
 - **Where:** src/chromium.rs; src/crawler.rs; ts/src/browser.ts; ts/src/tab.ts; ts/src/pool.ts; docs/architecture.md; ig/src/instagram/browser_types.py
 - **Problem:** Rust and TypeScript independently implement browser/process/tab/transport/pool lifecycle despite sharing browser-side programs. This duplicates cancellation, recovery, capture and ownership contracts. Grab needs the rendered capture engine; IG needs a much narrower session/tab boundary. A replacement or binding design has not been qualified.
-- **Recommendation:** Decided 2026-11-22 (owner): Rust stays the sole browser-control, process, pool, recovery and capture owner. IG moves to the extensions repository as instagram-archive-core and instagram-archive-cli on that repository's own CDP session layer, so the Node SDK keeps no consumer. Freeze ts/src, grab-ts and ig-ts now; delete them in the ticket that removes IG after its port reaches parity. Keep ts/browser/src, which holds the browser-side programs Rust embeds.
+- **Recommendation:** Decided 2026-11-22 (owner): Rust stays the sole browser-control, process, pool, recovery and capture owner. IG moves to the extensions repository as instagram-archive-core and instagram-archive-cli on that repository's own CDP session layer, so the Node SDK keeps no consumer. grab-ts was deleted on 2026-11-24 because Grab stays Python. Keep ts/src and ig-ts frozen as the port's raw material and delete them with Python IG in SHD-51 once the port reaches parity. Keep ts/browser/src, which holds the browser-side programs Rust embeds. Until then Python IG is the working implementation: the first supervised bctl account trial runs on it (passed on a throwaway account on 2026-11-24), and bctl's account-readiness gates qualify it, then requalify the port before it replaces daily use.
 - **Fix with:** `architect`
 - **Effort:** L
 
@@ -73,11 +73,11 @@ Next: 53
 - **Fix with:** delete
 - **Effort:** S
 
-### SHD-51 · P3 · Delete Python IG, ig-ts, the Node SDK and grab-ts once IG's extensions port reaches parity
+### SHD-51 · P3 · Delete Python IG, ig-ts and the Node SDK once IG's extensions port reaches parity
 
 - **Area:** Architecture
-- **Where:** ig/; ig-ts/; grab-ts/; ts/src and ts/tests (keep ts/browser/src); Makefile install targets; docs/architecture.md; docs/typescript.md; ts/browser/src/crawler/stealth.ts and ts/browser/src/chromium/stealth.ts
-- **Problem:** After the 2026-11-22 decision, IG is ported to ~/repos/extensions (instagram-archive-core and instagram-archive-cli) and Grab is the only Shadowdriver application. Python IG, the ig-ts and grab-ts prototypes and the Node SDK then duplicate maintained code with no consumer, and the IG stealth scripts (SHD-48, SHD-50) only serve the departing path.
+- **Where:** ig/; ig-ts/; ts/src and ts/tests (keep ts/browser/src); Makefile install targets; docs/architecture.md; docs/typescript.md; ts/browser/src/crawler/stealth.ts and ts/browser/src/chromium/stealth.ts
+- **Problem:** After the 2026-11-22 decision, IG is ported to ~/repos/extensions (instagram-archive-core and instagram-archive-cli) and Grab is the only Shadowdriver application. Python IG, the ig-ts prototype and the Node SDK then duplicate maintained code with no consumer, and the IG stealth scripts (SHD-48, SHD-50) only serve the departing path. grab-ts had no consumer and was deleted on 2026-11-24 ahead of the port; ig-ts and the SDK stay because the extensions port ticket uses ig-ts as raw material.
 - **Recommendation:** When the extensions port passes its parity spike and replaces daily use, delete these trees, their install and CI targets, and the stealth scripts no remaining consumer uses. Keep ts/browser/src and anything Grab or the Rust driver embeds. Close SHD-47, SHD-48 and SHD-50 against the deletion if the port attaches without stealth; carry SHD-49's account-warning parking into the port before deleting.
 - **Fix with:** delete
 - **Effort:** M

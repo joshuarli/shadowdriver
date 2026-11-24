@@ -49,12 +49,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 The default `grab` and `ig` commands are the Python applications in `grab/`
 and `ig/`. They require Python 3.15 or newer, `uv`, and bctl. Installing
-from this checkout also builds the Rust extension and installs the TypeScript
-prototypes; use the Rust, Node.js, and pnpm versions in the
+from this checkout also builds the Rust extension; use the Rust, Node.js, and pnpm versions in the
 [development guide](docs/development.md). Run `make install` to install
-dependencies and place the `grab`, `ig`,
-`grab-ts`, and `ig-ts` commands under `~/.local/bin` (`-ts` are the
-TypeScript prototypes). Set `PREFIX` to change the install prefix, or
+dependencies and place the `grab` and `ig` commands under `~/.local/bin`. Set `PREFIX` to change the install prefix, or
 `BIN_DIR` to choose another command directory. Add that directory to `PATH`
 if needed.
 
@@ -69,8 +66,8 @@ See the [Python SDK guide](py/README.md) for the `py/` API.
 
 ## Node.js TypeScript
 
-The `ts/` package is the TypeScript SDK. `grab-ts/` and `ig-ts/` are
-explicit prototypes; prefer the Python commands above.
+The `ts/` package is the TypeScript SDK. `ig-ts/` is an explicit
+prototype; prefer the Python commands above.
 
 ```ts
 import { browser_session } from "shadowdriver";
