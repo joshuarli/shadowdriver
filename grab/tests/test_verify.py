@@ -621,11 +621,29 @@ def test_replay_url_builds_loopback_targets() -> None:
     assert verify.replay_url(ORIGIN, "") == f"{ORIGIN}/index.html"
     assert verify.replay_url(ORIGIN, "index.html") == f"{ORIGIN}/index.html"
     assert verify.replay_url(ORIGIN, "nested/page.html") == f"{ORIGIN}/nested/page.html"
-    # grab's own encoding survives; rust-url percent-encodes the rest.
-    assert verify.replay_url(ORIGIN, "a%20b.html") == f"{ORIGIN}/a%20b.html"
     assert verify.replay_url(ORIGIN, "a b.html") == f"{ORIGIN}/a%20b.html"
     with pytest.raises(verify.VerifyError, match="invalid replay origin"):
         verify.replay_url("not a url", "index.html")
+
+
+@pytest.mark.parametrize(
+    "local_path",
+    [
+        "blogs/journal/hitotoki-%E6%99%82-recap/index.html",
+        "a%20b.html",
+        "blogs/journal/hitotoki-時-recap/index.html",
+        "a b.html",
+    ],
+)
+def test_replay_url_reaches_the_file_grab_saved(tmp_path: Path, local_path: str) -> None:
+    # A saved name can contain a literal percent sign: grab keeps a URL's escapes
+    # in file names and encodes them again in its own links (urlx.rel).
+    saved = tmp_path / local_path
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.write_text("<html></html>")
+    target = verify.replay_url(ORIGIN, local_path).removeprefix(ORIGIN)
+
+    assert verify.mirror_response(tmp_path, "GET", target) == ("text/html; charset=utf-8", b"<html></html>")
 
 
 # ---------------------------------------------------------------------------
