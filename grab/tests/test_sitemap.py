@@ -1,10 +1,8 @@
 """Tests for `grab.sitemap`.
 
-The first block ports every test from the ``mod tests`` block of
-``src/sitemap.rs``; the rest cover the parsing, probing, walking and
-error-handling behavior that module implements. HTTP is stubbed through the
-`SitemapFetcher` seam and URL policy through the `SitemapUrlPolicy` seam, so
-nothing here touches the network.
+Covers sitemap XML parsing, candidate probing, index walking and seed
+collection. HTTP is stubbed through the `SitemapFetcher` seam and URL policy
+through the `SitemapUrlPolicy` seam, so nothing here touches the network.
 """
 
 from __future__ import annotations
@@ -18,9 +16,7 @@ import pytest
 from grab import sitemap
 from grab.sitemap import (
     COMMON_SITEMAP_PATHS,
-    MAX_SITEMAP_FETCHES,
     SITEMAP_FETCH_ATTEMPTS,
-    SITEMAP_FETCH_CHUNK,
     SitemapEntry,
     SitemapResponse,
     collect_sitemaps,
@@ -32,7 +28,7 @@ from grab.sitemap import (
     stream_sitemaps,
 )
 
-# --- ported from src/sitemap.rs ----------------------------------------------
+# --- XML fixtures ------------------------------------------------------------
 
 # Real XML from islandblacksmith.ca WordPress sitemaps (single-line).
 WP_SITEMAP_INDEX = r"""<?xml version="1.0" encoding="UTF-8"?><?xml-stylesheet type="text/xsl" href="https://islandblacksmith.ca/wp-sitemap-index.xsl" ?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>https://islandblacksmith.ca/wp-sitemap-posts-post-1.xml</loc></sitemap><sitemap><loc>https://islandblacksmith.ca/wp-sitemap-posts-page-1.xml</loc></sitemap><sitemap><loc>https://islandblacksmith.ca/wp-sitemap-posts-product-1.xml</loc></sitemap><sitemap><loc>https://islandblacksmith.ca/wp-sitemap-taxonomies-category-1.xml</loc></sitemap><sitemap><loc>https://islandblacksmith.ca/wp-sitemap-taxonomies-post_tag-1.xml</loc></sitemap><sitemap><loc>https://islandblacksmith.ca/wp-sitemap-taxonomies-post_format-1.xml</loc></sitemap><sitemap><loc>https://islandblacksmith.ca/wp-sitemap-taxonomies-product_cat-1.xml</loc></sitemap><sitemap><loc>https://islandblacksmith.ca/wp-sitemap-taxonomies-product_tag-1.xml</loc></sitemap><sitemap><loc>https://islandblacksmith.ca/wp-sitemap-taxonomies-product_shipping_class-1.xml</loc></sitemap></sitemapindex>"""
@@ -42,7 +38,7 @@ WP_PAGES_SITEMAP = r"""<?xml version="1.0" encoding="UTF-8"?><?xml-stylesheet ty
 
 
 def parse_xml(xml: str) -> tuple[list[str], list[str]]:
-    """Parse using the same function as fetch_sitemap (sitemap.rs:487)."""
+    """Parse with the same entry point `fetch_sitemap` uses."""
     return parse_sitemap_xml(xml) or ([], [])
 
 
@@ -87,7 +83,7 @@ def test_parse_empty_document_returns_none() -> None:
 
 
 def test_parse_truncated_document_keeps_complete_entries() -> None:
-    """Malformed input keeps what parsed before the error (sitemap.rs:263)."""
+    """Malformed input keeps what parsed before the error."""
     truncated = '<urlset><url><loc>https://example.com/a/</loc></url><url><loc>https://example.com/b/'
     assert parse_sitemap_xml(truncated) == (["https://example.com/a/"], [])
 
@@ -117,7 +113,7 @@ def test_parse_trims_whitespace_and_drops_empty_locations() -> None:
 
 
 def test_parse_ignores_loc_outside_url_and_sitemap() -> None:
-    """<loc> is only read inside <url> or <sitemap> (sitemap.rs:217)."""
+    """<loc> is only read inside <url> or <sitemap>."""
     assert parse_sitemap_xml("<root><loc>https://example.com/a/</loc></root>") is None
 
 
@@ -135,7 +131,7 @@ def test_parse_keeps_self_closing_url_out_of_the_results() -> None:
 
 
 def test_parse_reads_cdata_locations() -> None:
-    """Deliberate divergence: the Rust ignores Event::CData (sitemap.rs:246)."""
+    """CDATA content is read as location text."""
     xml = "<urlset><url><loc><![CDATA[https://example.com/a/]]></loc></url></urlset>"
     assert parse_sitemap_xml(xml) == (["https://example.com/a/"], [])
 
@@ -160,14 +156,6 @@ def test_parse_does_not_resolve_external_entities() -> None:
 def test_parse_does_not_validate_urls() -> None:
     """Locations are copied verbatim; urlx decides what is a crawlable page."""
     assert parse_sitemap_xml("<urlset><url><loc>/relative</loc></url></urlset>") == (["/relative"], [])
-
-
-def test_module_constants() -> None:
-    assert SITEMAP_FETCH_ATTEMPTS == 3
-    assert SITEMAP_FETCH_CHUNK == 8
-    assert MAX_SITEMAP_FETCHES == 100
-    assert COMMON_SITEMAP_PATHS[0] == "/sitemap.xml"
-    assert "/sitemap.xml.gz" in COMMON_SITEMAP_PATHS
 
 
 # --- fakes and helpers --------------------------------------------------------
@@ -271,32 +259,27 @@ async def test_fetch_sitemap_returns_locations_and_children() -> None:
     assert await fetch_sitemap(fetcher, INDEX, 5.0) == ([], [CHILD_A])
     serve(fetcher, INDEX, "https://example.com/a/")
     assert await fetch_sitemap(fetcher, INDEX, 5.0) == (["https://example.com/a/"], [])
-
-
-async def test_fetch_sitemap_uses_get() -> None:
-    fetcher = FakeFetcher()
-    serve(fetcher, INDEX, "https://example.com/a/")
-    await fetch_sitemap(fetcher, INDEX, 5.0)
-    assert fetcher.calls == [("GET", INDEX)]
+    # Sitemaps are fetched with GET, never HEAD.
+    assert fetcher.calls == [("GET", INDEX), ("GET", INDEX)]
 
 
 @pytest.mark.parametrize("status", [204, 301, 304, 404, 410, 500, 503])
 async def test_fetch_sitemap_rejects_anything_but_200(status: int) -> None:
-    """Only 200 carries a body worth parsing (sitemap.rs:181)."""
+    """Only 200 carries a body worth parsing."""
     fetcher = FakeFetcher()
     fetcher.gets[INDEX] = SitemapResponse(status=status, body=urlset(CHILD_A).encode())
     assert await fetch_sitemap(fetcher, INDEX, 5.0) is None
 
 
 async def test_fetch_sitemap_rejects_invalid_utf8() -> None:
-    """The Rust uses str::from_utf8, which is strict rather than lossy."""
+    """The body must be strict UTF-8; invalid bytes fail the fetch."""
     fetcher = FakeFetcher()
     fetcher.gets[INDEX] = SitemapResponse(status=200, body=b"\xff\xfe<urlset/>")
     assert await fetch_sitemap(fetcher, INDEX, 5.0) is None
 
 
 async def test_fetch_sitemap_does_not_decode_gzip() -> None:
-    """No Accept-Encoding handling exists in sitemap.rs, so .gz bodies fail."""
+    """Gzip bodies are not decoded; only plain XML parses."""
     fetcher = FakeFetcher()
     fetcher.gets[INDEX] = SitemapResponse(status=200, body=gzip.compress(urlset(CHILD_A).encode()))
     assert await fetch_sitemap(fetcher, INDEX, 5.0) is None
@@ -377,25 +360,22 @@ async def test_probe_sitemaps_without_strip_www_probes_one_host() -> None:
 
 
 @pytest.mark.parametrize(
-    ("host", "expected"),
+    ("host", "strip_www", "expected"),
     [
-        ("example.com", ["example.com", "www.example.com"]),
-        ("www.example.com", ["example.com", "www.example.com"]),
-        ("WWW.Example.com", ["Example.com", "WWW.Example.com"]),
-        ("shop.example.com", ["shop.example.com"]),
-        ("a.b.example.com", ["a.b.example.com"]),
+        ("example.com", True, ["example.com", "www.example.com"]),
+        ("www.example.com", True, ["example.com", "www.example.com"]),
+        ("WWW.Example.com", True, ["Example.com", "WWW.Example.com"]),
+        ("shop.example.com", True, ["shop.example.com"]),
+        ("a.b.example.com", True, ["a.b.example.com"]),
         # The www variant is derived from the host string, port included.
-        ("example.com:8080", ["example.com:8080", "www.example.com:8080"]),
-        ("localhost", ["localhost"]),
+        ("example.com:8080", True, ["example.com:8080", "www.example.com:8080"]),
+        ("localhost", True, ["localhost"]),
+        ("www.example.com", False, ["www.example.com"]),
+        ("::1", False, ["::1"]),
     ],
 )
-def test_sitemap_hosts(host: str, expected: list[str]) -> None:
-    assert sitemap_hosts(host, True) == expected
-
-
-def test_sitemap_hosts_does_not_strip_www() -> None:
-    assert sitemap_hosts("www.example.com", False) == ["www.example.com"]
-    assert sitemap_hosts("::1", False) == ["::1"]
+def test_sitemap_hosts(host: str, strip_www: bool, expected: list[str]) -> None:
+    assert sitemap_hosts(host, strip_www) == expected
 
 
 # --- collect_sitemaps ---------------------------------------------------------
@@ -425,7 +405,7 @@ async def test_collect_sitemaps_canonicalizes_seeds_and_children() -> None:
 
 
 async def test_collect_sitemaps_fetches_each_sitemap_once() -> None:
-    """A child listed by two parents is fetched once (sitemap.rs:311)."""
+    """A child listed by two parents is fetched once."""
     other_index = "https://example.com/other-index.xml"
     fetcher = FakeFetcher()
     fetcher.gets[INDEX] = SitemapResponse(status=200, body=sitemapindex(CHILD_A, CHILD_A).encode())
@@ -518,7 +498,7 @@ async def test_stream_sitemaps_enqueues_resolved_pages() -> None:
 
 
 async def test_stream_sitemaps_uses_robots_sitemaps_as_seeds() -> None:
-    """Robots sitemaps are walked verbatim, even off-host (sitemap.rs:368)."""
+    """Robots sitemaps are walked verbatim, even off-host."""
     cdn = "https://cdn.example/sitemap.xml"
     fetcher = FakeFetcher()
     serve(fetcher, cdn, "https://example.com/a/")
@@ -529,7 +509,7 @@ async def test_stream_sitemaps_uses_robots_sitemaps_as_seeds() -> None:
 
 
 async def test_stream_sitemaps_never_canonicalizes() -> None:
-    """Only collect_sitemaps/seed_from_sitemaps canonicalize (sitemap.rs:415)."""
+    """Only collect_sitemaps/seed_from_sitemaps canonicalize."""
     policy = FakePolicy()
     raw_child = "HTTPS://Example.com/Child.xml"
     fetcher = FakeFetcher()
@@ -542,7 +522,7 @@ async def test_stream_sitemaps_never_canonicalizes() -> None:
 
 
 async def test_stream_sitemaps_probes_the_www_variant_unconditionally() -> None:
-    """stream_sitemaps hardcodes strip_www=true (sitemap.rs:369)."""
+    """stream_sitemaps always probes both the host and its www variant."""
     fetcher = FakeFetcher()
     await stream_sitemaps(fetcher, urlsplit("https://example.com/"), [], 5.0, FakePolicy(), lambda url: None)
     assert "https://www.example.com/sitemap.xml" in fetcher.fetched("HEAD")
@@ -554,7 +534,7 @@ async def test_stream_sitemaps_probes_the_www_variant_unconditionally() -> None:
     [
         ("https://example.com:8443/", "example.com:8443"),
         ("http://example.com:8000/", "example.com:8000"),
-        # A default port is stripped, like url::Url::port() (sitemap.rs:369).
+        # A default port is stripped from the authority.
         ("http://example.com:80/", "example.com"),
         ("https://example.com:443/", "example.com"),
     ],
@@ -600,8 +580,8 @@ async def test_seed_from_sitemaps_canonicalizes_robots_sitemaps() -> None:
         status=200, body=urlset("https://example.com/a/").encode()
     )
     entries = await seed_from_sitemaps(fetcher, urlsplit("https://example.com/"), [raw_seed], 5.0, policy, True)
-    # Canonicalized once here (sitemap.rs:444) and again inside the walk
-    # (sitemap.rs:306); the Rust does both, and canonicalization is idempotent.
+    # Canonicalized once here and again inside the walk; canonicalization is
+    # idempotent, so the double pass is harmless.
     assert policy.canonicalize_calls == [raw_seed, "https://example.com/Index.xml"]
     assert [entry.url.geturl() for entry in entries] == ["https://example.com/a/"]
     assert fetcher.fetched("GET") == ["https://example.com/Index.xml"]

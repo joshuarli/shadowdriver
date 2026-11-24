@@ -1,12 +1,11 @@
-"""The whitespace rules the port shares with the Rust string methods.
+"""The whitespace rules shared by every mirrored string operation.
 
 Python's ``str.strip``/``str.split`` and regex ``\\s`` call U+001C..U+001F
-whitespace; Unicode does not, and neither do ``str::trim`` and
-``str::split_whitespace``. Every mirrored call site is asserted here for the
-byte that tells them apart, and the asset tests below cover the observable
-consequence: a ``srcset`` or ``style`` value that carried one of those bytes
-was split into several fields, so a reference could be mirrored where the
-oracle keeps it whole.
+whitespace; Unicode does not. Every mirrored call site is asserted here for
+the byte that tells them apart, and the asset tests below cover the
+observable consequence: a ``srcset`` or ``style`` value that carried one of
+those bytes was split into several fields, so a reference could be mirrored
+where it should have been kept whole.
 """
 
 from __future__ import annotations
