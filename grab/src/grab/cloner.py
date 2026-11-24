@@ -2453,6 +2453,7 @@ async def _render_page(inner: Inner, j: PageItem, page_key: str, started: float)
         rewritten, html_report = asset_html.rewrite_html(
             result.html, base_url, sink, html_opts, c.cfg.sort_query, c.cfg.strip_www
         )
+        rewritten = asset_html.anchor_custom_property_urls(rewritten, file_dir)
     except Exception as rewrite_error:
         # Rewrite failed — no assets were enqueued. Prune all cached browser
         # responses since none were referenced.
@@ -3293,6 +3294,7 @@ async def finish_asset(inner: Inner, ctx: AssetCtx, body: Any, is_css: bool) -> 
         data = asset_css.rewrite_css(
             data, ctx.u, css_sink, c.cfg.sort_query, c.cfg.strip_www
         )
+        data = asset_css.anchor_custom_property_urls(data.decode("utf-8"), urlx.dir(local_file)).encode("utf-8")
         css_discovered = discovered
 
     if c.dl.max_bytes > 0 and len(data) > c.dl.max_bytes:

@@ -14,6 +14,7 @@ and a reference that the sink cannot resolve keeps its original text.
 
 from __future__ import annotations
 
+import posixpath
 import re
 from typing import TYPE_CHECKING
 
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
 __all__ = [
     "IMPORT_RE",
     "URL_RE",
+    "anchor_custom_property_urls",
     "escape_css_string",
     "is_local",
     "map_references",
@@ -41,6 +43,41 @@ URL_RE = re.compile(r"""url\(\s*("[^"]*"|'[^']*'|[^)'"]*)\s*\)""")
 # ``@import "sheet.css"`` — the bare form is not valid CSS, so only quoted URLs
 # are matched here.
 IMPORT_RE = re.compile(r"""@import\s+("[^"]*"|'[^']*')""")
+
+
+_CUSTOM_PROPERTY_RE = re.compile(r"\s*--[A-Za-z0-9_-]+\s*:")
+_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+
+
+def anchor_custom_property_urls(css: str, from_dir: str) -> str:
+    """Make relative ``url()`` values of custom properties mirror-root paths.
+
+    Chromium resolves a ``url()`` inside an unregistered custom property
+    against the stylesheet where ``var()`` substitutes it, not the one that
+    declares it, so a link relative to the declaring file breaks whenever a
+    stylesheet in another directory uses the property. ``from_dir`` is the
+    mirror-relative directory of the file ``css`` belongs to; a reference that
+    would climb above the mirror root is left alone.
+    """
+    encoded_dir = urlx.rel("", f"{from_dir}/x").removesuffix("/x") if from_dir else ""
+
+    def replace(match: re.Match[str]) -> str:
+        if not _in_custom_property(css, match.start()):
+            return match.group(0)
+        reference = unquote(match.group(1))
+        if is_local(reference) or reference.startswith("/") or _SCHEME_RE.match(reference):
+            return match.group(0)
+        joined = posixpath.normpath(posixpath.join(encoded_dir, reference))
+        if joined == ".." or joined.startswith("../"):
+            return match.group(0)
+        return f'url("/{escape_css_string(joined)}")'
+
+    return URL_RE.sub(replace, css)
+
+
+def _in_custom_property(css: str, position: int) -> bool:
+    start = max(css.rfind(delimiter, 0, position) for delimiter in "{};") + 1
+    return _CUSTOM_PROPERTY_RE.match(css, start) is not None
 
 
 def rewrite_css(
