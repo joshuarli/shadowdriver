@@ -310,6 +310,7 @@ async def verify(root: Path, target: str | None) -> VerificationReport:
             else "no captured pages available for verification"
         )
 
+    source_missing = load_source_missing_assets(state_path)
     audit = Seen(0)
     audit.open_for_audit(state_path)
     verification_run_id = audit.begin_verification_run(VERIFIER_VERSION)
@@ -328,7 +329,7 @@ async def verify(root: Path, target: str | None) -> VerificationReport:
             _best_effort_finish_run(audit, verification_run_id, 0, 0, 1)
             raise VerifyError(f"start replay browser: {error}") from error
         await _record_replay_browser_session(audit, verification_run_id, pool)
-        report = await verify_pages(pool, server.origin, pages, verification_run_id, audit)
+        report = await verify_pages(pool, server.origin, pages, verification_run_id, audit, source_missing)
     finally:
         if pool is not None:
             # The Rust's `terminate()` cannot fail; a Python-side failure here
@@ -392,12 +393,13 @@ async def verify_pages(
     pages: Sequence[SourcePage],
     verification_run_id: int,
     audit: Seen,
+    source_missing: frozenset[str] = frozenset(),
 ) -> VerificationReport:
     """Replay each page and record it, in order (``src/verify.rs:115``)."""
     report = VerificationReport(pages_checked=0, pages_passed=0, pages_failed=0, pages=[])
     for page in pages:
         if page.fingerprint is not None:
-            verification = await replay_page(pool, origin, page, page.fingerprint)
+            verification = await replay_page(pool, origin, page, page.fingerprint, source_missing)
         else:
             verification = PageVerification(
                 key=page.key,
@@ -436,6 +438,7 @@ async def replay_page(
     origin: str,
     page: SourcePage,
     source: Fingerprint,
+    source_missing: frozenset[str] = frozenset(),
 ) -> PageVerification:
     """Replay one page against the mirror origin (``src/verify.rs:169``)."""
     import shadowdriver
@@ -483,7 +486,7 @@ async def replay_page(
 
     observations = render.diagnostics.network_observations
     external_requests = blocked_external_requests(observations)
-    resource_failures = local_resource_failures(origin, observations)
+    resource_failures = local_resource_failures(origin, observations, source_missing)
     replay = render.diagnostics.fingerprint
     if replay is None:
         return PageVerification(
@@ -666,6 +669,39 @@ def load_source_pages(state_path: Path, target: str | None) -> list[SourcePage]:
     ]
 
 
+_SOURCE_MISSING_ASSETS_SQL: Final[str] = (
+    "SELECT url FROM capture_manifest"
+    " WHERE kind='asset' AND status='failed' AND http_status BETWEEN 400 AND 499 AND url != ''"
+)
+
+
+def load_source_missing_assets(state_path: Path) -> frozenset[str]:
+    """Mirror paths of assets the source itself answered with a client error.
+
+    Grab rewrites a reference before the asset is fetched, so a page whose
+    source links a missing asset links a mirror file that was never written.
+    Replaying that reference reproduces the source rather than losing it.
+    """
+    try:
+        connection = sqlite3.connect(f"{state_path.as_uri()}?mode=ro", uri=True)
+    except sqlite3.Error as error:
+        raise VerifyError(f"open {state_path}: {error}") from error
+    try:
+        rows = connection.execute(_SOURCE_MISSING_ASSETS_SQL).fetchall()
+    except sqlite3.Error as error:
+        raise VerifyError(f"read failed assets: {error}") from error
+    finally:
+        connection.close()
+    missing: set[str] = set()
+    for (url,) in rows:
+        try:
+            parsed = urlx.Url.parse(url)
+        except urlx.UrlxError:
+            continue
+        missing.add(urlx.local_path("", parsed, urlx.Kind.ASSET, ""))
+    return frozenset(missing)
+
+
 def normalized_target_key(target: str) -> str | None:
     """``--page`` as a canonical page key, or ``None`` if it is not a URL."""
     try:
@@ -736,7 +772,11 @@ def blocked_external_requests(observations: Sequence[NetworkObservation]) -> lis
     )
 
 
-def local_resource_failures(origin: str, observations: Sequence[NetworkObservation]) -> list[str]:
+def local_resource_failures(
+    origin: str,
+    observations: Sequence[NetworkObservation],
+    source_missing: frozenset[str] = frozenset(),
+) -> list[str]:
     """Mirror-local stylesheets and images the replay could not load.
 
     Only the loopback origin counts: a failed remote stylesheet is egress, and a
@@ -750,6 +790,8 @@ def local_resource_failures(origin: str, observations: Sequence[NetworkObservati
         if not _has_origin(observation.url, origin):
             continue
         if not (observation.failed or (observation.status is not None and observation.status >= 400)):
+            continue
+        if source_missing and _mirror_path(observation.url, origin) in source_missing:
             continue
         outcome = (
             f"HTTP {observation.status}"
@@ -794,6 +836,15 @@ def simhash_similarity(source: int, replay: int) -> float:
 def plural(count: int) -> str:
     """The Rust's ``plural`` (``src/verify.rs:390``)."""
     return "" if count == 1 else "s"
+
+
+def _mirror_path(url: str, origin: str) -> str | None:
+    """The mirror-relative file a loopback request names, or ``None``."""
+    target = url[len(origin):].split("?", 1)[0].split("#", 1)[0]
+    try:
+        return safe_mirror_relative(target)
+    except _NotServedError:
+        return None
 
 
 def replay_url(origin: str, local_path: str) -> str:
