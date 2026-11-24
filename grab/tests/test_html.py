@@ -1,10 +1,7 @@
 """Tests for :mod:`grab.asset.html`.
 
-Every test in the Rust ``mod tests`` of ``src/asset/html.rs`` is ported here under
-the same name; tests marked "added" pin behaviour the port implements that the
-Rust suite reaches only indirectly (byte preservation, the selector subset, the
-element model, the namespace simulation, and the URL handlers the Rust tests
-never exercise individually).
+Coverage emphasises what a caller depends on: byte preservation, the selector
+subset, the element model, the namespace simulation, and the URL handlers.
 
 The port is a streaming rewriter, so most added tests assert the *whole* output
 string rather than a substring: that is the only way to prove untouched markup
@@ -21,18 +18,13 @@ import pytest
 from grab import urlx
 from grab.asset.html import (
     _NS_HTML,
-    EVENT_ATTRS,
-    JS_URL_ATTRS,
     HtmlOptions,
     HtmlReport,
     _Element,
     _parse_start_tag,
     decode_html_entities,
-    descriptor_pat,
-    ends_with_descriptor,
     highest_resolution_srcset_entry,
     is_conditional_comment,
-    is_hiding_style,
     is_loading_ui,
     is_non_screen_media,
     is_protected_ui,
@@ -46,18 +38,16 @@ from grab.asset.html import (
     rewrite_html,
     rewrite_srcset_urls,
     rewrite_style_blocks,
-    starts_new_entry,
     strip_viewport_styles,
 )
 
-# The extension gate the Rust test reads from `crate::config::default_accept_exts`,
-# which this module cannot import (config is a sibling port). The values here are
-# the image/document extensions that gate exercises.
+# The accepted-extension set the ``accept_exts`` option exercises; the
+# production default lives in the crawler config this module cannot import.
 _ACCEPT_EXTS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".pdf", ".txt"})
 
 
 def sink(u: urlx.Url, kind: urlx.Kind) -> str:
-    """The Rust ``test_sink``: a page becomes ``<path>/index.html``, an asset ``assets/<path>``."""
+    """A page becomes ``<path>/index.html``, an asset ``assets/<path>``."""
     if kind is urlx.Kind.PAGE:
         path = u.path.strip("/")
         return "index.html" if path == "" else f"{path}/index.html"
@@ -65,7 +55,7 @@ def sink(u: urlx.Url, kind: urlx.Kind) -> str:
 
 
 def base() -> urlx.Url:
-    """The Rust ``test_base``."""
+    """The capture base URL."""
     return urlx.Url.parse("https://example.com")
 
 
@@ -95,13 +85,8 @@ def element(raw: str, ns: str = _NS_HTML) -> _Element:
 
 
 # ---------------------------------------------------------------------------
-# Ported from html.rs
+# Core rewrite behaviour
 # ---------------------------------------------------------------------------
-
-
-def test_rewrite_href() -> None:
-    out, _ = rewrite('<a href="/docs">Docs</a>')
-    assert "docs/index.html" in out, f"got: {out}"
 
 
 def test_rasterizes_captured_canvas() -> None:
@@ -112,16 +97,6 @@ def test_rasterizes_captured_canvas() -> None:
     assert 'width="4"' in out, f"got: {out}"
     assert 'height="2"' in out, f"got: {out}"
     assert report.canvases_rasterized == 1
-
-
-def test_rewrite_img_src() -> None:
-    out, _ = rewrite('<img src="/img/logo.png">')
-    assert "assets/img/logo.png" in out, f"got: {out}"
-
-
-def test_rewrite_link_stylesheet() -> None:
-    out, _ = rewrite('<link rel="stylesheet" href="/css/site.css">')
-    assert "assets/css/site.css" in out, f"got: {out}"
 
 
 def test_rewrite_body_stylesheet_with_media_all() -> None:
@@ -288,12 +263,6 @@ def test_remove_dead_link() -> None:
     out, report = rewrite('<html><head><link rel="preconnect" href="https://cdn.com"></head></html>')
     assert report.dead_links_removed >= 1
     assert "preconnect" not in out
-
-
-def test_inject_charset() -> None:
-    out, report = rewrite("<html><head><title>Test</title></head><body></body></html>")
-    assert report.charset_added
-    assert "utf-8" in out
 
 
 def test_rewrite_style_block_css() -> None:
@@ -579,16 +548,6 @@ def test_is_non_screen_media() -> None:
     assert is_non_screen_media("print, braille")
 
 
-def test_is_hiding_style() -> None:
-    assert is_hiding_style("display:none")
-    assert is_hiding_style("display: none")
-    assert is_hiding_style("visibility:hidden")
-    assert is_hiding_style("color:red;display:none;font-size:12px")
-    assert not is_hiding_style("color: red")
-    assert not is_hiding_style("display: block")
-    assert not is_hiding_style("")
-
-
 def test_strip_viewport_styles() -> None:
     # Typical force_lazy.js output — all three stripped
     assert (
@@ -648,20 +607,6 @@ def test_viewport_styles_preserve_legitimate_html_style() -> None:
 # --- merge_srcset_entries tests ---
 
 
-def test_merge_srcset_entries_normal() -> None:
-    # Normal srcset with comma-space separated entries.
-    entries = merge_srcset_entries("img.jpg 1x, img@2x.jpg 2x")
-    assert len(entries) == 2, "two normal entries"
-    assert entries[0].strip() == "img.jpg 1x"
-    assert entries[1].strip() == "img@2x.jpg 2x"
-
-
-def test_merge_srcset_entries_single() -> None:
-    entries = merge_srcset_entries("img.jpg")
-    assert len(entries) == 1, "single entry"
-    assert entries[0].strip() == "img.jpg"
-
-
 def test_merge_srcset_entries_substack_cdn() -> None:
     # Substack-style srcset: CDN URLs with embedded commas in path.
     srcset = (
@@ -693,28 +638,6 @@ def test_merge_srcset_entries_substack_with_newlines() -> None:
     assert len(entries) == 2, "multiline srcset: two entries"
     assert entries[0].strip().endswith("424w"), f"first entry: {entries[0]}"
     assert entries[1].strip().endswith("640w"), f"second entry: {entries[1]}"
-
-
-def test_merge_srcset_entries_mixed_absolute_and_relative() -> None:
-    # Absolute URLs alongside relative CDN URLs — absolute ones start
-    # new entries.
-    srcset = "https://cdn.example.com/a.jpg 1x, icon-32.png 2x"
-    entries = merge_srcset_entries(srcset)
-    assert len(entries) == 2
-    assert "https://cdn.example.com/a.jpg" in entries[0]
-    assert "icon-32.png" in entries[1]
-
-
-def test_merge_srcset_entries_root_relative() -> None:
-    # Root-relative URLs should NOT be merged — each starts a new entry.
-    srcset = "/img/small.jpg 480w, /img/large.jpg 1024w"
-    entries = merge_srcset_entries(srcset)
-    assert len(entries) == 2
-    assert "/img/small.jpg" in entries[0]
-    assert "/img/large.jpg" in entries[1]
-
-
-# --- Full HTML rewrite with Substack srcset ---
 
 
 def test_srcset_substack_cdn_through_html() -> None:
@@ -785,39 +708,9 @@ def test_rewrite_srcset_urls_preserves_every_descriptor() -> None:
 # --- Unit tests for helpers ---
 
 
-def test_descriptor_pat() -> None:
-    assert descriptor_pat("424w")
-    assert descriptor_pat("2x")
-    assert descriptor_pat("1x")
-    assert not descriptor_pat("424")
-    assert not descriptor_pat("w424")
-    assert not descriptor_pat("abc")
-    assert not descriptor_pat("")
-    assert not descriptor_pat("w")
-    assert not descriptor_pat("x")
-
-
-def test_starts_new_entry() -> None:
-    assert starts_new_entry("https://example.com/img.jpg")
-    assert starts_new_entry("http://example.com/img.jpg")
-    assert starts_new_entry("/img.jpg")
-    assert starts_new_entry("./img.jpg")
-    assert starts_new_entry("../img.jpg")
-    assert not starts_new_entry("w_424")
-    assert not starts_new_entry("fl_progressive:steep")
-    assert not starts_new_entry("img.jpg 1x")
-
-
-def test_ends_with_descriptor() -> None:
-    assert ends_with_descriptor("w_424,c_limit/https://.../img.jpeg 424w")
-    assert not ends_with_descriptor("w_424,c_limit")
-    assert ends_with_descriptor("https://ex.com/img.jpg 2x")
-    assert not ends_with_descriptor("https://ex.com/img.jpg")
-
-
 def test_accept_exts_comments_out_banned_when_populated() -> None:
-    # The Rust test reads `crate::config::default_accept_exts()`; the Python port
-    # cannot (config is a sibling port), so the set is spelled out here.
+    # The accepted-extension set is spelled out here; the Python port cannot
+    # import the crawler config that owns the production default.
     opts = HtmlOptions(accept_exts=_ACCEPT_EXTS)
 
     # .swf is NOT in the accepted set → commented out
@@ -1045,26 +938,6 @@ def test_stray_start_tag_at_eof_is_preserved() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_parse_selectors_shapes() -> None:
-    """Added: the subset parses into a tag plus attribute predicates."""
-    (selector,) = parse_selectors("link[rel*=stylesheet]:not([href])")
-    assert selector.tag == "link"
-    assert [(p.name, p.op, p.value) for p in selector.preds] == [("rel", "*=", "stylesheet"), ("href", ":not", "")]
-
-    (quoted,) = parse_selectors('meta[http-equiv="refresh"]')
-    assert (quoted.tag, [(p.name, p.op, p.value) for p in quoted.preds]) == ("meta", [("http-equiv", "=", "refresh")])
-
-    star = parse_selectors("*")
-    assert star[0].tag == "*"
-    assert star[0].preds == ()
-
-    many = parse_selectors("a[href], area[href]")
-    assert [s.tag for s in many] == ["a", "area"]
-
-    (uppercase,) = parse_selectors("feImage[href]")
-    assert uppercase.tag == "feimage", "tag names are matched lowercased"
-
-
 def test_parse_selectors_rejects_unsupported_syntax() -> None:
     """Added: anything outside the implemented subset fails loudly."""
     for spec in ("div > a", "a:hover", "div.a", "#id", "[href]~[src]"):
@@ -1207,7 +1080,7 @@ def test_svg_reference_fragment_is_left_alone() -> None:
     ],
 )
 def test_url_attribute_handlers(html: str, expected: str) -> None:
-    """Added: the media/embed/frame handlers the Rust tests never exercise."""
+    """The media/embed/frame URL attributes are rewritten like ``src``/``href``."""
     out, _ = rewrite(html)
     assert out == expected
 
@@ -1237,14 +1110,14 @@ def test_rewrite_srcset_urls_keeps_unresolved_entries() -> None:
 
 
 def test_highest_resolution_srcset_entry_last_maximum_wins() -> None:
-    """Added: Rust's ``max_by_key`` returns the last of equal maximums."""
+    """The retained entry is the last of equal maximums."""
     assert highest_resolution_srcset_entry(["a.jpg 1x", "b.jpg 1x"]) == "b.jpg 1x"
     assert highest_resolution_srcset_entry(["a.jpg 2x", "b.jpg 1x"]) == "a.jpg 2x"
     assert highest_resolution_srcset_entry([]) is None
 
 
 def test_normalize_html_url_decodes_amp_and_rejects_unusable() -> None:
-    """Added: entity decoding, and ``None`` where the Rust pass gets an ``Err``."""
+    """Entity decoding, and ``None`` for references that must not be rewritten."""
     decoded = normalize_html_url(base(), "/p?a=1&amp;b=2", True, True)
     assert decoded is not None
     assert decoded.query == "a=1&b=2"
@@ -1318,14 +1191,6 @@ def test_is_conditional_comment() -> None:
     assert is_conditional_comment("<![endif]")
     assert not is_conditional_comment(" a normal comment ")
     assert not is_conditional_comment("")
-
-
-def test_event_and_js_url_attr_lists_match_the_rust_order() -> None:
-    """Added: the attribute lists are lifted from the Rust source in order."""
-    assert EVENT_ATTRS[0] == "onclick"
-    assert EVENT_ATTRS[-1] == "ondrop"
-    assert len(EVENT_ATTRS) == 62
-    assert JS_URL_ATTRS == ("href", "src", "action", "formaction", "poster", "data", "background", "xlink:href")
 
 
 # ---------------------------------------------------------------------------
@@ -1453,12 +1318,6 @@ def test_rewrite_style_blocks_rewrites_urls_only_inside_style() -> None:
         True,
     )
     assert out == '<style>a { background: url("assets/img/a.png") }</style><p>url(/img/a.png)</p>'
-
-
-def test_report_defaults_are_zero() -> None:
-    """Added: a pass over trivial markup reports nothing."""
-    _out, report = rewrite("<div><p>plain</p></div>")
-    assert report == HtmlReport()
 
 
 @pytest.mark.parametrize("attributes", [

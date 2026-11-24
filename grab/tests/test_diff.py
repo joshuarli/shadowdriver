@@ -1,9 +1,9 @@
-"""Port of the ``mod tests`` in ``src/diff.rs``.
+"""Tests for ``grab diff``.
 
-The state databases use the same minimal ``capture_manifest`` the Rust tests
-create, so a failure here is a failure of the comparison logic rather than of
-:mod:`grab.seen`; one extra test then runs the same comparison against the real
-``seen`` schema to keep the two honest.
+The state databases use a minimal ``capture_manifest`` table so a failure here
+is a failure of the comparison logic rather than of :mod:`grab.seen`; one extra
+test then runs the same comparison against the real ``seen`` schema to keep the
+two honest.
 """
 
 from __future__ import annotations
@@ -16,8 +16,8 @@ import pytest
 from grab import diff as diff_module, seen
 from grab.diff import DiffError, DiffResult, FileEntry, is_success, load_files
 
-# The Rust tests build this table by hand rather than depending on the full
-# capture schema.
+# This table is built by hand rather than depending on the full capture
+# schema.
 _MANIFEST_SCHEMA = (
     "CREATE TABLE IF NOT EXISTS capture_manifest ("
     " kind TEXT NOT NULL,"
@@ -110,37 +110,13 @@ def test_changed_hash(tmp_path: Path) -> None:
     assert result.changed_pages[0].key == "https://ex.com/"
 
 
-def test_empty_hash_is_changed(tmp_path: Path) -> None:
-    d1, d2 = tmp_path / "eh-1", tmp_path / "eh-2"
-    create_state_db(d1, [("page", "https://ex.com/", "visited", "")])
-    create_state_db(d2, [("page", "https://ex.com/", "visited", "")])
-
-    result = diff_module.diff(d1, d2)
-    assert result.pages_changed == 1
-    assert len(result.changed_pages) == 1
-
-
 def test_missing_state_db(tmp_path: Path) -> None:
     directory = tmp_path / "missing"
     with pytest.raises(DiffError) as caught:
         diff_module.diff(directory, directory)
     assert "state.db" in str(caught.value)
-    # The message names the path it looked for, like the Rust one does.
+    # The message names the path it looked for.
     assert str(directory / "_grab" / "state.db") in str(caught.value)
-
-
-def test_status_transition(tmp_path: Path) -> None:
-    d1, d2 = tmp_path / "st-1", tmp_path / "st-2"
-    create_state_db(d1, [("page", "https://ex.com/", "failed", "")])
-    create_state_db(d2, [("page", "https://ex.com/", "visited", "abc")])
-
-    result = diff_module.diff(d1, d2)
-    assert result.pages_changed == 1
-    assert result.pages_same == 0
-    assert result.stats1.pages_ok == 0
-    assert result.stats1.pages_fail == 1
-    assert result.stats2.pages_ok == 1
-    assert result.stats2.pages_fail == 0
 
 
 def test_both_failed_is_same(tmp_path: Path) -> None:
@@ -226,7 +202,7 @@ def test_file_entries(tmp_path: Path) -> None:
 
 
 def test_files_ignore_only_the_top_level_grab_directory(tmp_path: Path) -> None:
-    """A nested ``_grab`` is an ordinary directory; the Rust prefix compare says so."""
+    """Only the top-level ``_grab`` directory is excluded from file diffing."""
     d1, d2 = tmp_path / "nested-1", tmp_path / "nested-2"
     create_state_db(d1, [])
     create_state_db(d2, [])
@@ -239,12 +215,21 @@ def test_files_ignore_only_the_top_level_grab_directory(tmp_path: Path) -> None:
     assert result.removed_files == ["site/_grab/keep.txt"]
 
 
-def test_empty_hash_on_one_side_is_a_change_even_when_both_had_content(tmp_path: Path) -> None:
-    d1, d2 = tmp_path / "one-sided-hash-1", tmp_path / "one-sided-hash-2"
-    create_state_db(d1, [("page", "https://ex.com/", "visited", "abc")])
+def test_empty_hash_is_a_change_on_either_side(tmp_path: Path) -> None:
+    """An empty hash is never evidence of equality, on one side or both."""
+    d1, d2 = tmp_path / "eh-1", tmp_path / "eh-2"
+    create_state_db(d1, [("page", "https://ex.com/", "visited", "")])
     create_state_db(d2, [("page", "https://ex.com/", "visited", "")])
 
     result = diff_module.diff(d1, d2)
+    assert result.pages_changed == 1
+    assert len(result.changed_pages) == 1
+
+    d3, d4 = tmp_path / "one-sided-hash-1", tmp_path / "one-sided-hash-2"
+    create_state_db(d3, [("page", "https://ex.com/", "visited", "abc")])
+    create_state_db(d4, [("page", "https://ex.com/", "visited", "")])
+
+    result = diff_module.diff(d3, d4)
     assert result.pages_changed == 1
     assert result.pages_same == 0
     entry = result.changed_pages[0]

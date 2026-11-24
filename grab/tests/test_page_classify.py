@@ -1,8 +1,8 @@
 """Rendered-page disposition classification.
 
-Ports ``page::classify::tests`` and adds coverage for the two byte-oriented
-details of the Rust implementation: the minimum-content guard measures UTF-8
-bytes, and the marker scans are bounded to the first 2048 UTF-8 bytes.
+Covers the byte-oriented details of the classifier: the minimum-content guard
+measures UTF-8 bytes, and the marker scans are bounded to the first 2048
+UTF-8 bytes.
 """
 
 from __future__ import annotations
@@ -197,7 +197,7 @@ def test_marker_scan_window_keeps_a_character_straddling_the_boundary() -> None:
 
 
 def test_minimum_content_guard_counts_bytes() -> None:
-    """Rust compares `str::len` (bytes); `len(html)` would count characters."""
+    """The size guard counts UTF-8 bytes; `len(html)` would count characters."""
     two_byte_chars = "é" * 10  # 10 characters, 20 bytes
 
     assert len(two_byte_chars) == 10

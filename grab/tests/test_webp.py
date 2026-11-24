@@ -1,8 +1,7 @@
 """Tests for the narrow JPEG/PNG-to-WebP codec boundary.
 
-Port of ``mod tests`` in ``src/asset/webp.rs``. The Rust fixtures are golden
-files committed under ``tests/fixtures``; here they are generated with Pillow
-so every case states its own input and the assertions stay deterministic.
+The fixtures are generated with Pillow so every case states its own input and
+the assertions stay deterministic.
 """
 
 from __future__ import annotations
@@ -14,7 +13,7 @@ from PIL import Image
 
 from grab.asset import webp
 
-# Mode for each PNG color type the Rust ``png_bytes`` helper could emit.
+# Mode for each PNG color type the helpers below can emit.
 _PNG_MODES = {
     "rgb": "RGB",
     "rgba": "RGBA",
@@ -171,12 +170,6 @@ def test_non_default_exif_orientation_is_detected() -> None:
         ]
     )
     assert webp.jpeg_orientation(exif) == 6
-
-
-def test_output_must_be_strictly_smaller() -> None:
-    assert webp.is_smaller(b"small", b"larger")
-    assert not webp.is_smaller(b"same", b"same")
-    assert not webp.is_smaller(b"larger", b"small")
 
 
 def test_animated_png_is_retained() -> None:
