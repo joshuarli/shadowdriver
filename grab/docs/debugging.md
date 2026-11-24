@@ -36,7 +36,7 @@ Only responses observed during a page render are in the browser cache. On resume
 
 Use `grab explain` first. No manifest row usually means the URL was never discovered or was rejected before it entered the scheduler. A `skipped` row can identify robots, scope, traversal, or page-type filtering. With `--robots`, page-level `nofollow` saves the page and its assets but does not queue its links.
 
-A CloudFront-generated 403 is recorded as a failed page render, not saved as site content. The current investigation and evidence are in [CLOUDFRONT.md](../CLOUDFRONT.md).
+A CloudFront-generated 403 is recorded as a failed page render, not saved as site content. See [evidence](../CLOUDFRONT.md) and the [roadmap](../../docs/roadmap.md#campaign-cloudfront-investigation).
 
 ### Chromium starts when pages are already complete
 

@@ -32,4 +32,4 @@ Headless Chromium automation for Rust, Python, and Node.js TypeScript callers, d
 - Website mirroring: [Grab](grab/README.md).
 - Instagram archiving: [IG (Python, default)](ig/README.md); [IG-TS prototype](ig-ts/README.md).
 - Historical CDP concurrency investigation: [performance report](docs/cdp-performance.md).
-- Linux first-class platform campaign: [campaign](docs/CAMPAIGN-LINUX.md).
+- Roadmap: [docs/roadmap.md](docs/roadmap.md) holds all current and future work; its Status is the resume point.
