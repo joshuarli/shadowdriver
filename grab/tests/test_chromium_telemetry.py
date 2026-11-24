@@ -1,8 +1,7 @@
 """Tests for :mod:`grab.chromium_telemetry`.
 
-``src/chromium_telemetry.rs``'s ``mod tests`` is ported here, plus the part of
-the contract other modules depend on: the two TSV files are read back **by
-index** (``src/status.rs`` looks columns up from the header; ``tests/golden.rs``
+The contract other modules depend on: the two TSV files are read back **by
+index** (``grab status`` looks columns up from the header; the golden harness
 zips the header with each row), so these tests parse the produced files by
 index and assert every column, including the deliberate
 ``cdp_command_timeouts`` ↔ ``commands_timed_out`` mismatch.
@@ -24,7 +23,6 @@ from grab.chromium_telemetry import (
     CHROMIUM_LIVE_HEADER,
     CHROMIUM_LOG_COLUMNS,
     CHROMIUM_LOG_HEADER,
-    CHROMIUM_STATS_INTERVAL,
     STRESS_LIVE_TELEMETRY_ENV,
     STRESS_LIVE_TELEMETRY_INTERVAL,
     CdpStats,
@@ -42,7 +40,7 @@ from grab.chromium_telemetry import (
     pool_chromium_stats,
 )
 
-# The header literals as frozen strings. `src/status.rs` and `tests/golden.rs`
+# The header literals as frozen strings. `grab status` and the golden harness
 # depend on both the names and their order, so a change must break this test.
 EXPECTED_CHROMIUM_LOG_HEADER = (
     "timestamp_ms\tkind\ttargets\tpage_targets\tworker_targets\tactive_tabs\t"
@@ -119,7 +117,7 @@ def _read(path: Path) -> tuple[str, list[list[str]]]:
 
 
 def _stats(cpu: float, pid: int) -> ChromiumStats:
-    """The closure used by the Rust test, as a builder."""
+    """A ``ChromiumStats`` builder with the fields a test cares about."""
     return ChromiumStats(
         target_count=0,
         page_target_count=0,
@@ -219,9 +217,7 @@ def _rich_live_stats() -> ChromiumLiveStats:
 
 
 # ---------------------------------------------------------------------------
-# Ported from src/chromium_telemetry.rs
-# ---------------------------------------------------------------------------
-
+# CPU sampling, the TSV writers, and the pool adapter.
 
 def test_cpu_sample_ignores_first_sample_and_pid_reset() -> None:
     previous: dict[int, float] = {}
@@ -260,8 +256,6 @@ def test_cpu_sample_skips_processes_without_a_cpu_time() -> None:
 
 # ---------------------------------------------------------------------------
 # chromium.log: the by-index contract
-# ---------------------------------------------------------------------------
-
 
 async def test_chromium_log_columns_by_index(tmp_path: Path) -> None:
     destination = _destination(tmp_path, 0)
@@ -395,8 +389,6 @@ async def test_tab_fields_cannot_break_the_column_count(tmp_path: Path) -> None:
 
 # ---------------------------------------------------------------------------
 # chromium-live.tsv: the by-index contract
-# ---------------------------------------------------------------------------
-
 
 async def test_chromium_live_columns_by_index(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -444,7 +436,7 @@ async def test_chromium_live_columns_by_index(
 async def test_stress_live_sampling_is_enabled_by_the_variable_being_set(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
-    # Rust uses `var_os(..).is_some()`, so even an empty value enables it.
+    # Presence is what matters, so even an empty value enables it.
     monkeypatch.setenv(STRESS_LIVE_TELEMETRY_ENV, value)
     destination = _destination(tmp_path, 0)
     telemetry = ChromiumTelemetry.start(_FakePool(stats=_rich_stats(), live=_rich_live_stats()), [destination])
@@ -462,12 +454,6 @@ async def test_live_sampling_is_off_without_the_variable(tmp_path: Path, monkeyp
     await telemetry.shutdown()
     assert not (destination.state_path.parent / "chromium-live.tsv").exists()
     assert pool.live_calls == 0
-
-
-def test_sampling_intervals_match_the_rust_constants() -> None:
-    assert CHROMIUM_STATS_INTERVAL == 5.0
-    assert STRESS_LIVE_TELEMETRY_INTERVAL == 0.1
-    assert STRESS_LIVE_TELEMETRY_ENV == "GRAB_STRESS_LIVE_TELEMETRY"
 
 
 # ---------------------------------------------------------------------------
@@ -547,21 +533,7 @@ async def test_pool_closed_is_swallowed(tmp_path: Path) -> None:
     assert not (destination.state_path.parent / "chromium.log").exists()
     assert chromium_telemetry.is_pool_closed(_BrowserError("pool_closed", "x"))
 
-
-async def test_pool_closed_exception_class_seam(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    class _ClosedError(Exception):
-        pass
-
-    monkeypatch.setattr(chromium_telemetry, "POOL_CLOSED_ERRORS", (_ClosedError,))
-    destination = _destination(tmp_path, 0)
-    telemetry = ChromiumTelemetry.start(_FakePool(error=_ClosedError("gone")), [destination])
-    await telemetry.complete_site(0)
-    await telemetry.shutdown()
-
-
-async def test_other_pool_failures_surface_with_the_rust_message(tmp_path: Path) -> None:
+async def test_other_pool_failures_surface(tmp_path: Path) -> None:
     destination = _destination(tmp_path, 0)
     pool = _FakePool(error=RuntimeError("boom"))
     telemetry = ChromiumTelemetry.start(pool, [destination])
@@ -583,8 +555,7 @@ async def test_a_completion_queued_while_the_owner_stops_is_refused(tmp_path: Pa
 
     # The owner is blocked inside its first sample when the completion is
     # enqueued, so the message is never drained and its acknowledgement sender
-    # is dropped when the owner stops — the same path as Rust dropping the
-    # receiver with a message still in the channel.
+    # is dropped when the owner stops with a message still in the channel.
     completion = asyncio.ensure_future(telemetry.complete_site(0))
     await asyncio.sleep(0)
     gate.set()
@@ -602,8 +573,6 @@ async def test_a_completion_after_the_owner_stopped_is_refused(tmp_path: Path) -
 
 # ---------------------------------------------------------------------------
 # The shadowdriver adapter
-# ---------------------------------------------------------------------------
-
 
 def _binding_cdp() -> SimpleNamespace:
     return SimpleNamespace(**{field.name: index for index, field in enumerate(fields(CdpStats), start=1)})

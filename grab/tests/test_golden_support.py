@@ -1,10 +1,9 @@
 """Unit tests for the golden fixture harness itself.
 
-Ports of the ``#[cfg(test)]`` modules inside ``tests/support/golden_server.rs``
-and ``tests/support/golden_snapshot.rs``. They exercise the harness's own
-guarantees — the frozen clock, path containment, banner normalization, and the
-diagnostics a mismatch reports — so a broken harness cannot quietly make a
-golden comparison pass. None of them need a browser.
+They exercise the harness's own guarantees — the frozen clock, path
+containment, banner normalization, and the diagnostics a mismatch reports —
+so a broken harness cannot quietly make a golden comparison pass. None of
+them need a browser.
 """
 
 from __future__ import annotations
@@ -17,9 +16,7 @@ from support.golden_snapshot import GoldenSnapshotError
 
 
 def test_date_prelude_freezes_implicit_dates_only() -> None:
-    """Port of ``golden_server.rs::date_prelude_freezes_implicit_dates_only``.
-
-    Only the *implicit* clock is frozen: ``Date.now()`` and a zero-argument
+    """Only the *implicit* clock is frozen: ``Date.now()`` and a zero-argument
     ``new Date()`` return the frozen epoch, while an explicit argument is passed
     through to the native constructor. A fixture rendering a literal date must
     keep rendering that literal date.
@@ -47,9 +44,7 @@ def test_date_prelude_freezes_implicit_dates_only() -> None:
 
 
 def test_file_resolution_rejects_parent_traversal(tmp_path: Path) -> None:
-    """Port of ``golden_server.rs::file_resolution_rejects_parent_traversal``.
-
-    A fixture origin serves only files beneath ``<fixture root>/hosts/<host>/``;
+    """A fixture origin serves only files beneath ``<fixture root>/hosts/<host>/``;
     a traversal attempt must resolve to nothing rather than escaping that tree.
     """
     fixture_root = tmp_path
@@ -77,9 +72,7 @@ def test_file_resolution_rejects_parent_traversal(tmp_path: Path) -> None:
 
 
 def test_mismatch_reports_first_byte_and_hashes() -> None:
-    """Port of ``golden_snapshot.rs::mismatch_reports_first_byte_and_hashes``.
-
-    The failure has to say *where* and *what*, or a one-byte rewrite is
+    """The failure has to say *where* and *what*, or a one-byte rewrite is
     indistinguishable from a full re-serialization.
     """
     with pytest.raises(GoldenSnapshotError) as raised:
@@ -99,9 +92,7 @@ def test_mismatch_reports_first_byte_and_hashes() -> None:
 
 
 def test_normalizes_only_the_grab_banner_value() -> None:
-    """Port of ``golden_snapshot.rs::normalizes_only_the_grab_banner_value``.
-
-    Only the origin inside grab's own provenance comment is replaced. Any other
+    """Only the origin inside grab's own provenance comment is replaced. Any other
     occurrence of the same URL in the document is content and must survive — a
     blanket substitution would hide a real difference.
     """

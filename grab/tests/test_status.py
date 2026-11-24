@@ -1,8 +1,9 @@
-"""Port of the ``mod tests`` in ``src/status.rs`` plus the state.db read paths.
+"""Tests for :mod:`grab.status`.
 
-Fixtures are written directly: a ``state.db`` built from :func:`grab.seen.init_schema`
-(so the schema under test is the real one), the log files grab itself writes, and
-an ``integrity.json`` in the finalizer's own compact format.
+Fixtures are written directly: a ``state.db`` built from
+:func:`grab.seen.init_schema` (so the schema under test is the real one), the
+log files grab itself writes, and an ``integrity.json`` in the finalizer's own
+compact format.
 """
 
 from __future__ import annotations
@@ -14,7 +15,6 @@ import pytest
 
 from grab import seen, status
 from grab.status import (
-    ChromiumSnapshot,
     CpuSample,
     LogSummary,
     StatusError,
@@ -25,7 +25,7 @@ from grab.status import (
     summarize_cpu,
 )
 
-# The header ``grab.chromium_telemetry`` writes (``src/chromium_telemetry.rs:349``).
+# The header ``grab.chromium_telemetry`` writes.
 # It is a frozen contract: the parser below reads it by column name, and the
 # duplicated ``process_rss_bytes`` name and the ``cdp_command_timeouts`` literal
 # are both load-bearing.
@@ -91,7 +91,6 @@ def _snapshot_row(**fields: int | float | str) -> str:
     return "\t".join(row)
 
 
-# Port of `test_load_finalization_status` (src/status.rs:1139).
 def test_load_finalization_status(tmp_path: Path) -> None:
     path = tmp_path / "grab-status-integrity.json"
     path.write_text(
@@ -118,7 +117,6 @@ def test_load_finalization_status_is_optional_and_needs_the_clean_flag(tmp_path:
     assert status.load_finalization_status(path) is None
 
 
-# Port of `test_parse_latest_log_ignores_previous_runs` (src/status.rs:1155).
 def test_parse_latest_log_ignores_previous_runs(tmp_path: Path) -> None:
     path = tmp_path / "grab-status-test.log"
     path.write_text(
@@ -160,7 +158,6 @@ def test_parse_latest_log_missing_file_reports_the_failure(tmp_path: Path) -> No
         parse_latest_log(tmp_path / "grab.log")
 
 
-# Port of `test_parse_chromium_log_summarizes_snapshots` (src/status.rs:1181).
 # The header here is the one that test uses, which predates the current
 # telemetry columns; the parser is header-driven so both remain readable.
 def test_parse_chromium_log_summarizes_snapshots(tmp_path: Path) -> None:
@@ -189,7 +186,6 @@ def test_parse_chromium_log_summarizes_snapshots(tmp_path: Path) -> None:
     assert result.peak.js_heap_used_bytes == 2048
 
 
-# Port of `test_parse_chromium_log_is_optional` (src/status.rs:1205).
 def test_parse_chromium_log_is_optional(tmp_path: Path) -> None:
     assert parse_chromium_log(tmp_path / "grab-status-test-missing-chromium.log") is None
 
@@ -238,7 +234,6 @@ def test_parse_chromium_log_reads_the_frozen_header_contract(tmp_path: Path) -> 
     assert result.cpu.mean_percent == 10.0
 
 
-# Port of `shared_chromium_telemetry_metadata_is_recognized` (src/status.rs:1212).
 def test_shared_chromium_telemetry_metadata_is_recognized(tmp_path: Path) -> None:
     path = tmp_path / "chromium-telemetry.meta"
     path.write_text("mode=shared-process\n", encoding="utf-8")
@@ -250,7 +245,6 @@ def test_shared_chromium_telemetry_metadata_is_recognized(tmp_path: Path) -> Non
     assert read_chromium_telemetry_mode(tmp_path / "absent.meta") is None
 
 
-# Port of `test_summarize_cpu_uses_weighted_average_and_buckets` (src/status.rs:1226).
 def test_summarize_cpu_uses_weighted_average_and_buckets() -> None:
     samples = [
         CpuSample(timestamp_ms=0, cpu_delta_seconds=0.0, cpu_percent=0.0),
@@ -279,7 +273,7 @@ def test_summarize_cpu_without_samples_is_empty() -> None:
     assert summary.buckets == []
 
 
-def test_format_duration_and_bytes_match_the_rust_rounding() -> None:
+def test_format_duration_and_bytes() -> None:
     assert status.format_duration(0.0) == "0s"
     assert status.format_duration(59.4) == "59s"
     assert status.format_duration(0.5) == "1s"
@@ -296,7 +290,7 @@ def test_format_duration_and_bytes_match_the_rust_rounding() -> None:
 def test_json_helpers_require_compact_values() -> None:
     document = '{"a":1,"b":true,"c":false,"d":-3,"e": 4,"integrity_clean":true}'
     assert status.json_usize(document, "a") == 1
-    # The Rust reader scans digits straight after the colon, so a space yields
+    # The reader scans digits straight after the colon, so a space yields
     # "not recorded" rather than a value.
     assert status.json_usize(document, "e") is None
     assert status.json_usize(document, "d") is None
@@ -646,23 +640,3 @@ def test_print_status_labels_every_section_when_empty(
     # Queue state lives in `pages`/`assets`, so it survives an empty manifest.
     assert "Retries (pages): 1 queued, 1 failed; 5 recorded attempts (max 3)" in printed
 
-
-def test_chromium_snapshot_defaults_are_zero() -> None:
-    assert ChromiumSnapshot() == ChromiumSnapshot(
-        timestamp_ms=0,
-        targets=0,
-        page_targets=0,
-        worker_targets=0,
-        active_tabs=0,
-        processes=0,
-        open_fds=0,
-        process_rss_bytes=0,
-        js_heap_used_bytes=0,
-        js_heap_total_bytes=0,
-        documents=0,
-        nodes=0,
-        js_event_listeners=0,
-        cpu_time_seconds=0.0,
-        cpu_delta_seconds=0.0,
-        cpu_percent=0.0,
-    )

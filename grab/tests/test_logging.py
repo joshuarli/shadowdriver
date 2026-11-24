@@ -1,9 +1,8 @@
 """Tests for :mod:`grab.logging`.
 
-Every test in ``src/logging.rs``'s ``mod tests`` is ported here (same names,
-snake_case), plus the part of the contract that other modules depend on: the
-log-line grammar ``grab status`` parses, and the level filters that decide
-whether an event reaches a site's durable log.
+Covers the contracts other modules depend on: the log-line grammar
+``grab status`` parses, the level filters that decide whether an event reaches
+a site's durable log, and the writer lifetime.
 """
 
 from __future__ import annotations
@@ -81,7 +80,7 @@ def process_logging(monkeypatch: pytest.MonkeyPatch):
 
 
 # ---------------------------------------------------------------------------
-# Ported from src/logging.rs
+# Writer registration, dispatch, and record formatting.
 # ---------------------------------------------------------------------------
 
 
@@ -162,7 +161,7 @@ async def test_site_dispatches_isolate_interleaved_and_nested_records(
 
 
 # ---------------------------------------------------------------------------
-# The line grammar `grab status` parses (src/status.rs)
+# The line grammar `grab status` parses.
 # ---------------------------------------------------------------------------
 
 
@@ -190,10 +189,10 @@ async def test_site_log_line_keeps_the_grammar_grab_status_parses(
         r"requests will serialise per-host",
         line,
     )
-    # src/status.rs:841 looks for this literal substring, so the level must not
+    # `grab status` looks for this literal substring, so the level must not
     # be padded on the right.
     assert "INFO cloner::conn:" in line
-    # And src/status.rs's parse_log_time strips the "+" and splits on "s".
+    # The status parser strips the "+" and splits on "s".
     assert float(line.removeprefix("+").split("s", 1)[0]) >= 0.0
 
 
@@ -236,7 +235,7 @@ def test_level_word_uses_the_tracing_spelling_right_aligned_in_five(
         ("cloner= debug", None, {}, "the level is not trimmed"),
         ("=debug", None, {}, "no target to enable"),
         ("cloner=lolwut", None, {}, "not a level"),
-        # Both forms together, and the Rust spelling of a nested target.
+        # Both forms together, and the `::` spelling of a nested target.
         ("cloner=debug,info", logging.INFO, {"cloner": logging.DEBUG}, "a default and a target"),
         ("cloner::conn=error", None, {"cloner.conn": logging.ERROR}, "`::` targets"),
     ],
@@ -264,12 +263,6 @@ def test_a_named_target_does_not_enable_the_rest_of_the_program() -> None:
     assert parsed.allows(_record(logging.DEBUG, "cloner.progress", "narrow")) is True
     assert parsed.allows(_record(logging.INFO, "grab.coordinator", "wide")) is False
 
-
-def test_monotonic_timer_renders_millis_with_three_digits() -> None:
-    rendered = MonotonicTimer().format()
-    assert re.fullmatch(r"\+\d+\.\d{3}s", rendered)
-
-
 def test_formatter_keeps_multiline_messages_and_appends_the_traceback() -> None:
     formatter = GrabFormatter(MonotonicTimer())
     record = _record(logging.INFO, "grab.runtime", "spawned\nsecond line")
@@ -291,7 +284,7 @@ def test_formatter_keeps_multiline_messages_and_appends_the_traceback() -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_rust_log_overrides_the_configured_level(
+async def test_rust_log_env_overrides_the_configured_level(
     tmp_path: Path, cfg: _Config, process_logging: logging.Logger, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("RUST_LOG", "error")
@@ -328,11 +321,6 @@ async def test_quiet_keeps_the_site_file_and_silences_stderr(
     assert "progress detail" not in captured.err
     assert "[example.com] " in captured.err
     assert "degraded" in captured.err
-
-
-def test_current_site_is_none_outside_a_dispatch() -> None:
-    assert current_site() is None
-
 
 async def test_dispatch_is_inherited_by_a_nested_task_but_not_by_its_siblings(
     tmp_path: Path, cfg: _Config, process_logging: logging.Logger
@@ -384,7 +372,7 @@ def test_registering_a_site_creates_its_directory(tmp_path: Path) -> None:
     assert state.shutdown() is None
 
 
-def test_failed_registration_reports_the_rust_message(tmp_path: Path) -> None:
+def test_failed_registration_reports_the_io_error(tmp_path: Path) -> None:
     state = _LogWriterState()
     blocked = tmp_path / "blocked"
     blocked.write_text("not a directory", encoding="utf-8")

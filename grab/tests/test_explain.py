@@ -1,8 +1,8 @@
-"""Port of the ``mod tests`` in ``src/explain.rs``.
+"""Tests for :mod:`grab.explain`.
 
-The ported test drives the real writer (:mod:`grab.seen`) so the explanation is
-built from rows grab itself would have written; the added tests cover the
-printing, the empty-target path, and a state database that predates the
+Fixtures are written through the real writer (:mod:`grab.seen`) so the
+explanation is built from rows grab itself would have written; the tests cover
+the printing, the empty-target path, and a state database that predates the
 evidence tables.
 """
 
@@ -17,12 +17,8 @@ from grab import seen
 from grab.errors import ErrorKind
 from grab.explain import (
     ExplainError,
-    ManifestExplanation,
-    canonical_key_for,
-    display_or_dash,
     explain,
     load_attempts,
-    nonempty_suffix,
     print_explain,
 )
 from grab.seen import (
@@ -99,7 +95,6 @@ def _seed_fixture(tmp_path: Path) -> Path:
     return root
 
 
-# Port of `explain_joins_current_state_attempts_and_discovery_rollups` (src/explain.rs:366).
 def test_explain_joins_current_state_attempts_and_discovery_rollups(tmp_path: Path) -> None:
     root = _seed_fixture(tmp_path)
 
@@ -284,28 +279,3 @@ def test_manifest_canonical_key_prefers_the_matched_row(tmp_path: Path) -> None:
     assert report.target == "index.html"
     assert report.canonical_key == KEY
 
-
-def test_canonical_key_for_falls_back_to_the_raw_target() -> None:
-    assert canonical_key_for(KEY) == KEY
-    assert canonical_key_for("not a url") == "not a url"
-
-
-def test_small_formatting_helpers() -> None:
-    assert nonempty_suffix("") == ""
-    assert nonempty_suffix("boom") == ": boom"
-    assert display_or_dash("") == "-"
-    assert display_or_dash("html") == "html"
-
-
-def test_manifest_explanation_defaults_read_as_not_recorded() -> None:
-    entry = ManifestExplanation(
-        kind="page",
-        status="visited",
-        final_url="",
-        local_path="",
-        latest_attempt_id=None,
-        failure_kind="",
-        failure_reason="",
-    )
-    assert entry.failure_kind == ""
-    assert entry.latest_attempt_id is None

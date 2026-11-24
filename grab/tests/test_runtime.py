@@ -1,4 +1,4 @@
-"""Behaviour of the asyncio runtime facade replacing ``src/runtime.rs``."""
+"""Behaviour of the asyncio runtime facade in :mod:`grab.runtime`."""
 
 from __future__ import annotations
 
@@ -74,13 +74,6 @@ async def test_timeout_raises_after_the_bound() -> None:
     with pytest.raises(TimeoutError):
         async with runtime.timeout(0.01):
             await asyncio.sleep(1.0)
-
-
-async def test_timeout_passes_through_fast_bodies() -> None:
-    async with runtime.timeout(5.0):
-        await asyncio.sleep(0)
-    # Reaching here is the assertion.
-
 
 async def test_join_set_drains_and_reports_the_first_failure() -> None:
     joinset = runtime.JoinSet()

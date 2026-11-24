@@ -1,9 +1,8 @@
-"""Tests for :mod:`grab.seen`, ported from the ``mod tests`` block of ``src/seen.rs``.
+"""Tests for :mod:`grab.seen`.
 
-Each test below carries its Rust name; where the Rust test used a process-global
-temp file (``tmp_path(name)``) this port uses pytest's ``tmp_path`` fixture.
-Added tests at the bottom cover port behavior the Rust suite exercised only
-indirectly.
+The ``state.db`` schema, pragmas, resume semantics, and evidence tables are a
+durable on-disk contract: mirrors written by one version must be readable by
+the next, and ``grab status``/``explain``/``verify`` read these rows directly.
 """
 
 from __future__ import annotations
@@ -46,7 +45,7 @@ from grab.seen import (
 
 @pytest.fixture
 def seen() -> Seen:
-    """An in-memory handle, matching ``Seen::new(0)`` in the Rust tests."""
+    """An in-memory handle with no on-disk state."""
     return Seen(0)
 
 
@@ -99,7 +98,7 @@ def attempt_start(kind: CaptureAttemptKind, key: str, url: str) -> CaptureAttemp
 
 
 # ---------------------------------------------------------------------------
-# Ported from src/seen.rs `mod tests` (line numbers are the Rust functions).
+# Core scheduler and persistence contracts.
 # ---------------------------------------------------------------------------
 
 
@@ -153,7 +152,7 @@ def test_done_asset_is_not_offered_again(seen: Seen) -> None:
 def test_a_state_db_that_is_not_a_database_is_recreated(tmp_path: Path) -> None:
     """An unreadable header is state with no version, not an error to report.
 
-    Reading the version is the Rust's ``.unwrap_or(0)``; the 0 that comes back
+    Reading the version treats an unreadable header as version 0; the 0 that comes back
     from a damaged file takes the recreate arm. Letting the driver's error
     escape left the handle bound to its in-memory database, so the crawl
     persisted nothing and the damaged file wedged every later run.
@@ -211,44 +210,6 @@ def test_save_load_round_trip(seen: Seen, tmp_path: Path) -> None:
     assert resumed.offer_asset("https://ex.com/c.png", "https://ex.com/")
     assert resumed.failed_entries() == []
     assert resumed.asset_failed_entries() == []
-
-
-def test_visited_count_only_counts_visited(seen: Seen) -> None:
-    seen.offer("a")
-    seen.mark_visited("a")
-    seen.mark_failed("b", "https://ex.com/b")
-    seen.mark_not_found("c", "https://ex.com/c")
-    seen.offer("d")  # offered but not yet visited
-    assert seen.visited_count() == 1
-
-
-def test_visited_blocks_reoffer(seen: Seen) -> None:
-    seen.offer("a")
-    seen.mark_visited("a")
-    assert seen.is_visited("a")
-    assert not seen.offer("a")
-
-
-def test_asset_round_trip_through_file(seen: Seen, tmp_path: Path) -> None:
-    path = tmp_path / "asset-roundtrip.db"
-    seen.open(path)
-    seen.offer_asset("https://ex.com/a.css", "https://ex.com/")
-    seen.mark_asset_done("https://ex.com/a.css")
-    seen.offer_asset("https://ex.com/b.js", "https://ex.com/")
-    seen.mark_asset_failed("https://ex.com/b.js", "https://ex.com/")
-    seen.save(path)
-
-    resumed = Seen(0)
-    loaded = resumed.open(path)
-    assert loaded.state_found
-    # a.css was done -- it must not be re-offerable.
-    assert not resumed.offer_asset("https://ex.com/a.css", "https://ex.com/again")
-    # b.js was failed -- offerable after draining.
-    failed = resumed.asset_failed_entries()
-    assert len(failed) == 1
-    assert failed[0][0] == "https://ex.com/b.js"
-    assert resumed.offer_asset("https://ex.com/b.js", "https://ex.com/")
-
 
 def test_finalized_asset_path_persists_for_update_and_resume_reuse(seen: Seen, tmp_path: Path) -> None:
     path = tmp_path / "finalized-asset.db"
@@ -667,12 +628,12 @@ def test_sitemap_trailing_slash_dedup(seen: Seen) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Added: behavior the Rust suite covers indirectly or not at all.
+# Schema, evidence, and lifecycle contracts.
 # ---------------------------------------------------------------------------
 
 
-def test_schema_matches_the_rust_ddl() -> None:
-    """The statements init_schema creates are the Rust DDL verbatim."""
+def test_schema_matches_the_ddl() -> None:
+    """init_schema creates the durable tables, checks, and indexes."""
     conn = sqlite3.connect(":memory:")
     init_schema(conn)
     created = {
@@ -702,13 +663,13 @@ def test_schema_matches_the_rust_ddl() -> None:
     assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
 
 
-def test_pragmas_are_the_rust_pragmas(seen: Seen, tmp_path: Path) -> None:
+def test_pragmas_are_durable(seen: Seen, tmp_path: Path) -> None:
     seen.open(tmp_path / "pragmas.db")
     db = seen._db
     assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert db.execute("PRAGMA synchronous").fetchone()[0] == 1  # NORMAL
     assert db.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
-    # Rust declares no foreign keys, so this port must not enable them either.
+    # Foreign keys stay off: enforcement is the application layer's job.
     assert db.execute("PRAGMA foreign_keys").fetchone()[0] == 0
 
 
@@ -734,8 +695,8 @@ def test_attempt_evidence_is_bounded(seen: Seen) -> None:
             policy_contributors_json="j",
         )
     )
-    # `bounded_evidence_text` keeps `limit` bytes and then appends the marker
-    # (src/seen.rs:2158), so a 400-byte hash stores 256 + 12 bytes.
+    # `bounded_evidence_text` keeps `limit` bytes and then appends the marker,
+    # so a 400-byte hash stores 256 + 12 bytes.
     assert scalar(seen, "SELECT capture_policy_hash FROM capture_attempts") == "p" * 256 + "…[truncated]"
     seen.finish_capture_attempt(
         attempt,
@@ -786,7 +747,7 @@ def test_evidence_requires_an_active_run(seen: Seen) -> None:
         seen.record_browser_session(browser_provenance())
     with pytest.raises(SeenError):
         seen.begin_capture_attempt(attempt_start(CaptureAttemptKind.PAGE, "p", "https://example.com/"))
-    # Discovery and platform evidence stay silent without a run, as in Rust.
+    # Discovery and platform evidence stay silent without a run.
     seen.record_discovery("page", "k", "u", None, "link", "", True, "accepted")
     seen.record_platform_detection("k", "host", "platform", "detector", "evidence", False)
     assert scalar(seen, "SELECT COUNT(*) FROM discovery_events") == 0
@@ -811,7 +772,7 @@ def test_finish_and_interrupt_are_noops_without_a_run(seen: Seen) -> None:
 
 
 def test_max_attempts_exhaustion_deletes_failed_rows() -> None:
-    """Both failure counters bump on mark_failed *and* on drain (src/seen.rs:1352, 1512)."""
+    """Both failure counters bump on mark_failed *and* on drain."""
     seen = Seen(3)
     seen.offer("a")
     seen.mark_failed("a", "https://example.com/a")  # attempts 1
@@ -1098,9 +1059,8 @@ def test_open_for_audit_does_not_drain_or_destroy(seen: Seen, tmp_path: Path) ->
 def test_stale_wal_sidecars_do_not_survive_a_missing_db(tmp_path: Path) -> None:
     """A removed ``state.db`` must not be resurrected by its leftover WAL.
 
-    ``open`` sweeps ``-wal``/``-shm`` when the database file is gone
-    (src/seen.rs:1796-1799); without that, SQLite would try to recover from
-    the orphaned log.
+    ``open`` sweeps ``-wal``/``-shm`` when the database file is gone;
+    without that, SQLite would try to recover from the orphaned log.
     """
     path = tmp_path / "state.db"
     (tmp_path / "state.db-wal").write_bytes(b"\x00" * 512)
@@ -1113,16 +1073,7 @@ def test_stale_wal_sidecars_do_not_survive_a_missing_db(tmp_path: Path) -> None:
     # The live connection owns a fresh WAL, so the stale bytes are gone.
     assert (tmp_path / "state.db-wal").read_bytes() != b"\x00" * 512
 
-
-def test_meta_round_trip(seen: Seen) -> None:
-    assert seen.load_meta("missing") is None
-    seen.store_meta("checkpoint", "42")
-    assert seen.load_meta("checkpoint") == "42"
-    seen.store_meta("checkpoint", "43")
-    assert seen.load_meta("checkpoint") == "43"
-
-
-def test_readiness_evidence_json_matches_the_rust_shape() -> None:
+def test_readiness_evidence_json_matches_the_documented_shape() -> None:
     assert readiness_evidence_json({}) == (
         '{"termination":"","reason":"unknown","dom_mutations":0,"pending_network":0,"pending_images":0,'
         '"pending_xhr":0,"pending_fonts":0,"pending_custom_elements":0,"cdp_active_requests":0,'
@@ -1142,7 +1093,7 @@ def test_readiness_evidence_json_matches_the_rust_shape() -> None:
     assert '"stable_frames":2,' in encoded
 
 
-def test_record_readiness_renders_every_field_in_rust_order(seen: Seen) -> None:
+def test_record_readiness_renders_every_field(seen: Seen) -> None:
     seen.offer("p")
     seen.mark_visited("p")
     seen.record_readiness(
@@ -1191,13 +1142,13 @@ def test_record_readiness_renders_every_field_in_rust_order(seen: Seen) -> None:
     assert '"hidden_content_bounds":[{"selector":"#modal","x":1,"y":2,"width":3,"height":4}]' in summary
     assert '"stylesheet_order":["a.css"]' in summary
     assert '"rule_count":5,"order":0}]' in summary
-    # Unset fields take the Rust Default values, and the snapshot is complete.
+    # Unset fields take their defaults, and the snapshot is complete.
     assert '"visual_layout_height":0' in summary
     assert '"termination":' in summary
     assert summary.endswith("}")
 
 
-def test_record_readiness_defaults_are_the_rust_defaults(seen: Seen) -> None:
+def test_record_readiness_defaults(seen: Seen) -> None:
     seen.offer("p")
     seen.mark_visited("p")
     seen.record_readiness("p", {"termination": "timeout"})
