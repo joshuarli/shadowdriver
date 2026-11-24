@@ -12,7 +12,7 @@ Use the Rust toolchain pinned in [rust-toolchain.toml](../rust-toolchain.toml).
 | Optimized Rust build | `make release` (rebuilds Rust std from source and writes to `target/<triple>/dist/`) |
 | Install TypeScript package dependencies | `make ts-deps` |
 | Install prototype dependencies and shims | `make install-prototypes` |
-| Install TypeScript prototype dependencies | `make grab-ts-deps`, `make ig-ts-deps` |
+| Install TypeScript prototype dependencies | `make ig-ts-deps` |
 | Install Python package dependencies | `make py-deps`, `make grab-deps`, `make ig-deps` |
 | Build browser scripts | `make ts-browser-build` |
 | Check browser scripts | `pnpm --dir ts run browser:check` |
@@ -22,7 +22,7 @@ Use the Rust toolchain pinned in [rust-toolchain.toml](../rust-toolchain.toml).
 | Check generated CDP bindings | `cargo run -p shadowdriver-cdp-codegen -- check` |
 | Refresh the pinned CDP snapshot | `cargo run -p shadowdriver-cdp-codegen -- update <immutable-commit>` |
 
-`make lint` runs strict Clippy and oxlint across the Rust workspace and the `ts`, `grab-ts`, and `ig-ts` packages, applying safe autofixes and failing on what remains. Python `grab` and `ig` checks run via `make grab-check` and `make ig-check` (Ruff, ty, pytest).
+`make lint` runs strict Clippy and oxlint across the Rust workspace and the `ts` and `ig-ts` packages, applying safe autofixes and failing on what remains. Python `grab` and `ig` checks run via `make grab-check` and `make ig-check` (Ruff, ty, pytest).
 
 Use the Node.js and pnpm versions declared in each TypeScript package manifest,
 starting with [the SDK manifest](../ts/package.json). To refresh embedded browser programs, rebuild
