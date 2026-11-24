@@ -807,10 +807,10 @@ def replay_url(origin: str, local_path: str) -> str:
         urlx.Url.parse(base)
     except urlx.UrlxError as error:
         raise VerifyError(f"invalid replay origin: {error}") from error
-    path = local_path or "index.html"
-    # WHATWG relative resolution plus the port's URL serializer: a mirror-local
-    # path is already percent-encoded by grab, and re-parsing must not encode it
-    # twice (urlx percent-encodes exactly what rust-url does).
+    # A saved name keeps the source URL's escapes literally, so it is encoded
+    # the way grab's own links encode it (urlx.rel) and the mirror server's one
+    # decoding pass yields the name on disk.
+    path = urlx.rel("", local_path or "index.html")
     try:
         return str(urlx.Url.parse(urljoin(base, path)))
     except urlx.UrlxError as error:
