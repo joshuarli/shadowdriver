@@ -7,6 +7,7 @@ Chromium: no browser, no network, and no sleeping longer than a poll interval.
 from __future__ import annotations
 
 import asyncio
+import logging
 
 import pytest
 
@@ -438,6 +439,14 @@ async def test_browser_circuit_opens_at_the_threshold() -> None:
     for _ in range(BROWSER_CIRCUIT_THRESHOLD):
         circuit.observe(infrastructure_failure=True)
     assert circuit.is_open is True
+
+
+async def test_browser_circuit_logs_the_failure_that_opened_it(caplog: pytest.LogCaptureFixture) -> None:
+    circuit = BrowserCircuit()
+    with caplog.at_level(logging.WARNING, logger="grab.cloner"):
+        for _ in range(BROWSER_CIRCUIT_THRESHOLD):
+            circuit.observe(True, "render timed out url=https://example.test/a")
+    assert "reason=render timed out url=https://example.test/a" in caplog.text
 
 
 async def test_browser_circuit_open_delays_acquire() -> None:

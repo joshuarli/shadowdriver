@@ -1413,9 +1413,8 @@ async def render_page_attempt(
     # live renders. Those expected closures are not evidence that this site's
     # browser transport is unhealthy and must not open its circuit breaker.
     if not c.cancelled and not c.runtime_budget.is_cancelled:
-        c.browser_circuit.observe(
-            isinstance(result, Exception) and result.error.is_infrastructure()
-        )
+        failed = isinstance(result, Exception) and result.error.is_infrastructure()
+        c.browser_circuit.observe(failed, f"{result.error} url={url}" if failed else "")
     if attempt_id is not None:
         generation = result.browser_generation
         resolved_policy_hash = result.diagnostics.render_policy_hash

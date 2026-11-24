@@ -630,8 +630,8 @@ class BrowserCircuit:
             if outcome == "cancelled":
                 return
 
-    def observe(self, infrastructure_failure: bool) -> None:
-        """Record the outcome of one render attempt."""
+    def observe(self, infrastructure_failure: bool, reason: str = "") -> None:
+        """Record the outcome of one render attempt; `reason` names a failure in the log."""
         if infrastructure_failure:
             self._consecutive_failures += 1
             if self._consecutive_failures >= BROWSER_CIRCUIT_THRESHOLD:
@@ -639,9 +639,10 @@ class BrowserCircuit:
                 delay = min(float(1 << exponent), BROWSER_CIRCUIT_MAX_BACKOFF)
                 self._open_until = asyncio.get_running_loop().time() + delay
                 _log.warning(
-                    "site browser circuit opened (failures=%d, delay_ms=%d)",
+                    "site browser circuit opened (failures=%d, delay_ms=%d) reason=%s",
                     self._consecutive_failures,
                     int(delay * 1000),
+                    reason or "unknown",
                 )
         else:
             if self._open_until is not None or self._consecutive_failures > 0:
