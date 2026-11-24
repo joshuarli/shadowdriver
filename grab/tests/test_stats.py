@@ -1,4 +1,4 @@
-"""Behaviour of the run counters, ported from ``stats::tests``."""
+"""Behaviour of the run counters in :mod:`grab.stats`."""
 
 from __future__ import annotations
 

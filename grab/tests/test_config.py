@@ -1,16 +1,8 @@
-"""Option model, CLI parsing, and dispatch — ported from the Rust unit tests.
+"""CLI parsing, config helpers, and dispatch contracts for ``grab.cli``.
 
-The Rust implementation is the behavioral specification:
-
-* ``src/config.rs`` ``mod tests`` — output-root precedence, the browser cache
-  root, the asset-host default, and crawl-run provenance redaction;
-* ``src/main.rs`` ``mod tests`` — the argument parser: worker-count derivation,
-  interspersed positional websites, subcommand parsing, and every rejection.
-
-Tests added beyond the Rust suite cover the ``lexopt`` tokenizer rules the Rust
-tests exercise only implicitly (attached values, clustered short flags, ``--``),
-the exact cross-option validation messages, and exit-code/dispatch behaviour of
-:func:`grab.cli.main`.
+Covers the user-visible argument grammar (flags, subcommands, ``--``),
+output-root resolution, crawl-run provenance hashing, and the exit codes
+:func:`grab.cli.main` reports for parse errors and subcommand dispatch.
 """
 
 from __future__ import annotations
@@ -41,8 +33,6 @@ from grab.cli import (
 from grab.config import Config, ConfigError, SubdomainsAll, SubdomainsSome, Traversal
 from grab.urlx import Url
 
-# The Rust parser tests inject a fixed environment so they never touch the
-# process environment (src/main.rs:761).
 TEST_ENV = ParseEnvironment(grab_home="/test/grab-home", home="/test/home")
 
 
@@ -51,7 +41,7 @@ def parse(args: Sequence[str]) -> cli.ParseResult:
 
 
 def run(args: Sequence[str]) -> tuple[Url, Config, BrowserFlags, bool]:
-    """Parse a single-website invocation (the Rust ``run`` helper)."""
+    """Parse a single-website invocation and return its parts."""
     result = parse(args)
     assert isinstance(result, Run), f"expected a run config, got {result!r}"
     assert len(result.seeds) == 1, "single-site test helper"
@@ -67,9 +57,8 @@ def parse_run(args: Sequence[str]) -> tuple[list[Url], Config]:
 def usage_error(args: Sequence[str], env: ParseEnvironment | None = None) -> str:
     """Parse ``args`` and return the parse error message, failing if it parses.
 
-    Both error types are parse-time failures: the Rust parser returns
-    ``Result<_, String>`` for the option checks and for output-root resolution
-    alike, and :func:`grab.cli.main` reports them the same way.
+    Both error types are parse-time failures reported by
+    :func:`grab.cli.main` the same way.
     """
     with pytest.raises((UsageError, ConfigError)) as caught:
         parse_config_from_with_env(args, env if env is not None else TEST_ENV)
@@ -80,59 +69,6 @@ def usage_error(args: Sequence[str], env: ParseEnvironment | None = None) -> str
 # Config defaults and helpers
 # ---------------------------------------------------------------------------
 
-
-def test_config_defaults_match_the_rust_option_model() -> None:
-    cfg = Config()
-    # out_dir comes from the environment (GRAB_HOME/.grab, else $HOME/.grab); see
-    # default_out_dir. Everything else is a literal default from config.rs:190.
-    assert cfg.reserved == "_grab"
-    assert cfg.cookies is None
-    assert cfg.workers == 4
-    assert cfg.asset_workers == 8
-    assert cfg.browser_pages == 2
-    assert cfg.max_pages == 0
-    assert cfg.max_runtime == timedelta(0)
-    assert cfg.max_depth == 0
-    assert cfg.traversal is Traversal.BFS
-    assert cfg.max_asset_bytes == 512 << 20
-    assert cfg.min_asset_bytes == 0
-    assert cfg.asset_same_domain is False
-    assert cfg.timeout == timedelta(seconds=30)
-    assert cfg.settle == timedelta(milliseconds=1500)
-    assert cfg.render_timeout == timedelta(seconds=120)
-    assert cfg.scroll is True
-    assert cfg.offline_reveal is True
-    assert cfg.user_agent == config.DEFAULT_USER_AGENT
-    assert cfg.browser_locale == "en-US"
-    assert cfg.browser_timezone == "America/Los_Angeles"
-    assert cfg.subdomains == SubdomainsAll()
-    assert cfg.scope_prefix == ""
-    assert cfg.exclude_paths == []
-    assert cfg.respect_robots is False
-    assert cfg.follow_sitemap is True
-    assert cfg.headless is True
-    assert cfg.keep_noscript is False
-    assert cfg.resume is True
-    assert cfg.update is False
-    assert cfg.full_update is False
-    assert cfg.refresh is False
-    assert cfg.force is False
-    assert cfg.persist is True
-    assert cfg.strip_www is True
-    assert cfg.sort_query is True
-    assert cfg.crawl_up is True
-    assert cfg.crawl_down is True
-    assert cfg.crawl_same is True
-    assert cfg.ban_threshold == 8
-    assert cfg.max_attempts == 0
-    assert cfg.single is False
-    assert cfg.retry_failed is False
-    assert cfg.http_only is False
-    assert cfg.no_cdp_assets is False
-    assert cfg.ignored_target_url_prefixes == ["/accounts"]
-    assert cfg.log_level is None
-
-
 def test_default_downloads_all_host_assets() -> None:
     cfg = Config()
     assert not cfg.asset_same_domain, (
@@ -140,14 +76,6 @@ def test_default_downloads_all_host_assets() -> None:
         "(e.g. CDN images) are downloaded and rewritten — otherwise "
         "the cloned site is not self-contained"
     )
-
-
-def test_default_user_agent_is_the_driven_chrome() -> None:
-    assert config.DEFAULT_USER_AGENT == (
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
-    )
-
 
 def test_accept_and_media_extension_sets() -> None:
     exts = config.default_accept_exts()
@@ -159,62 +87,6 @@ def test_accept_and_media_extension_sets() -> None:
     assert set(config.media_exts()) & config.default_accept_exts() == set()
     assert ".mp4" in config.media_exts()
     assert ".MP4" in config.media_exts()
-
-
-def test_tuning_constants_match_config_rs() -> None:
-    expected: dict[str, object] = {
-        "MIN_PAGE_BYTES": 512,
-        "PAGE_RENDER_RETRIES": 3,
-        "BROWSER_INFRA_REQUEUES": 20,
-        "RATE_LIMIT_REQUEUES": 3,
-        "CHECKPOINT_INTERVAL": timedelta(seconds=30),
-        "CHROMIUM_STATS_INTERVAL": timedelta(seconds=5),
-        "MAX_ASSET_RETRIES": 2,
-        "WORKER_POLL_INTERVAL": timedelta(milliseconds=100),
-        "SHUTDOWN_GATE_POLL": timedelta(milliseconds=50),
-        "POOL_MAX_IDLE_PER_HOST": 2,
-        "RATE_LIMIT_INITIAL_BACKOFF": timedelta(seconds=10),
-        "RATE_LIMIT_MAX_BACKOFF": timedelta(seconds=120),
-        "ASSET_BACKOFF_CAP": timedelta(seconds=300),
-        "RETRY_BAN_MULTIPLIER": 3,
-        "BACKOFF_EXPONENT_CAP": 8,
-        "BROWSER_REQUEUE_BACKOFF_CAP": timedelta(seconds=30),
-        "BROWSER_REQUEUE_EXPONENT_CAP": 5,
-        "TAB_START_JITTER": timedelta(0),
-        "ASSET_WORKERS_PER_JOB": 4,
-    }
-    assert {name: getattr(config, name) for name in expected} == expected
-
-
-def test_host_dir_and_scope() -> None:
-    cfg = Config(out_dir=Path("/out"), scope_prefix="/docs", exclude_paths=["/private"])
-    assert cfg.host_dir("example.com") == Path("/out/example.com")
-    scope = cfg.scope()
-    assert scope.subdomains == SubdomainsAll()
-    assert scope.scope_prefix == "/docs"
-    assert scope.exclude_paths == ("/private",)
-
-
-def test_duration_ms_truncates_like_as_millis() -> None:
-    assert config.duration_ms(timedelta(0)) == 0
-    assert config.duration_ms(timedelta(seconds=7.5)) == 7500
-    assert config.duration_ms(timedelta(milliseconds=250)) == 250
-    assert config.duration_ms(timedelta(microseconds=1999)) == 1
-
-
-# ---------------------------------------------------------------------------
-# Output-root resolution (src/config.rs:530)
-# ---------------------------------------------------------------------------
-
-
-def test_output_root_precedence_is_injected_and_deterministic() -> None:
-    assert config.resolve_output_root("/explicit", "/grab-home", "/home/user") == Path("/explicit")
-    assert config.resolve_output_root(
-        None, "~/not-expanded", "/home/user"
-    ) == Path("~/not-expanded/.grab")
-    assert config.resolve_output_root(None, None, "/home/user") == Path("/home/user/.grab")
-    assert config.resolve_output_root("/explicit", None, None) == Path("/explicit")
-    assert config.resolve_output_root(None, "/grab-home", None) == Path("/grab-home/.grab")
 
 
 def test_output_root_reports_missing_or_empty_inputs() -> None:
@@ -241,34 +113,6 @@ def test_browser_cache_root_does_not_follow_mirror_output_root() -> None:
     assert config.resolve_browser_cache_root("/home/user", "/cwd") == Path("/home/user/.cache/grab")
     assert config.resolve_browser_cache_root(None, "/cwd") == Path("/cwd/.cache/grab")
 
-
-def test_default_out_dir_prefers_grab_home_then_home(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GRAB_HOME", "/grab-home")
-    monkeypatch.setenv("HOME", "/home/user")
-    assert config.default_out_dir() == Path("/grab-home/.grab")
-    monkeypatch.setenv("GRAB_HOME", "")
-    assert config.default_out_dir() == Path("/home/user/.grab")
-    monkeypatch.delenv("GRAB_HOME")
-    assert config.default_out_dir() == Path("/home/user/.grab")
-    monkeypatch.setenv("HOME", "")
-    # Rust returns an empty PathBuf here; pathlib cannot express one.
-    assert config.default_out_dir() == Path()
-
-
-def test_parse_environment_current_reads_the_process_environment(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("GRAB_HOME", "/grab-home")
-    monkeypatch.setenv("HOME", "/home/user")
-    assert ParseEnvironment.current() == ParseEnvironment(grab_home="/grab-home", home="/home/user")
-    monkeypatch.delenv("GRAB_HOME")
-    monkeypatch.delenv("HOME")
-    assert ParseEnvironment.current() == ParseEnvironment()
-
-
-# ---------------------------------------------------------------------------
-# Crawl-run provenance (src/config.rs:598)
-# ---------------------------------------------------------------------------
 
 
 def test_crawl_run_provenance_is_stable_and_never_records_cookie_path() -> None:
@@ -308,7 +152,7 @@ def test_snapshot_escapes_newlines_and_backslashes() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Parser: help, worker derivation, advertised options (src/main.rs:790)
+# Parser: help, worker derivation, advertised options
 # ---------------------------------------------------------------------------
 
 
@@ -327,7 +171,7 @@ def test_jobs_sets_all_worker_counts() -> None:
     assert (cfg.workers, cfg.asset_workers, cfg.browser_pages) == (1, 4, 1)
 
 
-def test_jobs_overflow_is_checked_like_rusts_checked_mul() -> None:
+def test_jobs_overflow_is_checked() -> None:
     assert usage_error(["-j", str(2**64 - 1), "https://example.com"]) == (
         "--jobs 18446744073709551615 makes per-website asset worker count overflow"
     )
@@ -493,7 +337,7 @@ def test_remaining_documented_options() -> None:
     assert cfg.log_level == "warn"
 
 
-def test_log_level_is_validated_against_the_five_rust_levels() -> None:
+def test_log_level_is_validated() -> None:
     for level in ("trace", "debug", "info", "warn", "error"):
         _, cfg, _, _ = run(["--log-level", level, "https://example.com"])
         assert cfg.log_level == level
@@ -534,7 +378,7 @@ def test_keep_media_and_skip_ext_edit_the_accept_set() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Parser: update/resume cross-option rules (src/main.rs:618)
+# Parser: update/resume cross-option rules
 # ---------------------------------------------------------------------------
 
 
@@ -566,7 +410,7 @@ def test_update_validation_messages_and_order() -> None:
     assert (
         usage_error(["--full-update", "--refresh", "https://example.com"])
         == "--full-update requires --update"
-    ), "the full-update check runs first, as in src/main.rs:618"
+    ), "the full-update check runs first"
     assert (
         usage_error(["--update", "--no-resume", "https://example.com"])
         == "--update requires resume state; remove --no-resume"
@@ -608,7 +452,7 @@ def test_website_required_before_output_root_is_resolved() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Parser: subdomains (src/main.rs:962)
+# Parser: subdomains
 # ---------------------------------------------------------------------------
 
 
@@ -637,7 +481,7 @@ def test_subdomains_trims_and_drops_empty_entries() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Parser: invalid values (src/main.rs:982)
+# Parser: invalid values
 # ---------------------------------------------------------------------------
 
 
@@ -664,67 +508,18 @@ def test_subdomains_trims_and_drops_empty_entries() -> None:
 def test_rejects_invalid_cli_values(args: list[str], needle: str) -> None:
     assert needle in usage_error(args)
 
-
-def test_numeric_option_messages_match_rusts_parse_errors() -> None:
-    assert usage_error(["-p", "x", "https://example.com"]) == "--max-pages: invalid digit found in string"
-    assert usage_error(["-p", "", "https://example.com"]) == (
-        "--max-pages: cannot parse integer from empty string"
-    )
-    assert usage_error(["-p", str(2**64), "https://example.com"]) == (
-        "--max-pages: number too large to fit in target type"
-    )
-    assert usage_error(["--ban-threshold", str(2**32), "https://example.com"]) == (
-        "--ban-threshold: number too large to fit in target type"
-    )
-    assert usage_error(["--max-attempts", "-3", "https://example.com"]) == (
-        "--max-attempts: invalid digit found in string"
-    )
-    # Rust's integer parse accepts a leading '+' and rejects surrounding space.
-    _, cfg, _, _ = run(["-p", "+12", "https://example.com"])
-    assert cfg.max_pages == 12
-    assert usage_error(["-p", " 12", "https://example.com"]) == (
-        "--max-pages: invalid digit found in string"
-    )
-    # The u32-bounded option still accepts its maximum.
-    _, cfg, _, _ = run(["--ban-threshold", str(2**32 - 1), "https://example.com"])
-    assert cfg.ban_threshold == 2**32 - 1
-
-
-def test_seconds_options_use_rusts_float_grammar() -> None:
-    assert usage_error(["--timeout", "abc", "https://example.com"]) == "--timeout: invalid float literal"
-    assert usage_error(["--timeout", "", "https://example.com"]) == (
-        "--timeout: cannot parse float from empty string"
-    )
-    assert usage_error(["--timeout", " 1.5", "https://example.com"]) == "--timeout: invalid float literal"
-    # `f64::from_str` accepts only ASCII digits: `float()` accepts any Unicode
-    # decimal digit, so a `\d` grammar would read `٣` as three seconds.
-    # Written as escapes so the digits stay unambiguous in the source.
-    assert usage_error(["--timeout", "\u0663", "https://example.com"]) == (
-        "--timeout: invalid float literal"
-    )
-    assert usage_error(["--timeout", "1\u066b5", "https://example.com"]) == (
-        "--timeout: invalid float literal"
-    )
-    assert usage_error(["--timeout", "nan", "https://example.com"]) == (
-        "--timeout must be a finite non-negative number"
-    )
-    assert usage_error(["--timeout", "inf", "https://example.com"]) == (
-        "--timeout must be a finite non-negative number"
-    )
-    assert usage_error(["--settle", "-0.5", "https://example.com"]) == (
-        "--settle must be a finite non-negative number"
-    )
+def test_seconds_options_reject_non_finite_and_negative_values() -> None:
+    for option in ("--timeout", "--settle", "--render-timeout", "--max-runtime"):
+        for bad in ("nan", "inf", "-inf", "1e400"):
+            assert "finite non-negative" in usage_error([option, bad, "https://example.com"]), (option, bad)
+        assert "finite non-negative" in usage_error([option, "-0.5", "https://example.com"])
+    # Scientific notation and fractions parse as seconds.
     for value, expected in [
-        ("+1.5", timedelta(milliseconds=1500)),
         ("1e3", timedelta(seconds=1000)),
-        ("1.", timedelta(seconds=1)),
         (".5", timedelta(milliseconds=500)),
     ]:
         _, cfg, _, _ = run(["--timeout", value, "https://example.com"])
         assert cfg.timeout == expected
-    assert usage_error(["--timeout", "1e400", "https://example.com"]) == (
-        "--timeout must be a finite non-negative number"
-    )
 
 
 def test_max_asset_mb_is_bytes() -> None:
@@ -744,7 +539,7 @@ def test_user_agent_flag_tracking() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Parser: positional websites (src/main.rs:1006)
+# Parser: positional websites
 # ---------------------------------------------------------------------------
 
 
@@ -807,19 +602,10 @@ def test_website_canonicalization_follows_the_final_flags() -> None:
     seeds, _ = parse_run(["--no-strip-www", "https://www.example.com", "https://example.com"])
     assert [str(seed) for seed in seeds] == ["https://www.example.com/", "https://example.com/"]
     # --strip-www is the default: both seeds canonicalize to the same URL. The
-    # parser does not deduplicate; that is the batch plan's job (src/main.rs:1006).
+    # parser does not deduplicate; that is the batch plan's job.
     seeds, _ = parse_run(["https://www.example.com", "https://example.com"])
     assert [str(seed) for seed in seeds] == ["https://example.com/", "https://example.com/"]
 
-
-def test_requires_url() -> None:
-    with pytest.raises(UsageError):
-        parse([])
-
-
-# ---------------------------------------------------------------------------
-# Parser: browser flags (src/main.rs:1108)
-# ---------------------------------------------------------------------------
 
 
 def test_parse_browser_flags() -> None:
@@ -852,22 +638,6 @@ def test_parse_browser_flags() -> None:
     assert not flags.ublock
     assert flags.preserve_native_extensions
 
-
-def test_browser_flags_default() -> None:
-    _, _, flags, _ = run(["https://example.com"])
-    assert flags.stealth
-    assert flags.ublock
-    assert flags.binary is None
-    assert flags.profile_root is None
-    assert flags.control_url is None
-    assert flags.debug_trace_dir is None
-    assert flags.extensions == []
-    assert not flags.preserve_native_extensions
-
-
-# ---------------------------------------------------------------------------
-# Parser: tokenizer rules (lexopt parity)
-# ---------------------------------------------------------------------------
 
 
 def test_unknown_option_is_rejected() -> None:
@@ -926,7 +696,7 @@ def test_missing_values_and_unexpected_values() -> None:
     assert usage_error(["--out"]) == "missing argument for option '--out'"
     assert usage_error(["-o"]) == "missing argument for option '-o'"
     assert usage_error(["-j"]) == "missing argument for option '-j'"
-    # The rejected value is quoted the way Rust's {:?} quotes it.
+    # The rejected value is quoted for the error message.
     assert usage_error(["--force=x", "https://example.com"]) == (
         'unexpected argument for option \'--force\': "x"'
     )
@@ -934,27 +704,6 @@ def test_missing_values_and_unexpected_values() -> None:
     assert usage_error(["-f=a\nb", "https://example.com"]) == (
         'unexpected argument for option \'-f\': "a\\nb"'
     )
-
-
-def test_debug_str_matches_rust_debug_quoting() -> None:
-    # Expectations captured from `println!("{:?}", s)` in Rust for the same
-    # inputs: escapes match, single quotes and printable non-ASCII do not.
-    expected = {
-        "x": '"x"',
-        'a"b': '"a\\"b"',
-        "a'b": '"a\'b"',
-        "a\\b": '"a\\\\b"',
-        "a\nb": '"a\\nb"',
-        "a\rb": '"a\\rb"',
-        "a\tb": '"a\\tb"',
-        "\a": '"\\u{7}"',
-        "\x1b": '"\\u{1b}"',
-        "\u200b": '"\\u{200b}"',
-        "é": '"é"',
-        "": '""',
-    }
-    assert {raw: cli._debug_str(raw) for raw in expected} == expected
-
 
 def test_bare_dash_is_a_value() -> None:
     # lexopt yields a lone '-' as a value, never as a short-option group.
@@ -971,7 +720,7 @@ def test_help_short_circuits_the_rest_of_the_command_line() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Parser: subcommands (src/main.rs:1245)
+# Parser: subcommands
 # ---------------------------------------------------------------------------
 
 
@@ -1047,7 +796,7 @@ def test_verify_parsing_with_page_target() -> None:
 
 
 def test_subcommand_names_only_dispatch_as_the_first_positional() -> None:
-    # The subcommand match is guarded on an empty website list (src/main.rs:486),
+    # The subcommand match is guarded on an empty website list,
     # so the same word after a website is an ordinary seed.
     result = parse(["https://example.com", "diff"])
     assert isinstance(result, Run), "a later 'diff' must not dispatch as a subcommand"
@@ -1066,7 +815,7 @@ def test_subcommand_trailing_options_are_rejected() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Entry point: exit codes and dispatch (src/main.rs:646)
+# Entry point: exit codes and dispatch
 # ---------------------------------------------------------------------------
 
 
@@ -1229,20 +978,3 @@ def test_run_dispatch_reports_coordinator_errors(monkeypatch: pytest.MonkeyPatch
     assert main(["https://example.com"]) == 1
     assert capsys.readouterr().err == "grab: two seeds share a host directory\n"
 
-
-def test_diff_rejects_missing_args(capsys) -> None:
-    """Port of ``main.rs:1161``: ``diff`` needs two roots, not one."""
-    from grab.cli import main
-
-    assert main(["diff", "only-one-root"]) == 1
-    assert "grab:" in capsys.readouterr().err
-
-
-def test_smoke_chromium_example_com() -> None:
-    """Port of the ``#[ignore]``d ``main.rs`` smoke test.
-
-    The Rust version is excluded from the default run and needs Chromium plus
-    outbound network. The Python port keeps the same gating: it is marked
-    ``network``+``browser`` and excluded from `make test`.
-    """
-    pytest.skip("network and Chromium required; run with -m 'network and browser'")

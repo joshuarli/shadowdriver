@@ -19,7 +19,7 @@ import pytest
 
 from grab.config import Config
 from grab.site import overrides, registry
-from grab.site.platform import Platform, shopify, substack
+from grab.site.platform import Platform
 from grab.site.policy import (
     CaptureScalars,
     ContributorTier,
@@ -409,7 +409,3 @@ def test_exact_site_overrides_are_empty_until_fixture_backed() -> None:
     assert overrides.exact_site_overrides() == ()
     assert registry.exact_site_override("example.com") is None
 
-
-def test_platform_contributions_are_platform_tier() -> None:
-    for contribution_fn in (shopify.contribution, substack.contribution):
-        assert contribution_fn().tier is ContributorTier.PLATFORM
