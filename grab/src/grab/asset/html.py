@@ -413,6 +413,29 @@ def rewrite_style_blocks(
     return map_style_blocks(html, rewrite)
 
 
+_STYLE_ATTRIBUTE_RE = re.compile(r'(\sstyle=")([^"]*)(")', re.IGNORECASE)
+
+
+def anchor_custom_property_urls(html: str, from_dir: str) -> str:
+    """Apply :func:`grab.asset.css.anchor_custom_property_urls` to a page.
+
+    Covers ``<style>`` blocks and the double-quoted ``style`` attributes the
+    rewriter serializes, whose only escaped character is ``"``.
+    """
+    from grab.asset.css import anchor_custom_property_urls as anchor_css
+
+    html = map_style_blocks(html, lambda inner: anchor_css(inner, from_dir))
+
+    def replace(match: re.Match[str]) -> str:
+        value = match.group(2).replace("&quot;", '"')
+        anchored = anchor_css(value, from_dir)
+        if anchored == value:
+            return match.group(0)
+        return f"{match.group(1)}{escape_double_quotes_only(anchored)}{match.group(3)}"
+
+    return _STYLE_ATTRIBUTE_RE.sub(replace, html)
+
+
 def map_style_blocks(html: str, map: Callable[[str], str], /) -> str:  # noqa: A002 — the Rust name; see src/asset/html.rs map_style_blocks()
     """Apply a narrow transform to the CSS content of every ``<style>`` block.
 

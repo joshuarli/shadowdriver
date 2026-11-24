@@ -310,15 +310,16 @@ def _rewrite_references(root: Path, resources: Sequence[CapturedResource], mappi
             raise FinalizeError(
                 f"read finalization reference file {resource.local_path}: {error}"
             ) from error
+        directory = urlx.dir(resource.local_path)
         if _is_html_resource(resource):
-            output = _rewrite_html(input_, root, resource.local_path, mapping)
+            output = html.anchor_custom_property_urls(_rewrite_html(input_, root, resource.local_path, mapping), directory)
         else:
             # The file name is bound now, not closed over: the lambda must not
             # see a later loop iteration's resource.
             def map_css(raw: str, file: str = resource.local_path) -> str | None:
                 return _mapped_reference(root, file, raw, mapping)
 
-            output = css.map_references(input_, map_css)
+            output = css.anchor_custom_property_urls(css.map_references(input_, map_css), directory)
         if output != input_:
             _atomic_write(root, resource.local_path, output.encode("utf-8"))
 

@@ -1487,3 +1487,18 @@ async def test_sanitized_srcdoc_cannot_execute_in_browser(tmp_path):
         assert await tab.evaluate("document.querySelector('iframe').hasAttribute('srcdoc')") is False
     finally:
         await browser.close(terminate=True)
+
+
+def test_custom_property_urls_in_style_blocks_and_attributes_are_anchored() -> None:
+    from grab.asset.html import anchor_custom_property_urls
+
+    page = (
+        '<style>:root { --arrow: url("../../_grab/ex.com/a.png") }</style>'
+        '<div style="--bg: url(&quot;../img/b.png&quot;); color: red">x</div>'
+        '<p>--not: url(css.png)</p>'
+    )
+    assert anchor_custom_property_urls(page, "pages/press") == (
+        '<style>:root { --arrow: url("/_grab/ex.com/a.png") }</style>'
+        '<div style="--bg: url(&quot;/pages/img/b.png&quot;); color: red">x</div>'
+        '<p>--not: url(css.png)</p>'
+    )

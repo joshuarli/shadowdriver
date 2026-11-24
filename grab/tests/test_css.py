@@ -152,3 +152,22 @@ def test_escape_css_string() -> None:
     assert escape_css_string('a"b\\c\nd') == 'a\\"b\\\\c\\nd'
     assert escape_css_string("plain") == "plain"
     assert escape_css_string("it's") == "it's"
+
+
+def test_custom_property_urls_are_anchored_at_the_mirror_root() -> None:
+    # An unregistered custom property's url() resolves where var() uses it,
+    # often a stylesheet in another directory, so only a root path is right.
+    from grab.asset.css import anchor_custom_property_urls
+
+    css = (
+        ':root { --arrow: url("../../_grab/ex.com/t/26/assets/arrow.png"); --n: 1 }\n'
+        '.a { --bg:url(x%20y.png) center; background: url("../img/logo.png") }\n'
+        ".b { --data: url(data:image/png;base64,AA); --abs: url(/already.png); --remote: url(https://cdn.test/a.png) }\n"
+    )
+    assert anchor_custom_property_urls(css, "pages/press") == (
+        ':root { --arrow: url("/_grab/ex.com/t/26/assets/arrow.png"); --n: 1 }\n'
+        '.a { --bg:url("/pages/press/x%20y.png") center; background: url("../img/logo.png") }\n'
+        ".b { --data: url(data:image/png;base64,AA); --abs: url(/already.png); --remote: url(https://cdn.test/a.png) }\n"
+    )
+    assert anchor_custom_property_urls('a { --x: url("../../../up.png") }', "one") == 'a { --x: url("../../../up.png") }'
+    assert anchor_custom_property_urls('a { --x: url("p.png") }', "") == 'a { --x: url("/p.png") }'
