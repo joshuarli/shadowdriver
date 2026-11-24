@@ -37,12 +37,12 @@ Next: 57
 - **Fix with:** root-cause
 - **Effort:** S
 
-### SHD-54 · P2 · CSS url() rewriting doubles the _grab prefix for theme assets
+### SHD-54 · P2 · A relative url() rewritten inside a CSS custom property resolves against the wrong stylesheet
 
 - **Area:** Grab / Rewriting
-- **Where:** grab/src/grab/cloner.py and grab/src/grab/urlx.py (CSS url() resolution)
-- **Problem:** In the same 2026-11-24 shopstoriedobjects.com mirror, replay requested `/_grab/shopstoriedobjects.com/cdn/shop/t/_grab/shopstoriedobjects.com/cdn/shop/t/26/assets/select-arrow__q-c102f9.png` (HTTP 404). A url() inside a mirrored stylesheet appears to be resolved against an already-rewritten path, or rewritten twice.
-- **Recommendation:** Reproduce with a fixture stylesheet under a nested theme path that references a sibling image by relative url(), assert the rewritten reference resolves to the written file, then fix the resolution base.
+- **Where:** grab/src/grab/cloner.py:3205 and grab/src/grab/css.py (url() rewriting in inline <style> and stylesheets); grab/src/grab/urlx.py:1584 (relative links)
+- **Problem:** Pages of shopstoriedobjects.com declare `--select-arrow-bg: url(...select-arrow.png)` in an inline <style>. Grab rewrote it relative to the page (`url(../../_grab/shopstoriedobjects.com/cdn/shop/t/26/assets/select-arrow__q-c102f9.png)`), and the file exists. But an unregistered custom property's url() is resolved where `var()` substitutes it, here in a theme stylesheet under `_grab/shopstoriedobjects.com/cdn/shop/t/26/assets/`, so replay requested `/_grab/shopstoriedobjects.com/cdn/shop/t/_grab/.../select-arrow__q-c102f9.png` (HTTP 404). A relative URL inside a custom property has no single correct base.
+- **Recommendation:** Rewrite url() values inside custom-property declarations (`--name: ...url(...)`) to a form that does not depend on the resolving stylesheet, such as a mirror-root-absolute path, and keep ordinary declarations relative. Test with an inline-style custom property used from a nested mirrored stylesheet, replayed through the verify server.
 - **Fix with:** root-cause
 - **Effort:** S
 
