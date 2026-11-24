@@ -1,5 +1,5 @@
 Prefix: SHD
-Next: 55
+Next: 56
 
 ### SHD-47 · P1 · ig fingerprint's checker assumes a Mac and misreads navigator.webdriver
 
@@ -106,6 +106,15 @@ Next: 55
 - **Where:** ig/src/instagram/post.py:225 (username fallback); ig/src/instagram/scraper.py (post author extraction)
 - **Problem:** On 2026-11-24, `ig get-post https://www.instagram.com/p/DgCltrokj3X` on a freshly logged-in bctl Hydrogen profile scraped the 6-image carousel and saved all six originals, but the scrape returned no author, so the post was recorded as `unknown` and filed under site/images/by-profile/unknown/. Neither the database nor an earlier scan had the author either.
 - **Recommendation:** Reproduce with the same post on the bctl backend and on native Chromium to see whether author extraction fails only on bctl or on the current page layout. Fix the extractor rather than the fallback, and add a fixture test with that page's author markup.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### SHD-55 · P3 · grab verify's mirror server does not percent-decode request paths
+
+- **Area:** Grab / Verify
+- **Where:** grab/src/grab/verify.py:1207 (mirror_response)
+- **Problem:** `mirror_response` maps the raw request target to a file without percent-decoding, so a page saved under a non-ASCII path (`blogs/journal/hitotoki-時-sayuri-fukuda-exhibition-recap/index.html`, requested as `%E6%99%82`) answers 404 text/plain and fails verify with `offline_load: non-HTML`.
+- **Recommendation:** Percent-decode the path before `safe_mirror_relative`, keep the traversal guard on the decoded path, and add a test with a non-ASCII and an encoded `..` segment.
 - **Fix with:** root-cause
 - **Effort:** S
 
