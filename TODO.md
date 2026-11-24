@@ -1,5 +1,5 @@
 Prefix: SHD
-Next: 52
+Next: 53
 
 ### SHD-47 · P1 · ig fingerprint's checker assumes a Mac and misreads navigator.webdriver
 
@@ -81,4 +81,13 @@ Next: 52
 - **Recommendation:** When the extensions port passes its parity spike and replaces daily use, delete these trees, their install and CI targets, and the stealth scripts no remaining consumer uses. Keep ts/browser/src and anything Grab or the Rust driver embeds. Close SHD-47, SHD-48 and SHD-50 against the deletion if the port attaches without stealth; carry SHD-49's account-warning parking into the port before deleting.
 - **Fix with:** delete
 - **Effort:** M
+
+### SHD-52 · P3 · get-post on a logged-in bctl session files a carousel under username unknown
+
+- **Area:** IG
+- **Where:** ig/src/instagram/post.py:225 (username fallback); ig/src/instagram/scraper.py (post author extraction)
+- **Problem:** On 2026-11-24, `ig get-post https://www.instagram.com/p/DgCltrokj3X` on a freshly logged-in bctl Hydrogen profile scraped the 6-image carousel and saved all six originals, but the scrape returned no author, so the post was recorded as `unknown` and filed under site/images/by-profile/unknown/. Neither the database nor an earlier scan had the author either.
+- **Recommendation:** Reproduce with the same post on the bctl backend and on native Chromium to see whether author extraction fails only on bctl or on the current page layout. Fix the extractor rather than the fallback, and add a fixture test with that page's author markup.
+- **Fix with:** root-cause
+- **Effort:** S
 
