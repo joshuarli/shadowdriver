@@ -32,3 +32,14 @@ authenticated HTTP fallback. The browser retains ownership of the session.
 `src/grab/chromium_telemetry.py` owns normal Chromium sampling. It writes process samples to each active site's `_grab/chromium.log` and records the telemetry mode in `_grab/chromium-telemetry.meta`. In a multi-site crawl, the samples describe the shared Chromium process, not a per-site resource attribution. A final sample is requested before a site is deactivated.
 
 The managed browser is terminated only after every site task, telemetry write, and site log has completed. The pool and coordinator also own shutdown after an interrupt.
+
+# Historical Helium observations
+
+In 2026, a shopstoriedobjects.com crawl using Helium encountered sustained
+origin 429s even after duplicate uBlock injection was removed. Short bounded
+runs were clean, but a longer serial run also hit the limiter; one browser
+page is not a proven workaround. Disabling browser noise, stealth, QUIC,
+uBlock or changing the user agent did not isolate a cause. Use fresh profiles,
+cache and output for comparisons, and bound experiments with `--max-pages`
+and `--max-runtime`. A native uBlock `managed_storage.json` warning alone is
+not evidence of duplicate injection; inspect the observed extension IDs.

@@ -1,22 +1,30 @@
-# Campaign: Linux as a first-class platform
+# Roadmap
+
+This is the single plan for this repository: all current and future work, and the handoff for resuming it. Campaigns are sections below, and their items interleave in **Sequence**. "Resume the roadmap" means continue from **Status**.
 
 ## Status
 
-Goal: Linux matches macOS for managed Chromium automation — launch, CDP,
-capture, crawler, process cleanup, telemetry, both SDKs, and CI — and the
-Linux-specific paths are executed by tests instead of only compiled.
+- State: active; Linux campaign, L0 next; no accepted Linux slice recorded.
+- Last accepted repository revision: `cda86feb9efd80e28a298b76742ba28cf7e0d48d`; integration green at that revision is not recorded.
+- Linux baseline: unit, clippy, codegen, TypeScript SDK and Grab-TS passed in Ubuntu; browser and Python app baselines remain open.
+- CloudFront investigation pending; interactive authentication verification was not executed in its implementation commit.
+- Parked branches: none recorded. L2's TypeScript SDK edits are blocked by the later SHD-42 freeze; revisit after the IG port decision is fulfilled or changed.
 
-Baseline 2026-10-31: CI now runs on `ubuntu-latest`; the last macOS run
-(41260099837) passed in 3m50s. Linux unit, clippy, codegen, TypeScript SDK, and
-Grab-TS lanes pass in an Ubuntu 24.04 container; browser lanes and the Python
-app suites have no Linux baseline. See **Baseline**.
+## Sequence
 
-Accepted: none.
-Next: L0.
-Resume: `implement L0 from docs/CAMPAIGN-LINUX.md, starting with
-tools/linux/Dockerfile`.
+- L0 · Linux · `tools/linux/Dockerfile`, `tools/linux-test.sh` · no prerequisite · `tools/linux-test.sh build`, `tools/linux-test.sh rust`, `tools/linux-test.sh browser chromium_tabs`.
+- L1 · Linux · `src/process.rs`, `src/rt.rs` · no prerequisite · `tools/linux-test.sh exec 'cargo test --locked -p shadowdriver --lib process::'`.
+- L2 · Linux · `src/chromium.rs`, `tests/fixtures/chromium_launch_args.json` · no prerequisite for Rust; TypeScript SDK portion is parked under SHD-42 · `tools/linux-test.sh exec 'cargo test --locked --workspace chromium::tests'`.
+- CF1 · CloudFront · `grab/src/grab/page/`, `grab/src/grab/cloner.py`, capture evidence · no prerequisite · compare recorded headers and request IDs for denied and successful routes against interactive Chrome as described below.
+- AUTH1 · Interactive authentication · `grab/` · no prerequisite · `cd grab && make build && make check && make integration`, then the manual checks below.
 
-## Charter
+## Campaign: Linux as a first-class platform
+
+### Goal and state
+
+Linux matches macOS for managed Chromium automation: launch, CDP, capture, crawler, process cleanup, telemetry, both SDKs and CI. Linux-specific paths must be executed by tests. L0 is next.
+
+### Execution rules
 
 - Decide and keep going. Record a decision only when a later slice depends on it.
 - Within the execution boundary below, proceed without approval. A plan grants
@@ -30,7 +38,7 @@ tools/linux/Dockerfile`.
 - Every commit is a Conventional Commit with the workstream as its scope and the
   item ID in the body. Code comments never cite this doc.
 
-## Decisions
+### Decisions
 
 - Owner 2026-10-31: CI runs on `ubuntu-latest`; macOS CI is retired
   (`874df56`). Linux CI is the gate, and macOS remains a local/owner
@@ -65,7 +73,7 @@ tools/linux/Dockerfile`.
   binary and record the path in `docs/testing.md`; never relax the exact
   executable and `--user-data-dir` ownership checks.
 
-## Baseline
+### Baseline
 
 Measured 2026-10-31 on the planning host.
 
@@ -99,7 +107,7 @@ Measured 2026-10-31 on the planning host.
 - Ubuntu runner image: Google Chrome 156.0.8078.47 at `/usr/bin/google-chrome`,
   Chromium 156.0.8078.0 at `/usr/bin/chromium`, Xvfb installed, no ffmpeg.
 
-## Sequence
+### Execution slices
 
 - L0 Linux test harness. Owns `tools/linux/Dockerfile` and
   `tools/linux-test.sh`. No prereq. Builds a pinned Ubuntu 24.04 image for the
@@ -122,6 +130,8 @@ Measured 2026-10-31 on the planning host.
 - L2 Linux discovery and launch args. Owns `src/chromium.rs`,
   `tests/fixtures/chromium_launch_args.json`, `ts/src/browser.ts`,
   `ts/tests/browser_discovery_test.ts`, `ts/tests/browser_test.ts`. No prereq.
+  The later SHD-42 decision freezes `ts/src`; park that portion until the
+  owner decision is fulfilled or changed.
   Add `/usr/local/bin/helium`, `$HOME/.local/bin/helium`, and `helium` on
   `PATH` to Rust and TypeScript discovery; add Linux fixture cases; parse
   `platform` as a closed `macos | linux` set. No macOS-only flag may appear in a
@@ -172,7 +182,7 @@ Measured 2026-10-31 on the planning host.
 Milestones: after L2 run `tools/linux-test.sh rust` and `node`; after L4 run
 `tools/linux-test.sh all` and `browser`; at close run everything.
 
-## Acceptance
+### Acceptance
 
 - D1 Linux telemetry: live PID CPU seconds and RSS bytes are `Some`, absent
   PIDs are `None`, and profile enumeration works with `PATH` empty. Failure:
@@ -195,7 +205,7 @@ Milestones: after L2 run `tools/linux-test.sh rust` and `node`; after L4 run
 - D7 Stability: 50 transport lib runs pass at both thread counts. Failure: a
   hang or ordering failure.
 
-## Needs environment
+### Needs environment
 
 Owner-run; never blocks local completion. Record outputs in Status.
 
@@ -209,7 +219,7 @@ Owner-run; never blocks local completion. Record outputs in Status.
 - macOS native signal acceptance and staged Chromium product acceptance remain
   on the macOS arm64 host; this campaign does not move them to Linux.
 
-## Execution boundary and non-goals
+### Execution boundary and non-goals
 
 - Authorized: local Docker pulls, apt/npm/cargo/uv downloads for the test
   image, source and test edits, documentation edits, commits.
@@ -228,7 +238,7 @@ Owner-run; never blocks local completion. Record outputs in Status.
   native-compatibility overlay (chromium-build owns patches); performance
   tuning (no Linux baseline exists until D1 lands).
 
-## Reference
+### Reference
 
 - Launch and identity: `src/chromium.rs:809`, `:4374`, `:4434`, `:4471`;
   `ts/src/browser.ts:234`, `:319`, `:381`.
@@ -245,3 +255,50 @@ Owner-run; never blocks local completion. Record outputs in Status.
   [chromium-build Linux guide](https://github.com/laputa-systems/chromium-build/blob/master/docs/linux.md)
   (musl amd64, installer at `$HOME/.local/bin/helium`) and
   [macOS native patches](https://github.com/laputa-systems/chromium-build/blob/master/config/patches/macos-native/README.md).
+
+## Campaign: CloudFront investigation
+
+### Goal and state
+
+CF1 is pending: determine why particular routes receive CloudFront 403s without treating the generated error page as site content. The [technical evidence](../grab/CLOUDFRONT.md) records the analoguelife.com run and its unrelated font integrity failure.
+
+### Decisions
+
+Preserve main-document response headers and CloudFront request IDs for successful and rejected attempts. Compare known blocked and successful URLs in ordinary interactive Chrome on the same network, with comparable egress and timing. If only Grab fails, compare headless and `--headful` and check UA, client hints, language, platform, timezone and graphics signals. Evaluate a patched browser only if a controlled comparison identifies a browser-native cause. If Chrome also fails, investigate route or edge policy with the site operator.
+
+### Acceptance and needs environment
+
+Capture comparable evidence for both routes and distinguish a browser-mode difference from route or network policy. This requires access to the affected site and possibly its operator; a generated 403 alone does not identify a WAF rule.
+
+## Campaign: Interactive authentication verification
+
+### Goal and state
+
+AUTH1 verifies the implemented interactive login and authenticated asset fallback. The implementation commit recorded the following handoff as unexecuted; see [usage and limitations](../grab/docs/interactive-auth.md).
+
+### Acceptance and needs environment
+
+1. Run `cd grab && make build`, `make check`, and `make integration`; `test_auth.py` covers cookie scope, expiry, refresh, CLI and HTTP fallback.
+2. On an authenticated site compare `--cookies` with `--interactive`, checking `grab verify` and `_grab/diagnostics/integrity.json`. Confirm the headed login tab and that the crawler retains the same Chromium PID and profile after Enter.
+3. For same-host protected CSS or images absent from the CDP cache, verify matching cookies reach fallback GET and HEAD, while unrelated CDNs receive none.
+4. Exercise multiple seeds, EOF/no-TTY rejection, cancellation while waiting, remote `--control-url` and profile reuse. Investigate Cloudflare or CloudFront failures separately; no challenge success is guaranteed.
+
+### Execution boundary and non-goals
+
+Do not introduce a login framework without failed examples. No automatic mid-crawl re-prompt, generic sessionStorage replication, browser-native asset fallback or credential propagation to unrelated CDNs is currently provided.
+
+## Later
+
+- SHD-47: Correct IG fingerprint expectations for the backend.
+- SHD-48: Measure and minimize IG controller changes to browser observables.
+- SHD-49: Park the entire IG job on account warnings across restarts.
+- SHD-42: Keep Rust as browser-control owner and port IG before retiring TypeScript consumers.
+- SHD-44: Investigate the intermittent TypeScript expected-error helper failure.
+- SHD-45: Address SDK-owned bctl profile records.
+- SHD-46: Resolve interactive and extension availability on bctl.
+- SHD-50: Reassess the Chromium Pool stealth script's fabricated signals.
+- SHD-51: Delete Python IG, ig-ts, the Node SDK and grab-ts after IG port parity.
+- Untracked follow-up: after a clean 32-tab capture acceptance, alternate release samples at 1, 8 and 32 tabs against the baseline and sweep per-tab body limits 1, 2, 4 and 8; measure median elapsed, throughput, contention, queues, body high-water, parsing, RSS and timeout/drop/late-response counts. See [historical performance evidence](cdp-performance.md).
+- Untracked follow-up: qualify long-crawl liveness with fresh isolated paired and standalone controls before claiming both sites complete; distinguish origin 429 backoff from shared-browser starvation and require natural completion and integrity reports.
+
+Ticket details and priorities are in [TODO.md](../TODO.md).

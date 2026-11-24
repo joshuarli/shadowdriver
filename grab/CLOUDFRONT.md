@@ -1,6 +1,6 @@
 # CloudFront 403 investigation
 
-**Status: pending.** grab recognizes CloudFront's generated access-denied page
+grab recognizes CloudFront's generated access-denied page
 and records it as a failed page render. `looks_like_cloudfront_block_page()` in
 `src/grab/page/classify.py` identifies the 403 template; the page worker in
 `src/grab/cloner.py` rejects it without saving it as site content or retrying it
@@ -34,28 +34,10 @@ resource: the file is valid WOFF2 data, but its manifest content type is
 the CloudFront rejections and leaves the run without a complete integrity
 report.
 
-## Pending investigation
-
-1. Preserve the main-document response headers and CloudFront request ID for
-   both successful and rejected page attempts. The current attempt evidence
-   records status and failure classification but does not identify the edge
-   response or WAF action.
-2. Compare one known blocked URL and one known successful URL in ordinary
-   interactive Chrome on the same network. Keep the URLs, egress address, and
-   request timing comparable. This separates browser-mode differences from
-   rules tied to a route or network address.
-3. If ordinary Chrome succeeds where grab fails, compare headless and the
-   existing `--headful` mode, then check consistency among User-Agent, UA
-   Client Hints, Accept-Language, platform, timezone, and graphics signals.
-4. Evaluate a patched Chromium only if those comparisons show that a
-   browser-internal fingerprint difference changes the result. The current
-   JavaScript preload cannot change browser-native or TLS behavior. The
-   `clark-browser` project documents an alpha patched Chromium fork and
-   general bot-detection tests, but does not document a CloudFront-specific
-   result: <https://github.com/clark-labs-inc/clark-browser>.
-5. If ordinary Chrome receives the same 403, investigate site or edge policy
-   with the site operator. Browser fingerprint changes would not resolve an
-   IP allow list, route restriction, or rate-limit rule.
+The current attempt evidence records status and failure classification, but
+not the edge response or WAF action. The JavaScript preload cannot change
+browser-native or TLS behavior. The [roadmap](../docs/roadmap.md#campaign-cloudfront-investigation)
+holds the pending investigation.
 
 For comparison, the recent OmniRoute TLS-fingerprint discussion concerns
 Cloudflare rejecting a non-browser HTTP transport, not grab's Chromium page

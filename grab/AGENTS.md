@@ -20,7 +20,7 @@ Use the workspace setup in [docs/development.md](docs/development.md). Run `make
 - [Asset capture, tracking filters, WebP, and integrity](docs/assets.md)
 - [CLI options and user-visible semantics](docs/cli.md)
 - [Chromium, CDP, and telemetry](docs/chromium.md)
-- [Interactive authentication and verification handoff](docs/interactive-auth.md)
+- [Interactive authentication](docs/interactive-auth.md)
 - [Browser-side capture scripts](docs/stealth.md)
 - [TLS and direct HTTP fallback](docs/tls.md)
 - [Static platform policy](docs/site-policy.md)
@@ -28,4 +28,4 @@ Use the workspace setup in [docs/development.md](docs/development.md). Run `make
 - [Troubleshooting](docs/debugging.md)
 - [Workspace setup and test lanes](docs/development.md)
 
-Current investigation: [CloudFront](CLOUDFRONT.md). Historical records: [Helium](HELIUM.md), [long-crawl reliability](LONGCRAWL.md), [CDP stress](stress.md).
+Roadmap: [docs/roadmap.md](../docs/roadmap.md) holds all current and future work; its Status is the resume point. Historical evidence: [CloudFront](CLOUDFRONT.md).
