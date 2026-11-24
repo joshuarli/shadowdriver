@@ -22,7 +22,7 @@ from grab.cli import BrowserFlags, ParseEnvironment, Run, parse_config_from_with
 from grab.config import Config
 from grab.control import ControlReader, InteractionGate
 from grab.events import EventWriter
-from grab.stats import Progress, RunResult
+from grab.stats import Progress, RunResult, Stats
 
 
 def read_records(path: Path) -> list[dict[str, object]]:
@@ -51,7 +51,7 @@ def test_event_writer_emits_the_documented_jsonl_schema(tmp_path: Path) -> None:
     writer = EventWriter.open(path)
     try:
         writer.started(["https://example.com/"], tmp_path / "mirrors")
-        writer.progress(pages_done=2, pages_queued=3, assets_done=4)
+        writer.progress(pages_done=2, pages_queued=3, assets_done=4, browser_failures=5, rate_limit_waits=1)
         writer.needs_interaction("challenge", "https://example.com/login")
         writer.resumed()
         writer.finished("succeeded", "crawl completed")
@@ -65,7 +65,14 @@ def test_event_writer_emits_the_documented_jsonl_schema(tmp_path: Path) -> None:
             "urls": ["https://example.com/"],
             "out": str(tmp_path / "mirrors"),
         },
-        {"type": "progress", "pages_done": 2, "pages_queued": 3, "assets_done": 4},
+        {
+            "type": "progress",
+            "pages_done": 2,
+            "pages_queued": 3,
+            "assets_done": 4,
+            "browser_failures": 5,
+            "rate_limit_waits": 1,
+        },
         {
             "type": "needs_interaction",
             "reason": "challenge",
@@ -224,7 +231,7 @@ async def test_coordinator_writes_started_progress_and_finished(
 
         async def run(self) -> RunResult:
             assert self.events is not None
-            self.events.progress(pages_done=1, pages_queued=0, assets_done=2)
+            self.events.progress(pages_done=1, pages_queued=0, assets_done=2, browser_failures=0, rate_limit_waits=0)
             return RunResult(
                 progress=Progress(pages=1, assets=2), out_dir=str(tmp_path)
             )
@@ -262,7 +269,14 @@ async def test_coordinator_writes_started_progress_and_finished(
         "urls": ["https://example.com/"],
         "out": str(tmp_path),
     }
-    assert {"type": "progress", "pages_done": 1, "pages_queued": 0, "assets_done": 2} in records
+    assert {
+        "type": "progress",
+        "pages_done": 1,
+        "pages_queued": 0,
+        "assets_done": 2,
+        "browser_failures": 0,
+        "rate_limit_waits": 0,
+    } in records
     assert records[-1]["type"] == "finished"
     assert records[-1]["outcome"] == "succeeded"
     assert sum(record["type"] == "finished" for record in records) == 1
@@ -314,3 +328,12 @@ async def test_coordinator_reports_cancelled_after_control_command(
     assert records[-1]["type"] == "finished"
     assert records[-1]["outcome"] == "cancelled"
     assert sum(record["type"] == "finished" for record in records) == 1
+
+
+def test_stats_count_browser_failures_and_rate_limit_waits_for_progress() -> None:
+    stats = Stats()
+    for _ in range(3):
+        stats.record_browser_failure()
+    stats.record_rate_limit_wait()
+    snapshot = stats.snapshot()
+    assert (snapshot.browser_failures, snapshot.rate_limit_waits) == (3, 1)

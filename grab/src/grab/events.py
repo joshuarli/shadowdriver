@@ -55,6 +55,8 @@ class Progress:
     pages_done: int
     pages_queued: int
     assets_done: int
+    browser_failures: int
+    rate_limit_waits: int
 
     def as_object(self) -> dict[str, object]:
         return {
@@ -62,6 +64,8 @@ class Progress:
             "pages_done": self.pages_done,
             "pages_queued": self.pages_queued,
             "assets_done": self.assets_done,
+            "browser_failures": self.browser_failures,
+            "rate_limit_waits": self.rate_limit_waits,
         }
 
 
@@ -126,12 +130,16 @@ class EventWriter:
     def started(self, urls: tuple[str, ...] | list[str], out: str | Path) -> None:
         self._emit(Started(urls=tuple(str(url) for url in urls), out=str(out)))
 
-    def progress(self, pages_done: int, pages_queued: int, assets_done: int) -> None:
+    def progress(
+        self, pages_done: int, pages_queued: int, assets_done: int, browser_failures: int, rate_limit_waits: int
+    ) -> None:
         self._emit(
             Progress(
                 pages_done=pages_done,
                 pages_queued=pages_queued,
                 assets_done=assets_done,
+                browser_failures=browser_failures,
+                rate_limit_waits=rate_limit_waits,
             )
         )
 

@@ -382,6 +382,8 @@ def emit_progress(c: Inner) -> None:
         pages_done=snapshot.pages,
         pages_queued=len(c.page_queue) + c.active_pages[0],
         assets_done=snapshot.assets,
+        browser_failures=snapshot.browser_failures,
+        rate_limit_waits=snapshot.rate_limit_waits,
     )
 
 
@@ -1160,6 +1162,7 @@ def finish_page_origin_attempt(
         admission.recovery_probe, rate_limit_delay, render_succeeded, c.cfg.browser_pages
     )
     if effective_delay is not None:
+        c.stats.record_rate_limit_wait()
         _log.warning(
             "page origin rate limited origin=%s delay_ms=%d consecutive_rate_limits=%d in_flight=%d",
             admission.origin,
@@ -1415,6 +1418,8 @@ async def render_page_attempt(
     if not c.cancelled and not c.runtime_budget.is_cancelled:
         failed = isinstance(result, Exception) and result.error.is_infrastructure()
         c.browser_circuit.observe(failed, f"{result.error} url={url}" if failed else "")
+        if failed:
+            c.stats.record_browser_failure()
     if attempt_id is not None:
         generation = result.browser_generation
         resolved_policy_hash = result.diagnostics.render_policy_hash

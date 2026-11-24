@@ -44,6 +44,8 @@ class Progress:
     page_errors: int = 0
     asset_errors: int = 0
     skipped: int = 0
+    browser_failures: int = 0
+    rate_limit_waits: int = 0
 
 
 @dataclass(slots=True)
@@ -64,11 +66,13 @@ class Stats:
         "_asset_errors",
         "_asset_skipped",
         "_assets",
+        "_browser_failures",
         "_failures",
         "_page_errors",
         "_page_paths",
         "_pages",
         "_pages_linked",
+        "_rate_limit_waits",
         "_seen_path",
         "_skipped",
     )
@@ -82,6 +86,8 @@ class Stats:
         self._page_errors = 0
         self._asset_errors = 0
         self._skipped = 0
+        self._browser_failures = 0
+        self._rate_limit_waits = 0
         self._seen_path: set[str] = set()
         self._failures: list[Failure] = []
 
@@ -114,6 +120,14 @@ class Stats:
     def record_skipped(self) -> None:
         self._skipped += 1
 
+    def record_browser_failure(self) -> None:
+        """Count a render that failed for browser infrastructure, including attempts later retried."""
+        self._browser_failures += 1
+
+    def record_rate_limit_wait(self) -> None:
+        """Count a backoff the origin's rate limiting imposed."""
+        self._rate_limit_waits += 1
+
     def record_failure(self, failure: Failure) -> None:
         if len(self._failures) < MAX_RECORDED_FAILURES:
             self._failures.append(failure)
@@ -128,6 +142,8 @@ class Stats:
             page_errors=self._page_errors,
             asset_errors=self._asset_errors,
             skipped=self._skipped,
+            browser_failures=self._browser_failures,
+            rate_limit_waits=self._rate_limit_waits,
         )
 
     def recorded_failures(self) -> list[Failure]:
