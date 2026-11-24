@@ -754,6 +754,32 @@ def test_print_verification_reports_pages_and_the_summary(capsys: pytest.Capture
 # ---------------------------------------------------------------------------
 
 
+def test_an_asset_the_source_answered_4xx_does_not_fail_the_replay(tmp_path: Path) -> None:
+    # The source's own <link rel=preload as=style> 404s; the mirror reproduces
+    # that faithfully, so replay must not grade it as mirror loss.
+    root = tmp_path / "mirror"
+    seed_visited_page(root, "<html>one</html>", fingerprint(1_000))
+    seen = Seen(0)
+    seen.open(root / "_grab" / "state.db")
+    gone = "https://source.example.test/cdn/assets/vendor.css?v=2869"
+    flaky = "https://source.example.test/cdn/assets/flaky.png"
+    for url, status in ((gone, 404), (flaky, 503)):
+        assert seen.offer_asset(url, KEY)
+        seen.mark_asset_failed_reason(url, KEY, "asset-http", f"HTTP {status}", status)
+
+    missing = verify.load_source_missing_assets(root / "_grab" / "state.db")
+
+    assert missing == frozenset({"_grab/source.example.test/cdn/assets/vendor__q-15996b.css"})
+    assert verify.local_resource_failures(
+        ORIGIN,
+        [
+            observation(f"{ORIGIN}/_grab/source.example.test/cdn/assets/vendor__q-15996b.css", "Stylesheet", 404),
+            observation(f"{ORIGIN}/_grab/source.example.test/cdn/assets/flaky.png", "Image", 404),
+        ],
+        missing,
+    ) == [f"{ORIGIN}/_grab/source.example.test/cdn/assets/flaky.png (HTTP 404)"]
+
+
 def test_load_source_pages_selects_by_key_local_path_and_url(tmp_path: Path) -> None:
     root = tmp_path / "mirror"
     seed_visited_page(root, "<html>one</html>", fingerprint(1_000))
