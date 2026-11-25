@@ -466,7 +466,10 @@ fn child_setup_error(
     let code = error.code();
     let message = format!("child target {child_session} setup failed during {context}: {error}");
     match error.kind() {
-        CdpErrorKind::Protocol | CdpErrorKind::Decode | CdpErrorKind::Unsupported => {
+        CdpErrorKind::Protocol
+        | CdpErrorKind::Decode
+        | CdpErrorKind::Unsupported
+        | CdpErrorKind::SessionClosed => {
             BrowserError::Protocol {
                 backend: "chromium",
                 message,
@@ -1770,7 +1773,8 @@ impl Pool {
                 cleanup.cleanup().await;
                 record_stage(diagnostics, RenderStage::TargetTeardown, teardown_started);
                 if let Err(error) = &result
-                    && is_transient_document_navigation_failure(error)
+                    && (is_transient_document_navigation_failure(error)
+                        || is_page_target_detach_failure(error))
                     && attempt + 1 < TRANSIENT_DOCUMENT_RENDER_ATTEMPTS
                 {
                     trace.record_render_retry(attempt + 1, error);
@@ -2245,18 +2249,49 @@ impl Pool {
             let detached_targets = Arc::clone(&detached_targets);
             let trace = trace.clone();
             let root_session_id = session_id.to_string();
+            let render_url = url.to_string();
+            let root_target_id = lock_named(&trace.state, "trace.state").target_id.clone();
             conn.transport()
                 .on_event(move |_, event: &target::events::DetachedFromTarget| {
-                    let child_session = event.session_id.as_str();
-                    if child_session.is_empty() || child_session == root_session_id {
+                    let detached_session = event.session_id.as_str();
+                    if detached_session.is_empty() {
                         return;
                     }
-                    if lock_named(&sessions, "render.sessions").remove(child_session) {
-                        lock_named(&target_contexts, "render.target_contexts")
-                            .remove(child_session);
-                        detached_targets.fetch_add(1, Ordering::Relaxed);
-                        trace.record_target_detached(child_session);
+                    let is_root_session = detached_session == root_session_id;
+                    // The root session is tracked from the start, so `remove`
+                    // reports whether this detach names a session this render
+                    // still owns. A detach for the root page session is the
+                    // page-level target swap/destroy the render must surface
+                    // as a page retry rather than a dead connection.
+                    let known = lock_named(&sessions, "render.sessions")
+                        .remove(detached_session);
+                    let context = lock_named(&target_contexts, "render.target_contexts")
+                        .remove(detached_session);
+                    if !known && !is_root_session {
+                        return;
                     }
+                    if !is_root_session {
+                        detached_targets.fetch_add(1, Ordering::Relaxed);
+                    }
+                    let (mut target_id, target_type, context_url) = context
+                        .map(|context| {
+                            (context.target_id, context.target_type, context.url)
+                        })
+                        .unwrap_or_default();
+                    if is_root_session && target_id.is_empty() {
+                        target_id = root_target_id.clone();
+                    }
+                    trace.record_target_detached(
+                        detached_session,
+                        if is_root_session { "page" } else { target_type.as_str() },
+                        if context_url.is_empty() {
+                            render_url.as_str()
+                        } else {
+                            context_url.as_str()
+                        },
+                        target_id.as_str(),
+                        is_root_session,
+                    );
                 })
         };
         let _request_handler = {
@@ -3974,6 +4009,17 @@ fn is_transient_document_navigation_failure(error: &BrowserError) -> bool {
     )
 }
 
+/// A `Target.detachedFromTarget` for the render's own page session — an OOPIF
+/// frame swap, a prerender activation, or a target destroy — retires only
+/// this tab's session, not the connection or the browser. The same URL is
+/// worth one fresh tab, exactly like a superseded document navigation.
+fn is_page_target_detach_failure(error: &BrowserError) -> bool {
+    matches!(
+        error,
+        BrowserError::Protocol { message, .. } if message.contains("was detached")
+    )
+}
+
 /// A `Network.loadingFailed` event is not sufficient to invalidate a render:
 /// modern pages can abort auxiliary or superseded document requests after the
 /// top-level document has already finished. A response header alone is not a
@@ -4160,11 +4206,25 @@ impl DebugTrace {
         self.record("Target.attachedToTarget", parent_session_id, extra);
     }
 
-    fn record_target_detached(&self, session_id: &str) {
+    fn record_target_detached(
+        &self,
+        session_id: &str,
+        target_type: &str,
+        url: &str,
+        context_target_id: &str,
+        root_session: bool,
+    ) {
+        let mut extra = json::Object::new();
+        if !context_target_id.is_empty() {
+            extra.insert("contextTargetId".into(), str(context_target_id));
+        }
+        extra.insert("targetType".into(), str(target_type));
+        extra.insert("url".into(), str(url));
+        extra.insert("rootSession".into(), boolv(root_session));
         self.record(
             "Target.detachedFromTarget",
             Some(session_id),
-            json::Object::new(),
+            extra,
         );
     }
 
@@ -4984,9 +5044,11 @@ impl From<CdpError> for BrowserError {
     /// `Protocol` keeps Chromium's code. `Decode` is new information — the
     /// browser answered, but not in the shape the protocol describes — and is
     /// reported as a protocol failure because the connection itself is
-    /// healthy. Everything else, including a refusal
-    /// ([`CdpErrorKind::Overloaded`]) and a detach
-    /// ([`CdpErrorKind::SessionClosed`]), leaves this render unable to trust
+    /// healthy. `SessionClosed` means one flat session's target went away —
+    /// a page-level target swap or destroy, not a dead socket — so it is a
+    /// page retry, not evidence the connection died. Everything else,
+    /// including a refusal
+    /// ([`CdpErrorKind::Overloaded`]), leaves this render unable to trust
     /// the connection, which is what `ConnectionDead` has always meant to
     /// callers.
     fn from(value: CdpError) -> Self {
@@ -4998,6 +5060,11 @@ impl From<CdpError> for BrowserError {
                     code: value.code(),
                 }
             }
+            CdpErrorKind::SessionClosed => BrowserError::Protocol {
+                backend: "chromium",
+                message: value.to_string(),
+                code: value.code(),
+            },
             _ => BrowserError::ConnectionDead {
                 backend: "chromium",
                 message: value.to_string(),
@@ -6196,6 +6263,28 @@ mod tests {
             "child",
             &CdpError::new(CdpErrorKind::Timeout, "slow"),
         ));
+    }
+
+    /// SHD-56: Chromium detaches the page session itself when an out-of-process
+    /// iframe promotion swaps the frame tree. The failure is page-scoped — the
+    /// connection and browser are healthy — so it must classify as a transient
+    /// page retry, never as `ConnectionDead` infrastructure that opens Grab's
+    /// browser circuit.
+    #[test]
+    fn detached_page_session_is_a_transient_page_failure() {
+        let detached = CdpError::new(
+            CdpErrorKind::SessionClosed,
+            "Runtime.evaluate failed: CDP session ABC123 was detached",
+        );
+        let error = BrowserError::from(detached);
+        assert!(
+            matches!(error, BrowserError::Protocol { .. }),
+            "detached session must not be a dead connection: {error:?}"
+        );
+        assert!(!error.is_infrastructure());
+        assert!(error.is_transient_render_error());
+        assert!(is_page_target_detach_failure(&error));
+        assert!(!is_transient_document_navigation_failure(&error));
     }
 
     #[test]

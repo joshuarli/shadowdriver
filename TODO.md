@@ -10,15 +10,6 @@ Next: 57
 - **Fix with:** error-model
 - **Effort:** M
 
-### SHD-56 · P2 · Grab retries most pages several times because Runtime.evaluate hits a detached CDP session
-
-- **Area:** Grab / Browser
-- **Where:** grab/src/grab/cloner.py (browser failure classification and site circuit); grab/src/grab/admission.py (observe); the page-render evaluate path
-- **Problem:** In a 20-minute bctl crawl of shopstoriedobjects.com on 2026-11-24 (Shadowdriver 1ad9f63, 2 workers), all 133 site browser circuit openings had one reason: `chromium connection dead: Runtime.evaluate failed: CDP session <id> was detached`. Pages typically failed three or four times, with 1, 2, 4 and 8 second circuit delays, before rendering. Rate limiting was only 12 warnings over the same run, so this, not the site's 429s, is likely the main limit on throughput. Native Grab on host Chromium also opened the circuit 15 times in 6 minutes (rung 1, cause unrecorded), so this is not bctl-specific. The log's `url=` shows the site origin, not the page being rendered.
-- **Recommendation:** Find why the page's session detaches mid-render (a cross-process navigation or redirect, a tab closed by Grab itself, or a target replaced) by logging the target's detach reason and URL. A target swap during a navigation is a page-level retry of that page, not evidence the browser is dead, so it should not open the site circuit. Log the page URL rather than the origin in the circuit warning.
-- **Fix with:** root-cause
-- **Effort:** M
-
 ### SHD-42 · P3 · choose one maintained browser-control implementation while preserving capture
 
 - **Area:** Architecture
