@@ -289,15 +289,15 @@ Do not introduce a login framework without failed examples. No automatic mid-cra
 
 ## Later
 
-- SHD-47: Correct IG fingerprint expectations for the backend.
-- SHD-48: Measure and minimize IG controller changes to browser observables.
-- SHD-49: Park the entire IG job on account warnings across restarts.
-- SHD-42: Keep Rust as browser-control owner and port IG before retiring TypeScript consumers.
-- SHD-44: Investigate the intermittent TypeScript expected-error helper failure.
+- SHD-47: closed with SHD-51; no IG fingerprint path remains.
+- SHD-48: closed with SHD-51; the IG capture tools were removed with the application.
+- SHD-49: closed here; the extensions port carries the parking behavior.
+- SHD-42: fulfilled; Rust is the sole browser-control owner and the TypeScript consumers are retired.
+- SHD-44: obsolete; the Node SDK and its test helper are deleted.
 - SHD-45: Address SDK-owned bctl profile records.
 - SHD-46: Resolve interactive and extension availability on bctl.
-- SHD-50: Reassess the Chromium Pool stealth script's fabricated signals.
-- SHD-51: Delete Python IG, ig-ts, the Node SDK and grab-ts after IG port parity.
+- SHD-50: Reassess the Chromium Pool stealth script's fabricated signals. Its remaining consumer is the Rust driver and Grab.
+- SHD-51: done; Python IG, ig-ts and the Node SDK were deleted after port parity.
 - Untracked follow-up: after a clean 32-tab capture acceptance, alternate release samples at 1, 8 and 32 tabs against the baseline and sweep per-tab body limits 1, 2, 4 and 8; measure median elapsed, throughput, contention, queues, body high-water, parsing, RSS and timeout/drop/late-response counts. See [historical performance evidence](cdp-performance.md).
 - Untracked follow-up: qualify long-crawl liveness with fresh isolated paired and standalone controls before claiming both sites complete; distinguish origin 429 backoff from shared-browser starvation and require natural completion and integrity reports.
 

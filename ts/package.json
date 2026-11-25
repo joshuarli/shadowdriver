@@ -1,49 +1,18 @@
 {
-  "name": "shadowdriver",
+  "name": "shadowdriver-browser-scripts",
   "version": "0.1.0",
+  "private": true,
   "type": "module",
   "packageManager": "pnpm@12.18.0",
-  "exports": {
-    ".": {
-      "types": "./dist/mod.d.ts",
-      "import": "./dist/mod.js"
-    },
-    "./protocol": {
-      "types": "./dist/src/protocol.generated.d.ts",
-      "import": "./dist/src/protocol.generated.js"
-    }
-  },
   "scripts": {
-    "build": "tsc --project tsconfig.build.json",
     "browser:build": "rm -rf browser/generated && tsc --project browser/tsconfig.json",
     "browser:check": "tsc --noEmit --project browser/tsconfig.json",
-    "check": "pnpm run typecheck && pnpm run lint && pnpm run test",
-    "lint": "oxlint --deny-warnings --fix src tests tools browser/src",
-    "typecheck": "pnpm run protocol:check && pnpm run scripts:check && pnpm run browser:check && tsc --noEmit --project tsconfig.json",
-    "test": "pnpm run build && vitest run --config vitest.config.ts",
-    "test:browser": "vitest run --config vitest.browser.config.ts",
-    "protocol:generate": "node tools/generate_protocol.ts",
-    "protocol:check": "node tools/generate_protocol.ts --check",
-    "scripts:generate": "node tools/generate_scripts.ts",
-    "scripts:check": "node tools/generate_scripts.ts --check"
-  },
-  "dependencies": {
-    "effect": "4.1.2"
+    "lint": "pnpm run browser:check"
   },
   "devDependencies": {
-    "@types/node": "26.6.6",
-    "@types/ws": "8.18.2",
-    "oxlint": "1.92.0",
-    "oxlint-tsgolint": "7.0.2006",
-    "typescript": "7.0.2",
-    "vitest": "5.1.0",
-    "ws": "8.22.1"
+    "typescript": "7.0.2"
   },
   "engines": {
     "node": ">=26.13.0"
-  },
-  "types": "./dist/mod.d.ts",
-  "files": [
-    "dist"
-  ]
+  }
 }

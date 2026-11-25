@@ -26,7 +26,7 @@ Responses that finish with no matching `responseReceived` event cannot be
 attributed to a URL and are counted only in logs. The engine does not decide
 whether an omission matters: required-resource preservation is the consumer's
 judgment after its own fallback, as in [Grab's evidence](../grab/docs/evidence.md#required-resources).
-The TypeScript SDK does not report omissions.
+Callers must report omissions themselves.
 
 ## Render phases
 
@@ -82,8 +82,8 @@ fake Keychain provider. BrowserNative launches keep this flag and omit
 `--disable-gpu`, `--disable-blink-features=AutomationControlled`, and
 `--allow-running-insecure-content`. Other platforms keep the existing launch
 flags. `ChromiumSessionOptions.no_sandbox` defaults to false. Set it to pass
-`--no-sandbox` on a Rust crawler launch. The render pool, the TypeScript SDK,
-and the Python API do not expose that switch. Rust acceptance sets it from
+`--no-sandbox` on a Rust crawler launch. The render pool and the Python API do
+not expose that switch. Rust acceptance sets it from
 `CHROMIUM_TEST_NO_SANDBOX=1`. A `ChromiumStartupEnvironment` must use the same mode as its pool; the
 pool rejects mismatches. A pool attached through `control_url` cannot change
 the external browser's launch flags.

@@ -227,7 +227,7 @@ def main():
     env = rust_environment(env, triple)
     run(["uv", "sync", "--locked", "--managed-python"], env)
     install_bctl(pin, triple, CACHE / "bctl", ROOT / ".venv" / "bin", env)
-    print("Setup complete. Run uv run ig login from the repository root.")
+    print("Setup complete. Run make install to place the grab command.")
 
 
 if __name__ == "__main__":

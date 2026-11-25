@@ -41,11 +41,9 @@ jobs:
         with:
           node-version: "26"
           cache: pnpm
-          cache-dependency-path: |
-            ts/pnpm-lock.yaml
-            ig-ts/pnpm-lock.yaml
+          cache-dependency-path: ts/pnpm-lock.yaml
 
-      - name: Check the TypeScript SDK
+      - name: Check the embedded browser programs
         run: make ts-check
 
       - name: Set up uv

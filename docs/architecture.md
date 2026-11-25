@@ -21,19 +21,14 @@ Cancelling a pooled Python operation signals its owning worker to drop the
 native future; termination continues independently once started.
 
 Rust is the only maintained browser-control implementation (owner decision,
-2026-11-22). The Node SDK in `ts/src`, with `ig-ts`, is frozen and
-is deleted once IG's port to the extensions repository reaches parity;
-`ts/browser/src` stays, because it holds the browser-side programs Rust embeds.
-The `ts/` package implements the browser, tab, and pooled-render APIs in
-Node.js. It speaks CDP over WebSockets and starts Chromium through Node's
-process APIs. Its public operations return promises, while Effect 4 scopes
-browser and tab lifetimes inside the implementation. The SDK shares browser capture
-programs with Rust. Its runtime boundary and checks are in
-`typescript.md`.
+2026-11-22). `ts/browser/src` stays, because it holds the browser-side programs
+Rust embeds. The `ts/` package is only the build toolchain for those programs;
+it has no runtime API. Its checks are in
+[build and check](development.md#build-and-check).
 
 ## Browser backends
 
-Two backends serve every SDK. The choice is made once, when a session starts.
+Two backends serve Rust and Python callers. The choice is made once, when a session starts.
 
 | Caller specifies | Backend |
 | --- | --- |
@@ -51,7 +46,7 @@ Bctl owns the guest profile, extensions, adblock, and launch flags, so these req
 
 | Unsupported on bctl | Where it is rejected |
 | --- | --- |
-| host binary, host profile directory, host extensions, `no_sandbox`, native compatibility, `SHADOWDRIVER_RENDERER_PROCESS_LIMIT` | Rust `CrawlerSession::ensure_chromium` (`src/crawler.rs`), Rust `Pool::new` (`src/chromium.rs`), also `http_only` for pools; Python `ensure_browser`, `browser_session`, `Pool.create` through the same code; TypeScript `Browser.connect` (`ts/src/browser.ts`) |
+| host binary, host profile directory, host extensions, `no_sandbox`, native compatibility, `SHADOWDRIVER_RENDERER_PROCESS_LIMIT` | Rust `CrawlerSession::ensure_chromium` (`src/crawler.rs`), Rust `Pool::new` (`src/chromium.rs`), also `http_only` for pools; Python `ensure_browser`, `browser_session`, `Pool.create` through the same code |
 | `file:` URLs | Rust `CrawlerTab::navigate`, `fetch_bytes`, `Pool::render_with`; TypeScript `Tab.navigate`, `fetch_bytes`, `Pool.render_with` |
 | Grab `--interactive`, `--extension`, `--profile-root`, `--preserve-native-extensions`, `--no-ublock`, `--http-only`, file seeds | `grab/src/grab/coordinator.py` `run` |
 
@@ -90,9 +85,7 @@ Only a real process replacement advances the browser generation and causes the
 pool to capture new process provenance. A pool attached through `control_url`
 never searches for or launches a replacement: a failed reconnect returns
 `BrowserCrashed` naming the dead browser and its control URL. Browser statistics
-remain available for evaluating future lifecycle changes. The TypeScript
-recovery path still falls back to managed acquisition after an external
-reconnect fails; its current limits are described in [TypeScript](typescript.md).
+remain available for evaluating future lifecycle changes.
 
 ## Typed CDP boundary
 
@@ -252,13 +245,6 @@ SHA-256, and caches the unpacked extension under
 | `py/` | PyO3 extension and typed Python package for session and pooled-render callers. |
 | `ts/browser/src/` | Canonical browser-side TypeScript sources and ambient browser-type declarations. |
 | `ts/browser/generated/` | Compiler-emitted standalone browser programs embedded at compile time; never hand-edit. Includes lifecycle, readiness, preload, capture, stealth, and scroll helpers. |
-| `ts/` | Node.js/TypeScript browser, tab, utility, and pooled-render implementation. |
-| `ts/src/protocol.generated.ts` | Generated CDP commands, events, and Effect Schema decoders from the pinned protocol snapshots. |
-| `ts/src/browser_scripts.generated.ts` | Embedded shared browser programs and their component hashes. |
-| `ts/src/cdp.ts` | WebSocket CDP transport, event routing, and request correlation. |
-| `ts/src/browser.ts` | Chromium launch, browser and tab operations, and utility entry points. |
-| `ts/src/pool.ts` | Bounded rendering, resource collection, readiness, and TypeScript telemetry. |
-| `grab/` | Python website mirror CLI and crawler application (default). |
-| `ig/` | Python Instagram archive application (default). |
-| `ig-ts/` | TypeScript Instagram archive prototype (explicitly experimental). |
+| `ts/` | Build toolchain for the browser programs the Rust driver embeds. |
+| `grab/` | Python website mirror CLI and crawler application. |
 | `tests/` | Rust integration tests, fixtures, stress diagnostics, the migration-guard and no-Tokio audits, and managed-browser cleanup. |

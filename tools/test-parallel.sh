@@ -4,10 +4,8 @@
 # Lanes:
 #   rust  `make rust-test`  (cargo workspace tests + codegen check)
 #   py    `make py-test`    (Python SDK maturin develop + pytest, plus Python
-#                            grab and ig suites)
-#   node  `make test-node`  (ts and ig-ts checks, kept sequential: both
-#                            rebuild the shared ts/dist, so running them side
-#                            by side races concurrent tsc emits)
+#                            grab suite)
+#   node  `make test-node`  (browser-program type check only)
 #
 # Each lane streams to a distinct log in the invocation’s scratch directory. While lanes run, the
 # terminal shows only this script's own lines. Afterwards, failing lanes

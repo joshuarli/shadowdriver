@@ -18,8 +18,7 @@ after navigating there. Bare captures used a separate raw CDP target and
 `ensure_browser` and `new_tab`, substituting only the already running session's
 capability acquisition and revocation. Both attachments were disconnected and
 reconnected before the final capture. The session was stopped afterward. See
-`tools/shd48-capture-{raw.mjs,before.py,after.py}` for capture mechanics;
-they use `.work/url`, which contains the uncommitted capability. The header
+The capture tools were removed with the IG application in SHD-51. The header
 probe in the collector contacted httpbin.org; it did not contact Instagram.
 
 `python3 tools/fingerprint_diff.py BEFORE AFTER` recursively reports added,

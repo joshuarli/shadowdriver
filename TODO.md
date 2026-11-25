@@ -1,7 +1,9 @@
 Prefix: SHD
 Next: 57
 
-### SHD-49 · P1 · Account warnings must park the whole IG job across restarts
+### SHD-49 · P1 · Account warnings must park the whole IG job across restarts — carried into the port
+
+- **Status:** 2026-11-25: the extensions port implements typed `auth`, `rate_limit`, `checkpoint`, `warning` and `unrecognized` failures and persists the reason in `job.json` until `--resume`. Python IG is deleted, so this ticket is closed here.
 
 - **Area:** IG / Safety
 - **Where:** ig/src/instagram/browser.py (response observation, HTTP 429); ig/src/instagram/errors.py; job and worker orchestration in ig
@@ -19,7 +21,9 @@ Next: 57
 - **Fix with:** `architect`
 - **Effort:** L
 
-### SHD-44 · P3 · one TS SDK unit test fails intermittently through the expected-error helper
+### SHD-44 · P3 · one TS SDK unit test fails intermittently through the expected-error helper — obsolete
+
+- **Status:** The Node SDK and its tests were deleted in SHD-51. No remaining suite uses the helper.
 
 - **Area:** Tests
 - **Where:** ts/tests/support.ts:24
@@ -51,11 +55,13 @@ Next: 57
 - **Area:** Browser identity
 - **Where:** ts/browser/src/chromium/stealth.ts
 - **Problem:** The Pool stealth script hardcodes `MacIntel`, synthesizes plugins, and randomly modifies small canvases before `toDataURL()`/`toBlob()`, writing the changed pixels back. It contradicts the honest-persona ruling, and canvas noise is itself detectable through expected pixel values and API consistency. It is not on the current Python IG path.
-- **Recommendation:** Inventory its consumers. Remove the fabricated platform, plugins and canvas noise, or confine them to an explicitly named non-default mode with a recorded reason. Measure with SHD-48's diff.
+- **Recommendation:** The IG consumer is gone. The remaining consumer is the Rust driver and Grab, which embed this program for their own identity mode. Inventory that use, then remove the fabricated platform, plugins and canvas noise, or confine them to an explicitly named non-default mode with a recorded reason. SHD-48's capture tools were removed with IG.
 - **Fix with:** delete
 - **Effort:** S
 
-### SHD-51 · P3 · Delete Python IG, ig-ts and the Node SDK once IG's extensions port reaches parity
+### SHD-51 · P3 · Delete Python IG, ig-ts and the Node SDK once IG's extensions port reaches parity — done
+
+- **Status:** Completed 2026-11-25. Removed `ig/`, `ig-ts/`, the Node SDK (`ts/src`, `ts/tests`, `ts/mod.ts`, `ts/tools`, SDK config and docs), the IG install/CI targets, the `instagram` uv workspace member, and the SHD-48 capture tools. Kept `ts/browser/src` and `ts/browser/generated`, which the Rust driver embeds for Grab. `ts/` is now only the browser-program build toolchain. Parity against Python IG passed on 123 posts using the same signed-in browser through `--backend cdp`; audio and duration were not compared because Instagram retired the v1 media-info endpoint for both implementations.
 
 - **Area:** Architecture
 - **Where:** ig/; ig-ts/; ts/src and ts/tests (keep ts/browser/src); Makefile install targets; docs/architecture.md; docs/typescript.md; ts/browser/src/crawler/stealth.ts and ts/browser/src/chromium/stealth.ts
@@ -64,7 +70,9 @@ Next: 57
 - **Fix with:** delete
 - **Effort:** M
 
-### SHD-52 · P3 · get-post on a logged-in bctl session files a carousel under username unknown
+### SHD-52 · P3 · get-post on a logged-in bctl session files a carousel under username unknown — obsolete
+
+- **Status:** The `ig get-post` path was deleted in SHD-51. No remaining application files posts from an IG scrape.
 
 - **Area:** IG
 - **Where:** ig/src/instagram/post.py:225 (username fallback); ig/src/instagram/scraper.py (post author extraction)

@@ -2,14 +2,12 @@
 name = "shadowdriver-runtime"
 version = "0.1.0"
 requires-python = ">=3.15"
-dependencies = ["instagram"]
 
 [tool.uv]
 package = false
 environments = ["sys_platform == 'darwin'", "sys_platform == 'linux'"]
 
 [tool.uv.sources]
-instagram = { path = "ig", editable = true }
 shadowdriver = { path = "py" }
 
 [[tool.uv.index]]

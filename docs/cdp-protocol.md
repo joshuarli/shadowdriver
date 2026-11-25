@@ -84,14 +84,11 @@ shasum -a 256 -c SHA256SUMS
 ```
 
 From the repository root, regenerate again after editing the revision constant
-so the emitted Rust provenance matches the new snapshots. Refresh the
-TypeScript contracts from those same snapshots, then check both outputs:
+so the emitted Rust provenance matches the new snapshots, then check the output:
 
 ```console
 cargo run -p shadowdriver-cdp-codegen -- generate
-pnpm --dir ts run protocol:generate
 cargo run -p shadowdriver-cdp-codegen -- check
-pnpm --dir ts run protocol:check
 ```
 
 ## Generated layout

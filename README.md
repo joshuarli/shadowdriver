@@ -45,51 +45,30 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 ```
 
-## Python applications (default)
+## Python application
 
-The default `grab` and `ig` commands are the Python applications in `grab/`
-and `ig/`. They require Python 3.15 or newer, `uv`, and bctl. Installing
-from this checkout also builds the Rust extension; use the Rust, Node.js, and pnpm versions in the
+`grab` is the Python application in `grab/`. It requires Python 3.15 or newer,
+`uv`, and bctl. Installing from this checkout also builds the Rust extension;
+use the Rust, Node.js, and pnpm versions in the
 [development guide](docs/development.md). Run `make install` to install
-dependencies and place the `grab` and `ig` commands under `~/.local/bin`. Set `PREFIX` to change the install prefix, or
+dependencies and place the `grab` command under `~/.local/bin`. Set `PREFIX` to change the install prefix, or
 `BIN_DIR` to choose another command directory. Add that directory to `PATH`
 if needed.
 
 ```sh
 make install
 grab https://example.com
-ig login
 ```
 
-See [Grab](grab/README.md) and [IG](ig/README.md) for application details.
+See [Grab](grab/README.md) for application details.
 See the [Python SDK guide](py/README.md) for the `py/` API.
 
-## Node.js TypeScript
+## Embedded browser programs
 
-The `ts/` package is the TypeScript SDK. `ig-ts/` is an explicit
-prototype; prefer the Python commands above.
-
-```ts
-import { browser_session } from "shadowdriver";
-
-await using session = browser_session({ headless: true });
-const [browser, tab] = await session.enter();
-await tab.navigate("https://example.com");
-console.log(await tab.evaluate("document.title"));
-await tab.close();
-await browser.close();
-```
-
-Save the example as `example.mjs` in `ts/` and run it with:
-
-```sh
-pnpm --dir ts install --frozen-lockfile
-pnpm --dir ts run build
-node ts/example.mjs
-```
-
-See the [TypeScript user guide](ts/README.md) for SDK details.
-See [rendering and capture](docs/rendering.md) for identity and capture policy.
+The `ts/` package holds only the browser-side TypeScript programs that the Rust
+driver compiles and embeds. It is not a Node SDK. Build and check them with
+`make ts-browser-build` and `make ts-check`. See
+[rendering and capture](docs/rendering.md) for identity and capture policy.
 
 ## Supported platforms
 
@@ -99,8 +78,7 @@ macOS and Linux only. Windows is not supported.
 
 Open an issue on the [GitHub repository](https://github.com/joshuarli/shadowdriver/issues). shadowdriver is licensed under [MIT](LICENSE).
 
-For the focused root Python runtime, install uv and run `make setup`, then use
-`uv run ig login` from this directory. Setup provisions the pinned Rust toolchain
-locally when needed and installs the pinned bctl release. See the
-[development guide](docs/development.md#root-runtime-setup) for prerequisites,
-supported platforms, and persistent profile storage.
+Run `make setup` to provision the pinned Rust toolchain locally when needed and
+install the pinned bctl release. See the
+[development guide](docs/development.md#root-runtime-setup) for prerequisites
+and supported platforms.
