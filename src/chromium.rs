@@ -304,7 +304,7 @@ fn normalized_http_origin(value: &str) -> Option<String> {
 /// or auto-attach policy. Without this, sub-document requests from an iframe or
 /// worker carry the raw headless identity.
 struct ChildSessionSetup {
-    service_worker: bool,
+    worker_target: bool,
     identity_mode: crate::BrowserIdentityMode,
     user_agent: String,
     locale: String,
@@ -321,7 +321,7 @@ async fn prepare_child_session(
     setup: &ChildSessionSetup,
     document_start_hooks: &[ScriptHook],
 ) -> Result<(), BrowserError> {
-    if setup.service_worker {
+    if setup.worker_target {
         return prepare_service_worker_session(sessions, conn, child_session, setup).await;
     }
     let session = conn.session(child_session);
@@ -2165,7 +2165,13 @@ impl Pool {
                     let conn = handler_conn.clone();
                     let browser_conn = browser_conn.clone();
                     let setup = ChildSessionSetup {
-                        service_worker: event.target_info.type_ == "service_worker",
+                        // Dedicated and shared workers have no Page domain;
+                        // they take the same page-less setup as service
+                        // workers or their first Page.enable fails -32601.
+                        worker_target: matches!(
+                            event.target_info.type_.as_str(),
+                            "service_worker" | "worker" | "shared_worker"
+                        ),
                         identity_mode,
                         user_agent: user_agent.clone(),
                         locale: locale.clone(),
@@ -6098,7 +6104,7 @@ mod tests {
         });
         let transport = conn.transport().clone();
         let setup = ChildSessionSetup {
-            service_worker: false,
+            worker_target: false,
             identity_mode,
             user_agent: "legacy-agent".to_owned(),
             locale: "fr-FR".to_owned(),
@@ -6200,7 +6206,7 @@ mod tests {
             peer.handshake().await;
             let transport = conn.transport().clone();
             let setup = ChildSessionSetup {
-                service_worker: false,
+                worker_target: false,
                 identity_mode: crate::BrowserIdentityMode::Emulated,
                 user_agent: "legacy-agent".into(),
                 locale: "en-US".into(),
@@ -6377,7 +6383,7 @@ mod tests {
             peer.handshake().await;
             let transport = conn.transport().clone();
             let setup = ChildSessionSetup {
-                service_worker: false,
+                worker_target: false,
                 identity_mode: crate::BrowserIdentityMode::Emulated,
                 user_agent: "legacy-agent".into(),
                 locale: "en-US".into(),
@@ -6418,7 +6424,7 @@ mod tests {
             peer.handshake().await;
             let transport = conn.transport().clone();
             let setup = ChildSessionSetup {
-                service_worker: false,
+                worker_target: false,
                 identity_mode: crate::BrowserIdentityMode::Emulated,
                 user_agent: "legacy-agent".into(),
                 locale: "en-US".into(),
@@ -6462,7 +6468,7 @@ mod tests {
             peer.handshake().await;
             let transport = conn.transport().clone();
             let setup = ChildSessionSetup {
-                service_worker: true,
+                worker_target: true,
                 identity_mode: crate::BrowserIdentityMode::Emulated,
                 user_agent: "legacy-agent".into(),
                 locale: "en-US".into(),
