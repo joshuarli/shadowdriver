@@ -465,7 +465,8 @@ async def test_browser_circuit_open_delays_acquire() -> None:
     assert circuit.is_open is False
 
 
-async def test_browser_circuit_backoff_is_bounded() -> None:
+async def test_browser_circuit_backoff_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(asyncio.get_running_loop(), "time", lambda: 246.129)
     circuit = BrowserCircuit()
     # Drive many consecutive failures; the delay must saturate, not run away.
     for _ in range(20):
@@ -476,7 +477,7 @@ async def test_browser_circuit_backoff_is_bounded() -> None:
     assert BROWSER_CIRCUIT_MAX_BACKOFF == 30.0
     opened_at = circuit._open_until
     assert opened_at is not None
-    assert opened_at - loop_time() <= BROWSER_CIRCUIT_MAX_BACKOFF
+    assert opened_at == loop_time() + BROWSER_CIRCUIT_MAX_BACKOFF
 
 
 async def test_browser_circuit_success_resets_the_failure_count() -> None:
