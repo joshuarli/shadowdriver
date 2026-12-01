@@ -1,0 +1,5 @@
+abi <abi/4.0>,
+
+profile shadowdriver-chromium /usr/local/share/chromium/chrome-linux/chrome flags=(unconfined) {
+  userns,
+}
