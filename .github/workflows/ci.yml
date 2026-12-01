@@ -24,7 +24,7 @@ defaults:
 jobs:
   quality:
     name: Rust, TypeScript, and Python checks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,6 +60,9 @@ jobs:
 
       - name: Install pinned Rust toolchain
         run: rustup toolchain install "${{ steps.rust-toolchain.outputs.channel }}" --profile minimal --component rust-src,llvm-tools,rustfmt,clippy
+
+      - name: Enable Chromium user namespace sandbox
+        run: python3 tools/enable_chromium_sandbox.py
 
       - name: Run Rust and Python checks
         run: make ci
