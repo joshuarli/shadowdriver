@@ -9,6 +9,7 @@ Tests create a temporary SHADOWDRIVER_CACHE_DIR when one is not supplied,
 so cleanup never touches the user's real cache.
 """
 
+import asyncio
 import os
 import subprocess
 import tempfile
@@ -20,6 +21,53 @@ requires_staged_chromium = pytest.mark.skipif(
     "SHADOWDRIVER_CHROMIUM_BINARY" not in os.environ,
     reason="requires SHADOWDRIVER_CHROMIUM_BINARY pointing to a staged Chromium executable",
 )
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    report = outcome.get_result()
+    if report.when != "call" or not report.failed:
+        return
+    tmp_path = item.funcargs.get("tmp_path")
+    if tmp_path is None:
+        return
+    logs = list(tmp_path.rglob("chromium.log"))
+    if not logs:
+        return
+
+    async def binary_path():
+        import shadowdriver
+
+        return await shadowdriver.default_chromium_binary()
+
+    try:
+        binary = asyncio.run(binary_path())
+    except Exception as error:
+        binary = f"unavailable: {error}"
+    details = [f"resolved Chromium binary: {binary}"]
+    for log in logs:
+        pid_path = log.parent / "browser-pid"
+        try:
+            pid = int(pid_path.read_text().strip())
+            status = subprocess.run(
+                ["ps", "-p", str(pid), "-o", "pid=,stat=,args="],
+                capture_output=True,
+                text=True,
+                timeout=2,
+                check=False,
+            )
+            process_status = status.stdout.strip() or f"pid {pid} is no longer present"
+        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+            process_status = f"unavailable: {error}"
+        try:
+            with log.open("rb") as stream:
+                stderr = stream.read(8192).decode("utf-8", errors="replace")
+        except OSError as error:
+            stderr = f"unavailable: {error}"
+        details.append(f"profile: {log.parent}\nprocess: {process_status}\nchromium.log (first 8192 bytes):\n{stderr}")
+    report.sections.append(("Chromium startup diagnostics", "\n".join(details)))
+
 
 _test_cache = None
 if "SHADOWDRIVER_CACHE_DIR" not in os.environ:
