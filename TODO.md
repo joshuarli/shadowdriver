@@ -1,5 +1,14 @@
 Prefix: SHD
-Next: 57
+Next: 58
+
+### SHD-57 · P2 · Diagnose Ubuntu 26.04 Chromium user-namespace startup
+
+- **Area:** CI / Chromium sandbox
+- **Where:** .github/workflows/ci.yml; tools/enable_chromium_sandbox.py; .github/chromium.apparmor; src/chromium.rs
+- **Problem:** Two independent CI runs of the repomod workflow-pin PR reach the Python browser suite and every Chromium launch times out before DevTools opens with connection refused (14 failed, 125 passed, 17 skipped). The AppArmor setup step succeeds, so the exact chromium.log startup failure is still missing. This is unrelated to the mechanical pin diff and blocks its merge evidence.
+- **Recommendation:** Reproduce the native Linux launch with chromium.log preserved or surfaced in BackendError, identify whether Ubuntu 26.04 AppArmor/user-namespace policy or the pinned browser distribution is responsible, and fix the sandbox path without making --no-sandbox the default.
+- **Fix with:** root-cause
+- **Effort:** M
 
 ### SHD-42 · P3 · choose one maintained browser-control implementation while preserving capture
 
