@@ -47,7 +47,7 @@ Bctl owns the guest profile, extensions, adblock, and launch flags, so these req
 | Unsupported on bctl | Where it is rejected |
 | --- | --- |
 | host binary, host profile directory, host extensions, `no_sandbox`, native compatibility, `SHADOWDRIVER_RENDERER_PROCESS_LIMIT` | Rust `CrawlerSession::ensure_chromium` (`src/crawler.rs`), Rust `Pool::new` (`src/chromium.rs`), also `http_only` for pools; Python `ensure_browser`, `browser_session`, `Pool.create` through the same code |
-| `file:` URLs | Rust `CrawlerTab::navigate`, `fetch_bytes`, `Pool::render_with`; TypeScript `Tab.navigate`, `fetch_bytes`, `Pool.render_with` |
+| `file:` URLs | Rust `CrawlerTab::navigate`, `fetch_bytes`, `Pool::render_with` |
 | Grab `--interactive`, `--extension`, `--profile-root`, `--preserve-native-extensions`, `--no-ublock`, `--http-only`, file seeds | `grab/src/grab/coordinator.py` `run` |
 
 Grab verification replays the mirror from a loopback HTTP server on `127.0.0.1`. Native Chromium needs its HTTP-only launch flag so the `http://` mirror is not upgraded. Chromium does not upgrade IP-literal hosts, so on bctl verification uses neither the flag nor a host profile.
@@ -77,8 +77,6 @@ Rust pools retain the managed-child guard through initialization and browser
 replacement. `Pool::terminate().await` waits for a shared teardown worker; a
 cancelled waiter leaves cleanup running, and dropping the pool detaches the
 worker without blocking.
-The TypeScript pool waits for its scoped browser and tab cleanup before a
-cancelled render settles.
 
 If a connection dies, the Rust pool first reconnects to the same browser process.
 Only a real process replacement advances the browser generation and causes the

@@ -22,7 +22,7 @@ Any test that can start a bctl session needs `bctl` on `PATH` and its own
 `BCTL_HOME`, never the developer's real one. Unix socket paths must fit in 104
 bytes on macOS, so keep it short, for example `.work/t/h`, with the runtime and
 image links the bctl release expects. Every session an SDK starts is named
-`shadowdriver-PID-RANDOM` (`sd-PID-RANDOM` in TypeScript); a clean run leaves
+`shadowdriver-PID-RANDOM`; a clean run leaves
 none in `bctl status`, and bctl keeps one empty profile record per session.
 Local fixture servers listen on `127.0.0.1`, which SDK-started sessions allow.
 

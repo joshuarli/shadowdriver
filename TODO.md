@@ -10,21 +10,12 @@ Next: 58
 - **Fix with:** root-cause
 - **Effort:** M
 
-### SHD-42 · P3 · choose one maintained browser-control implementation while preserving capture
-
-- **Area:** Architecture
-- **Where:** src/chromium.rs; src/crawler.rs; ts/src/browser.ts; ts/src/tab.ts; ts/src/pool.ts; docs/architecture.md; ig/src/instagram/browser_types.py
-- **Problem:** Rust and TypeScript independently implement browser/process/tab/transport/pool lifecycle despite sharing browser-side programs. This duplicates cancellation, recovery, capture and ownership contracts. Grab needs the rendered capture engine; IG needs a much narrower session/tab boundary. A replacement or binding design has not been qualified.
-- **Recommendation:** Decided 2026-11-22 (owner): Rust stays the sole browser-control, process, pool, recovery and capture owner. IG moves to the extensions repository as instagram-archive-core and instagram-archive-cli on that repository's own CDP session layer, so the Node SDK keeps no consumer. grab-ts was deleted on 2026-11-24 because Grab stays Python. Keep ts/src and ig-ts frozen as the port's raw material and delete them with Python IG in SHD-51 once the port reaches parity. Keep ts/browser/src, which holds the browser-side programs Rust embeds. Until then Python IG is the working implementation: the first supervised bctl account trial runs on it (passed on a throwaway account on 2026-11-24), and bctl's account-readiness gates qualify it, then requalify the port before it replaces daily use.
-- **Fix with:** `architect`
-- **Effort:** L
-
 ### SHD-45 · P3 · every SDK-owned bctl session leaves a profile record because bctl cannot remove profiles
 
 - **Area:** Lifecycle
-- **Where:** src/backend.rs `BctlSession::start`; ts/src/browser.ts `Browser.connect`
+- **Where:** src/backend.rs `BctlSession::start`
 - **Problem:** The default backend starts each session with a fresh profile named after the session. `bctl down` and `bctl rm` keep the profile, and the released bctl has no profile removal command, so every run adds an empty record (about 3 MiB of the sparse 2 GiB image) to the bctl home. Observed with a scratch `BCTL_HOME` on 2026-11-20.
-- **Recommendation:** When bctl ships profile removal, call it after `bctl rm` in both SDKs; until then consider a small pool of reusable profile names so repeated runs do not accumulate records.
+- **Recommendation:** When bctl ships profile removal, call it after `bctl rm` in the Rust driver, which the Python SDK wraps; until then consider a small pool of reusable profile names so repeated runs do not accumulate records.
 - **Fix with:** `design-cli`
 - **Effort:** S
 

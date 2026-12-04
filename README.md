@@ -1,6 +1,6 @@
 # shadowdriver
 
-Headless Chromium automation for Rust, Python, and Node.js TypeScript callers. It drives Chromium directly through CDP; Selenium and a WebDriver server are not required.
+Headless Chromium automation for Rust and Python callers. It drives Chromium directly through CDP; Selenium and a WebDriver server are not required.
 
 ## Browser backends
 
@@ -10,7 +10,6 @@ Native Chromium on the host stays fully supported. It is used when you supply a 
 
 - Rust: `ChromiumSessionOptions::native()`, or `backend: Some(BrowserBackend::Native)` in `ChromiumBackendOptions`.
 - Python: `backend="native"` on `ensure_browser` and `browser_session`, or on `ChromiumBackendOptions`.
-- TypeScript: `backend: "native"` in `Browser.connect` options or `ChromiumBackendOptions`.
 - Grab: `--binary PATH` or `SHADOWDRIVER_CHROMIUM_BINARY`.
 
 An explicit control URL attaches to an existing browser and never starts a session. Options bctl cannot serve fail before any session starts, naming the option; they are listed in [architecture](docs/architecture.md#browser-backends). Existing code that relied on automatic native discovery must now set `backend="native"` or `SHADOWDRIVER_CHROMIUM_BINARY`.

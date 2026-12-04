@@ -6,15 +6,15 @@ This is the single plan for this repository: all current and future work, and th
 
 - State: active; Linux campaign, L0 next; no accepted Linux slice recorded.
 - Last accepted repository revision: `cda86feb9efd80e28a298b76742ba28cf7e0d48d`; integration green at that revision is not recorded.
-- Linux baseline: unit, clippy, codegen, TypeScript SDK and Grab-TS passed in Ubuntu; browser and Python app baselines remain open.
+- Linux baseline: unit, clippy, and codegen passed in Ubuntu; browser and Python app baselines remain open.
 - CloudFront investigation pending; interactive authentication verification was not executed in its implementation commit.
-- Parked branches: none recorded. L2's TypeScript SDK edits are blocked by the later SHD-42 freeze; revisit after the IG port decision is fulfilled or changed.
+- Parked branches: none recorded.
 
 ## Sequence
 
 - L0 · Linux · `tools/linux/Dockerfile`, `tools/linux-test.sh` · no prerequisite · `tools/linux-test.sh build`, `tools/linux-test.sh rust`, `tools/linux-test.sh browser chromium_tabs`.
 - L1 · Linux · `src/process.rs`, `src/rt.rs` · no prerequisite · `tools/linux-test.sh exec 'cargo test --locked -p shadowdriver --lib process::'`.
-- L2 · Linux · `src/chromium.rs`, `tests/fixtures/chromium_launch_args.json` · no prerequisite for Rust; TypeScript SDK portion is parked under SHD-42 · `tools/linux-test.sh exec 'cargo test --locked --workspace chromium::tests'`.
+- L2 · Linux · `src/chromium.rs`, `tests/fixtures/chromium_launch_args.json` · no prerequisite · `tools/linux-test.sh exec 'cargo test --locked --workspace chromium::tests'`.
 - CF1 · CloudFront · `grab/src/grab/page/`, `grab/src/grab/cloner.py`, capture evidence · no prerequisite · compare recorded headers and request IDs for denied and successful routes against interactive Chrome as described below.
 - AUTH1 · Interactive authentication · `grab/` · no prerequisite · `cd grab && make build && make check && make integration`, then the manual checks below.
 
@@ -22,7 +22,7 @@ This is the single plan for this repository: all current and future work, and th
 
 ### Goal and state
 
-Linux matches macOS for managed Chromium automation: launch, CDP, capture, crawler, process cleanup, telemetry, both SDKs and CI. Linux-specific paths must be executed by tests. L0 is next.
+Linux matches macOS for managed Chromium automation: launch, CDP, capture, crawler, process cleanup, telemetry, the Rust and Python SDKs and CI. Linux-specific paths must be executed by tests. L0 is next.
 
 ### Execution rules
 
@@ -44,8 +44,8 @@ Linux matches macOS for managed Chromium automation: launch, CDP, capture, crawl
   (`874df56`). Linux CI is the gate, and macOS remains a local/owner
   verification host.
 - Prescribed: Linux parity covers the headless automation surface: launch,
-  discovery, CDP, capture, crawler, cleanup, telemetry, Rust/Python/Node SDKs,
-  and Grab/IG. Reversal requires an owner order.
+  discovery, CDP, capture, crawler, cleanup, telemetry, Rust and Python SDKs,
+  and Grab. Reversal requires an owner order.
 - Prescribed: `BrowserNative` identity works on Linux; `NativeCompatibility`
   stays a documented macOS capability. The chromium-build overlay is
   `#if BUILDFLAG(IS_MAC)` (`config/patches/macos-native/002-native-webdriver.patch`)
@@ -75,7 +75,7 @@ Linux matches macOS for managed Chromium automation: launch, CDP, capture, crawl
 
 ### Baseline
 
-Measured 2026-10-31 on the planning host.
+Measured 2026-10-31 on the planning host, before `e96f7ed` retired the Node SDK and the IG applications; their lanes are omitted below.
 
 - CI: `make ci` = `browser-generated-check`, `rust-check`, `rust-test`. The
   current workflow has no browser step; the macOS release gate removed in
@@ -92,28 +92,24 @@ Measured 2026-10-31 on the planning host.
   `cdp::connection::tests::a_blocked_writer_ends_the_connection_instead_of_hanging`
   under 18 test threads before that fix; not reproduced in 20 later runs. L6
   owns the stress proof.
-- Node lane in a browserless container: TypeScript SDK and Grab-TS green;
-  IG-TS 152/154; both failures are the CLI preflight probe requiring a browser
-  and ffmpeg.
 - Python SDK in a browserless container: 112 passed, 11 skipped, 14 failed only
   because default discovery found no Chromium at `/usr/bin/chromium`; the Grab
-  and IG pytest lanes were not reached.
+  pytest lane was not reached.
 - Platform branches: 24 `target_os = "macos"` sites and 7 `target_os = "linux"`
-  sites in Rust; 4 `process.platform` branches in `ts/src/browser.ts`.
+  sites in Rust.
 - 41 ignored browser/stress tests. `grab/tests/test_local_contracts.py:305`
   asserts `--use-mock-keychain` unconditionally, so the Grab browser lane fails
   on Linux as written. `tests/fixtures/chromium_launch_args.json` has only
   macOS cases. Helium is absent from both discovery lists.
 - Ubuntu runner image: Google Chrome 156.0.8078.47 at `/usr/bin/google-chrome`,
-  Chromium 156.0.8078.0 at `/usr/bin/chromium`, Xvfb installed, no ffmpeg.
+  Chromium 156.0.8078.0 at `/usr/bin/chromium`, Xvfb installed.
 
 ### Execution slices
 
 - L0 Linux test harness. Owns `tools/linux/Dockerfile` and
   `tools/linux-test.sh`. No prereq. Builds a pinned Ubuntu 24.04 image for the
   host architecture with the repo's Rust nightly, Node 26, pnpm 12.15.0, uv
-  0.13.2, a pinned Playwright Chromium, a pinned ffmpeg 9+ with libwebp,
-  fonts, and build tools. Runs lanes with the repo mounted and named
+  0.13.2, a pinned Playwright Chromium, fonts, and build tools. Runs lanes with the repo mounted and named
   cache/target volumes; scratch stays under `.work/tmp`; browser tests set
   `SHADOWDRIVER_CHROMIUM_BINARY` to the image browser. Acceptance:
   `tools/linux-test.sh build` succeeds once; `tools/linux-test.sh rust` exits 0;
@@ -128,21 +124,16 @@ Measured 2026-10-31 on the planning host.
   exits 0 with tests proving live self CPU and RSS are `Some`, an absent PID is
   `None`, and a fake browser is found with `PATH` empty. Parallel-safe with L2.
 - L2 Linux discovery and launch args. Owns `src/chromium.rs`,
-  `tests/fixtures/chromium_launch_args.json`, `ts/src/browser.ts`,
-  `ts/tests/browser_discovery_test.ts`, `ts/tests/browser_test.ts`. No prereq.
-  The later SHD-42 decision freezes `ts/src`; park that portion until the
-  owner decision is fulfilled or changed.
+  `tests/fixtures/chromium_launch_args.json`. No prereq.
   Add `/usr/local/bin/helium`, `$HOME/.local/bin/helium`, and `helium` on
-  `PATH` to Rust and TypeScript discovery; add Linux fixture cases; parse
+  `PATH` to Rust discovery; add Linux fixture cases; parse
   `platform` as a closed `macos | linux` set. No macOS-only flag may appear in a
   Linux argv. Acceptance: `tools/linux-test.sh exec 'cargo test --locked
-  --workspace chromium::tests'` and `tools/linux-test.sh exec 'pnpm --dir ts run
-  test -- browser_discovery_test'` exit 0; the fixture test also passes on
+  --workspace chromium::tests'` exits 0; the fixture test also passes on
   macOS. Parallel-safe with L1.
 - L3 Full suites on Ubuntu CI. Owns `.github/workflows/ci.yml`. Prereq: L1, L2.
   Run `make test` plus `make browser-generated-check` and `make rust-check` on
-  `ubuntu-latest`; install pinned ffmpeg 9+ (with `libwebp`) because IG-TS
-  preflight requires it; keep `timeout-minutes: 15`. Acceptance:
+  `ubuntu-latest`; keep `timeout-minutes: 15`. Acceptance:
   `tools/linux-test.sh all` exits 0 locally; the owner-run CI push is green
   (Needs environment).
 - L4 Browser lane on Ubuntu CI. Owns `.github/workflows/ci.yml`,
@@ -151,7 +142,7 @@ Measured 2026-10-31 on the planning host.
   `SHADOWDRIVER_CHROMIUM_BINARY=/usr/bin/google-chrome`:
   `cargo test --locked --test chromium_tabs --test capture_contract --test
   crawler_tabs --test browser_scripts --test extension_preflight -- --ignored`,
-  `cargo test --locked --test zzz_cleanup`, `pnpm --dir ts run test:browser`,
+  `cargo test --locked --test zzz_cleanup`,
   `cd py && uv run --locked pytest -q tests`, and
   `cd grab && uv run --locked pytest -q -m browser`. Skip staged acceptance,
   persistence, stress, and internet tests. Make the mock-keychain assertion
@@ -190,9 +181,9 @@ Milestones: after L2 run `tools/linux-test.sh rust` and `node`; after L4 run
 - D2 Launch parity: Linux argv is fully pinned by the shared fixture, contains
   no macOS-only flag, and Helium is discovered from its install paths. Failure:
   a Linux case is missing or differs from the generated argv.
-- D3 Full Linux suites: `make test` (Rust, Python SDK/Grab/IG, TS SDK/Grab-TS/
-  IG-TS) passes on Ubuntu CI. Failure: any lane skips for a Linux-only reason.
-- D4 Linux browser parity: the named Rust browser tests, TS browser suite,
+- D3 Full Linux suites: `make test` (Rust, Python SDK and Grab, browser-program
+  check) passes on Ubuntu CI. Failure: any lane skips for a Linux-only reason.
+- D4 Linux browser parity: the named Rust browser tests,
   Python SDK browser tests, and Grab browser marker pass against Chrome in CI
   and Playwright Chromium locally. Failure: a shared assertion encodes a
   macOS-only launch flag.
@@ -213,7 +204,7 @@ Owner-run; never blocks local completion. Record outputs in Status.
   `ubuntu-latest` CI runs, including the browser job.
 - When `laputa-systems/chromium-build` publishes the Linux archive: verify
   `<archive>.sha256` and `.acceptance.json`, install with its installer, then
-  run `tools/linux-test.sh browser` and the TS browser suite with
+  run `tools/linux-test.sh browser` with
   `SHADOWDRIVER_CHROMIUM_BINARY` pointing at the installed Helium. Record
   version, architecture, digest, and launcher path.
 - macOS native signal acceptance and staged Chromium product acceptance remain
@@ -240,15 +231,14 @@ Owner-run; never blocks local completion. Record outputs in Status.
 
 ### Reference
 
-- Launch and identity: `src/chromium.rs:809`, `:4374`, `:4434`, `:4471`;
-  `ts/src/browser.ts:234`, `:319`, `:381`.
+- Launch and identity: `src/chromium.rs:809`, `:4374`, `:4434`, `:4471`.
 - Process lifecycle: `src/process.rs:77`, `:97`, `:140`, `:376`, `:622`,
   `:801`; `tests/support/chromium.rs:61`.
 - Browser tests: `tests/chromium_tabs.rs`, `tests/capture_contract.rs`,
   `tests/crawler_tabs.rs`, `tests/browser_scripts.rs`,
   `tests/extension_preflight.rs`, `tests/zzz_cleanup.rs`;
-  `ts/tests/browser/`; `grab/tests/test_local_contracts.py`.
-- CI: `.github/workflows/ci.yml`, `.github/workflows/lint.yml`, `Makefile:100`.
+  `grab/tests/test_local_contracts.py`.
+- CI: `.github/workflows/ci.yml`, `.github/workflows/lint.yml`, `Makefile`.
 - Docs: `docs/testing.md:70`, `docs/debugging.md:11`,
   `docs/rendering.md:56`, `py/README.md:13`.
 - Helium packaging:

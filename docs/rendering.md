@@ -11,7 +11,7 @@ Coupled CDP network events are reduced in their wire order, and Rust
 response-body work has a bounded per-tab backlog. Rust fails the render when
 the connection dies or its body drain expires. Individual body-read failures,
 invalid body payloads, and full body-work backlogs can omit responses without
-failing the render; TypeScript also ignores individual body-read errors. A
+failing the render. A
 successful render therefore does not guarantee a complete response list.
 
 The Rust and Python results name what was dropped. `RenderDiagnostics` carries
@@ -162,8 +162,7 @@ network egress and remain outside that control.
 Required setup failures on a live child target fail the render and attempt to
 close the target. Setup errors for a target or session that has already disappeared are
 ignored because it can make no further requests. Rust collects child setup
-tasks and their first error before returning a render result; TypeScript
-tracks the same work through `Tab._childrenReady()`.
+tasks and their first error before returning a render result.
 
 For paused non-service-worker targets, setup finishes before Shadowdriver sends
 the resume command. Paused service workers need a different sequence: install
