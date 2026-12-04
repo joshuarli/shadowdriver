@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
 
-from grab import whitespace
+from grab import help as help_text, whitespace
 from grab.config import (
     ASSET_WORKERS_PER_JOB,
     Config,
@@ -61,81 +61,8 @@ __all__ = [
     "parse_config_from_with_env",
 ]
 
-# Usage and help text, byte-for-byte the string printed by src/main.rs:36.
-HELP = r"""Usage: grab [OPTIONS] <WEBSITE>...
-       grab diff [--check] <root1> <root2>
-       grab check [--all-references] [--include-remote-links] [-v|--verbose] <rootdir>
-       grab status <rootdir> [--cpu]
-       grab explain <rootdir> <url-or-key>
-       grab verify <rootdir> [--page <url-or-local-path>]
-
-Clone a website into a self-contained offline folder.
-
-Options:
-  -o, --out DIR              Output parent directory (default: $GRAB_HOME/.grab, else $HOME/.grab)
-  -j, --jobs N               Per-website page workers/browser tabs; 4N asset workers (default: 4)
-  -p, --max-pages N          Per-website page limit (0 means unlimited)
-      --max-runtime SECS     Whole-invocation runtime budget (0 means unlimited)
-  -d, --max-depth N          Per-website maximum crawl depth (0 means unlimited)
-  -f, --force                Remove existing output folder before cloning
-  -q, --quiet                Suppress per-file progress output
-      --log-level LEVEL        Log filter: trace, debug, info, warn, error (default: info)
-      --cookies FILE          Browser cookies, as JSON or Netscape cookie export
-  -h, --help                 Show this help
-
-Advanced:
-      --workers N            Per-website page worker count (alias: --page-workers; default: 4)
-      --asset-workers N      Per-website asset worker count (default: 8)
-      --browser-pages N      Per-website browser tab count (default: 2)
-      --traversal bfs|dfs    Page traversal order (default: bfs)
-      --max-asset-mb N       Maximum asset size in MB (default: 512)
-      --min-asset-bytes N   Skip fallback assets smaller than N bytes (default: 0, off)
-      --keep-media           Do not skip bulky media/archive extensions
-      --skip-ext EXT         Skip an additional asset extension
-      --all-asset-hosts      Download assets from any host (default: on)
-      --timeout SECS         HTTP timeout (default: 30)
-      --settle SECS          Browser settle delay after load (default: 1.5)
-      --render-timeout SECS  Browser render timeout (default: 120)
-      --no-scroll            Skip auto-scrolling pages before capture
-      --no-offline-reveal    Keep captured reveal/component states unchanged
-      --http-only             Disable HTTPS; use plain HTTP for all requests
-      --no-cdp-assets        Do not transfer browser-captured asset bodies; use HTTP fallback
-      --user-agent UA        User-Agent for HTTP fetches
-      --locale LOCALE        Browser locale (default: en-US)
-      --timezone ID          Browser timezone ID (default: America/Los_Angeles)
-      --subdomains[=LIST]    Include subdomains in crawl scope (default: all);
-                              use --subdomains=x,y to limit to specific prefixes
-      --scope-prefix PATH    Limit crawl to a path prefix
-      --exclude PATH         Exclude a path prefix
-      --robots               Respect robots.txt
-      --no-sitemap           Do not seed URLs from sitemaps
-      --headful
-      --interactive           Open each seed in headed Chromium for manual login before crawling
-      --keep-noscript        Preserve <noscript> content
-      --no-resume            Start without loading resume state
-      --update               Re-render previously captured HTML pages
-      --full-update          Also refresh existing assets (requires --update)
-      --retry-failed         Requeue all failed assets for download
-      --refresh              Re-fetch even when output exists
-      --single               Download only the seed page and its assets (no recursion)
-
-Check options:
-      --all-references       Include non-visual metadata and navigation references
-      --include-remote-links  Count remote resource dependencies and navigation links
-
-Browser options:
-      --binary PATH          Chromium binary path
-      --profile-root PATH    Managed Chromium profile root
-      --control-url URL      Attach to an existing DevTools endpoint
-      --events PATH          Write newline-delimited JSON crawl events
-      --control PATH         Read resume/cancel commands from a FIFO or file
-      --no-stealth           Disable Chromium stealth preload
-      --debug-trace DIR      Write Chromium readiness/network traces and artifacts
-      --extension PATH       Load an unpacked Chrome extension (repeatable)
-      --no-ublock            Disable uBlock Origin (loaded by default)
-      --preserve-native-extensions
-                             Keep extensions supplied by the browser (for example Helium's uBlock)
-"""
+# Usage and help text, rendered from the declaration in grab.help.
+HELP = help_text.HELP
 
 # Largest value of Rust's ``usize``/``u64``. grab parses option values into
 # machine-sized integers and checks the one multiplication it performs, so both
@@ -245,7 +172,9 @@ class Verify:
 
 @dataclass(frozen=True, slots=True)
 class Help:
-    """``grab --help``."""
+    """``grab --help``, or ``grab <command> --help`` when ``command`` is set."""
+
+    command: str | None = None
 
 
 type ParseResult = Run | Diff | Check | Status | Explain | Verify | Help
@@ -432,6 +361,10 @@ def parse_config_from_with_env(args: Sequence[str], env: ParseEnvironment) -> Pa
     # canonicalization is affected by --http-only, --no-strip-www, and
     # --no-sort-query, all of which may legally occur after a website.
     website_args: list[str] = []
+
+    if not args:
+        # A bare invocation prints the primary help rather than failing.
+        return Help()
 
     parser = _ArgParser(args)
     while (arg := parser.next()) is not None:
@@ -634,6 +567,8 @@ def _parse_subcommand(command: str, parser: _ArgParser) -> ParseResult | None:
             check = False
             while (arg := parser.next()) is not None:
                 match arg:
+                    case _Short("h") | _Long("help"):
+                        return Help(command="diff")
                     case _Long("check"):
                         check = True
                     case _Value(value) if len(roots) < 2:
@@ -652,6 +587,8 @@ def _parse_subcommand(command: str, parser: _ArgParser) -> ParseResult | None:
             cpu = False
             while (arg := parser.next()) is not None:
                 match arg:
+                    case _Short("h") | _Long("help"):
+                        return Help(command="status")
                     case _Long("cpu"):
                         cpu = True
                     case _Value(value) if root is None:
@@ -668,6 +605,8 @@ def _parse_subcommand(command: str, parser: _ArgParser) -> ParseResult | None:
             visual_only = True
             while (arg := parser.next()) is not None:
                 match arg:
+                    case _Short("h") | _Long("help"):
+                        return Help(command="check")
                     case _Short("v") | _Long("verbose"):
                         verbose = True
                     case _Long("include-remote-links"):
@@ -690,6 +629,8 @@ def _parse_subcommand(command: str, parser: _ArgParser) -> ParseResult | None:
             values: list[str] = []
             while (arg := parser.next()) is not None:
                 match arg:
+                    case _Short("h") | _Long("help"):
+                        return Help(command="explain")
                     case _Value(value) if len(values) < 2:
                         values.append(value)
                     case _Value():
@@ -704,6 +645,8 @@ def _parse_subcommand(command: str, parser: _ArgParser) -> ParseResult | None:
             page: str | None = None
             while (arg := parser.next()) is not None:
                 match arg:
+                    case _Short("h") | _Long("help"):
+                        return Help(command="verify")
                     case _Long("page") if page is None:
                         page = parser.value()
                     case _Value(value) if root is None:
@@ -788,8 +731,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _dispatch(result: ParseResult) -> int:
     """Run a parsed invocation, mapping failures onto exit codes (src/main.rs:650)."""
     match result:
-        case Help():
-            print(HELP)
+        case Help(command=command):
+            print(HELP if command is None else help_text.command_help(command))
             return 0
         case Diff(root1=root1, root2=root2, check=check):
             from grab import diff
