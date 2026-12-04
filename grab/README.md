@@ -74,7 +74,7 @@ Useful limits and controls include `--max-pages`, `--max-depth`, `--max-runtime`
 
 See [troubleshooting](docs/debugging.md) for diagnosis and [capture evidence](docs/evidence.md) for the persisted audit data.
 
-For help, start with the troubleshooting guide or report a reproducible issue in the [GitHub issue tracker](https://github.com/joshuarli/shadowdriver/issues).
+`grab --help` (also printed by a bare `grab`) is the complete command reference, and `grab <command> --help` prints one command's page. For other help, start with the troubleshooting guide or report a reproducible issue in the [GitHub issue tracker](https://github.com/joshuarli/shadowdriver/issues).
 
 ## License
 

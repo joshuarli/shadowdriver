@@ -447,8 +447,13 @@ def test_out_precedence_in_the_parser() -> None:
 
 
 def test_website_required_before_output_root_is_resolved() -> None:
-    assert usage_error([]) == "at least one WEBSITE is required (try 'grab --help')"
-    assert usage_error([], ParseEnvironment()) == "at least one WEBSITE is required (try 'grab --help')"
+    assert usage_error(["--quiet"]) == "at least one WEBSITE is required (try 'grab --help')"
+    assert usage_error(["--quiet"], ParseEnvironment()) == "at least one WEBSITE is required (try 'grab --help')"
+
+
+def test_bare_invocation_is_help() -> None:
+    assert parse([]) == Help()
+    assert parse_config_from_with_env([], ParseEnvironment()) == Help()
 
 
 # ---------------------------------------------------------------------------
@@ -573,7 +578,7 @@ def test_multi_website_parser_reports_a_later_invalid_value_and_requires_one_sit
     message = usage_error(["https://a.example", "not a website"])
     assert "not a website" in message
     assert "invalid website" in message
-    assert "at least one WEBSITE" in usage_error([])
+    assert "at least one WEBSITE" in usage_error(["--quiet"])
 
 
 @pytest.mark.parametrize(
@@ -827,7 +832,7 @@ def test_main_prints_help_and_exits_zero(capsys: pytest.CaptureFixture[str]) -> 
 
 
 def test_main_reports_parse_errors_and_exits_one(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main([]) == 1
+    assert main(["--quiet"]) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == (
@@ -835,6 +840,11 @@ def test_main_reports_parse_errors_and_exits_one(capsys: pytest.CaptureFixture[s
     )
     assert main(["--no-such-flag", "https://example.com"]) == 1
     assert capsys.readouterr().err.startswith("grab: unexpected argument '--no-such-flag'\n")
+
+
+def test_main_with_no_arguments_prints_help_and_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main([]) == 0
+    assert capsys.readouterr().out == cli.HELP + "\n"
 
 
 def test_main_reports_output_root_errors_the_same_way(

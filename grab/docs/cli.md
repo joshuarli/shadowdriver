@@ -1,6 +1,8 @@
 # CLI behavior
 
-`grab --help` lists the current command syntax and options. This guide records the semantics that are easy to miss.
+`grab --help` is the complete reference: usage, every option with its value name and default, every diagnostic command with its arguments, the environment inputs, one example per command, and the owned-tool footer that says where to report problems. A bare `grab` prints the same text and exits 0. `grab <command> --help` (or `-h`) prints that command's own page without reading mirror state or starting a browser. Help is rendered from the declaration in `src/grab/help.py`; `tests/test_help.py` checks it against the parser. This guide records the semantics that are easy to miss.
+
+Exit codes: 0 on success; 1 for a failure, a usage error, `check` findings, `verify` failures, or `diff --check` differences.
 
 ## Output and concurrency
 
