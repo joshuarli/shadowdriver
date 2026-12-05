@@ -5,23 +5,23 @@
       "assets": {
         "aarch64-apple-darwin": {
           "name": "cpython-3.15.1-aarch64-apple-darwin.tar.xz",
-          "sha256": "0066ecc52bf2d5e8bab726274db4e39c9b4f009fd43e0b9b79a4c110d88ffff3",
-          "size": 7383484
+          "sha256": "1afacadb4e010e824a78cbe6fa289f84ec0ffdffef228d5234a1704cbfc706f1",
+          "size": 7363232
         },
         "aarch64-unknown-linux-musl": {
           "name": "cpython-3.15.1-aarch64-unknown-linux-musl.tar.xz",
-          "sha256": "65b52a31486cebb76bb6272248813f856badc002734a538b0ef9aca76ac1be68",
-          "size": 8423892
+          "sha256": "440a1906b979b16eff521811d77f54f146ff427d1e1f8c99497a73d8f4a0f94d",
+          "size": 8403972
         },
         "x86_64-unknown-linux-musl": {
           "name": "cpython-3.15.1-x86_64-unknown-linux-musl.tar.xz",
-          "sha256": "ee00f50524ab7550bc5eff87a1516a47d54356a88485db766a5ffa008e6a3758",
-          "size": 9315228
+          "sha256": "cd45df116216a278a3a3e9cbb3e5f3be21f90dc8834729800fe9846d7b920c52",
+          "size": 9298056
         }
       },
       "product": "cpython",
       "repository": "laputa-systems/python-build",
-      "tag": "release-fdb098969e501918275485685ef4298b4c9fb8e3",
+      "tag": "release-eba18a204a0a33a6470be0469390eb7ff3583eeb",
       "version": "3.15.1"
     },
     "kache": {
@@ -73,25 +73,25 @@
     "node": {
       "assets": {
         "aarch64-apple-darwin": {
-          "name": "node-26.13.1-aarch64-apple-darwin.tar.xz",
-          "sha256": "5f54fca349c11fc27ff20ac6071fbe193e65a8cefb5821122f2d4883e3d0fd5d",
-          "size": 22154396
+          "name": "node-26.14.0-aarch64-apple-darwin.tar.xz",
+          "sha256": "61d96a9cac6394dec1eb9e0e2494231419e1359ebbb1e1ed225b5cfcc06e49df",
+          "size": 24166196
         },
         "aarch64-unknown-linux-musl": {
-          "name": "node-26.13.1-aarch64-unknown-linux-musl.tar.xz",
-          "sha256": "fd3546321a9d0d14fc947d1f88d3acab96ec557f30b809e3cee3e8209e8c475d",
-          "size": 26912540
+          "name": "node-26.14.0-aarch64-unknown-linux-musl.tar.xz",
+          "sha256": "808cd0c86b101c4254fb1859a2d1222f1ad5a9b406e80cc49e68a7a5e764731a",
+          "size": 28928008
         },
         "x86_64-unknown-linux-musl": {
-          "name": "node-26.13.1-x86_64-unknown-linux-musl.tar.xz",
-          "sha256": "c695dc34a73b6918989250c6d8bf778c7e6b1f9a81badb29e7a64067e0db5e3b",
-          "size": 28979528
+          "name": "node-26.14.0-x86_64-unknown-linux-musl.tar.xz",
+          "sha256": "c05f4617182ab56c699da60e8c633d75427ab73fe9f1c2ad7c1b0a06f05c8537",
+          "size": 31031800
         }
       },
       "product": "node",
       "repository": "laputa-systems/node-build",
-      "tag": "release-ff57bab5e5c90bf9012c4516b781b07c2d34b790",
-      "version": "26.13.1"
+      "tag": "release-0d7ecf8ade21af425f7a2c76b8edf74433f75d33",
+      "version": "26.14.0"
     }
   }
 }
