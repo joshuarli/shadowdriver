@@ -32,7 +32,7 @@ tracing = "0.1"
 rustc-hash = "2"
 base64 = "0.23"
 fastrand = { package = "laputa-fastrand", version = "0.3" }
-rustix = { version = "1", features = ["fs", "process"] }
+rustix = { package = "laputa-rustix", registry = "mycrates", version = "1", features = ["fs", "process"] }
 
 [workspace.lints.clippy]
 nursery = { level = "allow", priority = -2 }

@@ -315,6 +315,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "laputa-rustix"
+version = "1.1.6"
+source = "sparse+https://crates.17166969.xyz/current/registry/"
+checksum = "6f8734624d8ab9eafb8e4e569a8ce0874834c83173c5998c59ec189535cd149d"
+dependencies = [
+ "bitflags",
+ "errno",
+ "libc",
+ "linux-raw-sys",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -482,9 +494,9 @@ dependencies = [
  "laputa-fastrand",
  "laputa-fastwebsockets-futures-lite",
  "laputa-futures-lite",
+ "laputa-rustix",
  "miniserde",
  "rustc-hash",
- "rustix",
  "shadowdriver-cdp-protocol",
  "tracing",
 ]
