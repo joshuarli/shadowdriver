@@ -163,12 +163,6 @@ fn transaction_lock_paths(entries: &[(PathBuf, Vec<u8>)]) -> Result<Vec<PathBuf>
         .collect())
 }
 
-#[cfg(windows)]
-fn path_sort_key(path: &Path) -> String {
-    path.to_string_lossy().to_lowercase()
-}
-
-#[cfg(not(windows))]
 fn path_sort_key(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
@@ -425,18 +419,7 @@ fn acquire_transaction_lock(path: &Path) -> Result<TransactionLock, OutputError>
 }
 
 fn is_lock_contended(error: &io::Error) -> bool {
-    if error.kind() == io::ErrorKind::WouldBlock {
-        return true;
-    }
-
-    #[cfg(windows)]
-    {
-        // Windows reports LockFileEx contention as ERROR_LOCK_VIOLATION.
-        error.raw_os_error() == Some(33)
-    }
-
-    #[cfg(not(windows))]
-    false
+    error.kind() == io::ErrorKind::WouldBlock
 }
 
 pub(crate) fn validate_distinct_destinations<'a>(
@@ -509,13 +492,6 @@ fn canonicalize_with_missing_tail(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
-#[cfg(windows)]
-fn paths_equal(left: &Path, right: &Path) -> bool {
-    left.to_string_lossy()
-        .eq_ignore_ascii_case(&right.to_string_lossy())
-}
-
-#[cfg(not(windows))]
 fn paths_equal(left: &Path, right: &Path) -> bool {
     left == right
 }
@@ -585,13 +561,6 @@ fn ensure_no_recovery_artifacts<'a>(
     }
 }
 
-#[cfg(windows)]
-fn artifact_name_has_prefix(name: &str, prefix: &str) -> bool {
-    name.get(..prefix.len())
-        .is_some_and(|candidate| candidate.eq_ignore_ascii_case(prefix))
-}
-
-#[cfg(not(windows))]
 fn artifact_name_has_prefix(name: &str, prefix: &str) -> bool {
     name.starts_with(prefix)
 }
@@ -1277,15 +1246,6 @@ mod review_tests {
             }
             error => panic!("unexpected error: {error}"),
         }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn recovery_prefix_matching_is_case_insensitive_on_windows() {
-        assert!(artifact_name_has_prefix(
-            ".CDPKIT-BACKUP-PROTOCOL.RS-retained",
-            ".shadowdriver-cdp-backup-protocol.rs-"
-        ));
     }
 
     #[test]

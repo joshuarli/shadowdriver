@@ -159,7 +159,6 @@ def test_shutdown_handler_fires_and_restores_previous_handlers(signame: str) -> 
     assert "shutdown-ok" in process.stdout
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="RLIMIT_NOFILE is Unix-only")
 def test_raise_open_file_limit_lifts_the_soft_limit_to_the_hard_limit() -> None:
     """A wide crawl needs more descriptors than the common 1024 soft limit.
 

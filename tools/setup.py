@@ -18,9 +18,6 @@ CACHE = ROOT / ".work" / "setup"
 RUSTUP_VERSION = "1.29.3"
 RUSTUP_HASHES = {
     "aarch64-apple-darwin": "63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f",
-    "x86_64-apple-darwin": "bc107f1fb0228de7fa32413c89c1b305cea9cd256e94d01150cd054128145429",
-    "aarch64-unknown-linux-gnu": "9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282",
-    "x86_64-unknown-linux-gnu": "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55",
 }
 
 
@@ -29,11 +26,9 @@ class SetupError(Exception):
 
 
 def target():
-    arch = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64"}.get(platform.machine())
-    system = {"Darwin": "apple-darwin", "Linux": "unknown-linux-gnu"}.get(platform.system())
-    if not arch or not system:
-        raise SetupError("unsupported operating system or architecture")
-    return f"{arch}-{system}"
+    if platform.system() != "Darwin" or platform.machine() != "arm64":
+        raise SetupError("setup supports macOS on Apple silicon only")
+    return "aarch64-apple-darwin"
 
 
 class SecureRedirect(urllib.request.HTTPRedirectHandler):
@@ -69,7 +64,7 @@ def rust_environment(env, triple):
             return env
     if triple not in RUSTUP_HASHES:
         raise SetupError(f"no Rust bootstrap for {triple}")
-    if platform.system() == "Darwin" and subprocess.run(["xcrun", "--find", "clang"], capture_output=True).returncode:
+    if subprocess.run(["xcrun", "--find", "clang"], capture_output=True).returncode:
         raise SetupError("install the macOS Command Line Tools before setup")
     local = CACHE / "rust"
     local.mkdir(parents=True, exist_ok=True)
