@@ -547,11 +547,7 @@ fn main() {{
     let deser = crate::test_support::find_rlibs(&deps, "libdeser-");
     let deser_json = crate::test_support::find_rlibs(&deps, "libdeser_json-");
     let deser_value = crate::test_support::find_rlibs(&deps, "libdeser_value-");
-    let executable = directory.path().join(if cfg!(windows) {
-        "roundtrip.exe"
-    } else {
-        "roundtrip"
-    });
+    let executable = directory.path().join("roundtrip");
 
     let mut failures = Vec::new();
     for deser_rlib in &deser {

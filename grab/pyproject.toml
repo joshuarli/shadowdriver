@@ -23,7 +23,7 @@ classifiers = [
 ]
 dependencies = [
     "shadowdriver",
-    "uvloop>=0.21; sys_platform != 'win32'",
+    "uvloop>=0.21",
     # Asset/robots/sitemap transport. The Rust side used hyper with ALPN
     # h2 + http/1.1 and rustls' platform trust store; httpx2 (Pydantic's
     # continuation of httpx) with HTTP/2 and truststore is the closest

@@ -50,7 +50,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=12" },
     { name = "shadowdriver", editable = "../py" },
     { name = "truststore", specifier = ">=0.10" },
-    { name = "uvloop", marker = "sys_platform != 'win32'", specifier = ">=0.21" },
+    { name = "uvloop", specifier = ">=0.21" },
 ]
 
 [package.metadata.requires-dev]
