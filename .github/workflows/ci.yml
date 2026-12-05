@@ -41,9 +41,6 @@ jobs:
           tools: node
           lock: .github/tools.lock.json
 
-      - name: Check the embedded browser programs
-        run: make ts-check
-
       - name: Set up uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
@@ -71,8 +68,14 @@ jobs:
       - name: Enable Chromium user namespace sandbox
         run: python3 tools/enable_chromium_sandbox.py
 
-      - name: Run Rust and Python checks
-        run: make ci
+      - name: Check generated browser programs
+        run: make browser-generated-check
+
+      - name: Run Clippy
+        run: make rust-check
+
+      - name: Run the tests
+        run: make test
 
       - uses: laputa-systems/buildlib/kache-save@e17359d523dcc5eaa2639e675b98c40b3a17294d # v0.5.0
         with:
