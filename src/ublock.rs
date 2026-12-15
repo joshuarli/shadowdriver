@@ -1,3 +1,4 @@
+use sha2::{Digest, Sha256};
 use std::fmt::{Display, Formatter};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -160,14 +161,16 @@ fn download_verify_unpack(extension_dir: &Path) -> Result<(), UblockError> {
 }
 
 fn verify_file_sha256(path: &Path, expected: &str) -> Result<(), UblockError> {
-    let output = command_output(Command::new("shasum").arg("-a").arg("256").arg(path))?;
-    let actual = output.split_whitespace().next().unwrap_or_default();
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut file, &mut hasher)?;
+    let actual = format!("{:x}", hasher.finalize());
     if actual == expected {
         return Ok(());
     }
     Err(UblockError::ChecksumMismatch {
         expected: expected.to_owned(),
-        actual: actual.to_owned(),
+        actual,
     })
 }
 
@@ -176,19 +179,6 @@ fn run_command(command: &mut Command) -> Result<(), UblockError> {
     let output = command.output()?;
     if output.status.success() {
         return Ok(());
-    }
-    Err(UblockError::CommandFailed {
-        command: name,
-        status: output.status.code(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    })
-}
-
-fn command_output(command: &mut Command) -> Result<String, UblockError> {
-    let name = command_name(command);
-    let output = command.output()?;
-    if output.status.success() {
-        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
     Err(UblockError::CommandFailed {
         command: name,
@@ -242,8 +232,32 @@ mod tests {
         std::fs::write(&path, b"not ublock").unwrap();
 
         let err = verify_file_sha256(&path, UBLOCK_ORIGIN_SHA256).unwrap_err();
-        assert!(matches!(err, UblockError::ChecksumMismatch { .. }));
+        assert!(matches!(
+            err,
+            UblockError::ChecksumMismatch { expected, actual }
+                if expected == UBLOCK_ORIGIN_SHA256
+                    && actual == "40cf5f7df0c4d093be0412cef10f3fa39d0a7f42c0a730e3e1bcbcc0f8711781"
+        ));
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn checksum_matches_empty_and_multibuffer_files() {
+        let root = temp_dir("shadowdriver-ublock-sha256");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("bytes");
+        assert!(matches!(
+            verify_file_sha256(&path, UBLOCK_ORIGIN_SHA256),
+            Err(UblockError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound
+        ));
+
+        std::fs::write(&path, []).unwrap();
+        verify_file_sha256(&path, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855").unwrap();
+        let mut bytes = (0u8..=255).collect::<Vec<_>>().repeat(193);
+        bytes.extend_from_slice(b"tail");
+        std::fs::write(&path, bytes).unwrap();
+        verify_file_sha256(&path, "a94ecb91488b5c2a66d175f5ffb15cfc3da6965b52840c4bb81d8f02aeff334a").unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
