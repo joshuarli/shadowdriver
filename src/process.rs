@@ -1010,10 +1010,16 @@ mod ownership_tests {
 
     #[test]
     fn verified_descendant_kill_terminates_matching_process() {
-        let mut child = std::process::Command::new("sleep")
-            .arg("60")
+        use std::io::Read;
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "printf x; read line"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
+        let mut ready = [0];
+        child.stdout.take().unwrap().read_exact(&mut ready).unwrap();
+        assert_eq!(ready, [b'x']);
         let pid = child.id();
         let descendant = super::DescendantProcess {
             pid,
