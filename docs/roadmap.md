@@ -277,6 +277,42 @@ AUTH1 verifies the implemented interactive login and authenticated asset fallbac
 
 Do not introduce a login framework without failed examples. No automatic mid-crawl re-prompt, generic sessionStorage replication, browser-native asset fallback or credential propagation to unrelated CDNs is currently provided.
 
+## Later campaign: Music catalog transport support (owner-triggered)
+
+**State: deferred / conditional (2026-12-18).** Separate personal media
+initiative outside the current fleet concentration; not in the active Sequence.
+The [Extensions music catalog roadmap](https://github.com/joshuarli/extensions/blob/main/docs/roadmap.md)
+owns acquisition, normalization, persistence and source-specific policies.
+The [Toolbox roadmap](https://github.com/joshuarli/toolbox/blob/main/docs/roadmap.md)
+coordinates consumer ownership. No Shadowdriver work is required for official
+bulk imports, reconciliation or offline catalog queries.
+
+Trigger only if the owner activates this initiative and Extensions establishes
+an authorized browser-dependent metadata/export workflow with a concrete
+transport deficiency. Prefer published dumps, supported APIs and normal
+exports; do not use this campaign to bypass access controls, service quotas
+or source restrictions.
+
+- S0: Inspect the reproducible consumer failure and existing Rust/Python SDK,
+  bctl/native backends and capture interfaces. First qualify the existing
+  transport with local synthetic fixtures; if adequate, close without changes.
+- S1 (conditional): Fix only reusable transport gaps evidenced by S0, such as
+  bounded session lifecycle, cancellation, backpressure, response capture,
+  resource cleanup and diagnostics. Keep source selectors, identity,
+  parsing, persistence, authorization and rate policy in Extensions.
+  Preserve default bctl and explicit native backend contracts; no new
+  site-specific SDK or stealth/access-control features.
+- S2: Qualify generic behavior with fixture tests: bounded memory and queues,
+  disconnect/cancel/restart, explicit refusal/error propagation, no credential
+  leakage, and no orphan browser sessions. Live validation is optional,
+  owner-authorized and subject to the source's rules. Report throughput,
+  RSS and failure counts against a reproducible baseline; no unsupported
+  live-coverage claims.
+
+Do not alter Linux campaign status, current Sequence, CI or existing
+priorities. Start no new browser infrastructure or always-on workers for
+this initiative.
+
 ## Later
 
 - SHD-47: closed with SHD-51; no IG fingerprint path remains.
