@@ -31,7 +31,6 @@ miniserde = "0.1"
 tracing = "0.1"
 rustc-hash = "2"
 base64 = "0.23"
-sha2 = "0.10.9"
 fastrand = { package = "laputa-fastrand", version = "0.3" }
 rustix = { package = "laputa-rustix", registry = "mycrates", version = "1", features = ["fs", "process"] }
 
