@@ -1,4 +1,3 @@
-use sha2::{Digest, Sha256};
 use std::fmt::{Display, Formatter};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -161,10 +160,7 @@ fn download_verify_unpack(extension_dir: &Path) -> Result<(), UblockError> {
 }
 
 fn verify_file_sha256(path: &Path, expected: &str) -> Result<(), UblockError> {
-    let mut file = std::fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    std::io::copy(&mut file, &mut hasher)?;
-    let actual = format!("{:x}", hasher.finalize());
+    let actual = crate::provenance::sha256_hex(&std::fs::read(path)?);
     if actual == expected {
         return Ok(());
     }
