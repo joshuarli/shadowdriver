@@ -593,7 +593,7 @@ impl CrawlerSession {
         })?
         .map_err(|message| CrawlerError::backend(BackendErrorKind::Process, message))?;
         let browser_ws_url =
-            crate::chromium::poll_devtools(port, &opts.profile_dir, Duration::from_secs(15))
+            crate::chromium::await_managed_browser(port, &opts.profile_dir)
                 .await
                 .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
         if !process::browser_pid_alive(&opts.profile_dir) {
