@@ -58,6 +58,8 @@ const MAX_PENDING_RESPONSE_BODY_CAPTURES_PER_TAB: usize = 64;
 const DEFAULT_CONCURRENT_TAB_STARTUPS: usize = 8;
 const TRANSIENT_DOCUMENT_RENDER_ATTEMPTS: usize = 3;
 const BODY_DRAIN_MAX_WAIT: Duration = Duration::from_secs(60);
+const STARTUP_POLL: Duration = Duration::from_secs(15);
+const STARTUP_LIMIT: Duration = Duration::from_secs(60);
 const NETWORK_IDLE: Duration = Duration::from_millis(200);
 const NETWORK_IDLE_MAX_WAIT: Duration = Duration::from_secs(5);
 const DOCUMENT_REPLACEMENT_MAX_WAIT: Duration = Duration::from_secs(15);
@@ -4486,7 +4488,7 @@ async fn launch_managed_browser(
         .await
         .map_err(|e| format!("spawn Chromium: {e}"))??;
         let browser_ws_url =
-            match poll_devtools(port, &opts.profile_dir, Duration::from_secs(15)).await {
+            match await_managed_browser(port, &opts.profile_dir).await {
                 Ok(url) => url,
                 Err(e) => {
                     last_error = Some(e);
@@ -4807,6 +4809,34 @@ fn chromium_args_for_platform(
     }
     args.push("about:blank".to_string());
     args
+}
+
+/// Wait for the DevTools endpoint of a browser this process just launched.
+///
+/// A cold start on a busy disk can outlast one poll. Relaunching a browser
+/// that is still alive discards its progress, so keep waiting for it, up to
+/// [`STARTUP_LIMIT`]. A browser that has exited fails after one poll.
+pub(crate) async fn await_managed_browser(port: u16, profile_dir: &Path) -> Result<String, String> {
+    poll_while_alive(port, profile_dir, STARTUP_POLL, STARTUP_LIMIT, || {
+        process::browser_pid_alive(profile_dir)
+    })
+    .await
+}
+
+async fn poll_while_alive(
+    port: u16,
+    profile_dir: &Path,
+    poll: Duration,
+    limit: Duration,
+    alive: impl Fn() -> bool,
+) -> Result<String, String> {
+    let deadline = Instant::now() + limit;
+    loop {
+        match poll_devtools(port, profile_dir, poll).await {
+            Err(_) if Instant::now() < deadline && alive() => {}
+            result => return result,
+        }
+    }
 }
 
 pub(crate) async fn poll_devtools(
@@ -7267,6 +7297,45 @@ mod tests {
         assert_eq!(png_dimensions(&png), Some((1680, 947)));
         assert_eq!(fnv1a_hash(&png), fnv1a_hash(&png));
         assert_ne!(fnv1a_hash(&png), fnv1a_hash(b"different"));
+    }
+
+    #[test]
+    fn slow_startup_is_awaited_only_while_the_browser_is_alive() {
+        use std::io::{Read, Write};
+
+        let profile = std::env::temp_dir();
+        let poll = Duration::from_millis(50);
+        let limit = Duration::from_secs(30);
+        let port = process::free_port().unwrap();
+        let exited = async_io::block_on(poll_while_alive(port, &profile, poll, limit, || false));
+        assert!(exited.unwrap_err().contains("timed out waiting"));
+
+        let polls = std::cell::Cell::new(0);
+        let server = std::cell::Cell::new(None);
+        let url = format!("ws://127.0.0.1:{port}/devtools/browser/slow");
+        let reply = format!(r#"{{"webSocketDebuggerUrl":"{url}"}}"#);
+        let found = async_io::block_on(poll_while_alive(port, &profile, poll, limit, || {
+            polls.set(polls.get() + 1);
+            if polls.get() == 2 {
+                let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+                let reply = reply.clone();
+                server.set(Some(std::thread::spawn(move || {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut request = [0; 1024];
+                    let _ = stream.read(&mut request).unwrap();
+                    write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                        reply.len()
+                    )
+                    .unwrap();
+                })));
+            }
+            true
+        }));
+        assert_eq!(found.unwrap(), url);
+        assert_eq!(polls.get(), 2);
+        server.take().unwrap().join().unwrap();
     }
 
     #[test]
