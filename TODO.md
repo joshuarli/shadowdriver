@@ -1,5 +1,5 @@
 Prefix: SHD
-Next: 58
+Next: 59
 
 ### SHD-45 · P3 · every SDK-owned bctl session leaves a profile record because bctl cannot remove profiles
 
@@ -26,4 +26,14 @@ Next: 58
 - **Problem:** The Rust Pool's stealth script hardcodes `MacIntel`, synthesizes plugins, and randomly modifies small canvases before `toDataURL()`/`toBlob()`, writing the changed pixels back. Grab uses the Pool and enables stealth by default. `BrowserNative` omits these overrides when callers select it; the default `Emulated` identity still applies the script when stealth is enabled.
 - **Recommendation:** Review the Pool and Grab consumers, then remove the fabricated platform and plugins and the canvas mutation from the default path. If a caller needs these behaviors, require explicit opt-in and record the reason.
 - **Fix with:** delete
+- **Effort:** S
+
+### SHD-58 · P3 · No version output to name the installed build
+
+- **Area:** Owned-tool CLI
+- **Where:** `grab/src/grab/help.py`; `grab/tests/test_help.py`; https://github.com/joshuarli/usr/blob/728d4a2b/dotfiles/base/.agents/standards/design-cli.md#owned-tools
+- **Problem:** `grab` has no `--version`, so nothing on the command line says which build is installed.
+- **Recommendation:** Print the name, the version and the source revision embedded at build time for `--version`, and end it with the maintainer footer once when stdout is a terminal. Keep the redirected output one plain line. Test both on a PTY and redirected.
+- **Acceptance:** A PTY test and a redirected test cover the version output, and the next release prints it.
+- **Fix with:** none
 - **Effort:** S
