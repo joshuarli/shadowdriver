@@ -81,3 +81,19 @@ Run `make setup` to provision the pinned Rust toolchain locally when needed and
 install the pinned bctl release. See the
 [development guide](docs/development.md#root-runtime-setup) for prerequisites
 and supported platforms.
+
+## Evaluate a page from XSH
+
+Build the native example with `cargo build --locked --example evaluate`.
+With XSH 5490e600 and local Chromium, run the following from this checkout.
+Set `SHADOWDRIVER_CHROMIUM_BINARY` to select the browser executable.
+
+```sh
+mkdir -p .work/tmp
+printf '%s\n' '({title: document.title, url: location.href})' >.work/tmp/page.js
+TMPDIR="$PWD/.work/tmp" xsh examples/evaluate.xsh -- target/debug/examples/evaluate about:blank .work/tmp/page.js
+```
+
+The caller supplies a trusted JavaScript expression. The example writes its JSON
+result to stdout and closes the browser. XSH owns a fresh temporary profile for
+each invocation. This example opts into native Chromium so it can open local files.

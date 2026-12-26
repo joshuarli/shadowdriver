@@ -328,3 +328,18 @@ this initiative.
 - Untracked follow-up: qualify long-crawl liveness with fresh isolated paired and standalone controls before claiming both sites complete; distinguish origin 429 backoff from shared-browser starvation and require natural completion and integrity reports.
 
 Ticket details and priorities are in [TODO.md](../TODO.md).
+
+## XSH browser callers
+
+The first consumer is the [Extensions X profile archive](https://github.com/joshuarli/extensions/tree/main/x-profile).
+Shadowdriver owns the Chromium session, page lifetime and CDP transport.
+Extensions owns account identity, timeline pagination, media selection and archive checks.
+
+The [evaluation example](../examples/evaluate.xsh) opens a local archive in a new native
+profile and returns the browser's JSON result to XSH. It exercises the public Rust
+API without changing the default backend. The live collector still uses agent-browser
+to observe requests and issue same-origin reads. Before switching that path, prove
+that a Shadowdriver caller can attach to an existing control URL, isolate one owned
+tab, observe a request, return a bounded response without persisting credentials,
+and disconnect without closing any other tab. Test interrupted navigation and
+a rejected origin against local fixtures. Keep X-specific code in Extensions.
