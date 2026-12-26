@@ -178,13 +178,13 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "laputa-async-channel"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "301e40a50c73f66d4077ce1f7452927b1758353c74cc7f7c1487d50948ab181a"
+checksum = "dce3905ec6cfb3ac59876b63732c565b9d68425589b09e194980ddc84d2751d9"
 dependencies = [
  "futures-core",
- "laputa-concurrent-queue",
- "laputa-event-listener-strategy",
+ "laputa-concurrent-queue 0.4.0",
+ "laputa-event-listener-strategy 0.4.0",
  "pin-project-lite",
 ]
 
@@ -195,8 +195,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c878b5ba8ec149c5e61715e3e0fb6c943cad5442ff4c61aa24058ec3b5a6ee7b"
 dependencies = [
  "laputa-async-task",
- "laputa-concurrent-queue",
- "laputa-fastrand",
+ "laputa-concurrent-queue 0.3.0",
+ "laputa-fastrand 0.3.0",
  "laputa-futures-lite",
  "pin-project-lite",
  "slab",
@@ -211,9 +211,9 @@ dependencies = [
  "autocfg",
  "cfg-if",
  "futures-io",
- "laputa-concurrent-queue",
+ "laputa-concurrent-queue 0.3.0",
  "laputa-futures-lite",
- "laputa-parking",
+ "laputa-parking 0.3.0",
  "laputa-polling",
  "rustix",
  "slab",
@@ -225,8 +225,8 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0bb904ec19cdf83e3107a9200e67714d7571116e688e29ab26a91ebde4e1abf0"
 dependencies = [
- "laputa-event-listener",
- "laputa-event-listener-strategy",
+ "laputa-event-listener 0.3.0",
+ "laputa-event-listener-strategy 0.3.0",
  "pin-project-lite",
 ]
 
@@ -246,12 +246,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "laputa-concurrent-queue"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c0f2f9e7870af31f1165f599cd03e76b3de5e77b01c47efe2845c330d0c4363"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
 name = "laputa-event-listener"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df46a90ff6330321080a0853469051233556b75885c23d1805a4a5f5e9ea134b"
 dependencies = [
- "laputa-parking",
+ "laputa-parking 0.3.0",
+ "pin-project-lite",
+]
+
+[[package]]
+name = "laputa-event-listener"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f910cb027f7aaabb0dae50791602c1b200469c9f66b08a60c9b47f0fc0c3c484"
+dependencies = [
+ "laputa-parking 0.4.0",
  "pin-project-lite",
 ]
 
@@ -261,7 +280,17 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "25ca0818c0c7254287c796aa610ccc95e48acbe562e520a5907b18614a85118e"
 dependencies = [
- "laputa-event-listener",
+ "laputa-event-listener 0.3.0",
+ "pin-project-lite",
+]
+
+[[package]]
+name = "laputa-event-listener-strategy"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4401a6215c78ad0371ee33376ee11d8b17f24b69c8fdbdef92a1d5524789eb89"
+dependencies = [
+ "laputa-event-listener 0.4.0",
  "pin-project-lite",
 ]
 
@@ -270,6 +299,12 @@ name = "laputa-fastrand"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c1293aa4081169faa64c29c796e2facc823e1babf6ca28702fdacaee4e2c02a"
+
+[[package]]
+name = "laputa-fastrand"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d84f122b1619ddaa3248a041210836ba5b5aab401fc1cf807fb668f0dd2a778a"
 
 [[package]]
 name = "laputa-fastwebsockets-futures-lite"
@@ -292,8 +327,8 @@ checksum = "f9f95d13e049dff4c6e539b94f89c82ff82f8eb4b5aa5aa96fcd9f59db6255fb"
 dependencies = [
  "futures-core",
  "futures-io",
- "laputa-fastrand",
- "laputa-parking",
+ "laputa-fastrand 0.3.0",
+ "laputa-parking 0.3.0",
  "pin-project-lite",
 ]
 
@@ -302,6 +337,12 @@ name = "laputa-parking"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ad447eb1edac8353805e8f17ea8dac6e7beddd938bb0999ce9d270a3a495a2a7"
+
+[[package]]
+name = "laputa-parking"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "83f6156fcb13263e7f2ac28ea7233b7936244c7bed1b3006681c968318907c89"
 
 [[package]]
 name = "laputa-polling"
@@ -490,8 +531,8 @@ dependencies = [
  "laputa-async-executor",
  "laputa-async-io",
  "laputa-async-lock",
- "laputa-event-listener",
- "laputa-fastrand",
+ "laputa-event-listener 0.4.0",
+ "laputa-fastrand 0.4.0",
  "laputa-fastwebsockets-futures-lite",
  "laputa-futures-lite",
  "laputa-rustix",
@@ -529,7 +570,7 @@ dependencies = [
 name = "shadowdriver-py"
 version = "0.1.0"
 dependencies = [
- "laputa-fastrand",
+ "laputa-fastrand 0.4.0",
  "miniserde",
  "pyo3",
  "shadowdriver",

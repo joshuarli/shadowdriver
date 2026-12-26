@@ -17,8 +17,8 @@ rust-version = "1.100"
 
 [dependencies]
 shadowdriver-cdp-protocol = { path = "crates/shadowdriver-cdp-protocol" }
-event-listener = { package = "laputa-event-listener", version = "0.3" }
-async-channel = { package = "laputa-async-channel", version = "0.3" }
+event-listener = { package = "laputa-event-listener", version = "0.4" }
+async-channel = { package = "laputa-async-channel", version = "0.4" }
 async-lock = { package = "laputa-async-lock", version = "0.3" }
 futures-lite = { package = "laputa-futures-lite", version = "0.3" }
 async-io = { package = "laputa-async-io", version = "0.3" }
@@ -31,7 +31,7 @@ miniserde = "0.1"
 tracing = "0.1"
 rustc-hash = "2"
 base64 = "0.23"
-fastrand = { package = "laputa-fastrand", version = "0.3" }
+fastrand = { package = "laputa-fastrand", version = "0.4" }
 rustix = { package = "laputa-rustix", registry = "mycrates", version = "1", features = ["fs", "process"] }
 
 [profile.dev]
