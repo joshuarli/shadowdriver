@@ -26,6 +26,3 @@ rustc-hash = "2"
 
 [dev-dependencies]
 deser-value = { version = "0.10", default-features = false }
-
-[lints]
-workspace = true

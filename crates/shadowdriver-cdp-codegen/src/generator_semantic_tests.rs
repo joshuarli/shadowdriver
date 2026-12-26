@@ -510,7 +510,7 @@ fn enum_block<'a>(output: &'a str, name: &str) -> &'a str {
 }
 
 fn compile_and_run_roundtrip(generated: &str) {
-    let generated = generated.replace("#![allow(dead_code, unused_imports, clippy::all)]\n\n", "");
+    let generated = generated.replace("#![allow(dead_code, unused_imports)]\n\n", "");
     let source = format!(
         r#"
 #![allow(dead_code, unused_imports, async_fn_in_trait)]

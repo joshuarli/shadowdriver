@@ -460,7 +460,6 @@ pub struct PyRenderPolicy {
 #[pymethods]
 impl PyRenderPolicy {
     #[new]
-    #[allow(clippy::too_many_arguments)]
     fn new(
         settle: f64,
         render_timeout: f64,
@@ -584,7 +583,6 @@ pub struct PyBrowserCommonOptions {
 impl PyBrowserCommonOptions {
     #[new]
     #[pyo3(signature = (headless, workers, settle, render_timeout, scroll, locale, timezone_id, load_deferred_before_frames, document_start_hooks, pre_capture_hooks, http_only, collect_assets, body_concurrency_per_tab, ignored_target_url_prefixes, tab_jitter, visual_stability, visual_stability_tolerance_bytes, identity_mode=None, native_compatibility=None, instrumentation=None))]
-    #[allow(clippy::too_many_arguments)]
     fn new(
         headless: bool,
         workers: usize,
@@ -789,7 +787,6 @@ pub struct PyChromiumBackendOptions {
 impl PyChromiumBackendOptions {
     #[new]
     #[pyo3(signature = (binary, profile_dir, control_url, fresh_browser, extensions, stealth, debug_trace_dir, user_agent, startup_environment, backend=None))]
-    #[allow(clippy::too_many_arguments)]
     fn new(
         binary: PathBuf,
         profile_dir: PathBuf,

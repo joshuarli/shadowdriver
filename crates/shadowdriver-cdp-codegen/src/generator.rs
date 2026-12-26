@@ -79,7 +79,7 @@ fn generate_module_root(protocols: &[Protocol]) -> String {
     // references its own deprecated items (`impl Method`, subscription
     // helpers), so the mirror must not warn about itself. The `#[deprecated]`
     // markers still surface to crates that name these items.
-    module_root.push_str("#![allow(dead_code, unused_imports, deprecated, clippy::all)]\n\n");
+    module_root.push_str("#![allow(dead_code, unused_imports, deprecated)]\n\n");
     module_root.push_str("use deser::{Deserialize, Serialize};\n");
     module_root.push_str("use crate::Method;\n\n");
 

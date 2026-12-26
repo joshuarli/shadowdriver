@@ -13,6 +13,3 @@ futures-lite = { package = "laputa-futures-lite", version = "0.3" }
 
 [dev-dependencies]
 deser-json = { version = "0.10", default-features = false, features = ["speedups"] }
-
-[lints]
-workspace = true

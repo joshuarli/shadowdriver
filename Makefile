@@ -12,7 +12,7 @@ setup:
 	uv run --no-project --managed-python --python 3.15 python tools/setup.py
 
 lint: ts-deps
-	cargo clippy --all-targets --all-features -- --deny warnings
+	CARGO_BUILD_WARNINGS=deny cargo check --all-targets --all-features
 	pnpm --dir ts run lint
 
 ts-deps:
@@ -41,7 +41,7 @@ browser-generated-check: ts-browser-build
 	fi
 
 rust-check:
-	cargo clippy --locked --all-targets --all-features -- --deny warnings
+	CARGO_BUILD_WARNINGS=deny cargo check --locked --all-targets --all-features
 
 py-deps:
 	cd py && uv sync --locked

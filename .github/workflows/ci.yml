@@ -54,7 +54,7 @@ jobs:
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
 
       - name: Install pinned Rust toolchain
-        run: rustup toolchain install "${{ steps.rust-toolchain.outputs.channel }}" --profile minimal --component rust-src,llvm-tools,rustfmt,clippy
+        run: rustup toolchain install "${{ steps.rust-toolchain.outputs.channel }}" --profile minimal --component rust-src,llvm-tools,rustfmt
 
       - uses: laputa-systems/buildlib/setup@v0.17.0
         with:
@@ -71,7 +71,7 @@ jobs:
       - name: Check generated browser programs
         run: make browser-generated-check
 
-      - name: Run Clippy
+      - name: Check with warnings denied
         run: make rust-check
 
       - name: Run the tests

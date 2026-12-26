@@ -1978,7 +1978,6 @@ impl Pool {
     // The render pipeline threads connection, session, policy,
     // diagnostics, and trace through; grouping them would churn the hot path
     // for no behavioral gain.
-    #[allow(clippy::too_many_arguments)]
     async fn render_target(
         &self,
         conn: &CdpConnection,
@@ -2002,7 +2001,6 @@ impl Pool {
     }
 
     // See `render_target`: same threading rationale.
-    #[allow(clippy::too_many_arguments)]
     async fn render_target_inner(
         &self,
         conn: &CdpConnection,

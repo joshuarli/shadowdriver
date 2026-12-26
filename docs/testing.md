@@ -34,7 +34,7 @@ executable; with it unset, tests that need a staged Chromium are skipped.
 The standard CI workflow runs `make browser-generated-check`, `make rust-check` and
 `make test` on Ubuntu with the pinned Rust toolchain, Node and pnpm, and uv-managed
 Python. `browser-generated-check` checks generated browser programs and `rust-check`
-runs Clippy. `test` runs Rust workspace tests and the CDP generator check, builds the
+runs `cargo check` with warnings denied. `test` runs Rust workspace tests and the CDP generator check, builds the
 Python extension and runs the Python SDK and Grab pytest suites, and typechecks the
 embedded browser programs. The Python
 projects require Python 3.15 or newer. CI does not configure a Chromium binary:

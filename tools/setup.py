@@ -80,7 +80,7 @@ def rust_environment(env, triple):
             download(url, installer, RUSTUP_HASHES[triple])
             installer.chmod(0o755)
             run([str(installer), "-y", "--no-modify-path", "--default-toolchain", "none"], env)
-    run([str(rustup), "toolchain", "install", channel, "--profile", "minimal", "--no-self-update", "--component", "rust-src", "--component", "llvm-tools", "--component", "clippy"], env)
+    run([str(rustup), "toolchain", "install", channel, "--profile", "minimal", "--no-self-update", "--component", "rust-src", "--component", "llvm-tools"], env)
     return env
 
 

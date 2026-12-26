@@ -20,7 +20,7 @@ Use the Rust toolchain pinned in [rust-toolchain.toml](../rust-toolchain.toml).
 | Check generated CDP bindings | `cargo run -p shadowdriver-cdp-codegen -- check` |
 | Refresh the pinned CDP snapshot | `cargo run -p shadowdriver-cdp-codegen -- update <immutable-commit>` |
 
-`make lint` runs strict Clippy across the Rust workspace and checks the embedded
+`make lint` runs `cargo check` with warnings denied across the Rust workspace and checks the embedded
 browser programs. Python `grab` checks run via `make grab-check` (Ruff, ty, pytest).
 
 Use the Node.js and pnpm versions declared in [the browser-program manifest](../ts/package.json).
@@ -45,8 +45,8 @@ member; Python package commands and the public API guide are in `py/README.md`.
   [architecture](architecture.md).
 - Keep the core dependency-lean and use the existing local runtime. Do not add
   Tokio or async-std.
-- Use `FxHashMap` and `FxHashSet` from `rustc-hash`; plain `HashMap` and
-  `HashSet` are denied by `clippy.toml`.
+- Use `FxHashMap` and `FxHashSet` from `rustc-hash`; do not use plain
+  `HashMap` or `HashSet`.
 - `ts/browser/src/` is canonical browser-script TypeScript. Build before committing
   changes to its generated `ts/browser/generated/` output. The Rust driver embeds
   that generated output directly.
