@@ -249,6 +249,10 @@ fn one_grab_process_crawls_multiple_websites_with_one_shared_browser() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    assert!(
+        !output.stderr.contains(&0x1b),
+        "redirected log lines must not contain colour codes"
+    );
     for host in ["a.localhost", "b.localhost"] {
         let root = out.join(host);
         assert!(root.join("index.html").is_file(), "missing {host} index");

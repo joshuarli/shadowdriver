@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::fs::{self, OpenOptions};
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter, IsTerminal, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -440,7 +440,7 @@ pub fn init_process(cfg: &Config, quiet: bool) {
     };
     let layer = tracing_subscriber::fmt::layer()
         .compact()
-        .with_ansi(true)
+        .with_ansi(io::stderr().is_terminal())
         .with_timer(MonotonicTimer::new())
         .with_writer(io::stderr)
         .with_filter(filter);
@@ -483,7 +483,7 @@ fn site_dispatch_with_stderr(
     };
     let stderr_layer = tracing_subscriber::fmt::layer()
         .compact()
-        .with_ansi(true)
+        .with_ansi(io::stderr().is_terminal())
         .with_timer(MonotonicTimer::new())
         .with_writer(SiteStderrWriter {
             prefix: format!("[{label}] "),
