@@ -21,6 +21,10 @@ use crate::seen::{CapturedResource, ResourceMeta, Seen};
 use crate::urlx;
 
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+#[cfg(test)]
+thread_local! {
+    static REFUSE_PHOTO_MAPPING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct FinalizationSummary {
@@ -74,26 +78,8 @@ pub fn run(root: &Path, seen: &Seen) -> Result<FinalizationSummary, String> {
     let resources = seen.completed_resources();
     let initial = check::inspect_resources(root, &resources)?;
     let mut summary = FinalizationSummary::default();
-    // A prior process may have published a WebP and rewritten one or more
-    // files before it reached the manifest update. Recognize that safe staged
-    // state first so resume converges instead of treating the WebP as an
-    // untracked broken reference.
-    let mut conversions =
-        recover_interrupted_conversions(root, &resources, &initial.local_targets)?;
-    let recovered_sources: BTreeSet<String> = conversions
-        .iter()
-        .map(|conversion| conversion.source.clone())
-        .collect();
-    for conversion in &conversions {
-        summary.image_candidates += 1;
-        summary.bytes_before += fs::metadata(mirror_file(root, &conversion.source)?)
-            .map(|metadata| metadata.len())
-            .unwrap_or_default();
-    }
-    let candidates = image_candidates(root, &resources, &initial.local_targets)?
-        .into_iter()
-        .filter(|resource| !recovered_sources.contains(&resource.local_path))
-        .collect::<Vec<_>>();
+    let mut conversions: Vec<Conversion> = Vec::new();
+    let candidates = image_candidates(root, &resources, &initial.local_targets)?;
     let occupied: BTreeSet<String> = resources
         .iter()
         .map(|resource| resource.local_path.clone())
@@ -123,7 +109,7 @@ pub fn run(root: &Path, seen: &Seen) -> Result<FinalizationSummary, String> {
             webp::OptimizeResult::Encoded(encoded)
                 if webp::is_smaller(&encoded.bytes, &source_bytes) =>
             {
-                crate::mirror::atomic_write(root, &destination, &encoded.bytes)?;
+                atomic_write(root, &destination, &encoded.bytes)?;
                 conversions.push(Conversion {
                     key: resource.key,
                     source: resource.local_path,
@@ -135,7 +121,7 @@ pub fn run(root: &Path, seen: &Seen) -> Result<FinalizationSummary, String> {
             webp::OptimizeResult::AlreadyWebp => {
                 // A mislabelled WebP must be normalized to its real extension,
                 // but never decoded/re-encoded. It has no size-saving claim.
-                crate::mirror::atomic_write(root, &destination, &source_bytes)?;
+                atomic_write(root, &destination, &source_bytes)?;
                 conversions.push(Conversion {
                     key: resource.key,
                     source: resource.local_path,
@@ -256,70 +242,6 @@ fn nominal_image_resource(resource: &CapturedResource) -> bool {
         || resource.content_type.starts_with("image/png")
 }
 
-fn recover_interrupted_conversions(
-    root: &Path,
-    resources: &[CapturedResource],
-    referenced: &BTreeSet<String>,
-) -> Result<Vec<Conversion>, String> {
-    let mut recovered = Vec::new();
-    for resource in resources {
-        if resource.kind != "asset"
-            || referenced.contains(&resource.local_path)
-            || !nominal_image_resource(resource)
-        {
-            continue;
-        }
-        let source_path = mirror_file(root, &resource.local_path)?;
-        let source_bytes = match fs::read(&source_path) {
-            Ok(bytes) => bytes,
-            Err(_) => continue,
-        };
-        let source_format = webp::sniff(&source_bytes);
-        if !matches!(
-            source_format,
-            webp::ImageFormat::Jpeg | webp::ImageFormat::Png | webp::ImageFormat::Webp
-        ) {
-            continue;
-        }
-        for destination in recovery_destinations(&resource.local_path, &resource.key) {
-            if !referenced.contains(&destination) {
-                continue;
-            }
-            let destination_path = mirror_file(root, &destination)?;
-            let bytes = match fs::read(&destination_path) {
-                Ok(bytes) if webp::sniff(&bytes) == webp::ImageFormat::Webp => bytes,
-                _ => continue,
-            };
-            recovered.push(Conversion {
-                key: resource.key.clone(),
-                source: resource.local_path.clone(),
-                destination,
-                bytes,
-                // A JPEG/PNG source plus a durable, referenced WebP is the
-                // exact state left by an interrupted successful conversion.
-                // A mislabelled WebP remains a normalization, not a saving.
-                was_encoded: source_format != webp::ImageFormat::Webp,
-            });
-            break;
-        }
-    }
-    Ok(recovered)
-}
-
-fn recovery_destinations(source: &str, key: &str) -> Vec<String> {
-    let Some(preferred) = preferred_destination(source) else {
-        return Vec::new();
-    };
-    let stem = preferred
-        .strip_suffix(".webp")
-        .unwrap_or(&preferred)
-        .to_string();
-    vec![
-        preferred,
-        format!("{stem}__src-{}.webp", &sha256_hex(key.as_bytes())[..12]),
-    ]
-}
-
 fn preferred_destination_counts(resources: &[CapturedResource]) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();
     for resource in resources {
@@ -392,7 +314,7 @@ fn rewrite_references(
             )
         };
         if output != input {
-            crate::mirror::atomic_write(root, &resource.local_path, output.as_bytes())?;
+            atomic_write(root, &resource.local_path, output.as_bytes())?;
         }
     }
     Ok(())
@@ -514,6 +436,10 @@ fn mapped_reference(
     raw: &str,
     mapping: &BTreeMap<String, String>,
 ) -> Option<String> {
+    #[cfg(test)]
+    if REFUSE_PHOTO_MAPPING.with(|flag| flag.get()) && raw.contains("photo.jpg") {
+        return None;
+    }
     let check::ResolvedReference::Local { path, suffix } = check::resolve_reference(file, raw)
     else {
         return None;
@@ -566,31 +492,8 @@ fn mirror_file(root: &Path, local: &str) -> Result<PathBuf, String> {
     Ok(output)
 }
 
-fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| format!("no parent for {}", path.display()))?;
-    fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| format!("invalid filename {}", path.display()))?;
-    let serial = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let temporary = parent.join(format!(
-        ".{name}.grab-finalize-{}-{serial}.tmp",
-        std::process::id()
-    ));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .map_err(|error| format!("create {}: {error}", temporary.display()))?;
-    file.write_all(bytes)
-        .map_err(|error| format!("write {}: {error}", temporary.display()))?;
-    file.sync_all()
-        .map_err(|error| format!("sync {}: {error}", temporary.display()))?;
-    drop(file);
-    fs::rename(&temporary, path).map_err(|error| format!("rename {}: {error}", path.display()))
+fn atomic_write(root: &Path, relative: &str, bytes: &[u8]) -> Result<(), String> {
+    crate::mirror::atomic_write(root, relative, bytes)
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -604,7 +507,6 @@ fn write_report(
     summary: &FinalizationSummary,
     inventory: &check::ReferenceInventory,
 ) -> Result<(), String> {
-    let path = root.join("_grab/diagnostics/integrity.json");
     let mut violations = inventory.broken.clone();
     violations.extend(inventory.remote_resources.clone());
     violations.sort_by(|left, right| {
@@ -620,8 +522,7 @@ fn write_report(
             ))
     });
     let body = integrity_json(summary, &violations);
-    let _ = path;
-    crate::mirror::atomic_write(root, "_grab/diagnostics/integrity.json", body.as_bytes())
+    atomic_write(root, "_grab/diagnostics/integrity.json", body.as_bytes())
 }
 
 fn integrity_json(summary: &FinalizationSummary, violations: &[check::Violation]) -> String {
@@ -700,23 +601,31 @@ mod tests {
         root
     }
 
-    fn tracked_mirror(root: &Path) -> Seen {
-        fs::create_dir_all(root.join("_grab/cdn.test")).unwrap();
-        fs::write(
-            root.join("index.html"),
-            r#"<html><head><link rel="stylesheet" href="_grab/cdn.test/style.css"><style>.hero{background:url(_grab/cdn.test/photo.jpg)}</style></head><body><a href="_grab/cdn.test/photo.jpg"><img src="_grab/cdn.test/photo.jpg" srcset="_grab/cdn.test/photo.jpg 1x"></a><div style="background:url(_grab/cdn.test/photo.jpg#hero)"></div></body></html>"#,
+    const DEFAULT_JPEG: &[u8] = include_bytes!(
+        "../tests/fixtures/golden/sitemap-small/origin/hosts/sitemap.golden.localhost/images/normal.jpg"
+    );
+    const SOLID_WEBP: &[u8] = include_bytes!("../tests/fixtures/one-by-one.webp");
+
+    fn mirror_html(name: &str) -> String {
+        format!(
+            "<html><head><link rel=\"stylesheet\" href=\"_grab/cdn.test/style.css\"><style>.hero{{background:url(_grab/cdn.test/{name})}}</style></head><body><a href=\"_grab/cdn.test/{name}\"><img src=\"_grab/cdn.test/{name}\" srcset=\"_grab/cdn.test/{name} 1x\"></a><div style=\"background:url(_grab/cdn.test/{name}#hero)\"></div></body></html>"
         )
-        .unwrap();
+    }
+
+    fn tracked_mirror_with(
+        root: &Path,
+        name: &str,
+        content_type: &str,
+        payload: &[u8],
+    ) -> Seen {
+        fs::create_dir_all(root.join("_grab/cdn.test")).unwrap();
+        fs::write(root.join("index.html"), mirror_html(name)).unwrap();
         fs::write(
             root.join("_grab/cdn.test/style.css"),
-            ".card{background:url(photo.jpg)}",
+            format!(".card{{background:url({name})}}"),
         )
         .unwrap();
-        fs::write(
-            root.join("_grab/cdn.test/photo.jpg"),
-            include_bytes!("../tests/fixtures/golden/sitemap-small/origin/hosts/sitemap.golden.localhost/images/normal.jpg"),
-        )
-        .unwrap();
+        fs::write(root.join("_grab/cdn.test").join(name), payload).unwrap();
         let seen = Seen::new(0);
         seen.offer_page("https://site.test/", "https://site.test/", 0, "", "seed");
         seen.mark_visited_meta(
@@ -748,24 +657,116 @@ mod tests {
                 last_modified: None,
             },
         );
-        seen.offer_asset_url(
-            "https://cdn.test/photo.jpg",
-            "https://cdn.test/photo.jpg",
-            "",
-            "html",
-        );
+        let key = format!("https://cdn.test/{name}");
+        seen.offer_asset_url(&key, &key, "", "html");
         seen.mark_asset_done_meta(
-            "https://cdn.test/photo.jpg",
+            &key,
             ResourceMeta {
-                local_path: "_grab/cdn.test/photo.jpg",
-                content_type: "image/jpeg",
+                local_path: &format!("_grab/cdn.test/{name}"),
+                content_type,
                 content_length: None,
-                content_hash: "jpeg",
+                content_hash: "image",
                 etag: None,
                 last_modified: None,
             },
         );
         seen
+    }
+
+    fn tracked_mirror(root: &Path) -> Seen {
+        tracked_mirror_with(root, "photo.jpg", "image/jpeg", DEFAULT_JPEG)
+    }
+
+    fn text(path: &Path) -> String {
+        fs::read_to_string(path).unwrap()
+    }
+
+    fn temporary_files(directory: &Path) -> Vec<String> {
+        fs::read_dir(directory)
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .filter(|name| name.starts_with('.'))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn captured_resource(key: &str, local_path: &str, content_type: &str) -> CapturedResource {
+        CapturedResource {
+            kind: "asset".to_string(),
+            key: key.to_string(),
+            local_path: local_path.to_string(),
+            content_type: content_type.to_string(),
+        }
+    }
+
+    fn noise_png() -> Vec<u8> {
+        let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut pixels = Vec::with_capacity(16 * 16 * 3);
+        for _ in 0..(16 * 16 * 3) {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            pixels.push((seed >> 24) as u8);
+        }
+        let mut png_bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png_bytes, 16, 16);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&pixels).unwrap();
+        writer.finish().unwrap();
+        png_bytes
+    }
+
+    fn animated_png() -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.extend_from_slice(&0_u32.to_be_bytes());
+        bytes.extend_from_slice(b"acTL");
+        bytes.extend_from_slice(&0_u32.to_be_bytes());
+        bytes
+    }
+
+    fn oriented_jpeg(orientation: u16) -> Vec<u8> {
+        let mut exif = vec![
+            b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0,
+        ];
+        assert_eq!(exif.len(), 26);
+        exif[18] = (orientation & 0xff) as u8;
+        exif[19] = (orientation >> 8) as u8;
+        let mut app1 = vec![0xff, 0xe1, 0, 0];
+        let length = (2 + 6 + exif.len()) as u16;
+        app1[2] = (length >> 8) as u8;
+        app1[3] = (length & 0xff) as u8;
+        app1.extend_from_slice(b"Exif\0\0");
+        app1.extend_from_slice(&exif);
+        let mut insertion = 2;
+        let mut offset = 2;
+        while offset + 4 <= DEFAULT_JPEG.len() && DEFAULT_JPEG[offset] == 0xff {
+            let marker = DEFAULT_JPEG[offset + 1];
+            if marker == 0xda {
+                break;
+            }
+            if marker == 0xd8 || marker == 0xd9 {
+                offset += 2;
+                continue;
+            }
+            let length =
+                u16::from_be_bytes([DEFAULT_JPEG[offset + 2], DEFAULT_JPEG[offset + 3]]) as usize;
+            let end = offset + 2 + length;
+            if marker == 0xe1 || (marker == 0xe0 && insertion == 2) {
+                insertion = end;
+            }
+            offset = end;
+        }
+        let mut bytes = Vec::with_capacity(DEFAULT_JPEG.len() + app1.len());
+        bytes.extend_from_slice(&DEFAULT_JPEG[..insertion]);
+        bytes.extend_from_slice(&app1);
+        bytes.extend_from_slice(&DEFAULT_JPEG[insertion..]);
+        bytes
     }
 
     #[test]
@@ -823,6 +824,24 @@ mod tests {
         assert!(json.trim_end().ends_with('}'));
         assert!(json.contains("\"schema_version\":1"));
         assert!(json.contains("\"integrity_clean\":true"));
+        assert!(json.starts_with("{\n\"schema_version\":1,"));
+        for key in [
+            "image_candidates",
+            "images_converted",
+            "images_kept_original",
+            "images_skipped",
+            "bytes_before",
+            "bytes_after",
+            "bytes_saved",
+            "broken_local_references",
+            "remote_resource_dependencies",
+            "external_navigation_count",
+            "policy_excluded_references",
+            "violations",
+        ] {
+            assert!(json.contains(&format!("\"{key}\":")), "{key}");
+        }
+        assert!(!json.contains(": "));
         assert_eq!(
             json_escape("quote\" slash\\\u{08}\u{0c}\n\r\t\u{1f}"),
             "quote\\\" slash\\\\\\b\\f\\n\\r\\t\\u001f"
@@ -894,6 +913,49 @@ mod tests {
         assert!(output.contains("../_grab/cdn.test/photo.webp#style"));
         assert!(output.contains("../_grab/cdn.test/photo.webp#inline"));
         assert!(output.contains("../_grab/cdn.test/other.jpg 800w"));
+        assert!(
+            output.contains(
+                "<style>.x{background:url(\"../_grab/cdn.test/photo.webp#style\")}</style>"
+            ),
+            "{output}"
+        );
+        assert!(
+            output.contains(
+                "style=\"background:url(&quot;../_grab/cdn.test/photo.webp#inline&quot;)\""
+            ),
+            "{output}"
+        );
+        assert!(output.starts_with("<html><head><link rel=\"icon\" href="));
+        assert!(output.contains("<video poster="));
+        assert!(output.contains("</video>"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_a_reference_holding_a_bare_ampersand_is_rewritten_as_written() {
+        let root = temporary_root("bare-ampersand");
+        let destination = root.join("_grab/cdn.test/x.webp");
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        fs::write(&destination, SOLID_WEBP).unwrap();
+        let mapping = Arc::new(BTreeMap::from([(
+            "_grab/cdn.test/x&copy".to_string(),
+            "_grab/cdn.test/x.webp".to_string(),
+        )]));
+        let input = "<img src=\"_grab/cdn.test/x&copy\" alt=\"&copy; 2026\"><a href='_grab/cdn.test/x&copy?q=1&copy'>x</a><IMG SRC=_grab/cdn.test/x&copy>";
+        let output = rewrite_html(input, &root, "index.html", mapping).unwrap();
+        assert!(
+            output.contains("<img src=\"_grab/cdn.test/x.webp\" alt=\"&copy; 2026\">"),
+            "{output}"
+        );
+        assert!(
+            output.contains("<a href=\"_grab/cdn.test/x.webp?q=1&copy\">x</a>"),
+            "{output}"
+        );
+        assert!(
+            output.contains("<IMG SRC=\"_grab/cdn.test/x.webp\">"),
+            "{output}"
+        );
+        assert_eq!(output.matches("x.webp").count(), 3);
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -942,8 +1004,8 @@ mod tests {
     }
 
     #[test]
-    fn interrupted_reference_rewrite_converges_to_the_existing_webp_manifest_path() {
-        let root = temporary_root("interrupted-rewrite");
+    fn test_unproven_webp_does_not_take_ownership_of_original() {
+        let root = temporary_root("unproven-webp");
         let seen = tracked_mirror(&root);
         let source = fs::read(root.join("_grab/cdn.test/photo.jpg")).unwrap();
         let webp::OptimizeResult::Encoded(encoded) = webp::encode_webp(&source) else {
@@ -957,15 +1019,17 @@ mod tests {
             let input = fs::read_to_string(&path).unwrap();
             fs::write(path, input.replace("photo.jpg", "photo.webp")).unwrap();
         }
-
         let summary = run(&root, &seen).unwrap();
-        assert_eq!(summary.images_converted, 1);
-        assert!(summary.integrity_clean);
-        assert!(!root.join("_grab/cdn.test/photo.jpg").exists());
+        assert_eq!(summary.images_converted, 0);
+        assert!(!summary.integrity_clean);
+        assert_eq!(
+            fs::read(root.join("_grab/cdn.test/photo.jpg")).unwrap(),
+            source
+        );
         assert_eq!(
             seen.asset_local_path("https://cdn.test/photo.jpg")
                 .as_deref(),
-            Some("_grab/cdn.test/photo.webp")
+            Some("_grab/cdn.test/photo.jpg")
         );
         let _ = fs::remove_dir_all(&root);
     }
@@ -974,9 +1038,14 @@ mod tests {
     fn finalization_rewrites_exact_local_references_and_is_idempotent() {
         let root = temporary_root("idempotent");
         let seen = tracked_mirror(&root);
+        let source_size = fs::metadata(root.join("_grab/cdn.test/photo.jpg"))
+            .unwrap()
+            .len();
         let first = run(&root, &seen).unwrap();
         assert_eq!(first.images_converted, 1);
         assert!(first.integrity_clean);
+        assert_eq!(first.bytes_before, source_size);
+        assert!(first.bytes_saved > 0);
         assert_eq!(
             seen.asset_local_path("https://cdn.test/photo.jpg")
                 .as_deref(),
@@ -996,6 +1065,338 @@ mod tests {
         assert_eq!(second.images_converted, 0);
         assert!(second.integrity_clean);
         assert_eq!(before, fs::read(root.join("index.html")).unwrap());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_non_beneficial_conversion_keeps_the_original_bytes_and_references() {
+        let root = temporary_root("non-beneficial");
+        let payload = noise_png();
+        let webp::OptimizeResult::Encoded(encoded) = webp::encode_webp(&payload) else {
+            panic!("noise PNG should encode")
+        };
+        assert!(!webp::is_smaller(&encoded.bytes, &payload));
+        let seen = tracked_mirror_with(&root, "photo.png", "image/png", &payload);
+        let summary = run(&root, &seen).unwrap();
+        assert_eq!(summary.images_converted, 0);
+        assert_eq!(summary.images_skipped, 0);
+        assert_eq!(summary.images_kept_original, 1);
+        assert_eq!(
+            fs::read(root.join("_grab/cdn.test/photo.png")).unwrap(),
+            payload
+        );
+        assert!(!root.join("_grab/cdn.test/photo.webp").exists());
+        assert!(text(&root.join("index.html")).contains("photo.png"));
+        assert!(text(&root.join("_grab/cdn.test/style.css")).contains("photo.png"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_animated_png_is_retained_without_touching_its_references() {
+        let root = temporary_root("animated-png");
+        let seen = tracked_mirror_with(&root, "photo.png", "image/png", &animated_png());
+        let summary = run(&root, &seen).unwrap();
+        assert_eq!(summary.images_converted, 0);
+        assert_eq!(summary.images_skipped, 1);
+        assert!(root.join("_grab/cdn.test/photo.png").is_file());
+        assert!(!root.join("_grab/cdn.test/photo.webp").exists());
+        assert!(text(&root.join("index.html")).contains("photo.png"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_exif_oriented_jpeg_is_retained_but_a_default_orientation_converts() {
+        let root = temporary_root("exif");
+        let oriented_payload = oriented_jpeg(6);
+        let oriented_seen = tracked_mirror_with(
+            &root.join("oriented"),
+            "photo.jpg",
+            "image/jpeg",
+            &oriented_payload,
+        );
+        let summary = run(&root.join("oriented"), &oriented_seen).unwrap();
+        assert_eq!(summary.images_converted, 0);
+        assert_eq!(summary.images_skipped, 1);
+        assert!(root.join("oriented/_grab/cdn.test/photo.jpg").is_file());
+        let upright_payload = oriented_jpeg(1);
+        let upright_seen = tracked_mirror_with(
+            &root.join("upright"),
+            "photo.jpg",
+            "image/jpeg",
+            &upright_payload,
+        );
+        assert_eq!(
+            run(&root.join("upright"), &upright_seen)
+                .unwrap()
+                .images_converted,
+            1
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_source_survives_when_a_reference_cannot_be_moved() {
+        let root = temporary_root("refuse-mapping");
+        let seen = tracked_mirror(&root);
+        REFUSE_PHOTO_MAPPING.with(|flag| flag.set(true));
+        let result = run(&root, &seen);
+        REFUSE_PHOTO_MAPPING.with(|flag| flag.set(false));
+        let summary = result.unwrap();
+        assert_eq!(summary.images_converted, 0);
+        assert_eq!(summary.images_kept_original, 1);
+        assert!(root.join("_grab/cdn.test/photo.jpg").is_file());
+        assert_eq!(
+            seen.asset_local_path("https://cdn.test/photo.jpg")
+                .as_deref(),
+            Some("_grab/cdn.test/photo.jpg")
+        );
+        assert!(text(&root.join("index.html")).contains("photo.jpg"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_a_failed_publish_does_not_move_any_reference() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temporary_root("failed-publish");
+        let seen = tracked_mirror(&root);
+        let html_before = fs::read(root.join("index.html")).unwrap();
+        let css_before = fs::read(root.join("_grab/cdn.test/style.css")).unwrap();
+        let directory = root.join("_grab/cdn.test");
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o555)).unwrap();
+        let result = run(&root, &seen);
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(result.is_err());
+        assert_eq!(fs::read(root.join("index.html")).unwrap(), html_before);
+        assert_eq!(
+            fs::read(root.join("_grab/cdn.test/style.css")).unwrap(),
+            css_before
+        );
+        assert!(!root.join("_grab/cdn.test/photo.webp").exists());
+        assert!(root.join("_grab/cdn.test/photo.jpg").is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_references_move_only_after_the_artifact_is_durable() {
+        let root = temporary_root("durable");
+        let seen = tracked_mirror(&root);
+        let summary = run(&root, &seen).unwrap();
+        assert_eq!(summary.images_converted, 1);
+        assert!(root.join("_grab/cdn.test/photo.webp").is_file());
+        assert!(!text(&root.join("index.html")).contains("photo.jpg"));
+        assert_eq!(
+            seen.asset_local_path("https://cdn.test/photo.jpg")
+                .as_deref(),
+            Some("_grab/cdn.test/photo.webp")
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_publish_is_atomic_and_leaves_no_temporary_files() {
+        let root = temporary_root("atomic-temp");
+        let seen = tracked_mirror(&root);
+        let summary = run(&root, &seen).unwrap();
+        assert_eq!(summary.images_converted, 1);
+        assert!(temporary_files(&root).is_empty());
+        assert!(temporary_files(&root.join("_grab/cdn.test")).is_empty());
+        assert!(temporary_files(&root.join("_grab/diagnostics")).is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_atomic_write_keeps_the_previous_artifact_when_the_rename_fails() {
+        let root = temporary_root("rename-fails");
+        let target = root.join("photo.webp");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("old"), b"old").unwrap();
+        let error = atomic_write(&root, "photo.webp", b"new").unwrap_err();
+        assert!(error.contains("rename"), "{error}");
+        assert_eq!(fs::read(target.join("old")).unwrap(), b"old");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_atomic_write_refuses_an_unwritable_destination() {
+        let root = temporary_root("unwritable");
+        let blocker = root.join("photo.webp");
+        fs::write(&blocker, b"old").unwrap();
+        let error = atomic_write(&root, "photo.webp/nested.webp", b"new").unwrap_err();
+        assert!(error.contains("open parent"), "{error}");
+        assert_eq!(fs::read(&blocker).unwrap(), b"old");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_integrity_report_rejects_a_symlink_parent() {
+        let root = temporary_root("symlink");
+        let outside = root.with_file_name(format!(
+            "{}-outside",
+            root.file_name().unwrap().to_string_lossy()
+        ));
+        let _ = fs::remove_dir_all(&outside);
+        fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("_grab")).unwrap();
+        let result = write_report(
+            &root,
+            &FinalizationSummary::default(),
+            &check::ReferenceInventory::default(),
+        );
+        assert!(result.is_err());
+        assert!(fs::read_dir(&outside).unwrap().next().is_none());
+        fs::remove_file(root.join("_grab")).unwrap();
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn test_already_finalized_documents_are_byte_preserved() {
+        let expected = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/golden/finalization/expected");
+        let index = fs::read_to_string(expected.join("index.html")).unwrap();
+        assert_eq!(
+            rewrite_html(
+                &index,
+                &expected,
+                "index.html",
+                Arc::new(BTreeMap::new())
+            )
+            .unwrap(),
+            index
+        );
+        let stylesheet = fs::read_to_string(
+            expected.join("_grab/finalization.golden.localhost/style.css"),
+        )
+        .unwrap();
+        assert_eq!(
+            css::map_references(&stylesheet, |_| None),
+            stylesheet
+        );
+    }
+
+    #[test]
+    fn test_integrity_report_is_valid_json_carrying_the_audit() {
+        let root = temporary_root("integrity-json");
+        let seen = tracked_mirror(&root);
+        fs::write(
+            root.join("index.html"),
+            format!(
+                "{}<a href=\"missing%22quoted.html\">x</a>",
+                mirror_html("photo.jpg")
+            ),
+        )
+        .unwrap();
+        let summary = run(&root, &seen).unwrap();
+        assert_eq!(summary.images_converted, 1);
+        assert_eq!(summary.broken_local_references, 1);
+        assert_eq!(summary.remote_resource_dependencies, 0);
+        assert!(!summary.integrity_clean);
+        assert_eq!(summary.report_path, "_grab/diagnostics/integrity.json");
+        let parsed = crate::json::parse(&text(&root.join(&summary.report_path))).unwrap();
+        assert_eq!(parsed.get("schema_version").unwrap().as_f64(), Some(1.0));
+        assert_eq!(parsed.get("images_converted").unwrap().as_f64(), Some(1.0));
+        assert_eq!(
+            parsed.get("broken_local_references").unwrap().as_f64(),
+            Some(1.0)
+        );
+        assert_eq!(
+            parsed.get("integrity_clean").unwrap().as_bool(),
+            Some(false)
+        );
+        let violations = parsed.get("violations").unwrap().as_array().unwrap();
+        assert_eq!(violations.len(), 1);
+        let violation = &violations[0];
+        assert_eq!(
+            violation.get("containing_file").unwrap().as_str(),
+            Some("index.html")
+        );
+        assert_eq!(
+            violation.get("reference_class").unwrap().as_str(),
+            Some("navigation")
+        );
+        assert_eq!(
+            violation.get("raw_reference").unwrap().as_str(),
+            Some("missing%22quoted.html")
+        );
+        assert_eq!(
+            violation.get("resolved_target").unwrap().as_str(),
+            Some("missing\"quoted.html")
+        );
+        assert_eq!(
+            violation.get("reason").unwrap().as_str(),
+            Some("missing-or-untracked-local-target")
+        );
+        let reported =
+            crate::status::load_finalization_status(&root.join(&summary.report_path))
+                .unwrap()
+                .unwrap();
+        assert_eq!(reported.images_converted, summary.images_converted);
+        assert_eq!(
+            reported.broken_local_references,
+            summary.broken_local_references
+        );
+        assert_eq!(reported.bytes_saved, summary.bytes_saved);
+        assert!(!reported.integrity_clean);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_failed_summary_records_the_infrastructure_error() {
+        let summary = FinalizationSummary::failed("boom");
+        assert_eq!(summary.infrastructure_error.as_deref(), Some("boom"));
+        assert!(!summary.integrity_clean);
+        assert_eq!(summary.report_path, "");
+        assert_eq!(FinalizationSummary::default().percent_saved(), 0.0);
+        let saved = FinalizationSummary {
+            bytes_before: 4,
+            bytes_saved: 1,
+            ..Default::default()
+        };
+        assert_eq!(saved.percent_saved(), 25.0);
+    }
+
+    #[test]
+    fn test_independent_webp_cannot_replace_same_basename_png() {
+        let root = temporary_root("independent-webp");
+        let original = noise_png();
+        let seen = tracked_mirror_with(&root, "photo.png", "image/png", &original);
+        let independent = SOLID_WEBP.to_vec();
+        fs::write(root.join("_grab/cdn.test/photo.webp"), &independent).unwrap();
+        let other = "https://cdn.test/photo.webp";
+        seen.offer_asset_url(other, other, "", "html");
+        seen.mark_asset_done_meta(
+            other,
+            ResourceMeta {
+                local_path: "_grab/cdn.test/photo.webp",
+                content_type: "image/webp",
+                content_length: None,
+                content_hash: "webp",
+                etag: None,
+                last_modified: None,
+            },
+        );
+        for path in [
+            root.join("index.html"),
+            root.join("_grab/cdn.test/style.css"),
+        ] {
+            let input = fs::read_to_string(&path).unwrap();
+            fs::write(path, input.replace("photo.png", "photo.webp")).unwrap();
+        }
+        let summary = run(&root, &seen).unwrap();
+        assert!(summary.integrity_clean);
+        assert_eq!(
+            fs::read(root.join("_grab/cdn.test/photo.png")).unwrap(),
+            original
+        );
+        assert_eq!(
+            fs::read(root.join("_grab/cdn.test/photo.webp")).unwrap(),
+            independent
+        );
+        assert_eq!(
+            seen.asset_local_path("https://cdn.test/photo.png")
+                .as_deref(),
+            Some("_grab/cdn.test/photo.png")
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }

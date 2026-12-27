@@ -72,6 +72,13 @@ struct PlatformDetectionExplanation {
 
 pub(crate) fn explain(root: &Path, target: &str) -> Result<ExplainReport, String> {
     let state_path = root.join("_grab").join("state.db");
+    if !state_path.is_file() {
+        return Err(format!(
+            "{}: no state.db found at '{}'",
+            root.display(),
+            state_path.display()
+        ));
+    }
     let connection = Connection::open(&state_path)
         .map_err(|error| format!("{}: failed to open state.db: {error}", root.display()))?;
     let canonical_key = urlx::parse_seed(target, true, true, false)
@@ -123,10 +130,21 @@ pub(crate) fn explain(root: &Path, target: &str) -> Result<ExplainReport, String
 }
 
 pub(crate) fn print_explain(report: &ExplainReport) {
-    println!("Explain: {}", report.target);
-    println!("Canonical key: {}", report.canonical_key);
+    print!("{}", format_explain(report));
+}
+
+fn format_explain(report: &ExplainReport) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    macro_rules! line {
+        ($($arg:tt)*) => {{
+            let _ = writeln!(out, $($arg)*);
+        }};
+    }
+    line!("Explain: {}", report.target);
+    line!("Canonical key: {}", report.canonical_key);
     if let Some(manifest) = &report.manifest {
-        println!(
+        line!(
             "Current state: {} {}{}",
             manifest.kind,
             manifest.status,
@@ -136,65 +154,65 @@ pub(crate) fn print_explain(report: &ExplainReport) {
                 .unwrap_or_default(),
         );
         if !manifest.final_url.is_empty() {
-            println!("Final URL: {}", manifest.final_url);
+            line!("Final URL: {}", manifest.final_url);
         }
         if !manifest.local_path.is_empty() {
-            println!("Local path: {}", manifest.local_path);
+            line!("Local path: {}", manifest.local_path);
         }
         if !manifest.failure_kind.is_empty() {
-            println!(
+            line!(
                 "Current failure: {}{}",
                 manifest.failure_kind,
                 nonempty_suffix(&manifest.failure_reason)
             );
         }
     } else {
-        println!("Current state: no manifest row");
+        line!("Current state: no manifest row");
     }
 
     if report.attempts.is_empty() {
-        println!("Attempts: none");
+        line!("Attempts: none");
     } else {
-        println!("Attempts:");
+        line!("Attempts:");
         for attempt in &report.attempts {
             let browser = attempt
                 .browser_generation
                 .map(|generation| format!(", browser generation {generation}"))
                 .unwrap_or_default();
-            println!(
+            line!(
                 "  run {} attempt {}: {}{}",
                 attempt.run_id, attempt.attempt_index, attempt.outcome, browser
             );
-            println!("    started: {}", attempt.started_at);
+            line!("    started: {}", attempt.started_at);
             if let Some(finished_at) = &attempt.finished_at {
-                println!("    finished: {finished_at}");
+                line!("    finished: {finished_at}");
             }
             if !attempt.capture_policy_hash.is_empty() {
-                println!("    capture policy: {}", attempt.capture_policy_hash);
+                line!("    capture policy: {}", attempt.capture_policy_hash);
             }
             if !attempt.site_policy_hash.is_empty() {
-                println!("    site policy: {}", attempt.site_policy_hash);
+                line!("    site policy: {}", attempt.site_policy_hash);
             }
             if !attempt.policy_contributors_json.is_empty()
                 && attempt.policy_contributors_json != "[]"
             {
-                println!(
+                line!(
                     "    policy contributors: {}",
                     attempt.policy_contributors_json
                 );
             }
             if !attempt.readiness_termination.is_empty() {
-                println!("    readiness: {}", attempt.readiness_termination);
+                line!("    readiness: {}", attempt.readiness_termination);
             }
             if !attempt.failure_kind.is_empty() {
-                println!(
+                line!(
                     "    failure: {}{}",
                     attempt.failure_kind,
                     nonempty_suffix(&attempt.failure_reason)
                 );
             }
             if !attempt.classifier_id.is_empty() {
-                println!(
+                line!(
                     "    classification: {} ({})",
                     attempt.classification_decision, attempt.classifier_id,
                 );
@@ -203,16 +221,16 @@ pub(crate) fn print_explain(report: &ExplainReport) {
     }
 
     if report.discoveries.is_empty() {
-        println!("Discovery decisions: none recorded");
+        line!("Discovery decisions: none recorded");
     } else {
-        println!("Discovery decisions:");
+        line!("Discovery decisions:");
         for discovery in &report.discoveries {
             let decision = if discovery.accepted {
                 "accepted"
             } else {
                 "rejected"
             };
-            println!(
+            line!(
                 "  {} {} ({}, {} occurrence{})",
                 discovery.kind,
                 decision,
@@ -221,13 +239,13 @@ pub(crate) fn print_explain(report: &ExplainReport) {
                 if discovery.occurrences == 1 { "" } else { "s" },
             );
             if !discovery.source_url.is_empty() || !discovery.source.is_empty() {
-                println!(
+                line!(
                     "    from {} via {}",
                     display_or_dash(&discovery.source_url),
                     display_or_dash(&discovery.source),
                 );
             }
-            println!(
+            line!(
                 "    first seen: {}; last seen: {}",
                 discovery.first_seen_at, discovery.last_seen_at
             );
@@ -235,9 +253,9 @@ pub(crate) fn print_explain(report: &ExplainReport) {
     }
 
     if !report.platform_detections.is_empty() {
-        println!("Platform detection:");
+        line!("Platform detection:");
         for detection in &report.platform_detections {
-            println!(
+            line!(
                 "  {} via {} ({}){}",
                 detection.platform,
                 detection.detector_id,
@@ -250,6 +268,7 @@ pub(crate) fn print_explain(report: &ExplainReport) {
             );
         }
     }
+    out
 }
 
 fn load_attempts(connection: &Connection, key: &str) -> Result<Vec<AttemptExplanation>, String> {
@@ -457,5 +476,282 @@ mod tests {
         assert_eq!(local_path_report.attempts.len(), 1);
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn temporary_root(name: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "grab-explain-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("_grab")).unwrap();
+        root
+    }
+
+    fn seed_joined_fixture(root: &std::path::Path) -> i64 {
+        let state_path = root.join("_grab/state.db");
+        let seen = Seen::new(0);
+        seen.open(&state_path).unwrap();
+        seen.begin_run_with_provenance(
+            "crawl",
+            &CrawlRunProvenance {
+                package_version: "fixture".to_owned(),
+                config_hash: "config".to_owned(),
+                config_snapshot: "cookies_configured=false".to_owned(),
+                seed_origin: "https://example.test".to_owned(),
+            },
+        )
+        .unwrap();
+        let key = "https://example.test/about";
+        seen.offer_page(key, key, 1, "https://example.test/", "html");
+        let attempt = seen
+            .begin_capture_attempt(CaptureAttemptStart {
+                kind: CaptureAttemptKind::Page,
+                key,
+                url: key,
+                browser_session_id: None,
+                capture_policy_hash: "policy",
+                site_policy_hash: "site-policy",
+                policy_contributors_json: "[]",
+            })
+            .unwrap();
+        seen.finish_capture_attempt(
+            attempt,
+            CaptureAttemptFinish {
+                outcome: CaptureAttemptOutcome::Failed,
+                final_url: "",
+                http_status: None,
+                content_type: "",
+                content_length: None,
+                content_hash: "",
+                failure_kind: "page-render",
+                failure_reason: "fixture failure",
+                readiness_termination: "deadline",
+                readiness_json: "{}",
+                stage_timings_json: "[]",
+                hook_results_json: "[]",
+                fingerprint_json: "null",
+                network_observations_truncated: false,
+                classifier_id: "fixture",
+                classification_decision: "failed",
+            },
+        )
+        .unwrap();
+        seen.mark_failed_reason(
+            key,
+            key,
+            crate::errors::ErrorKind::PageRender,
+            "fixture failure",
+        );
+        seen.set_manifest_latest_attempt(CaptureAttemptKind::Page, key, attempt)
+            .unwrap();
+        Connection::open(&state_path)
+            .unwrap()
+            .execute(
+                "UPDATE capture_manifest SET local_path='about/index.html' WHERE key=?1",
+                [key],
+            )
+            .unwrap();
+        seen.record_discovery(
+            "page",
+            key,
+            key,
+            Some(1),
+            "html",
+            "https://example.test/",
+            false,
+            "duplicate",
+        );
+        attempt
+    }
+
+    const KEY: &str = "https://example.test/about";
+
+    #[test]
+    fn test_explain_prints_the_joined_record() {
+        let root = temporary_root("joined-print");
+        let attempt = seed_joined_fixture(&root);
+        let report = explain(&root, KEY).unwrap();
+        assert!(report.manifest.is_some());
+        let printed = format_explain(&report);
+        let lines: Vec<&str> = printed.lines().collect();
+        assert_eq!(lines[0], format!("Explain: {KEY}"));
+        assert_eq!(lines[1], format!("Canonical key: {KEY}"));
+        assert_eq!(
+            lines[2],
+            format!("Current state: page failed (latest attempt {attempt})")
+        );
+        assert_eq!(lines[3], "Local path: about/index.html");
+        assert_eq!(lines[4], "Current failure: page-render: fixture failure");
+        assert!(!printed.contains("Final URL:"));
+        for needle in [
+            "  run 1 attempt 1: failed",
+            "    capture policy: policy",
+            "    site policy: site-policy",
+            "    readiness: deadline",
+            "    failure: page-render: fixture failure",
+            "    classification: failed (fixture)",
+            "Discovery decisions:",
+            "  page rejected (duplicate, 1 occurrence)",
+            "    from https://example.test/ via html",
+        ] {
+            assert!(printed.contains(needle), "{needle}\n{printed}");
+        }
+        assert!(!printed.contains("browser generation"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn raw_fixture(root: &std::path::Path) {
+        let state_path = root.join("_grab/state.db");
+        let seen = Seen::new(0);
+        seen.open(&state_path).unwrap();
+        let connection = Connection::open(&state_path).unwrap();
+        connection
+            .execute(
+                "INSERT INTO capture_manifest(kind, key, status, final_url, local_path, latest_attempt_id, failure_kind, failure_reason) VALUES('page', ?1, 'visited', 'https://ex.test/final', 'index.html', 1, '', '')",
+                [KEY],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO browser_sessions(id, run_id, generation, product) VALUES(1, 1, 3, 'Chrome/141')",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO capture_attempts(id, run_id, kind, key, attempt_index, outcome, browser_session_id, capture_policy_hash, site_policy_hash, policy_contributors_json, started_at, finished_at, readiness_termination, classifier_id, classification_decision) VALUES(1, 1, 'page', ?1, 1, 'success', 1, 'capture-policy', 'site-policy', '[{\"id\":\"shopify\"}]', '2024-01-01T00:00:00.000Z', '2024-01-01T00:00:01.000Z', 'stable', 'classifier', 'accepted')",
+                [KEY],
+            )
+            .unwrap();
+        for (platform, detector, evidence, recaptured) in [
+            ("shopify", "meta-generator", "substack.com", 0),
+            ("woocommerce", "script-src", "cdn.example", 1),
+        ] {
+            connection
+                .execute(
+                    "INSERT INTO platform_detections(run_id, page_key, host, platform, detector_id, evidence, seed_recaptured) VALUES(1, ?1, 'example.test', ?2, ?3, ?4, ?5)",
+                    rusqlite::params![KEY, platform, detector, evidence, recaptured],
+                )
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn test_explain_prints_final_url_policy_contributors_and_detections() {
+        let root = temporary_root("raw-print");
+        raw_fixture(&root);
+        let report = explain(&root, KEY).unwrap();
+        assert_eq!(report.manifest.as_ref().unwrap().kind, "page");
+        assert_eq!(
+            format_explain(&report).lines().collect::<Vec<_>>(),
+            vec![
+                format!("Explain: {KEY}"),
+                format!("Canonical key: {KEY}"),
+                "Current state: page visited (latest attempt 1)".to_string(),
+                "Final URL: https://ex.test/final".to_string(),
+                "Local path: index.html".to_string(),
+                "Attempts:".to_string(),
+                "  run 1 attempt 1: success, browser generation 3".to_string(),
+                "    started: 2024-01-01T00:00:00.000Z".to_string(),
+                "    finished: 2024-01-01T00:00:01.000Z".to_string(),
+                "    capture policy: capture-policy".to_string(),
+                "    site policy: site-policy".to_string(),
+                "    policy contributors: [{\"id\":\"shopify\"}]".to_string(),
+                "    readiness: stable".to_string(),
+                "    classification: accepted (classifier)".to_string(),
+                "Discovery decisions: none recorded".to_string(),
+                "Platform detection:".to_string(),
+                "  shopify via meta-generator (substack.com)".to_string(),
+                "  woocommerce via script-src (cdn.example); seed recaptured".to_string(),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_explain_reports_an_unknown_target() {
+        let root = temporary_root("unknown");
+        raw_fixture(&root);
+        let report = explain(&root, "https://ex.test/never-crawled").unwrap();
+        assert!(report.manifest.is_none());
+        assert!(report.attempts.is_empty());
+        assert!(report.discoveries.is_empty());
+        assert!(report.platform_detections.is_empty());
+        assert_eq!(
+            format_explain(&report).lines().collect::<Vec<_>>(),
+            vec![
+                "Explain: https://ex.test/never-crawled",
+                "Canonical key: https://ex.test/never-crawled",
+                "Current state: no manifest row",
+                "Attempts: none",
+                "Discovery decisions: none recorded",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_explain_reports_a_missing_state_db() {
+        let root = temporary_root("missing");
+        let error = explain(&root, KEY).unwrap_err();
+        assert!(error.contains("no state.db found at"), "{error}");
+        assert!(!root.join("_grab/state.db").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_load_attempts_reports_a_database_without_the_evidence_tables() {
+        let root = temporary_root("bare-db");
+        let path = root.join("bare.db");
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+                [],
+            )
+            .unwrap();
+        let error = load_attempts(&connection, KEY).unwrap_err();
+        assert!(error.contains("query attempts"), "{error}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_discoveries_sort_rejections_before_acceptances() {
+        let root = temporary_root("discoveries");
+        seed_joined_fixture(&root);
+        let state_path = root.join("_grab/state.db");
+        Connection::open(&state_path)
+            .unwrap()
+            .execute(
+                "INSERT INTO discovery_events(run_id, kind, raw_url, canonical_key, source_url, discovery_source, accepted, reason, occurrences) VALUES(1, 'page', ?1, ?1, 'https://example.test/', 'html', 1, 'linked', 3)",
+                [KEY],
+            )
+            .unwrap();
+        let report = explain(&root, KEY).unwrap();
+        assert_eq!(
+            report
+                .discoveries
+                .iter()
+                .map(|entry| (entry.accepted, entry.reason.as_str()))
+                .collect::<Vec<_>>(),
+            [(false, "duplicate"), (true, "linked")]
+        );
+        assert_eq!(report.discoveries[1].occurrences, 3);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_manifest_canonical_key_prefers_the_matched_row() {
+        let root = temporary_root("matched-row");
+        raw_fixture(&root);
+        let report = explain(&root, "index.html").unwrap();
+        assert_eq!(report.target, "index.html");
+        assert_eq!(report.canonical_key, KEY);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

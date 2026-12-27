@@ -160,14 +160,14 @@ struct QueueStats {
 }
 
 #[derive(Debug, Default)]
-struct FinalizationStatus {
-    images_converted: usize,
-    images_kept_original: usize,
-    images_skipped: usize,
-    bytes_saved: u64,
-    broken_local_references: usize,
-    remote_resource_dependencies: usize,
-    integrity_clean: bool,
+pub(crate) struct FinalizationStatus {
+    pub(crate) images_converted: usize,
+    pub(crate) images_kept_original: usize,
+    pub(crate) images_skipped: usize,
+    pub(crate) bytes_saved: u64,
+    pub(crate) broken_local_references: usize,
+    pub(crate) remote_resource_dependencies: usize,
+    pub(crate) integrity_clean: bool,
 }
 
 pub(crate) fn status(root: &Path, show_cpu: bool) -> Result<StatusReport, String> {
@@ -232,6 +232,20 @@ fn load_required_resources(conn: &Connection) -> Option<crate::required::Require
 }
 
 pub(crate) fn print_status(report: &StatusReport) {
+    print!("{}", format_status(report));
+}
+
+fn format_status(report: &StatusReport) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    macro_rules! println {
+        () => {
+            out.push('\n');
+        };
+        ($($arg:tt)*) => {{
+            let _ = writeln!(out, $($arg)*);
+        }};
+    }
     println!("Crawl status: {}", report.root.display());
     let w = &report.workers;
     if w.workers.is_some() || w.asset_workers.is_some() || w.browser_pages.is_some() {
@@ -308,6 +322,14 @@ pub(crate) fn print_status(report: &StatusReport) {
                 "s"
             },
         );
+        println!(
+            "Verification replay checks: {}",
+            crate::verify::REPLAY_CHECKS
+        );
+        println!(
+            "Verification does not check: {}",
+            crate::verify::REPLAY_NOT_CHECKED
+        );
         if let Some(generation) = verification.browser_generation {
             let product = if verification.browser_product.is_empty() {
                 String::new()
@@ -317,14 +339,15 @@ pub(crate) fn print_status(report: &StatusReport) {
             println!("Verification browser: generation {generation}{product}");
         }
     }
-    print_counts(
+    write_counts(
+        &mut out,
         "Pages",
         &report.pages,
         &["visited", "failed", "not_found", "skipped"],
     );
-    print_counts("Assets", &report.assets, &["done", "failed", "skipped"]);
-    print_retry_status("pages", &report.page_queue);
-    print_retry_status("assets", &report.asset_queue);
+    write_counts(&mut out, "Assets", &report.assets, &["done", "failed", "skipped"]);
+    write_retry_status(&mut out, "pages", &report.page_queue);
+    write_retry_status(&mut out, "assets", &report.asset_queue);
     if let Some(finalization) = &report.finalization {
         println!(
             "Finalization: {} converted, {} kept, {} skipped, {} bytes saved",
@@ -393,11 +416,29 @@ pub(crate) fn print_status(report: &StatusReport) {
         println!("Sitemap URLs collected: {count}");
     }
     if let Some(chromium) = &report.chromium {
-        print_chromium_summary(chromium, report.chromium_telemetry_mode.as_deref());
+        write_chromium_summary(
+            &mut out,
+            chromium,
+            report.chromium_telemetry_mode.as_deref(),
+        );
     }
+    out
 }
 
-fn print_chromium_summary(summary: &ChromiumLogSummary, telemetry_mode: Option<&str>) {
+fn write_chromium_summary(
+    out: &mut String,
+    summary: &ChromiumLogSummary,
+    telemetry_mode: Option<&str>,
+) {
+    use std::fmt::Write as _;
+    macro_rules! println {
+        () => {
+            out.push('\n');
+        };
+        ($($arg:tt)*) => {{
+            let _ = writeln!(out, $($arg)*);
+        }};
+    }
     let Some(last) = summary.last_timestamp_ms else {
         return;
     };
@@ -456,7 +497,7 @@ fn print_chromium_summary(summary: &ChromiumLogSummary, telemetry_mode: Option<&
         summary.peak.cpu_percent,
         summary.cpu.cpu_seconds,
     );
-    print_cpu_summary(&summary.cpu);
+    write_cpu_summary(out, &summary.cpu);
     println!(
         "Chromium processes: peak {}, last active {}; active tabs: peak {}, last active {}",
         summary.peak.processes,
@@ -484,7 +525,16 @@ fn print_chromium_summary(summary: &ChromiumLogSummary, telemetry_mode: Option<&
     );
 }
 
-fn print_cpu_summary(cpu: &CpuSummary) {
+fn write_cpu_summary(out: &mut String, cpu: &CpuSummary) {
+    use std::fmt::Write as _;
+    macro_rules! println {
+        () => {
+            out.push('\n');
+        };
+        ($($arg:tt)*) => {{
+            let _ = writeln!(out, $($arg)*);
+        }};
+    }
     if cpu.samples == 0 {
         return;
     }
@@ -798,7 +848,7 @@ fn load_queue_stats(conn: &Connection) -> Result<(QueueStats, QueueStats), Strin
     Ok((load_table(conn, "pages")?, load_table(conn, "assets")?))
 }
 
-fn load_finalization_status(path: &Path) -> Result<Option<FinalizationStatus>, String> {
+pub(crate) fn load_finalization_status(path: &Path) -> Result<Option<FinalizationStatus>, String> {
     if !path.is_file() {
         return Ok(None);
     }
@@ -835,7 +885,16 @@ fn json_bool(json: &str, key: &str) -> Option<bool> {
     }
 }
 
-fn print_retry_status(label: &str, stats: &QueueStats) {
+fn write_retry_status(out: &mut String, label: &str, stats: &QueueStats) {
+    use std::fmt::Write as _;
+    macro_rules! println {
+        () => {
+            out.push('\n');
+        };
+        ($($arg:tt)*) => {{
+            let _ = writeln!(out, $($arg)*);
+        }};
+    }
     println!(
         "Retries ({label}): {} queued, {} failed; {} recorded attempts (max {})",
         stats.retry, stats.failed, stats.attempts, stats.max_attempts
@@ -1116,7 +1175,21 @@ fn parse_log_time(line: &str) -> Option<f64> {
     value.parse().ok()
 }
 
-fn print_counts(label: &str, counts: &BTreeMap<String, usize>, statuses: &[&str]) {
+fn write_counts(
+    out: &mut String,
+    label: &str,
+    counts: &BTreeMap<String, usize>,
+    statuses: &[&str],
+) {
+    use std::fmt::Write as _;
+    macro_rules! println {
+        () => {
+            out.push('\n');
+        };
+        ($($arg:tt)*) => {{
+            let _ = writeln!(out, $($arg)*);
+        }};
+    }
     let values: Vec<String> = statuses
         .iter()
         .filter_map(|status| counts.get(*status).map(|count| format!("{count} {status}")))
@@ -1160,26 +1233,184 @@ fn format_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_root(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "grab-status-{name}-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&path);
+        path
+    }
+
+    const CHROMIUM_LOG_HEADER: &str = "timestamp_ms\tkind\ttargets\tpage_targets\tworker_targets\tactive_tabs\tactive_tabs_high_water\tcdp_live_connections\tcdp_live_connections_high_water\tcdp_tab_connections_created\tcdp_commands\tcdp_pending\tcdp_pending_high_water\tcdp_pending_lock_contentions\tcdp_pending_lock_wait_ns\tcdp_pending_lock_max_wait_ns\tcdp_handler_lock_contentions\tcdp_handler_lock_wait_ns\tcdp_handler_lock_max_wait_ns\tcdp_bytes_sent\tcdp_bytes_received\tcdp_largest_received_message_bytes\tcdp_write_queue_depth\tcdp_write_queue_high_water\tcdp_response_body_commands\tcdp_response_body_bytes\tcdp_response_body_in_flight\tcdp_response_body_in_flight_high_water\tcdp_json_parse_ns\tcdp_json_parse_max_ns\tcdp_command_timeouts\tcdp_dropped_responses\tcdp_dropped_events\tcdp_late_responses\tprocesses\topen_fds\tprocess_memory_reports\tprocess_memory_bytes\tprocess_rss_reports\tprocess_rss_bytes\tjs_heap_used_bytes\tjs_heap_total_bytes\tdocuments\tnodes\tjs_event_listeners\tcpu_time_seconds\tcpu_delta_seconds\tcpu_percent\tprocess_type\tpid\tprocess_cpu_time_seconds\tprocess_rss_bytes\ttarget_id\turl\theap_used_bytes\theap_total_bytes";
+
+    fn snapshot_row(fields: &[(&str, &str)]) -> String {
+        let mut row = vec![String::new(); 56];
+        row[1] = "snapshot".to_string();
+        for (name, value) in fields {
+            let index = match *name {
+                "timestamp_ms" => 0,
+                "targets" => 2,
+                "page_targets" => 3,
+                "worker_targets" => 4,
+                "active_tabs" => 5,
+                "processes" => 34,
+                "open_fds" => 35,
+                "process_rss_bytes" => 39,
+                "js_heap_used_bytes" => 40,
+                "documents" => 42,
+                "nodes" => 43,
+                "js_event_listeners" => 44,
+                "cpu_time_seconds" => 45,
+                "cpu_delta_seconds" => 46,
+                "cpu_percent" => 47,
+                "per_process_rss_bytes" => 51,
+                other => panic!("unknown field {other}"),
+            };
+            row[index] = (*value).to_string();
+        }
+        row.join("\t")
+    }
+
+    fn create_state_db(root: &Path) -> Connection {
+        let grab_dir = root.join("_grab");
+        fs::create_dir_all(&grab_dir).unwrap();
+        let state_path = grab_dir.join("state.db");
+        let seen = crate::seen::Seen::new(0);
+        seen.open(&state_path).unwrap();
+        let connection = Connection::open(&state_path).unwrap();
+        for (kind, key, status) in [
+            ("page", "https://ex.test/", "visited"),
+            ("page", "https://ex.test/bad", "failed"),
+            ("page", "https://ex.test/gone", "not_found"),
+            ("page", "https://ex.test/skip", "skipped"),
+            ("asset", "https://ex.test/a.css", "done"),
+            ("asset", "https://ex.test/b.png", "failed"),
+            ("asset", "https://ex.test/c.js", "skipped"),
+        ] {
+            connection
+                .execute(
+                    "INSERT INTO capture_manifest(kind, key, status) VALUES(?1, ?2, ?3)",
+                    rusqlite::params![kind, key, status],
+                )
+                .unwrap();
+        }
+        connection
+            .execute(
+                "INSERT INTO pages(key, status, attempts) VALUES('https://ex.test/pending', 'seen', 0)",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO pages(key, status, attempts) VALUES('https://ex.test/retry', 'retry', 3)",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO pages(key, status, attempts) VALUES('https://ex.test/failed', 'failed', 2)",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO assets(key, status, attempts) VALUES('https://ex.test/r.css', 'retry', 1)",
+                [],
+            )
+            .unwrap();
+        for (status_value, reason, pages, assets, page_errors, asset_errors, skipped) in [
+            ("completed", "", 6, 12, 1, 2, 1),
+            ("completed", "", 3, 6, 1, 1, 0),
+            ("running", "", 1, 2, 0, 0, 0),
+            ("interrupted", "runtime-budget", 0, 0, 0, 0, 0),
+        ] {
+            connection
+                .execute(
+                    "INSERT INTO crawl_runs(status, mode, pages, assets, page_errors, asset_errors, skipped, termination_reason) VALUES(?1, 'crawl', ?2, ?3, ?4, ?5, ?6, ?7)",
+                    rusqlite::params![
+                        status_value,
+                        pages,
+                        assets,
+                        page_errors,
+                        asset_errors,
+                        skipped,
+                        reason
+                    ],
+                )
+                .unwrap();
+        }
+        for (key, value) in [
+            ("workers", "4"),
+            ("asset_workers", "8"),
+            ("asset_per_host", "2"),
+            ("browser_pages", "3"),
+        ] {
+            connection
+                .execute(
+                    "INSERT INTO meta(key, value) VALUES(?1, ?2)",
+                    rusqlite::params![key, value],
+                )
+                .unwrap();
+        }
+        connection
+    }
+
+    fn latest_run_log(root: &Path) {
+        fs::create_dir_all(root.join("_grab")).unwrap();
+        fs::write(
+            root.join("_grab/grab.log"),
+            "+2.0s INFO cloner::progress:   index.html\n\
+             +3.0s INFO cloner::progress:   _grab/image.png (1 KB) (fallback)\n\
+             +3.2s INFO cloner::progress:   _grab/original.png (1 MB) (fallback original)\n\
+             +3.5s INFO cloner::conn: server does not support HTTP/2; requests will serialise per-host version=HTTP/1.1\n\
+             +4.0s INFO grab::cloner: sitemap: 12 URLs collected, all enqueued\n",
+        )
+        .unwrap();
+    }
 
     #[test]
     fn test_load_finalization_status() {
-        let path = std::env::temp_dir().join("grab-status-integrity.json");
+        let root = temp_root("integrity");
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("grab-status-integrity.json");
         fs::write(
             &path,
-            r#"{"image_candidates":4,"images_converted":2,"images_kept_original":1,"images_skipped":1,"bytes_saved":42,"broken_local_references":3,"remote_resource_dependencies":1,"integrity_clean":false}"#,
+            "{\"image_candidates\":4,\"images_converted\":2,\"images_kept_original\":1,\"images_skipped\":1,\"bytes_saved\":42,\"broken_local_references\":3,\"remote_resource_dependencies\":1,\"integrity_clean\":false}",
         )
         .unwrap();
-        let status = load_finalization_status(&path).unwrap().unwrap();
-        assert_eq!(status.images_converted, 2);
-        assert_eq!(status.bytes_saved, 42);
-        assert_eq!(status.broken_local_references, 3);
-        assert!(!status.integrity_clean);
-        let _ = fs::remove_file(path);
+        let report = load_finalization_status(&path).unwrap().unwrap();
+        assert_eq!(report.images_converted, 2);
+        assert_eq!(report.bytes_saved, 42);
+        assert_eq!(report.broken_local_references, 3);
+        assert!(!report.integrity_clean);
+        assert_eq!(report.images_kept_original, 1);
+        assert_eq!(report.images_skipped, 1);
+        assert_eq!(report.remote_resource_dependencies, 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_load_finalization_status_is_optional_and_needs_the_clean_flag() {
+        let root = temp_root("integrity-optional");
+        fs::create_dir_all(&root).unwrap();
+        assert!(load_finalization_status(&root.join("absent.json")).unwrap().is_none());
+        let path = root.join("integrity.json");
+        fs::write(&path, "{\"images_converted\":1}").unwrap();
+        assert!(load_finalization_status(&path).unwrap().is_none());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn test_parse_latest_log_ignores_previous_runs() {
-        let path = std::env::temp_dir().join("grab-status-test.log");
+        let root = temp_root("latest-log");
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("grab-status-test.log");
         fs::write(
             &path,
             "+10.0s INFO cloner::progress:   old.html\n\
@@ -1192,20 +1423,56 @@ mod tests {
              +4.0s INFO grab::cloner: sitemap https://example.com/sitemap.xml collected 12 URLs\n",
         )
         .unwrap();
-
         let result = parse_latest_log(&path).unwrap();
         assert_eq!(result.page_completions, 1);
         assert_eq!(result.asset_completions, 2);
         assert_eq!(result.fallback_assets, 2);
         assert_eq!(result.fallback_original_assets, 1);
+        assert_eq!(result.browser_assets, 0);
         assert_eq!(result.fallback_protocols.get("HTTP/1.1"), Some(&1));
         assert_eq!(result.sitemap_urls, Some(12));
-        let _ = fs::remove_file(path);
+        assert_eq!(result.duration, 4.0);
+        assert_eq!(result.first_page, Some(2.0));
+        assert_eq!(result.last_page, Some(2.0));
+        assert_eq!(result.first_asset, Some(3.0));
+        assert_eq!(result.last_asset, Some(3.2));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_parse_latest_log_empty_file_is_an_empty_summary() {
+        let root = temp_root("empty-log");
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("empty.log");
+        fs::write(&path, "").unwrap();
+        let result = parse_latest_log(&path).unwrap();
+        assert_eq!(result.duration, 0.0);
+        assert_eq!(result.page_completions, 0);
+        assert_eq!(result.asset_completions, 0);
+        assert_eq!(result.fallback_assets, 0);
+        assert_eq!(result.fallback_original_assets, 0);
+        assert_eq!(result.browser_assets, 0);
+        assert_eq!(result.first_page, None);
+        assert_eq!(result.last_page, None);
+        assert_eq!(result.first_asset, None);
+        assert_eq!(result.last_asset, None);
+        assert_eq!(result.sitemap_urls, None);
+        assert!(result.fallback_protocols.is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_parse_latest_log_missing_file_reports_the_failure() {
+        let root = temp_root("missing-log");
+        let error = parse_latest_log(&root.join("grab.log")).unwrap_err();
+        assert!(error.contains("failed to read grab.log"), "{error}");
     }
 
     #[test]
     fn test_parse_chromium_log_summarizes_snapshots() {
-        let path = std::env::temp_dir().join("grab-status-test-chromium.log");
+        let root = temp_root("chromium-log");
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("grab-status-test-chromium.log");
         fs::write(
             &path,
             "timestamp_ms\tkind\ttargets\tpage_targets\tworker_targets\tactive_tabs\tprocesses\topen_fds\tprocess_memory_reports\tprocess_memory_bytes\tprocess_rss_reports\tprocess_rss_bytes\tjs_heap_used_bytes\tjs_heap_total_bytes\tdocuments\tnodes\tjs_event_listeners\tprocess_type\tpid\tcpu_time_seconds\tprocess_rss_bytes\ttarget_id\turl\theap_used_bytes\theap_total_bytes\n\
@@ -1214,7 +1481,6 @@ mod tests {
               3000\tsnapshot\t9\t4\t2\t3\t3\t30\t0\t0\t10\t4096\t2048\t4096\t5\t6\t7\n",
         )
         .unwrap();
-
         let result = parse_chromium_log(&path).unwrap().unwrap();
         assert_eq!(result.snapshots, 2);
         assert_eq!(result.first_timestamp_ms, Some(1000));
@@ -1224,20 +1490,62 @@ mod tests {
         assert_eq!(result.peak.process_rss_bytes, 4096);
         assert_eq!(result.peak.open_fds, 30);
         assert_eq!(result.peak.js_heap_used_bytes, 2048);
-        let _ = fs::remove_file(path);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn test_parse_chromium_log_is_optional() {
-        let path = std::env::temp_dir().join("grab-status-test-missing-chromium.log");
-        let _ = fs::remove_file(&path);
+        let root = temp_root("chromium-missing");
+        let path = root.join("grab-status-test-missing-chromium.log");
         assert!(parse_chromium_log(&path).unwrap().is_none());
     }
 
     #[test]
+    fn test_parse_chromium_log_reads_the_frozen_header_contract() {
+        let root = temp_root("chromium-header");
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("chromium.log");
+        fs::write(
+            &path,
+            format!(
+                "{CHROMIUM_LOG_HEADER}\n{}\n",
+                snapshot_row(&[
+                    ("timestamp_ms", "1000"),
+                    ("targets", "2"),
+                    ("page_targets", "1"),
+                    ("worker_targets", "0"),
+                    ("active_tabs", "1"),
+                    ("processes", "7"),
+                    ("open_fds", "20"),
+                    ("process_rss_bytes", "4096"),
+                    ("js_heap_used_bytes", "2048"),
+                    ("documents", "2"),
+                    ("nodes", "3"),
+                    ("js_event_listeners", "4"),
+                    ("cpu_time_seconds", "1.5"),
+                    ("cpu_delta_seconds", "0.5"),
+                    ("cpu_percent", "10.0"),
+                    ("per_process_rss_bytes", "999"),
+                ])
+            ),
+        )
+        .unwrap();
+        let result = parse_chromium_log(&path).unwrap().unwrap();
+        assert_eq!(result.snapshots, 1);
+        assert_eq!(result.peak.process_rss_bytes, 4096);
+        assert_eq!(result.peak.open_fds, 20);
+        assert_eq!(result.peak.targets, 2);
+        assert_eq!(result.shutdown.js_event_listeners, 4);
+        assert_eq!(result.cpu.samples, 1);
+        assert_eq!(result.cpu.mean_percent, 10.0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn shared_chromium_telemetry_metadata_is_recognized() {
-        let path =
-            std::env::temp_dir().join(format!("grab-status-telemetry-mode-{}", std::process::id()));
+        let root = temp_root("telemetry-mode");
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("chromium-telemetry.meta");
         fs::write(&path, "mode=shared-process\n").unwrap();
         assert_eq!(
             read_chromium_telemetry_mode(&path).as_deref(),
@@ -1245,7 +1553,16 @@ mod tests {
         );
         fs::write(&path, "mode=unknown\n").unwrap();
         assert_eq!(read_chromium_telemetry_mode(&path), None);
-        let _ = fs::remove_file(path);
+        fs::write(&path, "mode=single-site-process\n").unwrap();
+        assert_eq!(
+            read_chromium_telemetry_mode(&path).as_deref(),
+            Some("single-site-process")
+        );
+        assert_eq!(
+            read_chromium_telemetry_mode(&root.join("absent.meta")),
+            None
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1267,13 +1584,391 @@ mod tests {
                 cpu_percent: 10.0,
             },
         ];
-
         let summary = summarize_cpu(&samples);
         assert_eq!(summary.samples, 3);
-        assert!((summary.cpu_seconds - 4.0).abs() < f64::EPSILON);
-        assert!((summary.time_weighted_percent - 10.0).abs() < f64::EPSILON);
+        assert!((summary.cpu_seconds - 4.0).abs() < 1e-12);
+        assert!((summary.time_weighted_percent - 10.0).abs() < 1e-12);
         assert_eq!(summary.buckets.len(), 2);
-        assert!((summary.buckets[0].cpu_percent - 10.0).abs() < f64::EPSILON);
-        assert!((summary.buckets[1].cpu_percent - 10.0).abs() < f64::EPSILON);
+        assert!((summary.buckets[0].cpu_percent - 10.0).abs() < 1e-12);
+        assert!((summary.buckets[1].cpu_percent - 10.0).abs() < 1e-12);
+        assert_eq!(
+            (summary.buckets[0].start_seconds, summary.buckets[0].end_seconds),
+            (0.0, 30.0)
+        );
+        assert_eq!(
+            (summary.buckets[1].start_seconds, summary.buckets[1].end_seconds),
+            (30.0, 60.0)
+        );
+        assert_eq!(summary.median_percent, 10.0);
+        assert_eq!(summary.p99_percent, 10.0);
+        assert_eq!(summary.at_least_10_percent, 2);
+    }
+
+    #[test]
+    fn test_summarize_cpu_without_samples_is_empty() {
+        let summary = summarize_cpu(&[]);
+        assert_eq!(summary.samples, 0);
+        assert!(summary.buckets.is_empty());
+    }
+
+    #[test]
+    fn test_format_duration_and_bytes() {
+        assert_eq!(format_duration(0.0), "0s");
+        assert_eq!(format_duration(59.4), "59s");
+        assert_eq!(format_duration(0.5), "1s");
+        assert_eq!(format_duration(61.0), "1m 1s");
+        assert_eq!(format_duration(3661.0), "1h 1m 1s");
+        assert_eq!(format_duration(-5.0), "0s");
+        assert_eq!(format_bytes(0), "0 B");
+        assert_eq!(format_bytes(1023), "1023 B");
+        assert_eq!(format_bytes(1024), "1.0 KiB");
+        assert_eq!(format_bytes(1024 * 1024), "1.0 MiB");
+        assert_eq!(format_bytes(3 * 1024 * 1024 * 1024), "3.0 GiB");
+    }
+
+    #[test]
+    fn test_json_helpers_require_compact_values() {
+        let document = "{\"a\":1,\"b\":true,\"c\":false,\"d\":-3,\"e\": 4,\"integrity_clean\":true}";
+        assert_eq!(json_usize(document, "a"), Some(1));
+        assert_eq!(json_usize(document, "e"), None);
+        assert_eq!(json_usize(document, "d"), None);
+        assert_eq!(json_usize(document, "missing"), None);
+        assert_eq!(json_bool(document, "b"), Some(true));
+        assert_eq!(json_bool(document, "c"), Some(false));
+        assert_eq!(json_bool(document, "a"), None);
+    }
+
+    #[test]
+    fn test_contributor_ids_reads_the_id_fields() {
+        assert_eq!(
+            contributor_ids("[{\"id\":\"shopify\",\"version\":\"1\"},{\"id\":\"substack\"}]"),
+            ["shopify", "substack"]
+        );
+        assert!(contributor_ids("[]").is_empty());
+        assert!(contributor_ids("{\"id\":\"truncated").is_empty());
+    }
+
+    #[test]
+    fn test_a_mirror_path_with_uri_metacharacters_still_opens() {
+        let root = temp_root("uri-metacharacters");
+        let mirror = root.join("ex%61mple.com?x");
+        let connection = create_state_db(&mirror);
+        drop(connection);
+        fs::write(mirror.join("_grab/grab.log"), "").unwrap();
+        let report = status(&mirror, false).unwrap();
+        assert!(!report.pages.is_empty());
+        assert!(!root.join("example.com").exists());
+        assert!(!root.join("ex%61mple.com").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_status_reports_manifest_queue_and_log_state() {
+        let root = temp_root("full-report");
+        let connection = create_state_db(&root);
+        latest_run_log(&root);
+        drop(connection);
+        let report = status(&root, false).unwrap();
+        assert_eq!(
+            report.pages,
+            BTreeMap::from([
+                ("visited".to_string(), 1),
+                ("failed".to_string(), 1),
+                ("not_found".to_string(), 1),
+                ("skipped".to_string(), 1),
+            ])
+        );
+        assert_eq!(
+            report.assets,
+            BTreeMap::from([
+                ("done".to_string(), 1),
+                ("failed".to_string(), 1),
+                ("skipped".to_string(), 1),
+            ])
+        );
+        assert_eq!(
+            (
+                report.page_queue.seen,
+                report.page_queue.retry,
+                report.page_queue.failed,
+                report.page_queue.attempts,
+                report.page_queue.max_attempts
+            ),
+            (1, 1, 1, 5, 3)
+        );
+        assert_eq!(
+            (
+                report.asset_queue.seen,
+                report.asset_queue.retry,
+                report.asset_queue.failed,
+                report.asset_queue.attempts,
+                report.asset_queue.max_attempts
+            ),
+            (0, 1, 0, 1, 1)
+        );
+        assert_eq!(
+            (
+                report.workers.workers,
+                report.workers.asset_workers,
+                report.workers.asset_per_host,
+                report.workers.browser_pages
+            ),
+            (Some(4), Some(8), Some(2), Some(3))
+        );
+        assert_eq!(
+            (
+                report.history.completed,
+                report.history.active,
+                report.history.interrupted,
+                report.history.runtime_budget,
+                report.history.pages,
+                report.history.assets,
+                report.history.page_errors,
+                report.history.asset_errors,
+                report.history.skipped
+            ),
+            (2, 1, 1, 1, 10, 20, 2, 3, 1)
+        );
+        assert!(report.chromium.is_none());
+        assert!(report.chromium_telemetry_mode.is_none());
+        assert_eq!(report.log.sitemap_urls, Some(12));
+        assert!(report.finalization.is_none());
+        assert_eq!(
+            format_status(&report).lines().collect::<Vec<_>>(),
+            vec![
+                format!("Crawl status: {}", root.display()),
+                "Workers: 4 page, 8 asset, 2 per host, 3 browser pages".to_string(),
+                "Crawl runs: 2 completed, 1 active, 1 interrupted".to_string(),
+                "Bounded runs: 1 stopped by runtime budget (partial mirrors were not finalized)".to_string(),
+                "Cumulative run work: 10 pages, 20 assets, 1 skipped, 2 page errors, 3 asset errors".to_string(),
+                "Pages: 1 visited, 1 failed, 1 not_found, 1 skipped".to_string(),
+                "Assets: 1 done, 1 failed, 1 skipped".to_string(),
+                "Retries (pages): 1 queued, 1 failed; 5 recorded attempts (max 3)".to_string(),
+                "Pending (pages): 1 queued".to_string(),
+                "Retries (assets): 1 queued, 0 failed; 1 recorded attempts (max 1)".to_string(),
+                "Latest run: 4s".to_string(),
+                "Page completions: 1 over 0s".to_string(),
+                "Asset completions: 2 over 0s".to_string(),
+                "Asset sources: 0 browser-captured, 2 HTTP fallback (1 fallback original)".to_string(),
+                "HTTP fallback protocols: HTTP/1.1 (1 hosts)".to_string(),
+                "Asset tail after last page: 1s".to_string(),
+                "Sitemap URLs collected: 12".to_string(),
+            ]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_status_reports_evidence_policy_and_verification() {
+        let root = temp_root("evidence");
+        let connection = create_state_db(&root);
+        latest_run_log(&root);
+        connection
+            .execute(
+                "INSERT INTO browser_sessions(run_id, generation, product) VALUES(1, 7, 'Chrome/140')",
+                [],
+            )
+            .unwrap();
+        for (kind, outcome) in [("page", "failed"), ("page", "retry"), ("asset", "success")] {
+            connection
+                .execute(
+                    "INSERT INTO capture_attempts(run_id, kind, key, attempt_index, outcome, site_policy_hash, policy_contributors_json) VALUES(1, ?1, ?2, 1, ?3, 'site-policy', '[{\"id\":\"shopify\"},{\"id\":\"substack\"}]')",
+                    rusqlite::params![kind, format!("https://ex.test/{kind}-{outcome}"), outcome],
+                )
+                .unwrap();
+        }
+        connection
+            .execute(
+                "INSERT INTO platform_detections(run_id, page_key, host, platform, detector_id, evidence) VALUES((SELECT MAX(id) FROM crawl_runs), 'https://ex.test/', 'ex.test', 'substack', 'meta-generator', 'substack.com')",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO verification_runs(id, status, browser_session_id, pages_checked, pages_passed, pages_failed) VALUES(1, 'failed', 1, 3, 2, 1)",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO verification_pages(verification_run_id, page_key, status, failure_kind) VALUES(1, 'https://ex.test/', 'failed', 'external_request')",
+                [],
+            )
+            .unwrap();
+        drop(connection);
+        let report = status(&root, false).unwrap();
+        assert_eq!(
+            (
+                report.evidence.page_attempts,
+                report.evidence.asset_attempts,
+                report.evidence.failed_attempts,
+                report.evidence.retry_attempts,
+                report.evidence.browser_generations
+            ),
+            (2, 1, 1, 1, 1)
+        );
+        let site_policy = report.site_policy.as_ref().unwrap();
+        assert_eq!(site_policy.hash, "site-policy");
+        assert_eq!(site_policy.contributors, ["shopify", "substack"]);
+        assert_eq!(site_policy.platforms, ["substack"]);
+        let verification = report.verification.as_ref().unwrap();
+        assert_eq!(verification.status, "failed");
+        assert_eq!(verification.external_request_failures, 1);
+        assert_eq!(verification.browser_generation, Some(7));
+        assert_eq!(verification.browser_product, "Chrome/140");
+        let printed = format_status(&report);
+        for needle in [
+            "Capture evidence: 2 page attempts, 1 asset attempts, 1 browser generations",
+            "Attempt outcomes: 1 failed, 1 retry records",
+            "Site policy: site-policy",
+            "Policy contributors: shopify, substack",
+            "Detected platforms: substack",
+            "Latest verification: failed — 3 checked, 2 passed, 1 failed, 1 external dependency failure",
+            "Verification browser: generation 7 (Chrome/140)",
+        ] {
+            assert!(printed.contains(needle), "{needle}\n{printed}");
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_status_reports_finalization_when_integrity_json_exists() {
+        let root = temp_root("finalization");
+        let connection = create_state_db(&root);
+        latest_run_log(&root);
+        drop(connection);
+        let diagnostics = root.join("_grab/diagnostics");
+        fs::create_dir_all(&diagnostics).unwrap();
+        fs::write(
+            diagnostics.join("integrity.json"),
+            "{\"schema_version\":1,\"images_converted\":2,\"images_kept_original\":1,\"images_skipped\":1,\"bytes_saved\":42,\"broken_local_references\":0,\"remote_resource_dependencies\":0,\"integrity_clean\":true}",
+        )
+        .unwrap();
+        let report = status(&root, false).unwrap();
+        assert!(report.finalization.as_ref().unwrap().integrity_clean);
+        let printed = format_status(&report);
+        assert!(printed.contains("Finalization: 2 converted, 1 kept, 1 skipped, 42 bytes saved"));
+        assert!(printed.contains("Integrity: clean — 0 broken local refs, 0 remote resource dependencies"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_status_cpu_block_reads_chromium_log_and_telemetry_mode() {
+        let root = temp_root("cpu-block");
+        let connection = create_state_db(&root);
+        latest_run_log(&root);
+        drop(connection);
+        let grab_dir = root.join("_grab");
+        fs::write(
+            grab_dir.join("chromium.log"),
+            format!(
+                "{CHROMIUM_LOG_HEADER}\n{}\n{}\n",
+                snapshot_row(&[
+                    ("timestamp_ms", "1000"),
+                    ("targets", "2"),
+                    ("active_tabs", "1"),
+                    ("processes", "7"),
+                    ("open_fds", "20"),
+                    ("cpu_percent", "10.0"),
+                ]),
+                snapshot_row(&[
+                    ("timestamp_ms", "31000"),
+                    ("targets", "4"),
+                    ("active_tabs", "2"),
+                    ("processes", "7"),
+                    ("open_fds", "22"),
+                    ("cpu_delta_seconds", "6.0"),
+                    ("cpu_percent", "20.0"),
+                ]),
+            ),
+        )
+        .unwrap();
+        fs::write(grab_dir.join("chromium-telemetry.meta"), "mode=shared-process\n").unwrap();
+        let without_cpu = status(&root, false).unwrap();
+        assert!(without_cpu.chromium.is_none());
+        let printed_without = format_status(&without_cpu);
+        assert!(!printed_without.contains("Chromium"), "{printed_without}");
+        let report = status(&root, true).unwrap();
+        assert_eq!(report.chromium_telemetry_mode.as_deref(), Some("shared-process"));
+        assert_eq!(report.chromium.as_ref().unwrap().snapshots, 2);
+        let printed = format_status(&report);
+        for needle in [
+            "Chromium log: 2 snapshots over 30s",
+            "final recorded shared-process sample 4 total",
+            "Chromium CPU distribution: 2 samples",
+            "Chromium CPU bucket: 30s-60s 20.0%",
+        ] {
+            assert!(printed.contains(needle), "{needle}\n{printed}");
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_status_survives_a_state_db_without_the_run_reason_column() {
+        let root = temp_root("legacy-runs");
+        let grab_dir = root.join("_grab");
+        fs::create_dir_all(&grab_dir).unwrap();
+        let connection = Connection::open(grab_dir.join("state.db")).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE crawl_runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    status TEXT NOT NULL DEFAULT 'running',
+                    pages INTEGER NOT NULL DEFAULT 0,
+                    assets INTEGER NOT NULL DEFAULT 0,
+                    page_errors INTEGER NOT NULL DEFAULT 0,
+                    asset_errors INTEGER NOT NULL DEFAULT 0,
+                    skipped INTEGER NOT NULL DEFAULT 0);
+                 INSERT INTO crawl_runs(status, pages, assets, skipped) VALUES('completed', 1, 2, 3);",
+            )
+            .unwrap();
+        let history = load_run_history(&connection).unwrap();
+        assert_eq!(
+            (
+                history.completed,
+                history.active,
+                history.interrupted,
+                history.runtime_budget,
+                history.pages,
+                history.assets,
+                history.page_errors,
+                history.asset_errors,
+                history.skipped
+            ),
+            (1, 0, 0, 0, 1, 2, 0, 0, 3)
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_status_without_a_state_db_reports_the_failure() {
+        let root = temp_root("no-state");
+        fs::create_dir_all(root.join("_grab")).unwrap();
+        let error = status(&root, false).unwrap_err();
+        assert!(error.contains("no state.db found"), "{error}");
+        assert!(!root.join("_grab/state.db").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_status_without_an_output_directory_reports_the_failure() {
+        let root = temp_root("absent");
+        let error = status(&root.join("absent"), false).unwrap_err();
+        assert!(error.contains("no state.db found"), "{error}");
+    }
+
+    #[test]
+    fn test_print_status_labels_every_section_when_empty() {
+        let root = temp_root("empty-manifest");
+        let connection = create_state_db(&root);
+        connection.execute("DELETE FROM capture_manifest", []).unwrap();
+        latest_run_log(&root);
+        drop(connection);
+        let report = status(&root, false).unwrap();
+        let printed = format_status(&report);
+        assert!(printed.contains("Pages: none"), "{printed}");
+        assert!(printed.contains("Assets: none"), "{printed}");
+        assert!(printed.contains("Retries (pages): 1 queued, 1 failed; 5 recorded attempts (max 3)"), "{printed}");
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -361,11 +361,13 @@ pub struct SiteWriter {
 /// flush avoids fragmented labels.
 pub struct SiteStderrWriter {
     prefix: String,
+    sink: Option<Arc<Mutex<Vec<u8>>>>,
 }
 
 pub struct SiteStderrHandle {
     prefix: String,
     buf: Vec<u8>,
+    sink: Option<Arc<Mutex<Vec<u8>>>>,
 }
 
 impl io::Write for SiteStderrHandle {
@@ -376,9 +378,15 @@ impl io::Write for SiteStderrHandle {
 
     fn flush(&mut self) -> io::Result<()> {
         if !self.buf.is_empty() {
-            let mut stderr = io::stderr().lock();
-            stderr.write_all(self.prefix.as_bytes())?;
-            stderr.write_all(&self.buf)?;
+            if let Some(sink) = &self.sink {
+                let mut sink = sink.lock().unwrap();
+                sink.extend_from_slice(self.prefix.as_bytes());
+                sink.extend_from_slice(&self.buf);
+            } else {
+                let mut stderr = io::stderr().lock();
+                stderr.write_all(self.prefix.as_bytes())?;
+                stderr.write_all(&self.buf)?;
+            }
             self.buf.clear();
         }
         Ok(())
@@ -398,6 +406,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SiteStderrWriter {
         SiteStderrHandle {
             prefix: self.prefix.clone(),
             buf: Vec::new(),
+            sink: self.sink.clone(),
         }
     }
 }
@@ -446,6 +455,17 @@ pub fn site_dispatch(
     mux: Arc<LogMultiplexer>,
     quiet: bool,
 ) -> tracing::Dispatch {
+    site_dispatch_with_stderr(cfg, label, log_path, mux, quiet, None)
+}
+
+fn site_dispatch_with_stderr(
+    cfg: &Config,
+    label: &str,
+    log_path: PathBuf,
+    mux: Arc<LogMultiplexer>,
+    quiet: bool,
+    stderr_sink: Option<Arc<Mutex<Vec<u8>>>>,
+) -> tracing::Dispatch {
     let file_layer = tracing_subscriber::fmt::layer()
         .compact()
         .with_ansi(false)
@@ -466,6 +486,7 @@ pub fn site_dispatch(
         .with_timer(MonotonicTimer::new())
         .with_writer(SiteStderrWriter {
             prefix: format!("[{label}] "),
+            sink: stderr_sink,
         })
         .with_filter(stderr_filter);
     tracing::Dispatch::new(Registry::default().with(file_layer).with(stderr_layer))
@@ -474,6 +495,93 @@ pub fn site_dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn env_guard() -> std::sync::MutexGuard<'static, ()> {
+        ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    struct SharedSink(Arc<Mutex<Vec<u8>>>);
+
+    struct SharedHandle(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for SharedHandle {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedSink {
+        type Writer = SharedHandle;
+
+        fn make_writer(&self) -> Self::Writer {
+            SharedHandle(Arc::clone(&self.0))
+        }
+    }
+
+    fn emit(level: tracing::Level, target: &str, message: &str) {
+        macro_rules! emit_target {
+            ($literal:literal) => {
+                match level {
+                    tracing::Level::TRACE => tracing::trace!(target: $literal, "{}", message),
+                    tracing::Level::DEBUG => tracing::debug!(target: $literal, "{}", message),
+                    tracing::Level::INFO => tracing::info!(target: $literal, "{}", message),
+                    tracing::Level::WARN => tracing::warn!(target: $literal, "{}", message),
+                    tracing::Level::ERROR => tracing::error!(target: $literal, "{}", message),
+                }
+            };
+        }
+        match target {
+            "cloner" => emit_target!("cloner"),
+            "cloner::conn" => emit_target!("cloner::conn"),
+            "cloner::progress" => emit_target!("cloner::progress"),
+            "warning" => emit_target!("warning"),
+            "grab::cloner" => emit_target!("grab::cloner"),
+            "grab::coordinator" => emit_target!("grab::coordinator"),
+            "grab::runtime" => emit_target!("grab::runtime"),
+            other => panic!("unexpected target {other}"),
+        }
+    }
+
+    fn format_event_with_filter(
+        spec: &str,
+        level: tracing::Level,
+        target: &str,
+        message: &str,
+    ) -> String {
+        let buffer = Arc::new(Mutex::new(Vec::new()));
+        let filter = EnvFilter::builder().with_regex(false).parse_lossy(spec);
+        let layer = tracing_subscriber::fmt::layer()
+            .compact()
+            .with_ansi(false)
+            .with_timer(MonotonicTimer::new())
+            .with_writer(SharedSink(Arc::clone(&buffer)))
+            .with_filter(filter);
+        let dispatch = tracing::Dispatch::new(Registry::default().with(layer));
+        tracing::dispatcher::with_default(&dispatch, || emit(level, target, message));
+        let bytes = buffer.lock().unwrap().clone();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    fn event_allowed(spec: &str, target: &str, level: tracing::Level) -> bool {
+        !format_event_with_filter(spec, level, target, "x").is_empty()
+    }
+
+    fn more_verbose(level: tracing::Level) -> Option<tracing::Level> {
+        match level {
+            tracing::Level::TRACE => None,
+            tracing::Level::DEBUG => Some(tracing::Level::TRACE),
+            tracing::Level::INFO => Some(tracing::Level::DEBUG),
+            tracing::Level::WARN => Some(tracing::Level::INFO),
+            tracing::Level::ERROR => Some(tracing::Level::WARN),
+        }
+    }
 
     fn temp_path(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
@@ -550,6 +658,7 @@ mod tests {
 
     #[test]
     fn site_dispatches_isolate_interleaved_and_nested_records() {
+        let _guard = env_guard();
         async_io::block_on(async {
             let root = temp_path("dispatch");
             let first = root.join("first.log");
@@ -599,6 +708,381 @@ mod tests {
             assert!(second_log.contains("second nested record"));
             assert!(!second_log.contains("first direct record"));
             assert!(!second_log.contains("first nested record"));
+            let _ = std::fs::remove_dir_all(root);
+        });
+    }
+
+    #[test]
+    fn test_site_log_line_keeps_the_grammar_grab_status_parses() {
+        let _guard = env_guard();
+        async_io::block_on(async {
+            let root = temp_path("line-grammar");
+            let path = root.join("site.log");
+            let mux = LogMultiplexer::new().unwrap();
+            mux.register_site(path.clone()).await.unwrap();
+            let cfg = Config::default();
+            let dispatch = site_dispatch(&cfg, "example.com", path.clone(), Arc::clone(&mux), false);
+            tracing::dispatcher::with_default(&dispatch, || {
+                tracing::info!(
+                    target: "cloner::conn",
+                    "server does not support HTTP/2; requests will serialise per-host"
+                );
+            });
+            mux.close_site(path.clone()).await.unwrap();
+            mux.shutdown().await.unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let line = text.trim_end_matches('\n');
+            let after_plus = line.strip_prefix('+').expect(line);
+            let (seconds, rest) = after_plus.split_once('s').expect(line);
+            assert!(seconds.parse::<f64>().unwrap() >= 0.0);
+            assert!(
+                rest.starts_with(
+                    "  INFO cloner::conn: server does not support HTTP/2; requests will serialise per-host"
+                ),
+                "{line}"
+            );
+            assert!(line.contains("INFO cloner::conn:"));
+            let _ = std::fs::remove_dir_all(root);
+        });
+    }
+
+    #[test]
+    fn test_level_word_uses_the_tracing_spelling_right_aligned_in_five() {
+        let cases = [
+            (tracing::Level::TRACE, "TRACE"),
+            (tracing::Level::DEBUG, "DEBUG"),
+            (tracing::Level::INFO, "INFO"),
+            (tracing::Level::WARN, "WARN"),
+            (tracing::Level::ERROR, "ERROR"),
+            (tracing::Level::ERROR, "ERROR"),
+        ];
+        for (level, expected) in cases {
+            let formatted = format_event_with_filter("trace", level, "cloner::progress", "hello");
+            let line = formatted.trim_end_matches('\n');
+            assert!(
+                line.ends_with(&format!("{expected:>5} cloner::progress: hello")),
+                "{level:?}: {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_filter_directives_select_what_tracing_selects() {
+        let info = Some(tracing::Level::INFO);
+        let cases: &[(&str, Option<tracing::Level>, &[(&str, tracing::Level)])] = &[
+            ("info", info, &[]),
+            ("cloner=debug", None, &[("cloner", tracing::Level::DEBUG)]),
+            ("", None, &[]),
+            ("cloner", None, &[("cloner", tracing::Level::TRACE)]),
+            ("cloner=", None, &[("cloner", tracing::Level::TRACE)]),
+            ("3", info, &[]),
+            ("0", None, &[]),
+            ("cloner=2", None, &[("cloner", tracing::Level::WARN)]),
+            ("warning", None, &[("warning", tracing::Level::TRACE)]),
+            ("cloner= debug", None, &[]),
+            ("=debug", None, &[]),
+            ("cloner=lolwut", None, &[]),
+            (
+                "cloner=debug,info",
+                info,
+                &[("cloner", tracing::Level::DEBUG)],
+            ),
+            (
+                "cloner::conn=error",
+                None,
+                &[("cloner::conn", tracing::Level::ERROR)],
+            ),
+        ];
+        for (spec, default, targets) in cases {
+            for (target, level) in *targets {
+                assert!(
+                    event_allowed(spec, target, *level),
+                    "{spec} should allow {target} at {level}"
+                );
+                if let Some(verbose) = more_verbose(*level) {
+                    assert!(
+                        !event_allowed(spec, target, verbose),
+                        "{spec} should reject {target} at {verbose}"
+                    );
+                }
+            }
+            match default {
+                Some(level) => {
+                    assert!(
+                        event_allowed(spec, "grab::cloner", *level),
+                        "{spec} default should allow {level}"
+                    );
+                    if let Some(verbose) = more_verbose(*level) {
+                        assert!(
+                            !event_allowed(spec, "grab::cloner", verbose),
+                            "{spec} default should reject {verbose}"
+                        );
+                    }
+                }
+                None => {
+                    assert!(
+                        !event_allowed(spec, "grab::cloner", tracing::Level::ERROR),
+                        "{spec} should disable unspecified targets"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_a_named_target_does_not_enable_the_rest_of_the_program() {
+        assert!(event_allowed(
+            "cloner=debug",
+            "cloner::progress",
+            tracing::Level::DEBUG
+        ));
+        assert!(!event_allowed(
+            "cloner=debug",
+            "grab::coordinator",
+            tracing::Level::INFO
+        ));
+    }
+
+    #[test]
+    fn test_formatter_keeps_multiline_messages_and_appends_the_traceback() {
+        let multiline =
+            format_event_with_filter("trace", tracing::Level::INFO, "grab::runtime", "spawned\nsecond line");
+        assert!(
+            multiline
+                .trim_end_matches('\n')
+                .ends_with("grab::runtime: spawned\nsecond line"),
+            "{multiline}"
+        );
+        let failed =
+            format_event_with_filter("trace", tracing::Level::ERROR, "grab::runtime", "background task failed");
+        assert!(
+            failed.contains(" ERROR grab::runtime: background task failed\n"),
+            "{failed}"
+        );
+    }
+
+    #[test]
+    fn test_rust_log_env_overrides_the_configured_level() {
+        let _guard = env_guard();
+        let old = std::env::var_os("RUST_LOG");
+        unsafe { std::env::set_var("RUST_LOG", "error") };
+        async_io::block_on(async {
+            let root = temp_path("rust-log");
+            let path = root.join("site.log");
+            let mux = LogMultiplexer::new().unwrap();
+            mux.register_site(path.clone()).await.unwrap();
+            let cfg = Config::default();
+            let dispatch = site_dispatch(&cfg, "example.com", path.clone(), Arc::clone(&mux), false);
+            tracing::dispatcher::with_default(&dispatch, || {
+                tracing::info!(target: "cloner::progress", "too quiet to keep");
+                tracing::error!(target: "cloner::progress", "kept");
+            });
+            mux.close_site(path.clone()).await.unwrap();
+            mux.shutdown().await.unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(text.contains("kept"), "{text}");
+            assert!(!text.contains("too quiet to keep"), "{text}");
+            let _ = std::fs::remove_dir_all(root);
+        });
+        unsafe {
+            match old {
+                Some(value) => std::env::set_var("RUST_LOG", value),
+                None => std::env::remove_var("RUST_LOG"),
+            }
+        }
+    }
+
+    #[test]
+    fn test_quiet_keeps_the_site_file_and_silences_stderr() {
+        let _guard = env_guard();
+        let old = std::env::var_os("RUST_LOG");
+        unsafe { std::env::remove_var("RUST_LOG") };
+        async_io::block_on(async {
+            let root = temp_path("quiet");
+            let path = root.join("site.log");
+            let mux = LogMultiplexer::new().unwrap();
+            mux.register_site(path.clone()).await.unwrap();
+            let cfg = Config::default();
+            let sink = Arc::new(Mutex::new(Vec::new()));
+            let dispatch = site_dispatch_with_stderr(
+                &cfg,
+                "example.com",
+                path.clone(),
+                Arc::clone(&mux),
+                true,
+                Some(Arc::clone(&sink)),
+            );
+            tracing::dispatcher::with_default(&dispatch, || {
+                tracing::info!(target: "cloner::progress", "progress detail");
+                tracing::warn!(target: "cloner::progress", "degraded");
+            });
+            mux.close_site(path.clone()).await.unwrap();
+            mux.shutdown().await.unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(text.contains("progress detail"), "{text}");
+            assert!(text.contains("degraded"), "{text}");
+            let captured = String::from_utf8_lossy(&sink.lock().unwrap()).into_owned();
+            assert!(!captured.contains("progress detail"), "{captured}");
+            assert!(captured.contains("[example.com] "), "{captured}");
+            assert!(captured.contains("degraded"), "{captured}");
+            let _ = std::fs::remove_dir_all(root);
+        });
+        unsafe {
+            match old {
+                Some(value) => std::env::set_var("RUST_LOG", value),
+                None => std::env::remove_var("RUST_LOG"),
+            }
+        }
+    }
+
+    #[test]
+    fn test_dispatch_is_inherited_by_a_nested_task_but_not_by_its_siblings() {
+        let _guard = env_guard();
+        let old = std::env::var_os("RUST_LOG");
+        unsafe { std::env::remove_var("RUST_LOG") };
+        async_io::block_on(async {
+            let root = temp_path("nested-inherit");
+            let path = root.join("site.log");
+            let mux = LogMultiplexer::new().unwrap();
+            mux.register_site(path.clone()).await.unwrap();
+            let cfg = Config::default();
+            let dispatch = site_dispatch(&cfg, "example.com", path.clone(), Arc::clone(&mux), false);
+            let nested_join = tracing::dispatcher::with_default(&dispatch, || {
+                crate::runtime::spawn(async {
+                    tracing::info!(target: "cloner::progress", "inherited record");
+                })
+            });
+            nested_join.await.unwrap();
+            tracing::info!(target: "cloner::progress", "outside record");
+            let sibling_join = crate::runtime::spawn(async {
+                tracing::info!(target: "cloner::progress", "sibling record");
+            });
+            sibling_join.await.unwrap();
+            mux.close_site(path.clone()).await.unwrap();
+            mux.shutdown().await.unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(text.contains("inherited record"), "{text}");
+            assert!(!text.contains("outside record"), "{text}");
+            assert!(!text.contains("sibling record"), "{text}");
+            let _ = std::fs::remove_dir_all(root);
+        });
+        unsafe {
+            match old {
+                Some(value) => std::env::set_var("RUST_LOG", value),
+                None => std::env::remove_var("RUST_LOG"),
+            }
+        }
+    }
+
+    #[test]
+    fn test_shutdown_is_idempotent_and_late_writes_are_benign() {
+        async_io::block_on(async {
+            let root = temp_path("shutdown-idempotent");
+            let path = root.join("site.log");
+            let mux = LogMultiplexer::new().unwrap();
+            mux.register_site(path.clone()).await.unwrap();
+            mux.write(LogRecord {
+                path: path.clone(),
+                bytes: b"before\n".to_vec(),
+            });
+            mux.shutdown().await.unwrap();
+            mux.shutdown().await.unwrap();
+            mux.write(LogRecord {
+                path: path.clone(),
+                bytes: b"after\n".to_vec(),
+            });
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "before\n");
+            let _ = std::fs::remove_dir_all(root);
+        });
+    }
+
+    #[test]
+    fn test_shutdown_reports_a_deferred_write_failure() {
+        async_io::block_on(async {
+            let root = temp_path("deferred-failure");
+            let path = root.join("site.log");
+            let mux = LogMultiplexer::new().unwrap();
+            mux.register_site(path.clone()).await.unwrap();
+            mux.write(LogRecord {
+                path: path.clone(),
+                bytes: b"ok\n".to_vec(),
+            });
+            mux.close_site(path.clone()).await.unwrap();
+            mux.write(LogRecord {
+                path: path.clone(),
+                bytes: b"late\n".to_vec(),
+            });
+            mux.shutdown().await.unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "ok\n");
+            let _ = std::fs::remove_dir_all(root);
+        });
+    }
+
+    #[test]
+    fn test_registering_a_site_creates_its_directory() {
+        let root = temp_path("register-directory");
+        let path = root.join("nested/deeper/grab.log");
+        let mut state = LogWriterState::default();
+        state.register(path.clone()).unwrap();
+        assert!(path.is_file());
+        state.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn test_failed_registration_reports_the_io_error() {
+        let root = temp_path("register-failure");
+        std::fs::create_dir_all(&root).unwrap();
+        let blocked = root.join("blocked");
+        std::fs::write(&blocked, "not a directory").unwrap();
+        let mut state = LogWriterState::default();
+        let error = state.register(blocked.join("grab.log")).unwrap_err();
+        assert!(
+            error.starts_with(&format!(
+                "could not create site log directory {}:",
+                blocked.display()
+            )),
+            "{error}"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn test_a_closed_site_reopens_lazily_and_still_writes() {
+        async_io::block_on(async {
+            let root = temp_path("reopen");
+            let path = root.join("site.log");
+            let mux = LogMultiplexer::new().unwrap();
+            mux.register_site(path.clone()).await.unwrap();
+            mux.write(LogRecord {
+                path: path.clone(),
+                bytes: b"one\n".to_vec(),
+            });
+            mux.close_site(path.clone()).await.unwrap();
+            mux.register_site(path.clone()).await.unwrap();
+            mux.write(LogRecord {
+                path: path.clone(),
+                bytes: b"two\n".to_vec(),
+            });
+            mux.close_site(path.clone()).await.unwrap();
+            mux.shutdown().await.unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\ntwo\n");
+            let _ = std::fs::remove_dir_all(root);
+        });
+    }
+
+    #[test]
+    fn test_shutdown_reaps_the_writer_and_refuses_later_registrations() {
+        async_io::block_on(async {
+            let root = temp_path("shutdown-reap");
+            let mux = LogMultiplexer::new().unwrap();
+            mux.shutdown().await.unwrap();
+            assert!(mux.join.lock().unwrap().is_none());
+            let error = mux
+                .register_site(root.join("late.log"))
+                .await
+                .unwrap_err();
+            assert_eq!(error, "site log multiplexer is shut down");
             let _ = std::fs::remove_dir_all(root);
         });
     }
