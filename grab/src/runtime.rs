@@ -311,6 +311,15 @@ pub mod signal {
         }
     }
 
+    pub fn die_by(signum: i32) -> ! {
+        if let Ok(signal) = Signal::try_from(signum) {
+            let default = SigAction::new(SigHandler::SigDfl, SaFlags::empty(), SigSet::empty());
+            let _ = unsafe { sigaction(signal, &default) };
+            let _ = nix::sys::signal::raise(signal);
+        }
+        std::process::exit(128 + signum)
+    }
+
     /// Resolves on the first shutdown signal and restores the previous signal
     /// handlers when dropped or completed.
     pub struct Shutdown {
@@ -368,8 +377,7 @@ pub mod signal {
     }
 
     /// Register the process-global shutdown handlers immediately. The callback
-    /// receives the signal number so the coordinator can report the
-    /// conventional exit status (130 for SIGINT, 143 for SIGTERM).
+    /// receives the signal number so the run can end by that signal.
     pub fn install_shutdown_with<F>(on_interrupt: F) -> Result<Shutdown, ()>
     where
         F: Fn(i32) + Send + Sync + 'static,

@@ -2,6 +2,7 @@ mod server;
 
 use std::fs;
 use std::path::PathBuf;
+use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::{
     Arc,
@@ -1847,8 +1848,8 @@ fn chromium_ctrl_c_records_resumable_terminal_state() {
     let output = wait_for_output(child, Duration::from_secs(20), "Ctrl-C crawl");
     response_blocked.store(false, Ordering::SeqCst);
     assert_eq!(
-        output.status.code(),
-        Some(130),
+        output.status.signal(),
+        Some(2),
         "Ctrl-C crawl exited unexpectedly:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
@@ -1929,8 +1930,8 @@ fn chromium_ctrl_c_during_startup_closes_the_browser() {
     assert!(signal_status.success());
     let output = wait_for_output(child, Duration::from_secs(60), "interrupted startup");
     assert_eq!(
-        output.status.code(),
-        Some(130),
+        output.status.signal(),
+        Some(2),
         "stderr:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );

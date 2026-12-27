@@ -655,10 +655,15 @@ pub enum RunError {
 }
 
 impl RunError {
-    pub const fn exit_code(&self) -> i32 {
+    /// Ends the process. An interrupted run dies by its signal, so a calling
+    /// shell loop or `make` stops too.
+    pub fn exit(self) -> ! {
         match self {
-            Self::Interrupted(signum) => 128 + *signum,
-            Self::Failed(_) => 1,
+            Self::Interrupted(signum) => runtime::signal::die_by(signum),
+            Self::Failed(message) => {
+                eprintln!("grab: {message}");
+                std::process::exit(1);
+            }
         }
     }
 }
@@ -2440,7 +2445,7 @@ mod tests {
     }
 
     #[test]
-    fn test_sigterm_child_exits_with_143_and_finishes_events() {
+    fn test_sigterm_child_dies_by_the_signal_and_finishes_events() {
         if std::env::var_os("GRAB_SIGTERM_CHILD").is_some() {
             let dir = PathBuf::from(std::env::var("GRAB_SIGTERM_DIR").unwrap());
             let events_path = dir.join("events.jsonl");
@@ -2474,21 +2479,24 @@ mod tests {
                 ..BrowserFlags::default()
             };
             let error = async_io::block_on(run(plan_for(&dir), flags, true)).unwrap_err();
-            std::process::exit(error.exit_code());
+            error.exit();
         }
         let tmp = TempRoot::new("sigterm-child");
         std::fs::create_dir_all(tmp.path()).unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "coordinator::tests::test_sigterm_child_exits_with_143_and_finishes_events",
+                "coordinator::tests::test_sigterm_child_dies_by_the_signal_and_finishes_events",
                 "--nocapture",
             ])
             .env("GRAB_SIGTERM_CHILD", "1")
             .env("GRAB_SIGTERM_DIR", tmp.path())
             .output()
             .expect("spawn sigterm child");
-        assert_eq!(output.status.code(), Some(143));
+        assert_eq!(
+            std::os::unix::process::ExitStatusExt::signal(&output.status),
+            Some(runtime::signal::SIGTERM)
+        );
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             stderr.contains("Batch terminated by SIGTERM after durable shutdown"),

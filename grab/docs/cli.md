@@ -71,7 +71,7 @@ Resume is on by default. `--no-resume` starts without loading saved crawl state.
 
 Pausing requires `--control-url`, `--events`, and `--control` together: grab attaches to a browser it does not own, announces the pause on the event stream, and waits for `resume` on the control channel. A WAF challenge that would otherwise end with "re-run with `--single --headful`" is retried in the same browser after `resume`; other pages stop issuing new navigation while the site is paused. Without all three flags the original behavior is unchanged, including the headful message. Login walls are not classified separately today; only a bot-protection challenge raises `needs_interaction`.
 
-SIGINT and SIGTERM stop the crawl, save resumable state and close a browser that grab started, then exit with status 130 or 143. A signal during startup does the same without any state to save. With `--events`, an interrupt ends with outcome `interrupted`.
+SIGINT and SIGTERM stop the crawl, save resumable state and close a browser that grab started, then end by that signal, which a shell reports as status 130 or 143. A signal during startup does the same without any state to save. With `--events`, an interrupt ends with outcome `interrupted`.
 
 ## Diagnostic commands
 
