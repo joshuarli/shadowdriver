@@ -1427,13 +1427,13 @@ impl Pool {
         let mut browser_generation = None;
         let result = match rt::timeout(
             request.policy.render_timeout,
-            self.render_inner(
+            Box::pin(self.render_inner(
                 &request.url,
                 &request.policy,
                 &mut diagnostics,
                 &mut browser_generation,
                 &trace,
-            ),
+            )),
         )
         .await
         {
@@ -1716,17 +1716,16 @@ impl Pool {
                     Arc::clone(&self.tab_close_sem),
                 );
                 let tab_conn = &tab.conn;
-                let result = self
-                    .render_target(
-                        tab_conn,
-                        &tab.session_id,
-                        url,
-                        browser_generation,
-                        policy,
-                        diagnostics,
-                        trace,
-                    )
-                    .await;
+                let result = Box::pin(self.render_target(
+                    tab_conn,
+                    &tab.session_id,
+                    url,
+                    browser_generation,
+                    policy,
+                    diagnostics,
+                    trace,
+                ))
+                .await;
                 if !tab_conn.is_dead() {
                     let session = tab_conn.session(&tab.session_id);
                     let heap = runtime::methods::GetHeapUsage::default()
@@ -1988,7 +1987,7 @@ impl Pool {
         diagnostics: &mut RenderDiagnostics,
         trace: &DebugTrace,
     ) -> Result<RenderResult, BrowserError> {
-        self.render_target_inner(
+        Box::pin(self.render_target_inner(
             conn,
             session_id,
             url,
@@ -1996,7 +1995,7 @@ impl Pool {
             browser_generation,
             policy,
             diagnostics,
-        )
+        ))
         .await
     }
 

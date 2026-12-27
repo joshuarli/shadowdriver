@@ -1035,7 +1035,7 @@ impl Pool {
 
     pub async fn render(&self, url: &str) -> Result<RenderResult, BrowserError> {
         let request = RenderRequest::new(url, self.default_render_policy());
-        self.render_with(request)
+        Box::pin(self.render_with(request))
             .await
             .map_err(|failure| failure.error)
     }
@@ -1050,7 +1050,7 @@ impl Pool {
     /// `render` convenience method continues to use the pool's legacy default
     /// policy for callers that have not migrated yet.
     pub async fn render_with(&self, request: RenderRequest) -> Result<RenderResult, RenderFailure> {
-        self.inner.render_with(request).await
+        Box::pin(self.inner.render_with(request)).await
     }
 
     /// Return the provenance for the browser generation currently attached to
