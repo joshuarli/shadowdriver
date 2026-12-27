@@ -880,12 +880,10 @@ fn serve_mirror_connection(mut stream: TcpStream, root: PathBuf) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-    let mut request = [0_u8; 16 * 1024];
-    let read = match stream.read(&mut request) {
-        Ok(read) => read,
-        Err(_) => return,
+    let Some(request) = read_request_head(&mut stream) else {
+        return;
     };
-    let request = String::from_utf8_lossy(&request[..read]);
+    let request = String::from_utf8_lossy(&request);
     let mut fields = request
         .lines()
         .next()
@@ -908,6 +906,22 @@ fn serve_mirror_connection(mut stream: TcpStream, root: PathBuf) {
     if stream.write_all(headers.as_bytes()).is_ok() && method != "HEAD" {
         let _ = stream.write_all(&body);
     }
+}
+
+/// Reads to the end of the request head. Closing a socket with unread bytes
+/// resets the connection, which can discard the response.
+fn read_request_head(stream: &mut TcpStream) -> Option<Vec<u8>> {
+    const MAX_HEAD_BYTES: usize = 64 * 1024;
+    let mut head = Vec::new();
+    let mut chunk = [0_u8; 4096];
+    while !head.windows(4).any(|window| window == b"\r\n\r\n") {
+        let read = stream.read(&mut chunk).ok()?;
+        if read == 0 || head.len() + read > MAX_HEAD_BYTES {
+            return None;
+        }
+        head.extend_from_slice(&chunk[..read]);
+    }
+    Some(head)
 }
 
 fn mirror_response(root: &Path, method: &str, target: &str) -> Result<(&'static str, Vec<u8>), ()> {
@@ -2147,6 +2161,27 @@ mod tests {
                 .then(|| value.trim().to_owned())
         });
         (status, body, content_type)
+    }
+
+    #[test]
+    fn mirror_server_waits_for_a_request_that_arrives_in_pieces() {
+        let root = fixture_root("mirror-pieces");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("index.html"), "<html>root</html>").unwrap();
+        let mut server = MirrorServer::start(root.clone()).unwrap();
+        let mut stream = TcpStream::connect(server.origin.trim_start_matches("http://")).unwrap();
+        stream.write_all(b"GET /index.ht").unwrap();
+        thread::sleep(Duration::from_millis(100));
+        stream
+            .write_all(b"ml HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(response.ends_with("<html>root</html>"), "{response}");
+        server.stop();
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
