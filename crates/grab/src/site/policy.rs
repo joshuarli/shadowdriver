@@ -550,14 +550,66 @@ mod tests {
             },
             ..Default::default()
         };
-        assert!(matches!(
-            resolve_capture_policy(vec![
-                contribution("a", ContributorTier::Platform, patch(true)),
-                contribution("b", ContributorTier::Platform, patch(false))
-            ]),
-            Err(PolicyError::ScalarConflict { .. })
-        ));
+        let error = resolve_capture_policy(vec![
+            contribution("a", ContributorTier::Platform, patch(true)),
+            contribution("b", ContributorTier::Platform, patch(false)),
+        ])
+        .unwrap_err();
+        let PolicyError::ScalarConflict {
+            tier,
+            field,
+            first_contributor,
+            second_contributor,
+        } = error
+        else {
+            panic!("expected scalar conflict");
+        };
+        assert_eq!(tier, ContributorTier::Platform);
+        assert_eq!(field, "auto_scroll");
+        assert_eq!(first_contributor, "a");
+        assert_eq!(second_contributor, "b");
+        assert_eq!(
+            PolicyError::ScalarConflict {
+                tier,
+                field,
+                first_contributor,
+                second_contributor,
+            }
+            .to_string(),
+            "conflicting auto_scroll values at platform tier: a and b"
+        );
     }
+
+    #[test]
+    fn test_same_tier_scalars_that_agree_are_accepted() {
+        let resolved = resolve_capture_policy(vec![
+            contribution(
+                "a",
+                ContributorTier::Platform,
+                PolicyPatch {
+                    scalars: CaptureScalars {
+                        auto_scroll: Some(true),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            ),
+            contribution(
+                "b",
+                ContributorTier::Platform,
+                PolicyPatch {
+                    scalars: CaptureScalars {
+                        auto_scroll: Some(true),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            ),
+        ])
+        .unwrap();
+        assert_eq!(resolved.auto_scroll, Some(true));
+    }
+
     #[test]
     fn additive_rules_deduplicate_and_reject_changed_definitions() {
         let hook = |definition: &str| NamedHook {
@@ -613,11 +665,54 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(matches!(
-            resolve_capture_policy(vec![a, changed]),
-            Err(PolicyError::DuplicateDefinition { .. })
-        ));
+        let error = resolve_capture_policy(vec![a, changed]).unwrap_err();
+        let PolicyError::DuplicateDefinition {
+            category,
+            id,
+            first_contributor,
+            second_contributor,
+        } = error
+        else {
+            panic!("expected duplicate definition");
+        };
+        assert_eq!(category, "behavior hook");
+        assert_eq!(id, "platform.ready");
+        assert_eq!(first_contributor, "a");
+        assert_eq!(second_contributor, "b");
+        assert_eq!(
+            PolicyError::DuplicateDefinition {
+                category,
+                id,
+                first_contributor,
+                second_contributor,
+            }
+            .to_string(),
+            "conflicting behavior hook definition for platform.ready: a and b"
+        );
     }
+
+    #[test]
+    fn test_duplicate_contributor_is_an_error() {
+        let error = resolve_capture_policy(vec![
+            contribution("generic", ContributorTier::Generic, PolicyPatch::default()),
+            contribution("generic", ContributorTier::Generic, PolicyPatch::default()),
+        ])
+        .unwrap_err();
+        let PolicyError::DuplicateContributor { tier, id } = error else {
+            panic!("expected duplicate contributor");
+        };
+        assert_eq!(tier, ContributorTier::Generic);
+        assert_eq!(id, "generic");
+        assert_eq!(
+            PolicyError::DuplicateContributor {
+                tier,
+                id: id.clone()
+            }
+            .to_string(),
+            "duplicate generic policy contributor generic"
+        );
+    }
+
     #[test]
     fn resolved_hash_is_stable_across_input_order() {
         let a = contribution(
@@ -642,11 +737,247 @@ mod tests {
                 ..Default::default()
             },
         );
+        let first = resolve_capture_policy(vec![a.clone(), b.clone()]).unwrap();
+        let second = resolve_capture_policy(vec![b, a]).unwrap();
+        assert_eq!(first.stable_hash(), second.stable_hash());
         assert_eq!(
-            resolve_capture_policy(vec![a.clone(), b.clone()])
+            first.stable_hash(),
+            "beb2c93b17585ee1bcddc1358faa0a84ccd239bd4c5d78dbec50cc052338eefb"
+        );
+        assert_eq!(first.contributors, second.contributors);
+    }
+
+    const KNOWN_RICH_STABLE_HASH: &str =
+        "e11946d989a6bb282e4eef976b874ab1b634528eea20575d87035d8f0298c5e4";
+    const KNOWN_RICH_GENERIC_CONTRIBUTION_HASH: &str =
+        "7edb9555ac902be56b8e014e6be0017a2878e0e258f19072a80762634ae0a3c4";
+    const KNOWN_RICH_PLATFORM_CONTRIBUTION_HASH: &str =
+        "c8dfc4fe1b31fcec0203d87693bb1bc4668febe1e71cd0d0ba3b54dc1f4fc5b2";
+    const KNOWN_UNICODE_CONTRIBUTION_HASH: &str =
+        "872a04d3893fb3434fbe8204602639c768b0f9839ee6425e9f3149ecb06520cc";
+    const KNOWN_UNICODE_STABLE_HASH: &str =
+        "a2e3138c0286d82124bd27180a73956b90d68c5846a968c14aedf58d4de19ed5";
+
+    fn rich_contributions() -> Vec<PolicyContribution> {
+        vec![
+            PolicyContribution {
+                id: "generic.rich".to_owned(),
+                tier: ContributorTier::Generic,
+                reason: "generic rich fixture".to_owned(),
+                patch: PolicyPatch {
+                    scalars: CaptureScalars {
+                        auto_scroll: Some(false),
+                        ..Default::default()
+                    },
+                    document_start_hooks: vec![NamedHook {
+                        id: "grab.document-start".to_owned(),
+                        definition: "window.__grabStart = true;".to_owned(),
+                    }],
+                    page_classifiers: vec![PageClassifier {
+                        id: "grab.soft-404".to_owned(),
+                        definition: "title-contains-404".to_owned(),
+                    }],
+                    ..Default::default()
+                },
+            },
+            PolicyContribution {
+                id: "platform.rich".to_owned(),
+                tier: ContributorTier::Platform,
+                reason: "platform rich fixture".to_owned(),
+                patch: PolicyPatch {
+                    scalars: CaptureScalars {
+                        settle_timeout_ms: Some(750),
+                        ..Default::default()
+                    },
+                    behavior_hooks: vec![NamedHook {
+                        id: "grab.settle".to_owned(),
+                        definition: "void 0;".to_owned(),
+                    }],
+                    pre_capture_hooks: vec![NamedHook {
+                        id: "grab.reveal".to_owned(),
+                        definition: "window.__grabReveal && window.__grabReveal();".to_owned(),
+                    }],
+                    request_blocks: vec![RequestBlockRule {
+                        id: "shopify.checkout-web".to_owned(),
+                        pattern: "/cdn/shopifycloud/checkout-web/".to_owned(),
+                    }],
+                    readiness_ignores: vec![ReadinessIgnoreRule {
+                        id: "grab.ignore-fonts".to_owned(),
+                        signal: "font-load".to_owned(),
+                    }],
+                    rewrite_rules: vec![RewriteRule {
+                        id: "grab.carousel".to_owned(),
+                        definition: "staticize-carousel".to_owned(),
+                    }],
+                    ..Default::default()
+                },
+            },
+        ]
+    }
+
+    #[test]
+    fn test_known_rich_policy_hashes_match_rust() {
+        let resolved = resolve_capture_policy(rich_contributions()).unwrap();
+        assert_eq!(
+            resolved
+                .contributors
+                .iter()
+                .map(PolicyContribution::contribution_hash)
+                .collect::<Vec<_>>(),
+            vec![
+                KNOWN_RICH_GENERIC_CONTRIBUTION_HASH.to_owned(),
+                KNOWN_RICH_PLATFORM_CONTRIBUTION_HASH.to_owned(),
+            ]
+        );
+        assert_eq!(resolved.stable_hash(), KNOWN_RICH_STABLE_HASH);
+        assert_eq!(resolved.auto_scroll, Some(false));
+        assert_eq!(resolved.settle_timeout_ms, Some(750));
+        assert_eq!(
+            resolved
+                .document_start_hooks
+                .iter()
+                .map(|hook| hook.id.as_str())
+                .collect::<Vec<_>>(),
+            ["grab.document-start"]
+        );
+        assert_eq!(
+            resolved
+                .request_blocks
+                .iter()
+                .map(|rule| rule.pattern.as_str())
+                .collect::<Vec<_>>(),
+            ["/cdn/shopifycloud/checkout-web/"]
+        );
+        assert_eq!(
+            resolved
+                .readiness_ignores
+                .iter()
+                .map(|rule| rule.signal.as_str())
+                .collect::<Vec<_>>(),
+            ["font-load"]
+        );
+    }
+
+    #[test]
+    fn test_known_unicode_hashes_match_rust() {
+        let unicode_contribution = PolicyContribution {
+            id: "unicode.é".to_owned(),
+            tier: ContributorTier::Site,
+            reason: "café — 500".to_owned(),
+            patch: PolicyPatch {
+                document_start_hooks: vec![NamedHook {
+                    id: "ünïcode.hook".to_owned(),
+                    definition: "window.__grabÉ = '✓';".to_owned(),
+                }],
+                request_blocks: vec![RequestBlockRule {
+                    id: "blöck".to_owned(),
+                    pattern: "/träck/".to_owned(),
+                }],
+                ..Default::default()
+            },
+        };
+        assert_eq!(
+            unicode_contribution.contribution_hash(),
+            KNOWN_UNICODE_CONTRIBUTION_HASH
+        );
+        assert_eq!(
+            resolve_capture_policy(vec![unicode_contribution])
                 .unwrap()
                 .stable_hash(),
-            resolve_capture_policy(vec![b, a]).unwrap().stable_hash()
+            KNOWN_UNICODE_STABLE_HASH
+        );
+    }
+
+    #[test]
+    fn test_changed_contribution_changes_the_hash() {
+        let baseline = resolve_capture_policy(rich_contributions())
+            .unwrap()
+            .stable_hash();
+        let mut seen = std::collections::BTreeSet::new();
+        seen.insert(baseline);
+        let mutations = vec![
+            contribution(
+                "generic.rich",
+                ContributorTier::Generic,
+                PolicyPatch {
+                    scalars: CaptureScalars {
+                        auto_scroll: Some(false),
+                        ..Default::default()
+                    },
+                    document_start_hooks: vec![NamedHook {
+                        id: "grab.document-start".to_owned(),
+                        definition: "window.__grabStart = 1;".to_owned(),
+                    }],
+                    ..Default::default()
+                },
+            ),
+            PolicyContribution {
+                id: "generic.rich".to_owned(),
+                tier: ContributorTier::Generic,
+                reason: "a different reason".to_owned(),
+                patch: PolicyPatch {
+                    scalars: CaptureScalars {
+                        auto_scroll: Some(false),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            },
+            contribution(
+                "generic.rich",
+                ContributorTier::Generic,
+                PolicyPatch {
+                    scalars: CaptureScalars::default(),
+                    ..Default::default()
+                },
+            ),
+        ];
+        for mutation in mutations {
+            let digest = resolve_capture_policy(vec![mutation])
+                .unwrap()
+                .stable_hash();
+            assert!(!seen.contains(&digest));
+            seen.insert(digest);
+        }
+    }
+
+    #[test]
+    fn test_explicit_false_and_unset_scalars_are_different_decisions() {
+        let unset = resolve_capture_policy(vec![contribution(
+            "a",
+            ContributorTier::Cli,
+            PolicyPatch::default(),
+        )])
+        .unwrap();
+        let explicit = resolve_capture_policy(vec![contribution(
+            "a",
+            ContributorTier::Cli,
+            PolicyPatch {
+                scalars: CaptureScalars {
+                    auto_scroll: Some(false),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )])
+        .unwrap();
+        assert_eq!(unset.auto_scroll, None);
+        assert_eq!(explicit.auto_scroll, Some(false));
+        assert_ne!(unset.stable_hash(), explicit.stable_hash());
+    }
+
+    #[test]
+    fn test_contributors_json_escapes_like_rust() {
+        let policy = resolve_capture_policy(vec![PolicyContribution {
+            id: "id\"with\\slash\nnewline\ttab\rcr é".to_owned(),
+            tier: ContributorTier::Cli,
+            reason: "r".to_owned(),
+            patch: PolicyPatch::default(),
+        }])
+        .unwrap();
+        assert_eq!(
+            crate::site::registry::contributors_json(&policy),
+            r#"[{"id":"id\"with\\slash\nnewline\ttab\rcr é","tier":"cli","hash":"27e475ecb36ec7f985d600103ebb97a3766c7f082b395f6a24388db291f5bdd0"}]"#
         );
     }
 }
