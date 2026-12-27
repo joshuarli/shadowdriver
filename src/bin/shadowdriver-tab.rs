@@ -17,7 +17,8 @@ const HELP: &str = r#"Usage: shadowdriver-tab CONTROL ORIGIN
 
 Drive one hidden tab of a running Chromium with JSON lines on stdin.
 
-  CONTROL     trusted CDP endpoint, such as http://127.0.0.1:9222
+  CONTROL     trusted CDP endpoint, such as http://127.0.0.1:9222; - reads it from
+              the first input line, which keeps a secret endpoint out of ps
   ORIGIN      the only origin whose requests are observed and scripted
   -h, --help  show this help
 
@@ -328,6 +329,11 @@ fn run(control: String, origin: String) -> Result<()> {
     let (open, ended) = async_channel::bounded(1);
     // Blocked on stdin until the caller closes it or this process exits.
     std::thread::spawn(move || read_lines(&lines, open));
+    let control = if control == "-" {
+        block_on(commands.recv()).map_err(|_| "expected an endpoint on stdin")?
+    } else {
+        control
+    };
     let session = block_on(rt::timeout(Duration::from_secs(15), CrawlerSession::connect_external(control, false)))
         .map_err(|_| "attach timed out")?
         .map_err(|error| format!("attach failed: {error}"))?;

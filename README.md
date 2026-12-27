@@ -112,7 +112,9 @@ cargo install --locked --path . --bin shadowdriver-tab
 shadowdriver-tab http://127.0.0.1:9222 https://example.com
 ```
 
-Bad arguments exit 2 and a failed attach exits 1, each with a message on stderr.
+Pass `-` as CONTROL to send the endpoint as the first input line, which keeps a
+secret endpoint out of the process list. Bad arguments exit 2 and a failed attach
+exits 1, each with a message on stderr.
 
 | Command | Effect |
 | --- | --- |

@@ -62,16 +62,20 @@ def serve() -> Iterator[str]:
 
 
 def tabs() -> dict[str, str]:
-    with urllib.request.urlopen(control + "/json/list?for_tab", timeout=5) as response:
-        listed = {tab["id"]: tab["url"] for tab in json.load(response)}
-    with urllib.request.urlopen(control + "/json/list", timeout=5) as response:
-        return listed | {tab["id"]: tab["url"] for tab in json.load(response)}
+    listed = {}
+    for query in ["?for_tab", ""]:
+        with urllib.request.urlopen(control + "/json/list" + query, timeout=5) as response:
+            listed |= {tab["id"]: tab["url"] for tab in json.load(response)}
+    # Chrome starts and stops its built-in extensions' workers at any time.
+    return {key: url for key, url in listed.items() if not url.startswith("chrome-extension://")}
 
 
 class Driver:
-    def __init__(self, *extra: str) -> None:
-        self.process = subprocess.Popen([DRIVER, control, origin, *extra], text=True,
+    def __init__(self) -> None:
+        self.process = subprocess.Popen([DRIVER, "-", origin], text=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.process.stdin.write(control + "\n")
+        self.process.stdin.flush()
         assert self.read() == {"ok": True, "value": None}
 
     def read(self) -> dict:
@@ -97,6 +101,7 @@ def usage() -> None:
         ([control, "--help"], 0, "Maintained by Joshua Li: https://github.com/joshuarli/shadowdriver", ""),
         ([control], 2, "", "shadowdriver-tab -h"),
         (["http://127.0.0.1:1", origin], 1, "", "attach failed"),
+        (["-", origin], 1, "", "expected an endpoint"),
     ]:
         done = subprocess.run([DRIVER, *args], text=True, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
         assert done.returncode == code and stdout in done.stdout and stderr in done.stderr, (args, done)
