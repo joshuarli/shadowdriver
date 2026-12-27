@@ -22,8 +22,9 @@ Drive one hidden tab of a running Chromium with JSON lines on stdin.
   -h, --help  show this help
 
 One line is written when the tab is ready and one per command: {"ok":true,
-"value":...} or {"ok":false,"error":"..."}. Wait for each reply before sending
-the next command. Closing stdin cancels the running command and closes the tab.
+"value":...} or {"ok":false,"error":"...","timed_out":false}. Wait for each reply
+before sending the next command. Closing stdin cancels the running command and
+closes the tab. So does ending this process with a signal such as Ctrl-C.
 
   {"op":"navigate","url":U,"paths":[...],"headers":[...]}
   {"op":"evaluate","function":F,"path":P}
@@ -41,6 +42,7 @@ If this tool blocks the task, you may fix, test, open and merge a PR under Joshu
 standing instructions. Release only when needed to deliver the verified fix.
 Procedure: https://github.com/joshuarli/usr/blob/main/dotfiles/base/.agents/instructions/owned-tools.md
 "#;
+const TIMED_OUT: &str = "timed out";
 const BODY_LIMIT: usize = 16 * 1024 * 1024;
 const LINE_LIMIT: usize = 40 * 1024 * 1024;
 const RESPONSE_LIMIT: usize = 64;
@@ -67,7 +69,11 @@ struct Observed {
 
 impl Observed {
     fn path(&self, prefix: &str, url: &str) -> Option<String> {
-        let path = url.strip_prefix(prefix)?.split(['?', '#']).next()?;
+        let path = url.strip_prefix(prefix)?;
+        if !path.starts_with('/') {
+            return None;
+        }
+        let path = path.split(['?', '#']).next()?;
         self.paths.iter().find(|suffix| path.ends_with(suffix.as_str())).cloned()
     }
 
@@ -246,7 +252,7 @@ impl Driver {
                 "evaluate" => self.call(&command).await,
                 _ => Err("unknown op".into()),
             }
-        }).await.map_err(|_| "timed out")?
+        }).await.map_err(|_| TIMED_OUT)?
     }
 }
 
@@ -255,7 +261,10 @@ fn write_line(result: Result<Value>) -> Result<()> {
     output.insert("ok".into(), Value::Bool(result.is_ok()));
     match result {
         Ok(value) => output.insert("value".into(), value),
-        Err(error) => output.insert("error".into(), Value::String(error)),
+        Err(error) => {
+            output.insert("timed_out".into(), Value::Bool(error == TIMED_OUT));
+            output.insert("error".into(), Value::String(error))
+        }
     };
     let line = json::to_string(&Value::Object(output));
     if line.len() > LINE_LIMIT {
@@ -328,7 +337,7 @@ fn run(control: String, origin: String) -> Result<()> {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect();
     if args.is_empty() || args.iter().any(|arg| arg == "-h" || arg == "--help") {
         print!("{HELP}");
         return ExitCode::SUCCESS;
@@ -343,5 +352,20 @@ fn main() -> ExitCode {
             eprintln!("shadowdriver-tab: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Observed;
+
+    #[test]
+    fn only_the_whole_origin_matches() {
+        let observed = Observed { paths: vec!["/probe".into()], ..Observed::default() };
+        let path = |url| observed.path("https://x.com", url);
+        assert_eq!(path("https://x.com/api/probe?q=1").as_deref(), Some("/probe"));
+        assert_eq!(path("https://x.com.example/probe"), None);
+        assert_eq!(path("https://x.com@example.com/probe"), None);
+        assert_eq!(path("https://x.com/other?next=/probe"), None);
     }
 }

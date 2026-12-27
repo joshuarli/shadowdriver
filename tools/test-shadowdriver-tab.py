@@ -136,7 +136,9 @@ def exercise() -> None:
     ]:
         result = driver.call(op, **fields)
         assert not result["ok"] and error in result["error"], (op, fields, result)
-    assert not driver.call("navigate", url=origin + "/redirect")["ok"]
+        assert result["timed_out"] == (error == "timed out"), (op, fields, result)
+    redirected = driver.call("navigate", url=origin + "/redirect")
+    assert not redirected["ok"] and not redirected["timed_out"], redirected
     driver.call("evaluate", function="() => { location.href = '" + other + "' }")
     for _ in range(100):
         away = driver.call("evaluate", function="() => 1")

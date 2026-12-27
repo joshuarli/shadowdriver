@@ -103,7 +103,7 @@ each invocation. This example opts into native Chromium so it can open local fil
 `shadowdriver-tab CONTROL ORIGIN` attaches to an existing trusted CDP endpoint,
 opens one hidden tab and reads one JSON command per line from stdin. It writes
 one line when the tab is ready and one per command, either
-`{"ok":true,"value":...}` or `{"ok":false,"error":"..."}`. Wait for each reply
+`{"ok":true,"value":...}` or `{"ok":false,"error":"...","timed_out":false}`. Wait for each reply
 before sending the next command. Close stdin to cancel the running command and
 close the tab.
 
