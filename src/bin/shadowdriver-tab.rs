@@ -30,6 +30,8 @@ closes the tab. So does ending this process with a signal such as Ctrl-C.
   {"op":"navigate","url":U,"paths":[...],"headers":[...]}
   {"op":"evaluate","function":F,"path":P}
   {"op":"response","path":P,"headers":[...]}
+  {"op":"show","url":U}   open U in a visible tab, for a person to act in
+  {"op":"hide"}           close that tab; ending the session closes it too
 
 Every command accepts "timeout_ms" (default 30000).
 
@@ -162,14 +164,21 @@ fn strings(value: &Object, key: &str) -> Result<Vec<String>> {
     }
 }
 
-struct Driver {
+struct Driver<'a> {
+    session: &'a CrawlerSession,
+    shown: Mutex<Option<String>>,
     tab: CrawlerTab,
     origin: String,
     observed: Arc<Mutex<Observed>>,
     changed: Receiver<()>,
 }
 
-impl Driver {
+impl Driver<'_> {
+    fn own_url<'c>(&self, command: &'c Object) -> Result<&'c str> {
+        let url = required(command, "url")?;
+        if url.starts_with(&format!("{}/", self.origin)) { Ok(url) } else { Err("unexpected origin".into()) }
+    }
+
     async fn wait<T>(&self, mut select: impl FnMut(&mut Observed) -> Option<T>) -> Result<T> {
         loop {
             if let Some(value) = select(&mut self.observed.lock().unwrap()) {
@@ -180,10 +189,7 @@ impl Driver {
     }
 
     async fn navigate(&self, command: &Object, timeout: Duration) -> Result<Value> {
-        let url = required(command, "url")?;
-        if !url.starts_with(&format!("{}/", self.origin)) {
-            return Err("unexpected origin".into());
-        }
+        let url = self.own_url(command)?;
         *self.observed.lock().unwrap() = Observed {
             paths: strings(command, "paths")?,
             names: strings(command, "headers")?,
@@ -192,6 +198,22 @@ impl Driver {
         self.tab.navigate(url, "interactive", timeout).await.map_err(|error| error.to_string())?;
         self.tab.document_ready(timeout).await.map_err(|error| error.to_string())?;
         self.evaluate("() => location.href", "null").await
+    }
+
+    async fn show(&self, command: &Object) -> Result<Value> {
+        let url = self.own_url(command)?;
+        self.hide().await;
+        let shown = self.session.show_page(url).await.map_err(|error| error.to_string())?;
+        *self.shown.lock().unwrap() = Some(shown);
+        Ok(Value::Null)
+    }
+
+    /// Closing fails when the person has already closed the tab.
+    async fn hide(&self) {
+        let shown = self.shown.lock().unwrap().take();
+        if let Some(shown) = shown {
+            let _ = self.session.close_page(&shown).await;
+        }
     }
 
     async fn response(&self, command: &Object) -> Result<Value> {
@@ -251,6 +273,11 @@ impl Driver {
                 "navigate" => self.navigate(&command, timeout).await,
                 "response" => self.response(&command).await,
                 "evaluate" => self.call(&command).await,
+                "show" => self.show(&command).await,
+                "hide" => {
+                    self.hide().await;
+                    Ok(Value::Null)
+                }
                 _ => Err("unknown op".into()),
             }
         }).await.map_err(|_| TIMED_OUT)?
@@ -310,7 +337,7 @@ async fn serve(
         handler("Network.loadingFailed", |observed, _, event| observed.loaded(event, false)),
     ];
     write_line(Ok(Value::Null))?;
-    let driver = Driver { tab, origin, observed, changed };
+    let driver = Driver { session, tab, origin, observed, changed, shown: Mutex::new(None) };
     let running = async {
         while let Ok(line) = commands.recv().await {
             write_line(driver.run(&line).await)?;
@@ -318,10 +345,12 @@ async fn serve(
         Ok(())
     };
     // A closed stdin cancels the operation in flight.
-    or(running, async {
+    let result = or(running, async {
         let _ = ended.recv().await;
         Ok(())
-    }).await
+    }).await;
+    driver.hide().await;
+    result
 }
 
 fn run(control: String, origin: String) -> Result<()> {

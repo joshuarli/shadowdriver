@@ -649,6 +649,20 @@ impl CrawlerSession {
         self.new_chromium_tab(opts).await
     }
 
+    /// Open `url` in a new visible tab in front of the user and return its target ID.
+    /// This session does not attach to the tab, so the page runs undisturbed.
+    pub async fn show_page(&self, url: &str) -> Result<String, CrawlerError> {
+        let conn = self.inner.conn.transport();
+        let shown = target::methods::CreateTarget::new(url).send(conn).await.map_err(CrawlerError::from)?.target_id;
+        target::methods::ActivateTarget::new(shown.clone()).send(conn).await.map_err(CrawlerError::from)?;
+        Ok(shown.into_string())
+    }
+
+    /// Close a tab that `show_page` opened.
+    pub async fn close_page(&self, target_id: &str) -> Result<(), CrawlerError> {
+        crate::chromium::close_target(&self.inner.conn, target_id).await.map_err(CrawlerError::from)
+    }
+
     pub async fn command(
         &self,
         method: &str,

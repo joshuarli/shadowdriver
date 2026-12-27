@@ -367,6 +367,15 @@ proc report_problems(problems: List[Str]) {
   }
 }
 
+# Chrome acknowledges a close before the tab leaves its list.
+proc settles(control_url: Str, wanted: Map[Str]) -> Result[Bool, Error] {
+  for _ in range(100) {
+    return true when tabs(control_url)? == wanted
+    time.sleep(50ms)
+  }
+  false
+}
+
 proc exercise(control_url: Str, origin: Str, other: Str, driver_path: Path) -> Result[Unit, Error] {
   let before = tabs(control_url)?
   check(!before.is_empty(), "Chrome reported no tabs")?
@@ -410,6 +419,7 @@ proc exercise(control_url: Str, origin: Str, other: Str, driver_path: Path) -> R
     Check(command: {op: "evaluate"}, error: "expected a string"),
     Check(command: {op: "other"}, error: "unknown op"),
     Check(command: {op: "navigate", url: other + "/"}, error: "unexpected origin"),
+    Check(command: {op: "show", url: other + "/"}, error: "unexpected origin"),
     Check(command: {op: "navigate", url: origin + "/abort"}, error: "navigate failed"),
   ]
   for item in checks {
@@ -449,8 +459,15 @@ proc exercise(control_url: Str, origin: Str, other: Str, driver_path: Path) -> R
 
   let back = driver_call(driver, {op: "navigate", url: origin + "/", paths: ["/probe"], headers: ["x-test"]})?
   check(json.get(back, ["ok"])?.require(Bool)?, f"navigate back reply: {json.encode(back)?}")?
+  let hidden = tabs(control_url)?
+  let shown_url = origin + "/?shown"
+  check(json.get(driver_call(driver, {op: "show", url: shown_url})?, ["ok"])? == true, "show failed")?
+  check(shown_url in tabs(control_url)?.values(), "show did not open the page")?
+  check(json.get(driver_call(driver, {op: "hide"})?, ["ok"])? == true, "hide failed")?
+  check(settles(control_url, hidden)?, "hide did not close the page")?
+  check(json.get(driver_call(driver, {op: "show", url: shown_url})?, ["ok"])? == true, "second show failed")?
   driver_finish(driver)?
-  check(tabs(control_url)? == before, "tabs changed after end of input")?
+  check(settles(control_url, before)?, "tabs changed after end of input")?
 
   let slow = driver_open(control_url, origin, driver_path)?
   driver_send(slow, {op: "navigate", url: origin + "/slow"})?
@@ -465,15 +482,7 @@ proc exercise(control_url: Str, origin: Str, other: Str, driver_path: Path) -> R
   time.sleep(500ms)
   process.kill(killed.handle.pid, signal: "KILL")?
   let _ = wait killed.handle?
-  var cleaned = false
-  for _ in range(100) {
-    if tabs(control_url)? == before {
-      cleaned = true
-      break
-    }
-    time.sleep(50ms)
-  }
-  check(cleaned, "tabs remained after SIGKILL")?
+  check(settles(control_url, before)?, "tabs remained after SIGKILL")?
   Ok(())
 }
 
