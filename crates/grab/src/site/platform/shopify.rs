@@ -52,7 +52,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_an_individual_weak_marker() {
+    fn shopify_rejects_an_individual_weak_marker() {
         assert!(detect("<html data-shopify-shell=\"ready\">").is_none());
         assert!(detect("<link href=\"/shop/theme.css\">").is_none());
     }
@@ -60,7 +60,13 @@ mod tests {
     #[test]
     fn contribution_blocks_checkout_web_bundles() {
         let contribution = contribution();
+        assert_eq!(contribution.id, "platform.shopify");
+        assert_eq!(contribution.reason, "rendered Shopify shell markers");
         assert_eq!(contribution.patch.request_blocks.len(), 1);
+        assert_eq!(
+            contribution.patch.request_blocks[0].id,
+            "shopify.checkout-web"
+        );
         assert_eq!(
             contribution.patch.request_blocks[0].pattern,
             "/cdn/shopifycloud/checkout-web/"
