@@ -1,0 +1,3841 @@
+use std::path::Path;
+use std::sync::Mutex;
+
+use rusqlite::Connection;
+
+use crate::errors::ErrorKind;
+use crate::stats::Progress;
+
+/// Version 8 records why a crawl run ended. It also retains
+/// typed page-classifier provenance from version 7. Browser snapshots may
+/// belong to a crawl or replay verification run. Version 1 state is migrated
+/// through deliberate evidence migrations; older schemas are recreated
+/// because their scheduler shape is not a supported migration source.
+const SCHEMA_VERSION: i64 = 8;
+const MAX_DISCOVERY_EVIDENCE_BYTES: usize = 2048;
+const MAX_ATTEMPT_DIAGNOSTIC_BYTES: usize = 256 * 1024;
+
+/// Resource family attached to immutable capture attempts. It deliberately
+/// mirrors the manifest's narrow page/asset split so the latest-state and
+/// history surfaces can be joined without a translation layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureAttemptKind {
+    Page,
+    Asset,
+}
+
+impl CaptureAttemptKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Page => "page",
+            Self::Asset => "asset",
+        }
+    }
+}
+
+/// Terminal result of one execution attempt. Scheduler retries are retained
+/// as their own terminal rows rather than overwriting the preceding failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureAttemptOutcome {
+    Success,
+    Retry,
+    Failed,
+    Skipped,
+    Rejected,
+}
+
+/// The terminal state of one offline replay. A verifier records one row for
+/// every page it considered rather than mutating the capture attempt that
+/// supplied the source fingerprint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerificationPageStatus {
+    Passed,
+    Failed,
+    Skipped,
+}
+
+impl VerificationPageStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Passed => "passed",
+            Self::Failed => "failed",
+            Self::Skipped => "skipped",
+        }
+    }
+}
+
+/// Stable primary categories for replay failures. Detailed diagnostics retain
+/// all observed causes when a page has more than one problem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerificationFailureKind {
+    SourceFingerprintMissing,
+    OfflineLoad,
+    ExternalRequest,
+    LocalResource,
+    VisibleContentLoss,
+}
+
+impl VerificationFailureKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::SourceFingerprintMissing => "source_fingerprint_missing",
+            Self::OfflineLoad => "offline_load",
+            Self::ExternalRequest => "external_request",
+            Self::LocalResource => "local_resource",
+            Self::VisibleContentLoss => "visible_content_loss",
+        }
+    }
+}
+
+impl CaptureAttemptOutcome {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Success => "success",
+            Self::Retry => "retry",
+            Self::Failed => "failed",
+            Self::Skipped => "skipped",
+            Self::Rejected => "rejected",
+        }
+    }
+}
+
+/// Stable, bounded fields written when a capture attempt begins. Browser
+/// provenance is stored separately and referenced by its crawl-local row ID.
+pub struct CaptureAttemptStart<'a> {
+    pub kind: CaptureAttemptKind,
+    pub key: &'a str,
+    pub url: &'a str,
+    pub browser_session_id: Option<i64>,
+    pub capture_policy_hash: &'a str,
+    /// Stable hash of grab's resolved generic/platform/site/CLI policy.
+    pub site_policy_hash: &'a str,
+    /// Compact, deterministic JSON of contributor IDs and contribution hashes.
+    pub policy_contributors_json: &'a str,
+}
+
+/// The immutable terminal facts for a capture attempt. Structured diagnostic
+/// payloads are already JSON produced by the capture layer; this state module
+/// bounds them before persistence so a hostile document cannot bloat state.db.
+pub struct CaptureAttemptFinish<'a> {
+    pub outcome: CaptureAttemptOutcome,
+    pub final_url: &'a str,
+    pub http_status: Option<u16>,
+    pub content_type: &'a str,
+    pub content_length: Option<u64>,
+    pub content_hash: &'a str,
+    pub failure_kind: &'a str,
+    pub failure_reason: &'a str,
+    pub readiness_termination: &'a str,
+    pub readiness_json: &'a str,
+    pub stage_timings_json: &'a str,
+    pub hook_results_json: &'a str,
+    pub fingerprint_json: &'a str,
+    pub network_observations_truncated: bool,
+    pub classifier_id: &'a str,
+    pub classification_decision: &'a str,
+}
+
+impl<'a> CaptureAttemptFinish<'a> {
+    pub fn success(
+        final_url: &'a str,
+        content_type: &'a str,
+        content_length: Option<u64>,
+        content_hash: &'a str,
+    ) -> Self {
+        Self {
+            outcome: CaptureAttemptOutcome::Success,
+            final_url,
+            http_status: Some(200),
+            content_type,
+            content_length,
+            content_hash,
+            failure_kind: "",
+            failure_reason: "",
+            readiness_termination: "",
+            readiness_json: "",
+            stage_timings_json: "",
+            hook_results_json: "",
+            fingerprint_json: "",
+            network_observations_truncated: false,
+            classifier_id: "",
+            classification_decision: "",
+        }
+    }
+}
+
+/// Metadata-only resource observation retained beneath an attempt. Response
+/// bytes continue to be owned by the capture cache and mirror writer; evidence
+/// stores just enough to explain why a resource did or did not materialize.
+pub struct CaptureAttemptResource<'a> {
+    pub resource_url: &'a str,
+    pub canonical_key: &'a str,
+    pub resource_kind: &'a str,
+    pub outcome: &'a str,
+    pub http_status: Option<u16>,
+    pub content_type: &'a str,
+    pub content_length: Option<u64>,
+    pub content_hash: &'a str,
+    pub local_path: &'a str,
+    pub failed: bool,
+    pub failure_reason: &'a str,
+    pub from_cache: bool,
+    pub body_collected: bool,
+}
+
+pub struct ResourceMeta<'a> {
+    pub local_path: &'a str,
+    pub content_type: &'a str,
+    pub content_length: Option<u64>,
+    pub content_hash: &'a str,
+    pub etag: Option<&'a str>,
+    pub last_modified: Option<&'a str>,
+}
+
+/// Non-secret, canonical identity for one crawl invocation. The snapshot is
+/// intentionally supplied by `Config` rather than derived from `Debug`, so
+/// credentials and machine-local cookie contents cannot leak into state.db.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CrawlRunProvenance {
+    pub package_version: String,
+    pub config_hash: String,
+    pub config_snapshot: String,
+    pub seed_origin: String,
+}
+
+impl CrawlRunProvenance {
+    pub fn empty() -> Self {
+        Self {
+            package_version: String::new(),
+            config_hash: String::new(),
+            config_snapshot: String::new(),
+            seed_origin: String::new(),
+        }
+    }
+}
+
+/// A terminal manifest resource made available to the narrow finalization
+/// stage. Finalization deliberately queries this audit surface instead of
+/// rediscovering files by walking the mirror.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapturedResource {
+    pub kind: String,
+    pub key: String,
+    pub local_path: String,
+    pub content_type: String,
+}
+
+/// Current asset facts copied into the terminal immutable attempt after the
+/// mirror writer has published bytes. The manifest remains the current-state
+/// materialization; this narrow read avoids duplicating file/hash logic in
+/// each asset source path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssetAttemptEvidence {
+    pub status: String,
+    pub final_url: String,
+    pub content_type: String,
+    pub content_length: Option<u64>,
+    pub content_hash: String,
+    pub http_status: Option<u16>,
+    pub failure_kind: String,
+    pub failure_reason: String,
+}
+
+pub struct Seen {
+    db: Mutex<Connection>,
+    max_attempts: u32,
+    run_id: Mutex<Option<i64>>,
+}
+
+impl Seen {
+    pub fn new(max_attempts: u32) -> Self {
+        let conn = Connection::open_in_memory().expect("sqlite in-memory");
+        init_schema(&conn).expect("sqlite schema");
+        Seen {
+            db: Mutex::new(conn),
+            max_attempts,
+            run_id: Mutex::new(None),
+        }
+    }
+
+    pub fn begin_run(&self, mode: &str) -> Result<(), String> {
+        self.begin_run_with_provenance(mode, &CrawlRunProvenance::empty())
+    }
+
+    pub fn begin_run_with_provenance(
+        &self,
+        mode: &str,
+        provenance: &CrawlRunProvenance,
+    ) -> Result<(), String> {
+        let id = {
+            let db = self.db.lock().unwrap();
+            db.execute(
+                "UPDATE crawl_runs SET status='interrupted', termination_reason='abandoned',
+                 finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE status='running'",
+                [],
+            )
+            .map_err(|e| format!("close abandoned crawl runs: {e}"))?;
+            db.execute(
+                "INSERT INTO crawl_runs(
+                    mode,max_attempts,package_version,config_hash,config_snapshot,seed_origin
+                 ) VALUES(?1,?2,?3,?4,?5,?6)",
+                rusqlite::params![
+                    mode,
+                    self.max_attempts,
+                    provenance.package_version,
+                    provenance.config_hash,
+                    provenance.config_snapshot,
+                    provenance.seed_origin,
+                ],
+            )
+            .map_err(|e| format!("record crawl start: {e}"))?;
+            db.last_insert_rowid()
+        };
+        *self.run_id.lock().unwrap() = Some(id);
+        Ok(())
+    }
+
+    /// Store one immutable browser-generation snapshot for the current run.
+    /// This receives a snapshot already captured by shadowdriver at process
+    /// startup or replacement; it never asks Chromium for provenance itself.
+    pub fn record_browser_session(
+        &self,
+        provenance: &shadowdriver::BrowserSessionProvenance,
+    ) -> Result<i64, String> {
+        let run_id = self.current_run_id()?;
+        self.record_browser_session_owned(provenance, Some(run_id), None)
+    }
+
+    /// Store the Chromium provenance used for an offline replay. Replay owns
+    /// a separate browser process from the source crawl, so its snapshot is
+    /// linked to `verification_runs`, never retrofitted into a crawl row.
+    pub fn record_verification_browser_session(
+        &self,
+        verification_run_id: i64,
+        provenance: &shadowdriver::BrowserSessionProvenance,
+    ) -> Result<i64, String> {
+        self.record_browser_session_owned(provenance, None, Some(verification_run_id))
+    }
+
+    fn record_browser_session_owned(
+        &self,
+        provenance: &shadowdriver::BrowserSessionProvenance,
+        run_id: Option<i64>,
+        verification_run_id: Option<i64>,
+    ) -> Result<i64, String> {
+        debug_assert!(run_id.is_some() ^ verification_run_id.is_some());
+        let mut db = self.db.lock().unwrap();
+        let tx = db
+            .transaction()
+            .map_err(|error| format!("begin browser-session record: {error}"))?;
+        tx.execute(
+            "INSERT OR IGNORE INTO browser_sessions(
+                run_id,generation,product,revision,protocol_version,user_agent,js_version,
+                headless,viewport_width,viewport_height,locale,timezone,
+                launch_policy_hash,capture_build_hash,verification_run_id
+             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+            rusqlite::params![
+                run_id,
+                provenance.generation as i64,
+                provenance.product,
+                provenance.revision,
+                provenance.protocol_version,
+                provenance.user_agent,
+                provenance.js_version,
+                if provenance.headless { 1_i64 } else { 0_i64 },
+                provenance.viewport_width as i64,
+                provenance.viewport_height as i64,
+                provenance.locale.as_deref().unwrap_or(""),
+                provenance.timezone.as_deref().unwrap_or(""),
+                provenance.launch_policy_hash,
+                provenance.capture_build_hash,
+                verification_run_id,
+            ],
+        )
+        .map_err(|error| format!("insert browser session: {error}"))?;
+        let session_id = tx
+            .query_row(
+                "SELECT id FROM browser_sessions
+                 WHERE run_id IS ?1 AND verification_run_id IS ?2 AND generation=?3",
+                rusqlite::params![run_id, verification_run_id, provenance.generation as i64],
+                |row| row.get(0),
+            )
+            .map_err(|error| format!("load browser session: {error}"))?;
+        for extension in &provenance.extensions {
+            tx.execute(
+                "INSERT OR IGNORE INTO browser_extensions(
+                    browser_session_id,extension_key,manifest_version,name,version,content_hash,enabled
+                 ) VALUES(?1,?2,?3,?4,?5,?6,1)",
+                rusqlite::params![
+                    session_id,
+                    extension.content_hash,
+                    extension.manifest_version as i64,
+                    extension.name,
+                    extension.version,
+                    extension.content_hash,
+                ],
+            )
+            .map_err(|error| format!("insert browser extension: {error}"))?;
+        }
+        for extension_id in &provenance.observed_extension_ids {
+            tx.execute(
+                "INSERT OR IGNORE INTO browser_observed_extension_ids(browser_session_id,extension_id)
+                 VALUES(?1,?2)",
+                rusqlite::params![session_id, extension_id],
+            )
+            .map_err(|error| format!("insert observed extension id: {error}"))?;
+        }
+        for component in &provenance.capture_components {
+            tx.execute(
+                "INSERT OR IGNORE INTO browser_capture_components(
+                    browser_session_id,component_name,component_hash
+                 ) VALUES(?1,?2,?3)",
+                rusqlite::params![session_id, component.name, component.content_hash],
+            )
+            .map_err(|error| format!("insert capture component: {error}"))?;
+        }
+        tx.commit()
+            .map_err(|error| format!("commit browser-session record: {error}"))?;
+        Ok(session_id)
+    }
+
+    /// Start a new append-only attempt. The database mutex makes allocation of
+    /// its crawl-local attempt index atomic even while page workers overlap.
+    pub fn begin_capture_attempt(&self, attempt: CaptureAttemptStart<'_>) -> Result<i64, String> {
+        let run_id = self.current_run_id()?;
+        let db = self.db.lock().unwrap();
+        let attempt_index: i64 = db
+            .query_row(
+                "SELECT COALESCE(MAX(attempt_index), 0) + 1
+                 FROM capture_attempts WHERE run_id=?1 AND kind=?2 AND key=?3",
+                rusqlite::params![run_id, attempt.kind.as_str(), attempt.key],
+                |row| row.get(0),
+            )
+            .map_err(|error| format!("allocate attempt index: {error}"))?;
+        db.execute(
+            "INSERT INTO capture_attempts(
+                run_id,kind,key,url,attempt_index,browser_session_id,capture_policy_hash,
+                site_policy_hash,policy_contributors_json
+             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            rusqlite::params![
+                run_id,
+                attempt.kind.as_str(),
+                attempt.key,
+                attempt.url,
+                attempt_index,
+                attempt.browser_session_id,
+                bounded_evidence_text(attempt.capture_policy_hash, 256),
+                bounded_evidence_text(attempt.site_policy_hash, 256),
+                bounded_evidence_text(
+                    attempt.policy_contributors_json,
+                    MAX_ATTEMPT_DIAGNOSTIC_BYTES
+                ),
+            ],
+        )
+        .map_err(|error| format!("begin capture attempt: {error}"))?;
+        Ok(db.last_insert_rowid())
+    }
+
+    /// Attach the browser generation observed by a render before the attempt
+    /// is finalized. This is deliberately permitted only on an open row: the
+    /// final immutable record always has the actual render generation rather
+    /// than a potentially stale generation sampled before execution.
+    pub fn set_capture_attempt_browser_session(
+        &self,
+        attempt_id: i64,
+        browser_session_id: i64,
+    ) -> Result<(), String> {
+        let db = self.db.lock().unwrap();
+        let changed = db
+            .execute(
+                "UPDATE capture_attempts SET browser_session_id=?2
+                 WHERE id=?1 AND finished_at IS NULL",
+                rusqlite::params![attempt_id, browser_session_id],
+            )
+            .map_err(|error| format!("attach attempt browser session: {error}"))?;
+        if changed != 1 {
+            return Err(format!(
+                "capture attempt {attempt_id} was already finalized or is missing"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Update the policy identity while the row is open. Detailed render
+    /// policies are resolved immediately before execution, so the finalized
+    /// hash must come from the renderer rather than a guessed scheduler value.
+    pub fn set_capture_attempt_policy_hash(
+        &self,
+        attempt_id: i64,
+        capture_policy_hash: &str,
+    ) -> Result<(), String> {
+        let db = self.db.lock().unwrap();
+        let changed = db
+            .execute(
+                "UPDATE capture_attempts SET capture_policy_hash=?2
+                 WHERE id=?1 AND finished_at IS NULL",
+                rusqlite::params![attempt_id, bounded_evidence_text(capture_policy_hash, 256)],
+            )
+            .map_err(|error| format!("attach attempt policy hash: {error}"))?;
+        if changed != 1 {
+            return Err(format!(
+                "capture attempt {attempt_id} was already finalized or is missing"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Finalize an attempt exactly once. Any second finalization is rejected
+    /// rather than rewriting historical evidence.
+    pub fn finish_capture_attempt(
+        &self,
+        attempt_id: i64,
+        finish: CaptureAttemptFinish<'_>,
+    ) -> Result<(), String> {
+        let db = self.db.lock().unwrap();
+        let changed = db
+            .execute(
+                "UPDATE capture_attempts SET
+                    finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), outcome=?2,
+                    final_url=?3,http_status=?4,content_type=?5,content_length=?6,content_hash=?7,
+                    failure_kind=?8,failure_reason=?9,readiness_termination=?10,readiness_json=?11,
+                    stage_timings_json=?12,hook_results_json=?13,fingerprint_json=?14,
+                    network_observations_truncated=?15,classifier_id=?16,
+                    classification_decision=?17
+                 WHERE id=?1 AND finished_at IS NULL",
+                rusqlite::params![
+                    attempt_id,
+                    finish.outcome.as_str(),
+                    bounded_evidence_text(finish.final_url, MAX_DISCOVERY_EVIDENCE_BYTES),
+                    finish.http_status.map(i64::from),
+                    bounded_evidence_text(finish.content_type, 256),
+                    finish.content_length.map(|value| value as i64),
+                    bounded_evidence_text(finish.content_hash, 256),
+                    bounded_evidence_text(finish.failure_kind, 128),
+                    bounded_evidence_text(finish.failure_reason, MAX_DISCOVERY_EVIDENCE_BYTES),
+                    bounded_evidence_text(finish.readiness_termination, 128),
+                    bounded_evidence_text(finish.readiness_json, MAX_ATTEMPT_DIAGNOSTIC_BYTES),
+                    bounded_evidence_text(finish.stage_timings_json, MAX_ATTEMPT_DIAGNOSTIC_BYTES),
+                    bounded_evidence_text(finish.hook_results_json, MAX_ATTEMPT_DIAGNOSTIC_BYTES),
+                    bounded_evidence_text(finish.fingerprint_json, MAX_ATTEMPT_DIAGNOSTIC_BYTES),
+                    if finish.network_observations_truncated {
+                        1_i64
+                    } else {
+                        0_i64
+                    },
+                    bounded_evidence_text(finish.classifier_id, 128),
+                    bounded_evidence_text(finish.classification_decision, 128),
+                ],
+            )
+            .map_err(|error| format!("finish capture attempt: {error}"))?;
+        if changed != 1 {
+            return Err(format!(
+                "capture attempt {attempt_id} was already finalized or is missing"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Make the latest-state manifest point at an immutable attempt after its
+    /// normal terminal state has been materialized.
+    pub fn set_manifest_latest_attempt(
+        &self,
+        kind: CaptureAttemptKind,
+        key: &str,
+        attempt_id: i64,
+    ) -> Result<(), String> {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "UPDATE capture_manifest SET latest_attempt_id=?3,
+             updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE kind=?1 AND key=?2",
+            rusqlite::params![kind.as_str(), key, attempt_id],
+        )
+        .map_err(|error| format!("link manifest attempt: {error}"))?;
+        Ok(())
+    }
+
+    pub fn record_attempt_resource(
+        &self,
+        attempt_id: i64,
+        resource: CaptureAttemptResource<'_>,
+    ) -> Result<(), String> {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "INSERT OR REPLACE INTO capture_attempt_resources(
+                capture_attempt_id,resource_url,canonical_key,resource_kind,outcome,http_status,
+                content_type,content_length,content_hash,local_path,failed,failure_reason,
+                from_cache,body_collected
+             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+            rusqlite::params![
+                attempt_id,
+                bounded_evidence_text(resource.resource_url, MAX_DISCOVERY_EVIDENCE_BYTES),
+                bounded_evidence_text(resource.canonical_key, MAX_DISCOVERY_EVIDENCE_BYTES),
+                bounded_evidence_text(resource.resource_kind, 128),
+                bounded_evidence_text(resource.outcome, 128),
+                resource.http_status.map(i64::from),
+                bounded_evidence_text(resource.content_type, 256),
+                resource.content_length.map(|value| value as i64),
+                bounded_evidence_text(resource.content_hash, 256),
+                bounded_evidence_text(resource.local_path, MAX_DISCOVERY_EVIDENCE_BYTES),
+                if resource.failed { 1_i64 } else { 0_i64 },
+                bounded_evidence_text(resource.failure_reason, MAX_DISCOVERY_EVIDENCE_BYTES),
+                if resource.from_cache { 1_i64 } else { 0_i64 },
+                if resource.body_collected {
+                    1_i64
+                } else {
+                    0_i64
+                },
+            ],
+        )
+        .map_err(|error| format!("record attempt resource: {error}"))?;
+        Ok(())
+    }
+
+    pub fn finish_run(&self, progress: &Progress) -> Result<(), String> {
+        let Some(id) = *self.run_id.lock().unwrap() else {
+            return Ok(());
+        };
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "UPDATE crawl_runs SET finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+             status='completed', pages=?2, assets=?3, page_errors=?4,
+             asset_errors=?5, skipped=?6 WHERE id=?1",
+            rusqlite::params![
+                id,
+                progress.pages,
+                progress.assets,
+                progress.page_errors,
+                progress.asset_errors,
+                progress.skipped,
+            ],
+        )
+        .map_err(|e| format!("record crawl completion: {e}"))?;
+        Ok(())
+    }
+
+    /// Close the current run deliberately without claiming its mirror is
+    /// complete. Scheduler rows are left untouched so `open()` can resume
+    /// unseen work on the next run.
+    pub fn interrupt_run(&self, progress: &Progress, termination_reason: &str) -> Result<(), String> {
+        let Some(id) = *self.run_id.lock().unwrap() else {
+            return Ok(());
+        };
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "UPDATE crawl_runs SET finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+             status='interrupted', termination_reason=?2, pages=?3, assets=?4,
+             page_errors=?5, asset_errors=?6, skipped=?7 WHERE id=?1",
+            rusqlite::params![
+                id,
+                bounded_evidence_text(termination_reason, 128),
+                progress.pages,
+                progress.assets,
+                progress.page_errors,
+                progress.asset_errors,
+                progress.skipped,
+            ],
+        )
+        .map_err(|e| format!("record interrupted crawl: {e}"))?;
+        Ok(())
+    }
+
+    /// A cooperative shutdown may drop an in-flight render or download while
+    /// it owns an append-only attempt row. Finalize every such row together so
+    /// evidence never presents an intentional bounded run as still active.
+    pub fn interrupt_open_capture_attempts(&self, termination_reason: &str) -> Result<usize, String> {
+        let Some(run_id) = *self.run_id.lock().unwrap() else {
+            return Ok(0);
+        };
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "UPDATE capture_attempts SET finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+             outcome='retry', failure_kind=?2, failure_reason=?2
+             WHERE run_id=?1 AND finished_at IS NULL",
+            rusqlite::params![run_id, bounded_evidence_text(termination_reason, 128)],
+        )
+        .map_err(|error| format!("close interrupted capture attempts: {error}"))
+    }
+
+    /// Begin an append-only replay verification. Source capture rows remain
+    /// immutable; this run only links to them through page keys and compact
+    /// replay diagnostics.
+    pub fn begin_verification_run(&self, verifier_version: &str) -> Result<i64, String> {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "UPDATE verification_runs SET status='failed',
+             finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE status='running'",
+            [],
+        )
+        .map_err(|error| format!("close abandoned verification runs: {error}"))?;
+        db.execute(
+            "INSERT INTO verification_runs(verifier_version) VALUES(?1)",
+            [bounded_evidence_text(verifier_version, 256)],
+        )
+        .map_err(|error| format!("begin verification run: {error}"))?;
+        Ok(db.last_insert_rowid())
+    }
+
+    pub fn set_verification_browser_session(
+        &self,
+        verification_run_id: i64,
+        browser_session_id: i64,
+    ) -> Result<(), String> {
+        let db = self.db.lock().unwrap();
+        let changed = db
+            .execute(
+                "UPDATE verification_runs SET browser_session_id=?2
+                 WHERE id=?1 AND status='running'",
+                rusqlite::params![verification_run_id, browser_session_id],
+            )
+            .map_err(|error| format!("link verification browser session: {error}"))?;
+        if changed != 1 {
+            return Err(format!(
+                "verification run {verification_run_id} is not running or is missing"
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn record_verification_page(
+        &self,
+        verification_run_id: i64,
+        page_key: &str,
+        url: &str,
+        local_path: &str,
+        status: VerificationPageStatus,
+        failure_kind: Option<VerificationFailureKind>,
+        failure_reason: &str,
+        diagnostics_json: &str,
+    ) -> Result<(), String> {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "INSERT INTO verification_pages(
+                verification_run_id,page_key,url,local_path,status,failure_kind,failure_reason,diagnostics_json
+             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+             ON CONFLICT(verification_run_id,page_key) DO UPDATE SET
+                status=excluded.status,failure_kind=excluded.failure_kind,
+                failure_reason=excluded.failure_reason,diagnostics_json=excluded.diagnostics_json,
+                verified_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+            rusqlite::params![
+                verification_run_id,
+                bounded_evidence_text(page_key, MAX_DISCOVERY_EVIDENCE_BYTES),
+                bounded_evidence_text(url, MAX_DISCOVERY_EVIDENCE_BYTES),
+                bounded_evidence_text(local_path, MAX_DISCOVERY_EVIDENCE_BYTES),
+                status.as_str(),
+                failure_kind.map(VerificationFailureKind::as_str).unwrap_or(""),
+                bounded_evidence_text(failure_reason, MAX_DISCOVERY_EVIDENCE_BYTES),
+                bounded_evidence_text(diagnostics_json, MAX_ATTEMPT_DIAGNOSTIC_BYTES),
+            ],
+        )
+        .map_err(|error| format!("record verification page: {error}"))?;
+        Ok(())
+    }
+
+    pub fn finish_verification_run(
+        &self,
+        verification_run_id: i64,
+        pages_checked: usize,
+        pages_passed: usize,
+        pages_failed: usize,
+    ) -> Result<(), String> {
+        let db = self.db.lock().unwrap();
+        let status = if pages_failed == 0 {
+            "completed"
+        } else {
+            "failed"
+        };
+        let changed = db
+            .execute(
+                "UPDATE verification_runs SET status=?2,
+                 finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+                 pages_checked=?3,pages_passed=?4,pages_failed=?5
+                 WHERE id=?1 AND status='running'",
+                rusqlite::params![
+                    verification_run_id,
+                    status,
+                    pages_checked as i64,
+                    pages_passed as i64,
+                    pages_failed as i64,
+                ],
+            )
+            .map_err(|error| format!("finish verification run: {error}"))?;
+        if changed != 1 {
+            return Err(format!(
+                "verification run {verification_run_id} is not running or is missing"
+            ));
+        }
+        Ok(())
+    }
+
+    fn current_run_id(&self) -> Result<i64, String> {
+        (*self.run_id.lock().unwrap())
+            .ok_or_else(|| "capture evidence requires an active crawl run".to_owned())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_discovery(
+        &self,
+        kind: &str,
+        key: &str,
+        url: &str,
+        depth: Option<usize>,
+        source: &str,
+        source_url: &str,
+        accepted: bool,
+        reason: &str,
+    ) {
+        let Some(run_id) = *self.run_id.lock().unwrap() else {
+            return;
+        };
+        let db = self.db.lock().unwrap();
+        let raw_url = bounded_evidence_text(url, MAX_DISCOVERY_EVIDENCE_BYTES);
+        let canonical_key = bounded_evidence_text(key, MAX_DISCOVERY_EVIDENCE_BYTES);
+        let source_url = bounded_evidence_text(source_url, MAX_DISCOVERY_EVIDENCE_BYTES);
+        let discovery_source = bounded_evidence_text(source, 128);
+        let reason = bounded_evidence_text(reason, 128);
+        let _ = depth;
+        let _ = db.execute(
+            "INSERT INTO discovery_events(
+                run_id,kind,raw_url,canonical_key,source_url,discovery_source,accepted,reason
+             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+             ON CONFLICT(
+                run_id,kind,raw_url,canonical_key,source_url,discovery_source,accepted,reason,policy_id
+             ) DO UPDATE SET occurrences=occurrences+1,
+                           last_seen_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+            rusqlite::params![
+                run_id,
+                kind,
+                raw_url,
+                canonical_key,
+                source_url,
+                discovery_source,
+                if accepted { 1_i64 } else { 0_i64 },
+                reason,
+            ],
+        );
+    }
+
+    /// Preserve the rendered marker that selected a compiled platform policy.
+    /// This is evidence, not a hostname guess: a custom-domain page can show
+    /// exactly why its later attempts used a platform contributor.
+    pub fn record_platform_detection(
+        &self,
+        page_key: &str,
+        host: &str,
+        platform: &str,
+        detector_id: &str,
+        evidence: &str,
+        seed_recaptured: bool,
+    ) {
+        let Some(run_id) = *self.run_id.lock().unwrap() else {
+            return;
+        };
+        let db = self.db.lock().unwrap();
+        let _ = db.execute(
+            "INSERT INTO platform_detections(
+                run_id,page_key,host,platform,detector_id,evidence,seed_recaptured
+             ) VALUES(?1,?2,?3,?4,?5,?6,?7)
+             ON CONFLICT(run_id,page_key,platform,detector_id) DO UPDATE SET
+                evidence=excluded.evidence,seed_recaptured=excluded.seed_recaptured",
+            rusqlite::params![
+                run_id,
+                bounded_evidence_text(page_key, MAX_DISCOVERY_EVIDENCE_BYTES),
+                bounded_evidence_text(host, 256),
+                bounded_evidence_text(platform, 128),
+                bounded_evidence_text(detector_id, 256),
+                bounded_evidence_text(evidence, MAX_DISCOVERY_EVIDENCE_BYTES),
+                if seed_recaptured { 1_i64 } else { 0_i64 },
+            ],
+        );
+    }
+
+    pub fn offer_pages_bulk(&self, entries: &[PageOffer]) -> Result<Vec<usize>, String> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction().map_err(|e| e.to_string())?;
+        let mut accepted = Vec::with_capacity(entries.len());
+        for (index, entry) in entries.iter().enumerate() {
+            let reactivated = tx
+                .execute(
+                    "UPDATE pages SET status='seen', url=?2, depth=?3, referer=?4, discovery_source=?5 \
+                     WHERE key=?1 AND status='retry'",
+                    rusqlite::params![
+                        entry.key,
+                        entry.url,
+                        entry.depth as i64,
+                        entry.referer,
+                        entry.discovery_source,
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+            let inserted = if reactivated > 0 {
+                true
+            } else {
+                tx.execute(
+                    "INSERT OR IGNORE INTO pages(
+                         key,url,status,attempts,depth,referer,discovery_source
+                     ) VALUES(?1,?2,'seen',0,?3,?4,?5)",
+                    rusqlite::params![
+                        entry.key,
+                        entry.url,
+                        entry.depth as i64,
+                        entry.referer,
+                        entry.discovery_source,
+                    ],
+                )
+                .map_err(|e| e.to_string())?
+                    > 0
+            };
+            if inserted {
+                accepted.push(index);
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(accepted)
+    }
+
+    pub fn offer(&self, key: &str) -> bool {
+        self.offer_page(key, "", 0, "", "")
+    }
+
+    pub fn restore_pages(
+        &self,
+        entries: &[PageResumeEntry],
+    ) -> Result<Vec<PageResumeEntry>, String> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction().map_err(|e| e.to_string())?;
+        let mut restored = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let key = &entry.url;
+            let inserted = tx
+                .execute(
+                    "INSERT OR IGNORE INTO pages(key,url,status,attempts,depth,referer,discovery_source) \
+                     VALUES(?1,?2,'seen',0,?3,?4,'resume')",
+                    rusqlite::params![key, entry.url, entry.depth as i64, entry.referer],
+                )
+                .map_err(|e| e.to_string())?;
+            if inserted == 0 {
+                continue;
+            }
+            restored.push(entry.clone());
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(restored)
+    }
+
+    pub fn offer_page(
+        &self,
+        key: &str,
+        url_str: &str,
+        depth: usize,
+        referer: &str,
+        discovery_source: &str,
+    ) -> bool {
+        let db = self.db.lock().unwrap();
+        // Re-activate rows that failed_entries() tagged for cross-resume retry.
+        // Within-session 'failed' rows are NOT re-activated — the page was just
+        // attempted and should not be retried in the same session.
+        let reactivated = db
+            .execute(
+                "UPDATE pages SET status='seen', url=?2, depth=?3, referer=?4, discovery_source=?5 WHERE key=?1 AND status='retry'",
+                rusqlite::params![key, url_str, depth as i64, referer, discovery_source],
+            )
+            .unwrap_or(0);
+        if reactivated > 0 {
+            return true;
+        }
+        let exists: bool = db
+            .query_row("SELECT 1 FROM pages WHERE key=?1", [key], |_| Ok(()))
+            .is_ok();
+        if exists {
+            return false;
+        }
+        db.execute(
+            "INSERT INTO pages(key,url,status,attempts,depth,referer,discovery_source) VALUES(?1,?2,'seen',0,?3,?4,?5)",
+            rusqlite::params![key, url_str, depth as i64, referer, discovery_source],
+        )
+        .ok();
+        true
+    }
+
+    pub fn mark_visited(&self, key: &str) {
+        self.mark_visited_meta(
+            key,
+            "",
+            ResourceMeta {
+                local_path: "",
+                content_type: "",
+                content_length: None,
+                content_hash: "",
+                etag: None,
+                last_modified: None,
+            },
+        );
+    }
+
+    pub fn mark_visited_meta(&self, key: &str, final_url: &str, meta: ResourceMeta) {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "INSERT INTO pages(key,url,status,local_path,final_url,content_type,content_length,etag,last_modified) \
+             VALUES(?1,'','visited',?2,?3,?4,?5,?6,?7) \
+             ON CONFLICT(key) DO UPDATE SET status='visited', local_path=excluded.local_path, \
+             final_url=excluded.final_url, content_type=excluded.content_type, \
+             content_length=excluded.content_length, etag=excluded.etag, last_modified=excluded.last_modified",
+            rusqlite::params![
+                key,
+                meta.local_path,
+                final_url,
+                meta.content_type,
+                meta.content_length.map(|n| n as i64),
+                meta.etag.unwrap_or(""),
+                meta.last_modified.unwrap_or("")
+            ],
+        )
+        .ok();
+        let ctx = page_context(&db, key);
+        upsert_manifest(
+            &db,
+            ManifestUpdate {
+                kind: "page",
+                key,
+                url: &ctx.url,
+                final_url,
+                local_path: meta.local_path,
+                status: "visited",
+                referer: &ctx.referer,
+                discovery_source: &ctx.discovery_source,
+                depth: Some(ctx.depth),
+                attempts: None,
+                content_type: meta.content_type,
+                content_length: meta.content_length,
+                content_hash: meta.content_hash,
+                etag: meta.etag.unwrap_or(""),
+                last_modified: meta.last_modified.unwrap_or(""),
+                http_status: Some(200),
+                render_backend: "browser",
+                failure_kind: "",
+                failure_reason: "",
+            },
+        )
+        .ok();
+    }
+
+    pub fn prepare_update(&self) -> Vec<PageResumeEntry> {
+        let mut db = self.db.lock().unwrap();
+        let mut stmt = db
+            .prepare(
+                "SELECT key, url, depth, referer FROM pages \
+                 WHERE status='not_found' OR \
+                       (status='visited' AND content_type LIKE 'text/html%')",
+            )
+            .unwrap();
+        let entries: Vec<(String, PageResumeEntry)> = stmt
+            .query_map([], |row| {
+                let key: String = row.get(0)?;
+                Ok((
+                    key,
+                    PageResumeEntry {
+                        url: row.get(1)?,
+                        depth: row.get::<_, i64>(2)?.max(0) as usize,
+                        referer: row.get(3)?,
+                    },
+                ))
+            })
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        drop(stmt);
+        let tx = match db.transaction() {
+            Ok(tx) => tx,
+            Err(_) => return entries.into_iter().map(|(_, entry)| entry).collect(),
+        };
+        for (key, _) in &entries {
+            tx.execute(
+                "UPDATE pages SET status='seen', discovery_source='update' WHERE key=?1",
+                [key],
+            )
+            .ok();
+            tx.execute(
+                "UPDATE capture_manifest SET status='seen', discovery_source='update', \
+                 updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') \
+                 WHERE kind='page' AND key=?1",
+                [key],
+            )
+            .ok();
+        }
+        tx.commit().ok();
+        entries.into_iter().map(|(_, entry)| entry).collect()
+    }
+
+    pub fn prepare_asset_update(&self) -> Vec<AssetResumeEntry> {
+        let mut db = self.db.lock().unwrap();
+        let mut stmt = db
+            .prepare("SELECT key, url, referer FROM assets WHERE status='done'")
+            .unwrap();
+        let entries: Vec<(String, AssetResumeEntry)> = stmt
+            .query_map([], |row| {
+                let key: String = row.get(0)?;
+                Ok((
+                    key,
+                    AssetResumeEntry {
+                        url: row.get(1)?,
+                        referer: row.get(2)?,
+                    },
+                ))
+            })
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        drop(stmt);
+        let tx = match db.transaction() {
+            Ok(tx) => tx,
+            Err(_) => return entries.into_iter().map(|(_, entry)| entry).collect(),
+        };
+        for (key, _) in &entries {
+            tx.execute("UPDATE assets SET status='seen' WHERE key=?1", [key])
+                .ok();
+            tx.execute(
+                "UPDATE capture_manifest SET status='seen', discovery_source='full-update', \
+                 updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') \
+                 WHERE kind='asset' AND key=?1",
+                [key],
+            )
+            .ok();
+        }
+        tx.commit().ok();
+        entries.into_iter().map(|(_, entry)| entry).collect()
+    }
+
+    pub fn prepare_asset_for_update(
+        &self,
+        key: &str,
+        url_str: &str,
+        referer: &str,
+        discovery_source: &str,
+    ) -> bool {
+        let db = self.db.lock().unwrap();
+        let updated = db
+            .execute(
+                "UPDATE assets SET status='seen', url=?2, referer=?3, discovery_source=?4 \
+                 WHERE key=?1 AND status='done'",
+                rusqlite::params![key, url_str, referer, discovery_source],
+            )
+            .unwrap_or(0);
+        if updated == 0 {
+            return false;
+        }
+        db.execute(
+            "UPDATE capture_manifest SET status='seen', url=?2, referer=?3, \
+             discovery_source=?4, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') \
+             WHERE kind='asset' AND key=?1",
+            rusqlite::params![key, url_str, referer, discovery_source],
+        )
+        .ok();
+        true
+    }
+
+    pub fn mark_asset_reused(&self, key: &str, url_str: &str, referer: &str, local_path: &str) {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "INSERT INTO assets(key,url,referer,discovery_source,status,local_path) \
+             VALUES(?1,?2,?3,'update-existing','done',?4) \
+             ON CONFLICT(key) DO UPDATE SET status='done', url=excluded.url, \
+             referer=excluded.referer, discovery_source=excluded.discovery_source, \
+             local_path=excluded.local_path",
+            rusqlite::params![key, url_str, referer, local_path],
+        )
+        .ok();
+        upsert_manifest(
+            &db,
+            ManifestUpdate {
+                kind: "asset",
+                key,
+                url: url_str,
+                final_url: url_str,
+                local_path,
+                status: "done",
+                referer,
+                discovery_source: "update-existing",
+                depth: None,
+                attempts: None,
+                content_type: "",
+                content_length: None,
+                content_hash: "",
+                etag: "",
+                last_modified: "",
+                http_status: None,
+                render_backend: "",
+                failure_kind: "",
+                failure_reason: "",
+            },
+        )
+        .ok();
+    }
+
+    /// Returns the persisted terminal filename for a resource. This is the
+    /// update/resume boundary: finalized WebPs are no longer necessarily at
+    /// the source URL's ordinary `urlx::local_path`.
+    pub fn asset_local_path(&self, key: &str) -> Option<String> {
+        let db = self.db.lock().unwrap();
+        db.query_row(
+            "SELECT local_path FROM assets WHERE key=?1 AND status='done' AND local_path != ''",
+            [key],
+            |row| row.get(0),
+        )
+        .ok()
+    }
+
+    pub fn asset_attempt_evidence(&self, key: &str) -> Option<AssetAttemptEvidence> {
+        let db = self.db.lock().unwrap();
+        db.query_row(
+            "SELECT status,final_url,content_type,content_length,content_hash,http_status,
+                    failure_kind,failure_reason
+             FROM capture_manifest WHERE kind='asset' AND key=?1",
+            [key],
+            |row| {
+                Ok(AssetAttemptEvidence {
+                    status: row.get(0)?,
+                    final_url: row.get(1)?,
+                    content_type: row.get(2)?,
+                    content_length: row
+                        .get::<_, Option<i64>>(3)?
+                        .map(|value| value.max(0) as u64),
+                    content_hash: row.get(4)?,
+                    http_status: row
+                        .get::<_, Option<i64>>(5)?
+                        .and_then(|value| u16::try_from(value).ok()),
+                    failure_kind: row.get(6)?,
+                    failure_reason: row.get(7)?,
+                })
+            },
+        )
+        .ok()
+    }
+
+    /// Terminal resources described by the capture manifest. The returned
+    /// paths are mirror-relative and are the sole candidate inventory used by
+    /// finalization.
+    pub fn completed_resources(&self) -> Vec<CapturedResource> {
+        let db = self.db.lock().unwrap();
+        let mut stmt = match db.prepare(
+            "SELECT kind,key,local_path,content_type FROM capture_manifest \
+             WHERE local_path != '' AND ((kind='page' AND status='visited') \
+             OR (kind='asset' AND status='done')) ORDER BY kind,key",
+        ) {
+            Ok(stmt) => stmt,
+            Err(_) => return Vec::new(),
+        };
+        stmt.query_map([], |row| {
+            Ok(CapturedResource {
+                kind: row.get(0)?,
+                key: row.get(1)?,
+                local_path: row.get(2)?,
+                content_type: row.get(3)?,
+            })
+        })
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
+    }
+
+    /// Record the final on-disk representation of an asset while retaining its
+    /// source URL, referer, and discovery provenance.
+    pub fn mark_asset_finalized(&self, key: &str, meta: ResourceMeta<'_>) {
+        self.mark_asset_done_meta(key, meta);
+    }
+
+    pub fn set_link_set_hash(&self, key: &str, hash: &str) {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "UPDATE capture_manifest SET link_set_hash=?2, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') \
+             WHERE kind='page' AND key=?1",
+            rusqlite::params![key, hash],
+        )
+        .ok();
+    }
+
+    pub fn record_readiness(&self, key: &str, readiness: &shadowdriver::ReadinessSnapshot) {
+        let summary = format!(
+            "{{\"termination\":\"{}\",\"termination_reason\":\"{}\",\"dom_mutations\":{},\"last_mutation_ms\":{},\"pending_timers\":{},\"pending_intervals\":{},\"pending_idle_callbacks\":{},\"pending_animation_frames\":{},\"pending_network\":{},\"pending_images\":{},\"pending_videos\":{},\"pending_xhr\":{},\"pending_web_sockets\":{},\"pending_event_sources\":{},\"pending_custom_elements\":{},\"pending_fonts\":{},\"pending_microtasks\":{},\"cdp_active_requests\":{},\"cdp_open_streams\":{},\"cdp_seen_requests\":{},\"cdp_request_types\":{},\"lazy_strategies\":{},\"outstanding_lazy_observers\":{},\"active_network\":{},\"policy_changes\":{},\"content_elements\":{},\"control_elements\":{},\"overlay_elements\":{},\"loading_elements\":{},\"decorative_elements\":{},\"network_completed_requests\":{},\"network_failed_requests\":{},\"network_canceled_requests\":{},\"network_redirects\":{},\"navigation_count\":{},\"target_count\":{},\"frame_target_count\":{},\"worker_target_count\":{},\"service_worker_target_count\":{},\"extension_target_count\":{},\"detached_target_count\":{},\"stylesheet_count\":{},\"unreadable_stylesheets\":{},\"hidden_content\":{},\"hidden_content_samples\":{},\"hidden_content_bounds\":{},\"component_finalizations\":{},\"activity_quiet_polls\":{},\"activity_deadline_ms\":{},\"stable_frames\":{},\"layout_shifts\":{},\"visual_capture_count\":{},\"visual_stable\":{},\"visual_width\":{},\"visual_height\":{},\"visual_hashes\":{},\"visual_layout_stable\":{},\"visual_layout_width\":{},\"visual_layout_height\":{},\"stylesheet_order\":{},\"stylesheet_details\":{}}}",
+            readiness.termination,
+            readiness.termination_reason.as_str(),
+            readiness.dom_mutations,
+            readiness.last_mutation_ms,
+            readiness.pending_timers,
+            readiness.pending_intervals,
+            readiness.pending_idle_callbacks,
+            readiness.pending_animation_frames,
+            readiness.pending_network,
+            readiness.pending_images,
+            readiness.pending_videos,
+            readiness.pending_xhr,
+            readiness.pending_web_sockets,
+            readiness.pending_event_sources,
+            readiness.pending_custom_elements,
+            readiness.pending_fonts,
+            readiness.pending_microtasks,
+            readiness.cdp_active_requests,
+            readiness.cdp_open_streams,
+            readiness.cdp_seen_requests,
+            json_string_array(&readiness.cdp_request_types),
+            json_string_array(&readiness.lazy_strategies),
+            readiness.outstanding_lazy_observers,
+            json_active_network_array(&readiness.active_network),
+            json_string_array(&readiness.policy_changes),
+            readiness.content_elements,
+            readiness.control_elements,
+            readiness.overlay_elements,
+            readiness.loading_elements,
+            readiness.decorative_elements,
+            readiness.network_completed_requests,
+            readiness.network_failed_requests,
+            readiness.network_canceled_requests,
+            readiness.network_redirects,
+            readiness.navigation_count,
+            readiness.target_count,
+            readiness.frame_target_count,
+            readiness.worker_target_count,
+            readiness.service_worker_target_count,
+            readiness.extension_target_count,
+            readiness.detached_target_count,
+            readiness.stylesheet_count,
+            readiness.unreadable_stylesheets,
+            readiness.hidden_content,
+            json_string_array(&readiness.hidden_content_samples),
+            json_bounds_array(&readiness.hidden_content_bounds),
+            readiness.component_finalizations,
+            readiness.activity_quiet_polls,
+            readiness.activity_deadline_ms,
+            readiness.stable_frames,
+            readiness.layout_shifts,
+            readiness.visual_capture_count,
+            readiness.visual_stable,
+            readiness.visual_width,
+            readiness.visual_height,
+            json_string_array(&readiness.visual_hashes),
+            readiness.visual_layout_stable,
+            readiness.visual_layout_width,
+            readiness.visual_layout_height,
+            json_string_array(&readiness.stylesheet_order),
+            json_stylesheet_array(&readiness.stylesheet_details),
+        );
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "UPDATE capture_manifest SET readiness_termination=?2, readiness_json=?3, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE kind='page' AND key=?1",
+            rusqlite::params![key, readiness.termination, summary],
+        )
+        .ok();
+    }
+
+    pub fn page_hashes(&self, key: &str) -> (String, String) {
+        let db = self.db.lock().unwrap();
+        db.query_row(
+            "SELECT content_hash, link_set_hash FROM capture_manifest WHERE kind='page' AND key=?1",
+            [key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap_or_default()
+    }
+
+    pub fn mark_failed(&self, key: &str, url_str: &str) {
+        self.mark_failed_reason(key, url_str, ErrorKind::PageRender, "");
+    }
+
+    pub fn mark_failed_reason(
+        &self,
+        key: &str,
+        url_str: &str,
+        failure_kind: ErrorKind,
+        failure_reason: &str,
+    ) {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "INSERT INTO pages(key,url,status,attempts) VALUES(?1,?2,'failed',1) \
+             ON CONFLICT(key) DO UPDATE SET url=excluded.url, status='failed', \
+             attempts = attempts + 1",
+            rusqlite::params![key, url_str],
+        )
+        .ok();
+        let ctx = page_context(&db, key);
+        upsert_manifest(
+            &db,
+            ManifestUpdate {
+                kind: "page",
+                key,
+                url: url_str,
+                final_url: "",
+                local_path: "",
+                status: "failed",
+                referer: &ctx.referer,
+                discovery_source: &ctx.discovery_source,
+                depth: Some(ctx.depth),
+                attempts: None,
+                content_type: "",
+                content_length: None,
+                content_hash: "",
+                etag: "",
+                last_modified: "",
+                http_status: None,
+                render_backend: "browser",
+                failure_kind: failure_kind.as_str(),
+                failure_reason,
+            },
+        )
+        .ok();
+    }
+
+    pub fn mark_not_found(&self, key: &str, url_str: &str) {
+        self.mark_not_found_status(key, url_str, None);
+    }
+
+    pub fn mark_not_found_status(&self, key: &str, url_str: &str, http_status: Option<u16>) {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "INSERT INTO pages(key,url,status) VALUES(?1,?2,'not_found') ON CONFLICT(key) DO UPDATE SET url=excluded.url, status='not_found'",
+            rusqlite::params![key, url_str],
+        )
+        .ok();
+        let ctx = page_context(&db, key);
+        upsert_manifest(
+            &db,
+            ManifestUpdate {
+                kind: "page",
+                key,
+                url: url_str,
+                final_url: url_str,
+                local_path: "",
+                status: "not_found",
+                referer: &ctx.referer,
+                discovery_source: &ctx.discovery_source,
+                depth: Some(ctx.depth),
+                attempts: None,
+                content_type: "",
+                content_length: None,
+                content_hash: "",
+                etag: "",
+                last_modified: "",
+                http_status: http_status.map(i64::from),
+                render_backend: "",
+                failure_kind: ErrorKind::PageNotFound.as_str(),
+                failure_reason: "",
+            },
+        )
+        .ok();
+    }
+
+    pub fn mark_page_skipped(
+        &self,
+        key: &str,
+        url_str: &str,
+        failure_kind: ErrorKind,
+        failure_reason: &str,
+    ) {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "INSERT INTO pages(key,url,status) VALUES(?1,?2,'skipped') \
+             ON CONFLICT(key) DO UPDATE SET url=excluded.url, status='skipped'",
+            rusqlite::params![key, url_str],
+        )
+        .ok();
+        let ctx = page_context(&db, key);
+        upsert_manifest(
+            &db,
+            ManifestUpdate {
+                kind: "page",
+                key,
+                url: url_str,
+                final_url: "",
+                local_path: "",
+                status: "skipped",
+                referer: &ctx.referer,
+                discovery_source: &ctx.discovery_source,
+                depth: Some(ctx.depth),
+                attempts: None,
+                content_type: "",
+                content_length: None,
+                content_hash: "",
+                etag: "",
+                last_modified: "",
+                http_status: None,
+                render_backend: "",
+                failure_kind: failure_kind.as_str(),
+                failure_reason,
+            },
+        )
+        .ok();
+    }
+
+    /// Returns failed page entries eligible for retry, incrementing their
+    /// attempt counters. Entries that have reached max_attempts (when > 0)
+    /// are deleted permanently and logged.
+    ///
+    /// Retriable entries are changed to status 'retry' (not deleted) so the
+    /// attempts counter persists across resume cycles. `offer()` re-activates
+    /// 'retry' rows when the caller re-enqueues.
+    pub fn failed_entries(&self) -> Vec<(String, String)> {
+        let db = self.db.lock().unwrap();
+
+        // Permanently delete exhausted entries.
+        if self.max_attempts > 0 {
+            let exhausted: usize = db
+                .query_row(
+                    "SELECT COUNT(*) FROM pages WHERE status='failed' AND attempts >= ?1",
+                    [self.max_attempts],
+                    |row| row.get::<_, i64>(0).map(|count| count as usize),
+                )
+                .unwrap_or(0);
+            if exhausted > 0 {
+                tracing::info!(
+                    "session safety net: {exhausted} page(s) exhausted after {} failure(s)",
+                    self.max_attempts,
+                );
+            }
+            db.execute(
+                "DELETE FROM pages WHERE status='failed' AND attempts >= ?1",
+                [self.max_attempts],
+            )
+            .ok();
+        }
+
+        // Collect retriable entries, increment attempts, and tag for retry.
+        let mut stmt = db
+            .prepare_cached("SELECT key, url FROM pages WHERE status='failed'")
+            .unwrap();
+        let result: Vec<(String, String)> = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .unwrap()
+            .filter_map(|r| r.ok())
+            .collect();
+
+        // Change status to 'retry' so offer() knows these were explicitly
+        // cleared for re-enqueue. This also bumps the attempt counter.
+        db.execute(
+            "UPDATE pages SET status='retry', attempts = attempts + 1 WHERE status='failed'",
+            [],
+        )
+        .ok();
+
+        result
+    }
+
+    pub fn is_visited(&self, key: &str) -> bool {
+        let db = self.db.lock().unwrap();
+        db.query_row(
+            "SELECT 1 FROM pages WHERE key=?1 AND status IN ('visited','not_found','skipped')",
+            [key],
+            |_| Ok(()),
+        )
+        .is_ok()
+    }
+
+    pub fn asset_is_done(&self, key: &str) -> bool {
+        let db = self.db.lock().unwrap();
+        db.query_row(
+            "SELECT 1 FROM assets WHERE key=?1 AND status='done'",
+            [key],
+            |_| Ok(()),
+        )
+        .is_ok()
+    }
+
+    pub fn visited_count(&self) -> usize {
+        let db = self.db.lock().unwrap();
+        db.query_row(
+            "SELECT COUNT(*) FROM pages WHERE status='visited'",
+            [],
+            |row| row.get::<_, i64>(0).map(|count| count as usize),
+        )
+        .unwrap_or(0)
+    }
+
+    pub fn offer_asset(&self, key: &str, referer: &str) -> bool {
+        self.offer_asset_url(key, key, referer, "")
+    }
+
+    pub fn offer_asset_url(
+        &self,
+        key: &str,
+        url_str: &str,
+        referer: &str,
+        discovery_source: &str,
+    ) -> bool {
+        let db = self.db.lock().unwrap();
+        // Re-activate a 'retry' row left behind by asset_failed_entries().
+        let reactivated = db
+            .execute(
+                "UPDATE assets SET status='seen', url=?2, referer=?3, discovery_source=?4 WHERE key=?1 AND status='retry'",
+                rusqlite::params![key, url_str, referer, discovery_source],
+            )
+            .unwrap_or(0);
+        if reactivated > 0 {
+            return true;
+        }
+        let exists: bool = db
+            .query_row("SELECT 1 FROM assets WHERE key=?1", [key], |_| Ok(()))
+            .is_ok();
+        if exists {
+            return false;
+        }
+        db.execute(
+            "INSERT INTO assets(key,url,referer,discovery_source,status,attempts) VALUES(?1,?2,?3,?4,'seen',0)",
+            rusqlite::params![key, url_str, referer, discovery_source],
+        )
+        .ok();
+        true
+    }
+
+    pub fn mark_asset_done(&self, key: &str) {
+        self.mark_asset_done_meta(
+            key,
+            ResourceMeta {
+                local_path: "",
+                content_type: "",
+                content_length: None,
+                content_hash: "",
+                etag: None,
+                last_modified: None,
+            },
+        );
+    }
+
+    pub fn mark_asset_done_meta(&self, key: &str, meta: ResourceMeta) {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "INSERT INTO assets(key,url,referer,status,local_path,content_type,content_length,etag,last_modified) \
+             VALUES(?1,'','','done',?2,?3,?4,?5,?6) \
+             ON CONFLICT(key) DO UPDATE SET status='done', local_path=excluded.local_path, \
+             content_type=excluded.content_type, content_length=excluded.content_length, \
+             etag=excluded.etag, last_modified=excluded.last_modified",
+            rusqlite::params![
+                key,
+                meta.local_path,
+                meta.content_type,
+                meta.content_length.map(|n| n as i64),
+                meta.etag.unwrap_or(""),
+                meta.last_modified.unwrap_or("")
+            ],
+        )
+        .ok();
+        let ctx = asset_context(&db, key);
+        upsert_manifest(
+            &db,
+            ManifestUpdate {
+                kind: "asset",
+                key,
+                url: &ctx.url,
+                final_url: &ctx.url,
+                local_path: meta.local_path,
+                status: "done",
+                referer: &ctx.referer,
+                discovery_source: &ctx.discovery_source,
+                depth: None,
+                attempts: None,
+                content_type: meta.content_type,
+                content_length: meta.content_length,
+                content_hash: meta.content_hash,
+                etag: meta.etag.unwrap_or(""),
+                last_modified: meta.last_modified.unwrap_or(""),
+                http_status: Some(200),
+                render_backend: "",
+                failure_kind: "",
+                failure_reason: "",
+            },
+        )
+        .ok();
+    }
+
+    pub fn mark_asset_skipped(&self, key: &str, failure_kind: ErrorKind, reason: &str) {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "INSERT INTO assets(key,url,referer,status) VALUES(?1,'','','done') \
+             ON CONFLICT(key) DO UPDATE SET status='done'",
+            [key],
+        )
+        .ok();
+        let ctx = asset_context(&db, key);
+        upsert_manifest(
+            &db,
+            ManifestUpdate {
+                kind: "asset",
+                key,
+                url: &ctx.url,
+                final_url: "",
+                local_path: "",
+                status: "skipped",
+                referer: &ctx.referer,
+                discovery_source: &ctx.discovery_source,
+                depth: None,
+                attempts: None,
+                content_type: "",
+                content_length: None,
+                content_hash: "",
+                etag: "",
+                last_modified: "",
+                http_status: None,
+                render_backend: "",
+                failure_kind: failure_kind.as_str(),
+                failure_reason: reason,
+            },
+        )
+        .ok();
+    }
+
+    pub fn mark_asset_failed(&self, key: &str, referer: &str) {
+        self.mark_asset_failed_reason(key, referer, ErrorKind::AssetNetwork, "", None);
+    }
+
+    pub fn mark_asset_failed_reason(
+        &self,
+        key: &str,
+        referer: &str,
+        failure_kind: ErrorKind,
+        failure_reason: &str,
+        http_status: Option<u16>,
+    ) {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "INSERT INTO assets(key,referer,status,attempts) VALUES(?1,?2,'failed',1) \
+             ON CONFLICT(key) DO UPDATE SET referer=excluded.referer, status='failed', \
+             attempts = attempts + 1",
+            rusqlite::params![key, referer],
+        )
+        .ok();
+        let ctx = asset_context(&db, key);
+        upsert_manifest(
+            &db,
+            ManifestUpdate {
+                kind: "asset",
+                key,
+                url: &ctx.url,
+                final_url: "",
+                local_path: "",
+                status: "failed",
+                referer,
+                discovery_source: &ctx.discovery_source,
+                depth: None,
+                attempts: None,
+                content_type: "",
+                content_length: None,
+                content_hash: "",
+                etag: "",
+                last_modified: "",
+                http_status: http_status.map(i64::from),
+                render_backend: "",
+                failure_kind: failure_kind.as_str(),
+                failure_reason,
+            },
+        )
+        .ok();
+    }
+
+    /// Clear a failed asset row so it can be re-offered via `offer_asset`.
+    /// Returns true if a failed row was cleared.
+    pub fn retry_asset(&self, key: &str) -> bool {
+        let db = self.db.lock().unwrap();
+        db.execute("DELETE FROM assets WHERE key=?1 AND status='failed'", [key])
+            .map(|n| n > 0)
+            .unwrap_or(false)
+    }
+
+    /// Returns failed asset entries eligible for retry, incrementing their
+    /// attempt counters. Follows the same pattern as failed_entries().
+    pub fn asset_failed_entries(&self) -> Vec<(String, String)> {
+        let db = self.db.lock().unwrap();
+
+        // Permanently delete exhausted entries.
+        if self.max_attempts > 0 {
+            let exhausted: usize = db
+                .query_row(
+                    "SELECT COUNT(*) FROM assets WHERE status='failed' AND attempts >= ?1",
+                    [self.max_attempts],
+                    |row| row.get::<_, i64>(0).map(|count| count as usize),
+                )
+                .unwrap_or(0);
+            if exhausted > 0 {
+                tracing::info!(
+                    "session safety net: {exhausted} asset(s) exhausted after {} failure(s)",
+                    self.max_attempts,
+                );
+            }
+            db.execute(
+                "DELETE FROM assets WHERE status='failed' AND attempts >= ?1",
+                [self.max_attempts],
+            )
+            .ok();
+        }
+
+        // Collect retriable entries, increment attempts, and tag for retry.
+        let mut stmt = db
+            .prepare_cached("SELECT key, referer FROM assets WHERE status='failed'")
+            .unwrap();
+        let result: Vec<(String, String)> = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .unwrap()
+            .filter_map(|r| r.ok())
+            .collect();
+
+        // Change status to 'retry' so offer_asset() knows these were
+        // explicitly cleared for re-enqueue.
+        db.execute(
+            "UPDATE assets SET status='retry', attempts = attempts + 1 WHERE status='failed'",
+            [],
+        )
+        .ok();
+
+        result
+    }
+
+    /// Opens a file-backed database, replacing the in-memory one.
+    /// Returns prior state so the caller can re-enqueue pending work.
+    pub fn open(&self, path: &Path) -> Result<LoadResult, String> {
+        let state_found = path.exists();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("mkdir state dir: {e}"))?;
+        }
+        if !state_found {
+            let _ = std::fs::remove_file(path.with_extension("db-wal"));
+            let _ = std::fs::remove_file(path.with_extension("db-shm"));
+        }
+
+        let mut conn = Connection::open(path).map_err(|e| format!("open db: {e}"))?;
+        if state_found {
+            let version: i64 = conn
+                .query_row("PRAGMA user_version;", [], |row| row.get(0))
+                .unwrap_or(0);
+            match version {
+                SCHEMA_VERSION => {}
+                1 => {
+                    migrate_v1_to_v3(&conn).map_err(|e| format!("migrate schema v1 to v3: {e}"))?;
+                    migrate_v3_to_v4(&conn).map_err(|e| format!("migrate schema v3 to v4: {e}"))?;
+                    migrate_v4_to_v5(&conn).map_err(|e| format!("migrate schema v4 to v5: {e}"))?;
+                    migrate_v5_to_v6(&conn).map_err(|e| format!("migrate schema v5 to v6: {e}"))?;
+                    migrate_v6_to_v7(&conn).map_err(|e| format!("migrate schema v6 to v7: {e}"))?;
+                    migrate_v7_to_v8(&conn).map_err(|e| format!("migrate schema v7 to v8: {e}"))?;
+                }
+                2 => {
+                    migrate_v2_to_v3(&conn).map_err(|e| format!("migrate schema v2 to v3: {e}"))?;
+                    migrate_v3_to_v4(&conn).map_err(|e| format!("migrate schema v3 to v4: {e}"))?;
+                    migrate_v4_to_v5(&conn).map_err(|e| format!("migrate schema v4 to v5: {e}"))?;
+                    migrate_v5_to_v6(&conn).map_err(|e| format!("migrate schema v5 to v6: {e}"))?;
+                    migrate_v6_to_v7(&conn).map_err(|e| format!("migrate schema v6 to v7: {e}"))?;
+                    migrate_v7_to_v8(&conn).map_err(|e| format!("migrate schema v7 to v8: {e}"))?;
+                }
+                3 => {
+                    migrate_v3_to_v4(&conn).map_err(|e| format!("migrate schema v3 to v4: {e}"))?;
+                    migrate_v4_to_v5(&conn).map_err(|e| format!("migrate schema v4 to v5: {e}"))?;
+                    migrate_v5_to_v6(&conn).map_err(|e| format!("migrate schema v5 to v6: {e}"))?;
+                    migrate_v6_to_v7(&conn).map_err(|e| format!("migrate schema v6 to v7: {e}"))?;
+                    migrate_v7_to_v8(&conn).map_err(|e| format!("migrate schema v7 to v8: {e}"))?;
+                }
+                4 => {
+                    migrate_v4_to_v5(&conn).map_err(|e| format!("migrate schema v4 to v5: {e}"))?;
+                    migrate_v5_to_v6(&conn).map_err(|e| format!("migrate schema v5 to v6: {e}"))?;
+                    migrate_v6_to_v7(&conn).map_err(|e| format!("migrate schema v6 to v7: {e}"))?;
+                    migrate_v7_to_v8(&conn).map_err(|e| format!("migrate schema v7 to v8: {e}"))?;
+                }
+                5 => {
+                    migrate_v5_to_v6(&conn).map_err(|e| format!("migrate schema v5 to v6: {e}"))?;
+                    migrate_v6_to_v7(&conn).map_err(|e| format!("migrate schema v6 to v7: {e}"))?;
+                    migrate_v7_to_v8(&conn).map_err(|e| format!("migrate schema v7 to v8: {e}"))?;
+                }
+                6 => {
+                    migrate_v6_to_v7(&conn).map_err(|e| format!("migrate schema v6 to v7: {e}"))?;
+                    migrate_v7_to_v8(&conn).map_err(|e| format!("migrate schema v7 to v8: {e}"))?
+                }
+                7 => migrate_v7_to_v8(&conn).map_err(|e| format!("migrate schema v7 to v8: {e}"))?,
+                _ => {
+                    drop(conn);
+                    std::fs::remove_file(path).map_err(|e| format!("remove old state db: {e}"))?;
+                    let _ = std::fs::remove_file(path.with_extension("db-wal"));
+                    let _ = std::fs::remove_file(path.with_extension("db-shm"));
+                    conn = Connection::open(path).map_err(|e| format!("recreate db: {e}"))?;
+                }
+            }
+        }
+        init_schema(&conn).map_err(|e| format!("init schema: {e}"))?;
+
+        let visited_count: usize = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pages WHERE status='visited'",
+                [],
+                |row| row.get::<_, i64>(0).map(|count| count as usize),
+            )
+            .unwrap_or(0);
+
+        let unseen = {
+            let mut stmt = conn
+                .prepare("SELECT key, depth, referer FROM pages WHERE status='seen'")
+                .map_err(|e| format!("query unseen: {e}"))?;
+            let keys: Vec<PageResumeEntry> = stmt
+                .query_map([], |row| {
+                    Ok(PageResumeEntry {
+                        url: row.get::<_, String>(0)?,
+                        depth: row.get::<_, i64>(1).unwrap_or(0).max(0) as usize,
+                        referer: row.get::<_, String>(2).unwrap_or_default(),
+                    })
+                })
+                .map_err(|e| format!("read unseen: {e}"))?
+                .filter_map(|r| r.ok())
+                .collect();
+            keys
+        };
+
+        let assets_unseen = {
+            let mut stmt = conn
+                .prepare("SELECT key, referer FROM assets WHERE status='seen'")
+                .map_err(|e| format!("query assets unseen: {e}"))?;
+            let entries: Vec<AssetResumeEntry> = stmt
+                .query_map([], |row| {
+                    Ok(AssetResumeEntry {
+                        url: row.get::<_, String>(0)?,
+                        referer: row.get::<_, String>(1)?,
+                    })
+                })
+                .map_err(|e| format!("read assets unseen: {e}"))?
+                .filter_map(|r| r.ok())
+                .collect();
+            entries
+        };
+
+        {
+            let tx = conn
+                .transaction()
+                .map_err(|e| format!("start resume cleanup: {e}"))?;
+            tx.execute("DELETE FROM pages WHERE status='seen'", [])
+                .map_err(|e| format!("clear unseen: {e}"))?;
+            tx.execute("DELETE FROM assets WHERE status='seen'", [])
+                .map_err(|e| format!("clear assets unseen: {e}"))?;
+            tx.commit()
+                .map_err(|e| format!("finish resume cleanup: {e}"))?;
+        }
+
+        let mut db = self.db.lock().unwrap();
+        *db = conn;
+
+        Ok(LoadResult {
+            state_found,
+            visited_count,
+            unseen,
+            assets_unseen,
+        })
+    }
+
+    /// Open an existing state database for evidence-only operations such as
+    /// offline verification. Unlike `open`, this never drains scheduler rows
+    /// or reconstructs resume work, so it is safe to run against a completed
+    /// or paused mirror without changing crawl state.
+    pub fn open_for_audit(&self, path: &Path) -> Result<(), String> {
+        if !path.is_file() {
+            return Err(format!(
+                "state database does not exist at {}",
+                path.display()
+            ));
+        }
+        let conn = Connection::open(path).map_err(|error| format!("open state db: {error}"))?;
+        let version: i64 = conn
+            .query_row("PRAGMA user_version;", [], |row| row.get(0))
+            .map_err(|error| format!("read state schema version: {error}"))?;
+        match version {
+            SCHEMA_VERSION => {}
+            1 => {
+                migrate_v1_to_v3(&conn)
+                    .map_err(|error| format!("migrate schema v1 to v3: {error}"))?;
+                migrate_v3_to_v4(&conn)
+                    .map_err(|error| format!("migrate schema v3 to v4: {error}"))?;
+                migrate_v4_to_v5(&conn)
+                    .map_err(|error| format!("migrate schema v4 to v5: {error}"))?;
+                migrate_v5_to_v6(&conn)
+                    .map_err(|error| format!("migrate schema v5 to v6: {error}"))?;
+                migrate_v6_to_v7(&conn)
+                    .map_err(|error| format!("migrate schema v6 to v7: {error}"))?;
+                migrate_v7_to_v8(&conn)
+                    .map_err(|error| format!("migrate schema v7 to v8: {error}"))?;
+            }
+            2 => {
+                migrate_v2_to_v3(&conn)
+                    .map_err(|error| format!("migrate schema v2 to v3: {error}"))?;
+                migrate_v3_to_v4(&conn)
+                    .map_err(|error| format!("migrate schema v3 to v4: {error}"))?;
+                migrate_v4_to_v5(&conn)
+                    .map_err(|error| format!("migrate schema v4 to v5: {error}"))?;
+                migrate_v5_to_v6(&conn)
+                    .map_err(|error| format!("migrate schema v5 to v6: {error}"))?;
+                migrate_v6_to_v7(&conn)
+                    .map_err(|error| format!("migrate schema v6 to v7: {error}"))?;
+                migrate_v7_to_v8(&conn)
+                    .map_err(|error| format!("migrate schema v7 to v8: {error}"))?;
+            }
+            3 => {
+                migrate_v3_to_v4(&conn)
+                    .map_err(|error| format!("migrate schema v3 to v4: {error}"))?;
+                migrate_v4_to_v5(&conn)
+                    .map_err(|error| format!("migrate schema v4 to v5: {error}"))?;
+                migrate_v5_to_v6(&conn)
+                    .map_err(|error| format!("migrate schema v5 to v6: {error}"))?;
+                migrate_v6_to_v7(&conn)
+                    .map_err(|error| format!("migrate schema v6 to v7: {error}"))?;
+                migrate_v7_to_v8(&conn)
+                    .map_err(|error| format!("migrate schema v7 to v8: {error}"))?;
+            }
+            4 => {
+                migrate_v4_to_v5(&conn)
+                    .map_err(|error| format!("migrate schema v4 to v5: {error}"))?;
+                migrate_v5_to_v6(&conn)
+                    .map_err(|error| format!("migrate schema v5 to v6: {error}"))?;
+                migrate_v6_to_v7(&conn)
+                    .map_err(|error| format!("migrate schema v6 to v7: {error}"))?;
+                migrate_v7_to_v8(&conn)
+                    .map_err(|error| format!("migrate schema v7 to v8: {error}"))?;
+            }
+            5 => {
+                migrate_v5_to_v6(&conn)
+                    .map_err(|error| format!("migrate schema v5 to v6: {error}"))?;
+                migrate_v6_to_v7(&conn)
+                    .map_err(|error| format!("migrate schema v6 to v7: {error}"))?;
+                migrate_v7_to_v8(&conn)
+                    .map_err(|error| format!("migrate schema v7 to v8: {error}"))?;
+            }
+            6 => {
+                migrate_v6_to_v7(&conn)
+                    .map_err(|error| format!("migrate schema v6 to v7: {error}"))?;
+                migrate_v7_to_v8(&conn)
+                    .map_err(|error| format!("migrate schema v7 to v8: {error}"))?
+            }
+            7 => migrate_v7_to_v8(&conn)
+                .map_err(|error| format!("migrate schema v7 to v8: {error}"))?,
+            _ => return Err(format!("unsupported state schema version {version}")),
+        }
+        init_schema(&conn).map_err(|error| format!("init state schema: {error}"))?;
+        *self.db.lock().unwrap() = conn;
+        Ok(())
+    }
+
+    /// Runs a WAL checkpoint to bound the WAL file size.
+    /// Data is already persisted by SQLite on every write.
+    pub fn save(&self, _path: &Path) -> Result<(), String> {
+        let db = self.db.lock().unwrap();
+        db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .map_err(|e| format!("checkpoint: {e}"))
+    }
+
+    pub fn store_meta(&self, key: &str, value: &str) -> Result<(), String> {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES(?1, ?2)",
+            rusqlite::params![key, value],
+        )
+        .map_err(|e| format!("store meta {key}: {e}"))?;
+        Ok(())
+    }
+
+    pub fn load_meta(&self, key: &str) -> Result<Option<String>, String> {
+        let db = self.db.lock().unwrap();
+        let result = db
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                rusqlite::params![key],
+                |row| row.get::<_, String>(0),
+            )
+            .ok();
+        Ok(result)
+    }
+}
+
+fn init_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA busy_timeout = 5000;
+         PRAGMA user_version = 8;
+         CREATE TABLE IF NOT EXISTS pages (
+             key      TEXT PRIMARY KEY,
+             url      TEXT NOT NULL DEFAULT '',
+             status   TEXT NOT NULL CHECK (status IN ('seen','visited','failed','not_found','skipped','retry')),
+             attempts INTEGER NOT NULL DEFAULT 0,
+             depth    INTEGER NOT NULL DEFAULT 0,
+             referer  TEXT NOT NULL DEFAULT '',
+             discovery_source TEXT NOT NULL DEFAULT '',
+             local_path TEXT NOT NULL DEFAULT '',
+             final_url TEXT NOT NULL DEFAULT '',
+             content_type TEXT NOT NULL DEFAULT '',
+             content_length INTEGER,
+             etag TEXT NOT NULL DEFAULT '',
+             last_modified TEXT NOT NULL DEFAULT ''
+         );
+         CREATE TABLE IF NOT EXISTS assets (
+             key      TEXT PRIMARY KEY,
+             url      TEXT NOT NULL DEFAULT '',
+             referer  TEXT NOT NULL DEFAULT '',
+             discovery_source TEXT NOT NULL DEFAULT '',
+             status   TEXT NOT NULL CHECK (status IN ('seen','done','failed','retry')),
+             attempts INTEGER NOT NULL DEFAULT 0,
+             local_path TEXT NOT NULL DEFAULT '',
+             content_type TEXT NOT NULL DEFAULT '',
+             content_length INTEGER,
+             etag TEXT NOT NULL DEFAULT '',
+             last_modified TEXT NOT NULL DEFAULT ''
+         );
+         CREATE TABLE IF NOT EXISTS capture_manifest (
+             kind TEXT NOT NULL CHECK (kind IN ('page','asset')),
+             key TEXT NOT NULL,
+             url TEXT NOT NULL DEFAULT '',
+             final_url TEXT NOT NULL DEFAULT '',
+             local_path TEXT NOT NULL DEFAULT '',
+             status TEXT NOT NULL,
+             referer TEXT NOT NULL DEFAULT '',
+             discovery_source TEXT NOT NULL DEFAULT '',
+             depth INTEGER,
+             attempts INTEGER NOT NULL DEFAULT 0,
+             content_type TEXT NOT NULL DEFAULT '',
+             content_length INTEGER,
+             content_hash TEXT NOT NULL DEFAULT '',
+             etag TEXT NOT NULL DEFAULT '',
+             last_modified TEXT NOT NULL DEFAULT '',
+             http_status INTEGER,
+             render_backend TEXT NOT NULL DEFAULT '',
+             failure_kind TEXT NOT NULL DEFAULT '',
+             failure_reason TEXT NOT NULL DEFAULT '',
+             readiness_termination TEXT NOT NULL DEFAULT '',
+             readiness_json TEXT NOT NULL DEFAULT '',
+             latest_attempt_id INTEGER,
+             fetched_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+             updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+             link_set_hash TEXT NOT NULL DEFAULT '',
+             PRIMARY KEY(kind, key)
+         );
+         CREATE INDEX IF NOT EXISTS capture_manifest_status_idx
+             ON capture_manifest(status, kind);
+         CREATE INDEX IF NOT EXISTS capture_manifest_local_path_idx
+             ON capture_manifest(local_path);
+          CREATE INDEX IF NOT EXISTS capture_manifest_referer_idx
+              ON capture_manifest(referer);
+         CREATE TABLE IF NOT EXISTS meta (
+              key TEXT PRIMARY KEY,
+              value TEXT NOT NULL
+          );
+         CREATE TABLE IF NOT EXISTS crawl_runs (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+              finished_at TEXT,
+              status TEXT NOT NULL DEFAULT 'running'
+                  CHECK (status IN ('running','completed','interrupted')),
+              mode TEXT NOT NULL DEFAULT 'crawl',
+              max_attempts INTEGER NOT NULL DEFAULT 0,
+              pages INTEGER NOT NULL DEFAULT 0,
+              assets INTEGER NOT NULL DEFAULT 0,
+             page_errors INTEGER NOT NULL DEFAULT 0,
+             asset_errors INTEGER NOT NULL DEFAULT 0,
+              skipped INTEGER NOT NULL DEFAULT 0,
+              package_version TEXT NOT NULL DEFAULT '',
+              config_hash TEXT NOT NULL DEFAULT '',
+              config_snapshot TEXT NOT NULL DEFAULT '',
+              seed_origin TEXT NOT NULL DEFAULT '',
+              termination_reason TEXT NOT NULL DEFAULT ''
+          );
+          CREATE INDEX IF NOT EXISTS crawl_runs_started_idx ON crawl_runs(started_at);",
+     )?;
+    let _ = conn.execute(
+        "ALTER TABLE capture_manifest ADD COLUMN readiness_termination TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE capture_manifest ADD COLUMN readiness_json TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+    create_v2_evidence_schema(conn)?;
+    Ok(())
+}
+
+fn bounded_evidence_text(value: &str, limit: usize) -> String {
+    if value.len() <= limit {
+        return value.to_owned();
+    }
+    let mut end = limit;
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…[truncated]", &value[..end])
+}
+
+/// Creates the append-only evidence surfaces introduced with schema v2. The
+/// config snapshot is deliberately a nonsecret canonical representation: this
+/// schema has no credential, cookie-value, or request-header payload columns.
+fn create_v2_evidence_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.execute_batch(
+         "CREATE TABLE IF NOT EXISTS browser_sessions (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             run_id INTEGER,
+             verification_run_id INTEGER,
+             generation INTEGER NOT NULL,
+             product TEXT NOT NULL DEFAULT '',
+             revision TEXT NOT NULL DEFAULT '',
+             protocol_version TEXT NOT NULL DEFAULT '',
+             user_agent TEXT NOT NULL DEFAULT '',
+             js_version TEXT NOT NULL DEFAULT '',
+             headless INTEGER NOT NULL DEFAULT 0,
+             viewport_width INTEGER NOT NULL DEFAULT 0,
+             viewport_height INTEGER NOT NULL DEFAULT 0,
+             locale TEXT NOT NULL DEFAULT '',
+             timezone TEXT NOT NULL DEFAULT '',
+             launch_policy_hash TEXT NOT NULL DEFAULT '',
+             capture_build_hash TEXT NOT NULL DEFAULT '',
+             created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+             CHECK ((run_id IS NOT NULL AND verification_run_id IS NULL)
+                    OR (run_id IS NULL AND verification_run_id IS NOT NULL)),
+             UNIQUE(run_id, generation),
+             UNIQUE(verification_run_id, generation)
+         );
+         CREATE TABLE IF NOT EXISTS browser_extensions (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             browser_session_id INTEGER NOT NULL,
+             extension_key TEXT NOT NULL,
+             manifest_version INTEGER NOT NULL DEFAULT 0,
+             name TEXT NOT NULL DEFAULT '',
+             version TEXT NOT NULL DEFAULT '',
+             content_hash TEXT NOT NULL DEFAULT '',
+             enabled INTEGER NOT NULL DEFAULT 1,
+             UNIQUE(browser_session_id, extension_key)
+         );
+         CREATE TABLE IF NOT EXISTS browser_observed_extension_ids (
+             browser_session_id INTEGER NOT NULL,
+             extension_id TEXT NOT NULL,
+             UNIQUE(browser_session_id, extension_id)
+         );
+         CREATE TABLE IF NOT EXISTS browser_capture_components (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             browser_session_id INTEGER NOT NULL,
+             component_name TEXT NOT NULL,
+             component_version TEXT NOT NULL DEFAULT '',
+             component_hash TEXT NOT NULL DEFAULT '',
+             UNIQUE(browser_session_id, component_name)
+         );
+         CREATE TABLE IF NOT EXISTS capture_attempts (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             run_id INTEGER NOT NULL,
+             kind TEXT NOT NULL CHECK (kind IN ('page','asset')),
+             key TEXT NOT NULL,
+             url TEXT NOT NULL DEFAULT '',
+             attempt_index INTEGER NOT NULL,
+             started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+             finished_at TEXT,
+             browser_session_id INTEGER,
+             capture_policy_hash TEXT NOT NULL DEFAULT '',
+             site_policy_hash TEXT NOT NULL DEFAULT '',
+             policy_contributors_json TEXT NOT NULL DEFAULT '',
+             outcome TEXT NOT NULL DEFAULT '',
+             final_url TEXT NOT NULL DEFAULT '',
+             http_status INTEGER,
+             content_type TEXT NOT NULL DEFAULT '',
+             content_length INTEGER,
+             content_hash TEXT NOT NULL DEFAULT '',
+             failure_kind TEXT NOT NULL DEFAULT '',
+             failure_reason TEXT NOT NULL DEFAULT '',
+             readiness_termination TEXT NOT NULL DEFAULT '',
+             readiness_json TEXT NOT NULL DEFAULT '',
+             stage_timings_json TEXT NOT NULL DEFAULT '',
+             hook_results_json TEXT NOT NULL DEFAULT '',
+             fingerprint_json TEXT NOT NULL DEFAULT '',
+             network_observations_truncated INTEGER NOT NULL DEFAULT 0,
+             classifier_id TEXT NOT NULL DEFAULT '',
+             classification_decision TEXT NOT NULL DEFAULT '',
+             UNIQUE(run_id, kind, key, attempt_index)
+         );
+         CREATE INDEX IF NOT EXISTS capture_attempts_current_idx
+             ON capture_attempts(run_id, kind, key, attempt_index);
+         CREATE TABLE IF NOT EXISTS capture_attempt_resources (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             capture_attempt_id INTEGER NOT NULL,
+             resource_url TEXT NOT NULL,
+             canonical_key TEXT NOT NULL DEFAULT '',
+             resource_kind TEXT NOT NULL DEFAULT '',
+             outcome TEXT NOT NULL DEFAULT '',
+             http_status INTEGER,
+             content_type TEXT NOT NULL DEFAULT '',
+             content_length INTEGER,
+             content_hash TEXT NOT NULL DEFAULT '',
+             local_path TEXT NOT NULL DEFAULT '',
+             failed INTEGER NOT NULL DEFAULT 0,
+             failure_reason TEXT NOT NULL DEFAULT '',
+             from_cache INTEGER NOT NULL DEFAULT 0,
+             body_collected INTEGER NOT NULL DEFAULT 0,
+             UNIQUE(capture_attempt_id, resource_url, resource_kind)
+         );
+         CREATE TABLE IF NOT EXISTS discovery_events (
+             run_id INTEGER NOT NULL,
+             kind TEXT NOT NULL CHECK (kind IN ('page','asset')),
+             raw_url TEXT NOT NULL,
+             canonical_key TEXT NOT NULL DEFAULT '',
+             source_url TEXT NOT NULL DEFAULT '',
+             discovery_source TEXT NOT NULL DEFAULT '',
+             accepted INTEGER NOT NULL,
+             reason TEXT NOT NULL DEFAULT '',
+             policy_id TEXT NOT NULL DEFAULT '',
+             occurrences INTEGER NOT NULL DEFAULT 1,
+             first_seen_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+             last_seen_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+             PRIMARY KEY(run_id, kind, raw_url, canonical_key, source_url, discovery_source, accepted, reason, policy_id)
+         );
+         CREATE TABLE IF NOT EXISTS platform_detections (
+             run_id INTEGER NOT NULL,
+             page_key TEXT NOT NULL,
+             host TEXT NOT NULL DEFAULT '',
+             platform TEXT NOT NULL,
+             detector_id TEXT NOT NULL,
+             evidence TEXT NOT NULL DEFAULT '',
+             seed_recaptured INTEGER NOT NULL DEFAULT 0,
+             detected_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+             PRIMARY KEY(run_id,page_key,platform,detector_id)
+         );
+         CREATE INDEX IF NOT EXISTS platform_detections_run_idx
+             ON platform_detections(run_id,host);
+         CREATE TABLE IF NOT EXISTS verification_runs (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+             finished_at TEXT,
+             status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running','completed','failed')),
+             browser_session_id INTEGER,
+             verifier_version TEXT NOT NULL DEFAULT '',
+             pages_checked INTEGER NOT NULL DEFAULT 0,
+             pages_passed INTEGER NOT NULL DEFAULT 0,
+             pages_failed INTEGER NOT NULL DEFAULT 0
+         );
+         CREATE TABLE IF NOT EXISTS verification_pages (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             verification_run_id INTEGER NOT NULL,
+             page_key TEXT NOT NULL DEFAULT '',
+             url TEXT NOT NULL DEFAULT '',
+             local_path TEXT NOT NULL DEFAULT '',
+             status TEXT NOT NULL DEFAULT '',
+             failure_kind TEXT NOT NULL DEFAULT '',
+             failure_reason TEXT NOT NULL DEFAULT '',
+             diagnostics_json TEXT NOT NULL DEFAULT '',
+             verified_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+             UNIQUE(verification_run_id, page_key)
+         );
+         CREATE INDEX IF NOT EXISTS verification_pages_status_idx
+             ON verification_pages(verification_run_id, status);",
+    )
+}
+
+fn migrate_v1_to_v3(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.execute_batch(
+        "BEGIN IMMEDIATE;
+         ALTER TABLE crawl_runs ADD COLUMN package_version TEXT NOT NULL DEFAULT '';
+         ALTER TABLE crawl_runs ADD COLUMN config_hash TEXT NOT NULL DEFAULT '';
+         ALTER TABLE crawl_runs ADD COLUMN config_snapshot TEXT NOT NULL DEFAULT '';
+         ALTER TABLE crawl_runs ADD COLUMN seed_origin TEXT NOT NULL DEFAULT '';
+         ALTER TABLE capture_manifest ADD COLUMN latest_attempt_id INTEGER;",
+    )?;
+    create_v2_evidence_schema(conn)?;
+    conn.execute_batch("PRAGMA user_version = 3; COMMIT;")
+}
+
+/// Version 2 was introduced during the evidence work. Its browser-extension
+/// table lacked a content identity and its resource rows did not yet explain
+/// cache/body collection. This is intentionally a small additive migration.
+fn migrate_v2_to_v3(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.execute_batch(
+        "BEGIN IMMEDIATE;
+         ALTER TABLE browser_extensions ADD COLUMN extension_key TEXT NOT NULL DEFAULT '';
+         ALTER TABLE browser_extensions ADD COLUMN manifest_version INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE browser_extensions ADD COLUMN content_hash TEXT NOT NULL DEFAULT '';
+         ALTER TABLE capture_attempt_resources ADD COLUMN failed INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE capture_attempt_resources ADD COLUMN failure_reason TEXT NOT NULL DEFAULT '';
+         ALTER TABLE capture_attempt_resources ADD COLUMN from_cache INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE capture_attempt_resources ADD COLUMN body_collected INTEGER NOT NULL DEFAULT 0;
+         CREATE TABLE IF NOT EXISTS browser_observed_extension_ids (
+             browser_session_id INTEGER NOT NULL,
+             extension_id TEXT NOT NULL,
+             UNIQUE(browser_session_id, extension_id)
+         );
+         UPDATE browser_extensions
+             SET extension_key=CASE WHEN extension_id != '' THEN extension_id ELSE printf('legacy-%d', id) END
+             WHERE extension_key='';
+         CREATE UNIQUE INDEX IF NOT EXISTS browser_extensions_session_key_idx
+             ON browser_extensions(browser_session_id, extension_key);
+         PRAGMA user_version = 3;
+         COMMIT;",
+    )
+}
+
+/// Replay verification has its own Chromium process. Preserve historical
+/// browser-session IDs while allowing that immutable snapshot to be owned by
+/// a verification run instead of a crawl run.
+fn migrate_v3_to_v4(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.execute_batch(
+        "BEGIN IMMEDIATE;
+         ALTER TABLE browser_sessions RENAME TO browser_sessions_v3;
+         CREATE TABLE browser_sessions (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             run_id INTEGER,
+             verification_run_id INTEGER,
+             generation INTEGER NOT NULL,
+             product TEXT NOT NULL DEFAULT '',
+             revision TEXT NOT NULL DEFAULT '',
+             protocol_version TEXT NOT NULL DEFAULT '',
+             user_agent TEXT NOT NULL DEFAULT '',
+             js_version TEXT NOT NULL DEFAULT '',
+             headless INTEGER NOT NULL DEFAULT 0,
+             viewport_width INTEGER NOT NULL DEFAULT 0,
+             viewport_height INTEGER NOT NULL DEFAULT 0,
+             locale TEXT NOT NULL DEFAULT '',
+             timezone TEXT NOT NULL DEFAULT '',
+             launch_policy_hash TEXT NOT NULL DEFAULT '',
+             capture_build_hash TEXT NOT NULL DEFAULT '',
+             created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+             CHECK ((run_id IS NOT NULL AND verification_run_id IS NULL)
+                    OR (run_id IS NULL AND verification_run_id IS NOT NULL)),
+             UNIQUE(run_id, generation),
+             UNIQUE(verification_run_id, generation)
+         );
+         INSERT INTO browser_sessions(
+             id,run_id,generation,product,revision,protocol_version,user_agent,js_version,
+             headless,viewport_width,viewport_height,locale,timezone,launch_policy_hash,
+             capture_build_hash,created_at
+         ) SELECT
+             id,run_id,generation,product,revision,protocol_version,user_agent,js_version,
+             headless,viewport_width,viewport_height,locale,timezone,launch_policy_hash,
+             capture_build_hash,created_at
+           FROM browser_sessions_v3;
+         DROP TABLE browser_sessions_v3;
+         PRAGMA user_version = 4;
+         COMMIT;",
+    )
+}
+
+/// A rendered page is produced by both shadowdriver's execution policy and
+/// grab's resolved policy plane. Persist their identities independently so an
+/// explanation never has to infer the latter from historical CLI flags.
+fn migrate_v4_to_v5(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.execute_batch("BEGIN IMMEDIATE;")?;
+    // v1/v2 upgrades create the current evidence table before reaching this
+    // step, whereas a true v4 database needs both additions. SQLite has no
+    // ADD COLUMN IF NOT EXISTS, so intentionally ignore only its duplicate
+    // column result while retaining the transaction boundary.
+    let _ = conn.execute(
+        "ALTER TABLE capture_attempts ADD COLUMN site_policy_hash TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE capture_attempts ADD COLUMN policy_contributors_json TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+    conn.execute_batch("PRAGMA user_version = 5; COMMIT;")
+}
+
+fn migrate_v5_to_v6(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.execute_batch(
+        "BEGIN IMMEDIATE;
+         CREATE TABLE IF NOT EXISTS platform_detections (
+             run_id INTEGER NOT NULL,
+             page_key TEXT NOT NULL,
+             host TEXT NOT NULL DEFAULT '',
+             platform TEXT NOT NULL,
+             detector_id TEXT NOT NULL,
+             evidence TEXT NOT NULL DEFAULT '',
+             seed_recaptured INTEGER NOT NULL DEFAULT 0,
+             detected_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+             PRIMARY KEY(run_id,page_key,platform,detector_id)
+         );
+         CREATE INDEX IF NOT EXISTS platform_detections_run_idx
+             ON platform_detections(run_id,host);
+         PRAGMA user_version = 6;
+         COMMIT;",
+    )
+}
+
+fn migrate_v6_to_v7(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.execute_batch("BEGIN IMMEDIATE;")?;
+    // Same idempotence rationale as v4→v5: older multi-step upgrades may
+    // already have created the current `capture_attempts` definition.
+    let _ = conn.execute(
+        "ALTER TABLE capture_attempts ADD COLUMN classifier_id TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE capture_attempts ADD COLUMN classification_decision TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+    conn.execute_batch("PRAGMA user_version = 7; COMMIT;")
+}
+
+fn migrate_v7_to_v8(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.execute_batch("BEGIN IMMEDIATE;")?;
+    // Fresh-schema initialization can run while stepping through legacy
+    // upgrades, so this additive column may already exist by the time the
+    // version reaches seven. SQLite lacks ADD COLUMN IF NOT EXISTS.
+    let _ = conn.execute(
+        "ALTER TABLE crawl_runs ADD COLUMN termination_reason TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+    conn.execute_batch("PRAGMA user_version = 8; COMMIT;")
+}
+
+struct PageContext {
+    url: String,
+    depth: i64,
+    referer: String,
+    discovery_source: String,
+}
+
+struct AssetContext {
+    url: String,
+    referer: String,
+    discovery_source: String,
+}
+
+struct ManifestUpdate<'a> {
+    kind: &'a str,
+    key: &'a str,
+    url: &'a str,
+    final_url: &'a str,
+    local_path: &'a str,
+    status: &'a str,
+    referer: &'a str,
+    discovery_source: &'a str,
+    depth: Option<i64>,
+    attempts: Option<i64>,
+    content_type: &'a str,
+    content_length: Option<u64>,
+    content_hash: &'a str,
+    etag: &'a str,
+    last_modified: &'a str,
+    http_status: Option<i64>,
+    render_backend: &'a str,
+    failure_kind: &'a str,
+    failure_reason: &'a str,
+}
+
+fn page_context(db: &Connection, key: &str) -> PageContext {
+    db.query_row(
+        "SELECT url, depth, referer, discovery_source FROM pages WHERE key=?1",
+        [key],
+        |row| {
+            Ok(PageContext {
+                url: row.get(0)?,
+                depth: row.get(1)?,
+                referer: row.get(2)?,
+                discovery_source: row.get(3)?,
+            })
+        },
+    )
+    .unwrap_or_else(|_| PageContext {
+        url: key.to_string(),
+        depth: 0,
+        referer: String::new(),
+        discovery_source: String::new(),
+    })
+}
+
+fn asset_context(db: &Connection, key: &str) -> AssetContext {
+    db.query_row(
+        "SELECT url, referer, discovery_source FROM assets WHERE key=?1",
+        [key],
+        |row| {
+            Ok(AssetContext {
+                url: row.get(0)?,
+                referer: row.get(1)?,
+                discovery_source: row.get(2)?,
+            })
+        },
+    )
+    .unwrap_or_else(|_| AssetContext {
+        url: key.to_string(),
+        referer: String::new(),
+        discovery_source: String::new(),
+    })
+}
+
+fn upsert_manifest(db: &Connection, update: ManifestUpdate<'_>) -> Result<(), rusqlite::Error> {
+    db.execute(
+        "INSERT INTO capture_manifest(
+             kind,key,url,final_url,local_path,status,referer,discovery_source,depth,attempts,
+             content_type,content_length,content_hash,etag,last_modified,http_status,
+             render_backend,failure_kind,failure_reason
+         ) VALUES(
+             ?1,?2,?3,?4,?5,?6,?7,?8,?9,COALESCE(?10,0),?11,?12,?13,?14,?15,?16,?17,?18,?19
+         )
+         ON CONFLICT(kind,key) DO UPDATE SET
+             url=CASE WHEN excluded.url != '' THEN excluded.url ELSE capture_manifest.url END,
+             final_url=CASE WHEN excluded.final_url != '' THEN excluded.final_url ELSE capture_manifest.final_url END,
+             local_path=CASE WHEN excluded.local_path != '' THEN excluded.local_path ELSE capture_manifest.local_path END,
+             status=excluded.status,
+             referer=CASE WHEN excluded.referer != '' THEN excluded.referer ELSE capture_manifest.referer END,
+             discovery_source=CASE WHEN excluded.discovery_source != '' THEN excluded.discovery_source ELSE capture_manifest.discovery_source END,
+             depth=COALESCE(excluded.depth, capture_manifest.depth),
+             attempts=COALESCE(?10, capture_manifest.attempts),
+             content_type=CASE WHEN excluded.content_type != '' THEN excluded.content_type ELSE capture_manifest.content_type END,
+             content_length=COALESCE(excluded.content_length, capture_manifest.content_length),
+             content_hash=CASE WHEN excluded.content_hash != '' THEN excluded.content_hash ELSE capture_manifest.content_hash END,
+             etag=CASE WHEN excluded.etag != '' THEN excluded.etag ELSE capture_manifest.etag END,
+             last_modified=CASE WHEN excluded.last_modified != '' THEN excluded.last_modified ELSE capture_manifest.last_modified END,
+             http_status=COALESCE(excluded.http_status, capture_manifest.http_status),
+             render_backend=CASE WHEN excluded.render_backend != '' THEN excluded.render_backend ELSE capture_manifest.render_backend END,
+             failure_kind=excluded.failure_kind,
+             failure_reason=excluded.failure_reason,
+             fetched_at=CASE WHEN excluded.content_hash != '' THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE capture_manifest.fetched_at END,
+             updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+        rusqlite::params![
+            update.kind,
+            update.key,
+            update.url,
+            update.final_url,
+            update.local_path,
+            update.status,
+            update.referer,
+            update.discovery_source,
+            update.depth,
+            update.attempts,
+            update.content_type,
+            update.content_length.map(|n| n as i64),
+            update.content_hash,
+            update.etag,
+            update.last_modified,
+            update.http_status,
+            update.render_backend,
+            update.failure_kind,
+            update.failure_reason,
+        ],
+    )?;
+    Ok(())
+}
+
+fn json_string_array(values: &[String]) -> String {
+    let mut output = String::from("[");
+    for (index, value) in values.iter().enumerate() {
+        if index != 0 {
+            output.push(',');
+        }
+        output.push('"');
+        for character in value.chars() {
+            match character {
+                '"' => output.push_str("\\\""),
+                '\\' => output.push_str("\\\\"),
+                '\n' => output.push_str("\\n"),
+                '\r' => output.push_str("\\r"),
+                '\t' => output.push_str("\\t"),
+                _ => output.push(character),
+            }
+        }
+        output.push('"');
+    }
+    output.push(']');
+    output
+}
+
+fn json_stylesheet_array(values: &[shadowdriver::StylesheetSnapshot]) -> String {
+    let mut output = String::from("[");
+    for (index, sheet) in values.iter().enumerate() {
+        if index != 0 {
+            output.push(',');
+        }
+        output.push_str("{\"url\":");
+        output.push_str(&json_string_value(&sheet.url));
+        output.push_str(",\"media\":");
+        output.push_str(&json_string_value(&sheet.media));
+        output.push_str(&format!(
+            ",\"disabled\":{},\"readable\":{},\"rule_count\":{},\"order\":{}}}",
+            sheet.disabled, sheet.readable, sheet.rule_count, sheet.order
+        ));
+    }
+    output.push(']');
+    output
+}
+
+fn json_bounds_array(values: &[shadowdriver::HiddenContentBounds]) -> String {
+    let mut output = String::from("[");
+    for (index, bounds) in values.iter().enumerate() {
+        if index != 0 {
+            output.push(',');
+        }
+        output.push_str(&format!(
+            "{{\"selector\":{},\"x\":{},\"y\":{},\"width\":{},\"height\":{}}}",
+            json_string_value(&bounds.selector),
+            bounds.x,
+            bounds.y,
+            bounds.width,
+            bounds.height
+        ));
+    }
+    output.push(']');
+    output
+}
+
+fn json_active_network_array(values: &[shadowdriver::ActiveNetworkSnapshot]) -> String {
+    let mut output = String::from("[");
+    for (index, request) in values.iter().enumerate() {
+        if index != 0 {
+            output.push(',');
+        }
+        output.push_str(&format!(
+            "{{\"session_id\":{},\"target_type\":{},\"frame_id\":{},\"resource_type\":{},\"url\":{}}}",
+            json_string_value(&request.session_id),
+            json_string_value(&request.target_type),
+            json_string_value(&request.frame_id),
+            json_string_value(&request.resource_type),
+            json_string_value(&request.url),
+        ));
+    }
+    output.push(']');
+    output
+}
+
+fn json_string_value(value: &str) -> String {
+    let encoded = json_string_array(&[value.to_string()]);
+    encoded[1..encoded.len() - 1].to_string()
+}
+
+/// Compact readiness evidence shared by immutable attempt rows. The manifest
+/// retains the complete legacy readiness snapshot; attempts need the terminal
+/// decision and the counters that explain a timeout/retry without duplicating
+/// every diagnostic inventory.
+pub fn readiness_evidence_json(readiness: &shadowdriver::ReadinessSnapshot) -> String {
+    format!(
+        "{{\"termination\":{},\"reason\":{},\"dom_mutations\":{},\"pending_network\":{},\"pending_images\":{},\"pending_xhr\":{},\"pending_fonts\":{},\"pending_custom_elements\":{},\"cdp_active_requests\":{},\"cdp_seen_requests\":{},\"stable_frames\":{},\"layout_shifts\":{}}}",
+        json_string_value(&readiness.termination),
+        json_string_value(readiness.termination_reason.as_str()),
+        readiness.dom_mutations,
+        readiness.pending_network,
+        readiness.pending_images,
+        readiness.pending_xhr,
+        readiness.pending_fonts,
+        readiness.pending_custom_elements,
+        readiness.cdp_active_requests,
+        readiness.cdp_seen_requests,
+        readiness.stable_frames,
+        readiness.layout_shifts,
+    )
+}
+
+#[derive(Debug, Default)]
+pub struct LoadResult {
+    pub state_found: bool,
+    pub visited_count: usize,
+    pub unseen: Vec<PageResumeEntry>,
+    pub assets_unseen: Vec<AssetResumeEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageResumeEntry {
+    pub url: String,
+    pub depth: usize,
+    pub referer: String,
+}
+
+pub struct PageOffer {
+    pub key: String,
+    pub url: String,
+    pub depth: usize,
+    pub referer: String,
+    pub discovery_source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssetResumeEntry {
+    pub url: String,
+    pub referer: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    fn tmp_path(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("grab-seen-test-{name}.db"))
+    }
+
+    #[test]
+    fn test_offer_dedups() {
+        let f = Seen::new(0);
+        assert!(f.offer("a"));
+        assert!(!f.offer("a"));
+        assert!(f.offer("b"));
+    }
+
+    #[test]
+    fn test_mark_visited() {
+        let f = Seen::new(0);
+        f.offer("a");
+        f.mark_visited("a");
+        assert!(f.is_visited("a"));
+        assert_eq!(f.visited_count(), 1);
+    }
+
+    #[test]
+    fn test_not_found_is_visited() {
+        let f = Seen::new(0);
+        f.mark_not_found("a", "https://ex.com/a");
+        assert!(f.is_visited("a"));
+        assert!(!f.offer("a"));
+    }
+
+    #[test]
+    fn test_mark_failed_clears_on_visited() {
+        let f = Seen::new(0);
+        f.offer("a");
+        f.mark_failed("a", "https://ex.com/a");
+        assert_eq!(f.failed_entries().len(), 1);
+        f.offer("a");
+        f.mark_visited("a");
+        assert_eq!(f.failed_entries().len(), 0);
+    }
+
+    #[test]
+    fn test_failed_not_reoffered_same_run() {
+        let f = Seen::new(0);
+        f.offer("a");
+        f.mark_failed("a", "https://ex.com/a");
+        assert!(!f.offer("a"));
+    }
+
+    #[test]
+    fn test_failed_reoffered_after_entries_cleared() {
+        let f = Seen::new(0);
+        f.offer("a");
+        f.mark_failed("a", "https://ex.com/a");
+        let _ = f.failed_entries();
+        assert!(f.offer("a"));
+    }
+
+    #[test]
+    fn test_done_asset_is_not_offered_again() {
+        let f = Seen::new(0);
+        assert!(f.offer_asset("https://ex.com/a.png", "https://ex.com/"));
+        f.mark_asset_done("https://ex.com/a.png");
+        assert!(!f.offer_asset("https://ex.com/a.png", "https://ex.com/again"));
+    }
+
+    #[test]
+    fn test_save_load_round_trip() {
+        let p = tmp_path("roundtrip");
+        let _ = std::fs::remove_file(&p);
+
+        let f = Seen::new(0);
+        f.open(&p).unwrap();
+        f.offer("k1");
+        f.mark_visited("k1");
+        f.offer("k2");
+        f.mark_failed("k2", "https://ex.com/fail");
+        f.offer("k3");
+        f.mark_not_found("k4", "https://ex.com/nf");
+        f.offer_asset("https://ex.com/a.png", "https://ex.com/");
+        f.offer_asset("https://ex.com/b.png", "https://ex.com/");
+        f.mark_asset_done("https://ex.com/b.png");
+        f.offer_asset("https://ex.com/c.png", "https://ex.com/");
+        f.mark_asset_failed("https://ex.com/c.png", "https://ex.com/");
+
+        f.save(&p).unwrap();
+
+        let f2 = Seen::new(0);
+        let lr = f2.open(&p).unwrap();
+        assert!(lr.state_found);
+        assert!(f2.is_visited("k1"));
+        assert_eq!(lr.visited_count, 1);
+        assert_eq!(
+            lr.unseen,
+            vec![PageResumeEntry {
+                url: "k3".into(),
+                depth: 0,
+                referer: String::new(),
+            }]
+        );
+        assert!(f2.is_visited("k4"));
+        // k2 is failed — caller must drain failed_entries before re-offering.
+        let failed = f2.failed_entries();
+        assert_eq!(
+            failed
+                .iter()
+                .find(|(k, _)| k == "k2")
+                .map(|(_, v)| v.as_str()),
+            Some("https://ex.com/fail")
+        );
+        assert!(f2.offer("k2"));
+        assert!(f2.offer("k3"));
+
+        assert_eq!(
+            lr.assets_unseen,
+            vec![AssetResumeEntry {
+                url: "https://ex.com/a.png".into(),
+                referer: "https://ex.com/".into(),
+            }]
+        );
+        assert!(f2.offer_asset("https://ex.com/a.png", "https://ex.com/"));
+        assert!(!f2.offer_asset("https://ex.com/b.png", "https://ex.com/"));
+        let af = f2.asset_failed_entries();
+        assert_eq!(
+            af.iter()
+                .find(|(k, _)| k == "https://ex.com/c.png")
+                .map(|(_, v)| v.as_str()),
+            Some("https://ex.com/")
+        );
+        assert!(f2.offer_asset("https://ex.com/c.png", "https://ex.com/"));
+        assert!(f2.failed_entries().is_empty());
+        assert!(f2.asset_failed_entries().is_empty());
+
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn test_visited_count_only_counts_visited() {
+        let f = Seen::new(0);
+        f.offer("a");
+        f.mark_visited("a");
+        f.mark_failed("b", "https://ex.com/b");
+        f.mark_not_found("c", "https://ex.com/c");
+        f.offer("d"); // offered but not yet visited
+        assert_eq!(f.visited_count(), 1);
+    }
+
+    #[test]
+    fn test_visited_blocks_reoffer() {
+        let f = Seen::new(0);
+        f.offer("a");
+        f.mark_visited("a");
+        assert!(f.is_visited("a"));
+        assert!(!f.offer("a"));
+    }
+
+    #[test]
+    fn test_asset_round_trip_through_file() {
+        let p = tmp_path("asset-roundtrip");
+        let _ = std::fs::remove_file(&p);
+
+        let f = Seen::new(0);
+        f.open(&p).unwrap();
+        f.offer_asset("https://ex.com/a.css", "https://ex.com/");
+        f.mark_asset_done("https://ex.com/a.css");
+        f.offer_asset("https://ex.com/b.js", "https://ex.com/");
+        f.mark_asset_failed("https://ex.com/b.js", "https://ex.com/");
+        f.save(&p).unwrap();
+
+        let f2 = Seen::new(0);
+        let lr = f2.open(&p).unwrap();
+        assert!(lr.state_found);
+        // a.css was done — should not be re-offerable
+        assert!(!f2.offer_asset("https://ex.com/a.css", "https://ex.com/again"));
+        // b.js was failed — offerable after draining
+        let af = f2.asset_failed_entries();
+        assert_eq!(af.len(), 1);
+        assert_eq!(af[0].0, "https://ex.com/b.js");
+        assert!(f2.offer_asset("https://ex.com/b.js", "https://ex.com/"));
+
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn finalized_asset_path_persists_for_update_and_resume_reuse() {
+        let p = tmp_path("finalized-asset");
+        let _ = std::fs::remove_file(&p);
+        let f = Seen::new(0);
+        f.open(&p).unwrap();
+        let key = "https://ex.com/photo.jpg";
+        f.offer_asset_url(key, key, "https://ex.com/", "html");
+        f.mark_asset_done_meta(
+            key,
+            ResourceMeta {
+                local_path: "_grab/ex.com/photo.jpg",
+                content_type: "image/jpeg",
+                content_length: Some(100),
+                content_hash: "source",
+                etag: None,
+                last_modified: None,
+            },
+        );
+        f.mark_asset_finalized(
+            key,
+            ResourceMeta {
+                local_path: "_grab/ex.com/photo.webp",
+                content_type: "image/webp",
+                content_length: Some(50),
+                content_hash: "webp",
+                etag: None,
+                last_modified: None,
+            },
+        );
+        assert_eq!(
+            f.asset_local_path(key).as_deref(),
+            Some("_grab/ex.com/photo.webp")
+        );
+        f.save(&p).unwrap();
+
+        let resumed = Seen::new(0);
+        resumed.open(&p).unwrap();
+        assert_eq!(
+            resumed.asset_local_path(key).as_deref(),
+            Some("_grab/ex.com/photo.webp")
+        );
+        let resources = resumed.completed_resources();
+        assert!(resources.iter().any(|resource| {
+            resource.key == key
+                && resource.local_path == "_grab/ex.com/photo.webp"
+                && resource.content_type == "image/webp"
+        }));
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn test_metadata_persisted() {
+        let p = tmp_path("metadata");
+        let _ = std::fs::remove_file(&p);
+
+        let f = Seen::new(0);
+        f.open(&p).unwrap();
+        f.offer_page(
+            "https://ex.com/page",
+            "https://ex.com/page",
+            2,
+            "https://ex.com/",
+            "html",
+        );
+        f.mark_visited_meta(
+            "https://ex.com/page",
+            "https://ex.com/page",
+            ResourceMeta {
+                local_path: "page/index.html",
+                content_type: "text/html",
+                content_length: Some(123),
+                content_hash: "pagehash",
+                etag: Some("\"abc\""),
+                last_modified: Some("Sun, 21 Jun 2026 00:00:00 GMT"),
+            },
+        );
+        f.record_readiness(
+            "https://ex.com/page",
+            &shadowdriver::ReadinessSnapshot {
+                termination: "stable".into(),
+                termination_reason: shadowdriver::ReadinessReason::Stable,
+                stylesheet_count: 2,
+                stylesheet_order: vec!["/base.css".into(), "/page.css".into()],
+                stylesheet_details: vec![shadowdriver::StylesheetSnapshot {
+                    url: "/base.css".into(),
+                    media: "all".into(),
+                    disabled: false,
+                    readable: true,
+                    rule_count: 3,
+                    order: 0,
+                }],
+                ..Default::default()
+            },
+        );
+        f.offer_asset("https://ex.com/img", "https://ex.com/page");
+        f.mark_asset_done_meta(
+            "https://ex.com/img",
+            ResourceMeta {
+                local_path: "_grab/ex.com/img",
+                content_type: "image/png",
+                content_length: Some(456),
+                content_hash: "assethash",
+                etag: None,
+                last_modified: None,
+            },
+        );
+        f.save(&p).unwrap();
+
+        let conn = Connection::open(&p).unwrap();
+        let page: (String, String, i64, String) = conn
+            .query_row(
+                "SELECT local_path, content_type, content_length, etag FROM pages WHERE key=?1",
+                ["https://ex.com/page"],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            page,
+            (
+                "page/index.html".into(),
+                "text/html".into(),
+                123,
+                "\"abc\"".into()
+            )
+        );
+
+        let asset: (String, String, i64) = conn
+            .query_row(
+                "SELECT local_path, content_type, content_length FROM assets WHERE key=?1",
+                ["https://ex.com/img"],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(asset, ("_grab/ex.com/img".into(), "image/png".into(), 456));
+
+        let page_manifest: (String, String, String, i64, String, String, String, String, String) = conn
+            .query_row(
+                "SELECT status, local_path, content_hash, depth, referer, discovery_source, fetched_at, readiness_termination, readiness_json \
+                 FROM capture_manifest WHERE kind='page' AND key=?1",
+                ["https://ex.com/page"],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                        row.get(7)?,
+                        row.get(8)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert!(!page_manifest.6.is_empty());
+        assert_eq!(page_manifest.7, "stable");
+        assert!(
+            page_manifest
+                .8
+                .contains("\"termination_reason\":\"stable\"")
+        );
+        assert!(page_manifest.8.contains("/base.css"));
+        assert!(page_manifest.8.contains("stylesheet_details"));
+        assert!(page_manifest.8.contains("\"rule_count\":3"));
+        assert_eq!(
+            page_manifest.clone(),
+            (
+                "visited".into(),
+                "page/index.html".into(),
+                "pagehash".into(),
+                2,
+                "https://ex.com/".into(),
+                "html".into(),
+                page_manifest.6,
+                page_manifest.7,
+                page_manifest.8,
+            )
+        );
+
+        let asset_manifest: (String, String, String, String) = conn
+            .query_row(
+                "SELECT status, local_path, content_hash, referer \
+                 FROM capture_manifest WHERE kind='asset' AND key=?1",
+                ["https://ex.com/img"],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            asset_manifest,
+            (
+                "done".into(),
+                "_grab/ex.com/img".into(),
+                "assethash".into(),
+                "https://ex.com/page".into(),
+            )
+        );
+
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn test_prepare_update_requeues_html_only() {
+        let f = Seen::new(0);
+        f.offer_page("https://ex.com/", "https://ex.com/", 0, "", "seed");
+        f.mark_visited_meta(
+            "https://ex.com/",
+            "https://ex.com/",
+            ResourceMeta {
+                local_path: "index.html",
+                content_type: "text/html",
+                content_length: Some(10),
+                content_hash: "hash",
+                etag: None,
+                last_modified: None,
+            },
+        );
+        f.set_link_set_hash("https://ex.com/", "links");
+        f.offer_page(
+            "https://ex.com/file.pdf",
+            "https://ex.com/file.pdf",
+            1,
+            "https://ex.com/",
+            "html",
+        );
+        f.mark_visited_meta(
+            "https://ex.com/file.pdf",
+            "https://ex.com/file.pdf",
+            ResourceMeta {
+                local_path: "_grab/file.pdf",
+                content_type: "application/pdf",
+                content_length: Some(10),
+                content_hash: "pdf",
+                etag: None,
+                last_modified: None,
+            },
+        );
+
+        let entries = f.prepare_update();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].url, "https://ex.com/");
+        assert!(!f.is_visited("https://ex.com/"));
+        assert!(f.is_visited("https://ex.com/file.pdf"));
+    }
+
+    #[test]
+    fn test_concurrent_offer_exactly_once() {
+        // N threads each try to offer the same M keys.
+        // Each key must be accepted exactly once.
+        const THREADS: usize = 8;
+        const KEYS: usize = 100;
+
+        let seen = std::sync::Arc::new(Seen::new(0));
+        let accepted = std::sync::Arc::new(Mutex::new(vec![0usize; KEYS]));
+
+        let mut handles = Vec::with_capacity(THREADS);
+        for _ in 0..THREADS {
+            let seen = Arc::clone(&seen);
+            let accepted = Arc::clone(&accepted);
+            handles.push(std::thread::spawn(move || {
+                for i in 0..KEYS {
+                    let key = format!("https://example.com/page{i}");
+                    if seen.offer(&key) {
+                        accepted.lock().unwrap()[i] += 1;
+                    }
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        let accepted = accepted.lock().unwrap();
+        for i in 0..KEYS {
+            assert_eq!(
+                accepted[i], 1,
+                "key page{i} accepted {} times (want 1)",
+                accepted[i],
+            );
+        }
+    }
+
+    #[test]
+    fn test_concurrent_visited_not_reoffered() {
+        // Some threads visit keys, others try to re-offer them.
+        // Visited keys must not be re-accepted.
+        const KEYS: usize = 50;
+
+        let seen = Arc::new(Seen::new(0));
+
+        // First, offer then visit half the keys.
+        for i in 0..KEYS / 2 {
+            let key = format!("https://example.com/page{i}");
+            assert!(seen.offer(&key));
+            seen.mark_visited(&key);
+        }
+
+        // Concurrently: one thread tries to re-offer the visited keys,
+        // another thread offers+visits the remaining keys.
+        let seen_a = Arc::clone(&seen);
+        let reoffers = Arc::new(Mutex::new(0usize));
+        let reoffers_a = Arc::clone(&reoffers);
+
+        let h1 = std::thread::spawn(move || {
+            for i in 0..KEYS / 2 {
+                let key = format!("https://example.com/page{i}");
+                if seen_a.offer(&key) {
+                    *reoffers_a.lock().unwrap() += 1;
+                }
+            }
+        });
+
+        let seen_b = Arc::clone(&seen);
+        let h2 = std::thread::spawn(move || {
+            for i in KEYS / 2..KEYS {
+                let key = format!("https://example.com/page{i}");
+                seen_b.offer(&key);
+                seen_b.mark_visited(&key);
+            }
+        });
+
+        h1.join().unwrap();
+        h2.join().unwrap();
+
+        assert_eq!(
+            *reoffers.lock().unwrap(),
+            0,
+            "visited keys must not be re-offered"
+        );
+        assert_eq!(seen.visited_count(), KEYS);
+    }
+
+    #[test]
+    fn test_open_missing_is_ok() {
+        let p = tmp_path("nonexistent");
+        let _ = std::fs::remove_file(&p);
+        let f = Seen::new(0);
+        let lr = f.open(&p).unwrap();
+        assert!(!lr.state_found);
+        assert_eq!(lr.visited_count, 0);
+        assert!(lr.unseen.is_empty());
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn test_crawl_run_history() {
+        let p = tmp_path("crawl-runs");
+        let _ = std::fs::remove_file(&p);
+        let f = Seen::new(5);
+        f.open(&p).unwrap();
+        f.begin_run("crawl").unwrap();
+        f.finish_run(&Progress {
+            pages: 3,
+            assets: 4,
+            page_errors: 1,
+            asset_errors: 2,
+            skipped: 1,
+            ..Progress::default()
+        })
+        .unwrap();
+
+        let conn = Connection::open(&p).unwrap();
+        let row: (String, i64, i64, i64, i64, i64) = conn
+            .query_row(
+                "SELECT status, pages, assets, page_errors, asset_errors, skipped
+                 FROM crawl_runs",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(row, ("completed".into(), 3, 4, 1, 2, 1));
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn test_fresh_schema_has_provenance_policy_and_verification_surfaces() {
+        let p = tmp_path("schema-current-fresh");
+        let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_file(p.with_extension("db-wal"));
+        let _ = std::fs::remove_file(p.with_extension("db-shm"));
+
+        let f = Seen::new(0);
+        f.open(&p).unwrap();
+        let conn = Connection::open(&p).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+
+        for table in [
+            "crawl_runs",
+            "browser_sessions",
+            "browser_extensions",
+            "browser_observed_extension_ids",
+            "browser_capture_components",
+            "capture_attempts",
+            "capture_attempt_resources",
+            "discovery_events",
+            "platform_detections",
+            "verification_runs",
+            "verification_pages",
+        ] {
+            let exists: bool = conn
+                .query_row(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1",
+                    [table],
+                    |_| Ok(()),
+                )
+                .is_ok();
+            assert!(exists, "missing {table}");
+        }
+
+        for (table, column) in [
+            ("crawl_runs", "package_version"),
+            ("crawl_runs", "config_hash"),
+            ("crawl_runs", "config_snapshot"),
+            ("crawl_runs", "seed_origin"),
+            ("capture_manifest", "latest_attempt_id"),
+            ("capture_attempts", "network_observations_truncated"),
+            ("capture_attempts", "site_policy_hash"),
+            ("capture_attempts", "policy_contributors_json"),
+            ("capture_attempts", "classifier_id"),
+            ("capture_attempts", "classification_decision"),
+            ("browser_extensions", "content_hash"),
+            ("capture_attempt_resources", "body_collected"),
+            ("discovery_events", "occurrences"),
+            ("platform_detections", "seed_recaptured"),
+            ("verification_pages", "failure_reason"),
+        ] {
+            let mut stmt = conn
+                .prepare(&format!("PRAGMA table_info({table})"))
+                .unwrap();
+            let found = stmt
+                .query_map([], |row| row.get::<_, String>(1))
+                .unwrap()
+                .filter_map(Result::ok)
+                .any(|name| name == column);
+            assert!(found, "missing {table}.{column}");
+        }
+
+        let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_file(p.with_extension("db-wal"));
+        let _ = std::fs::remove_file(p.with_extension("db-shm"));
+    }
+
+    #[test]
+    fn test_v1_state_is_migrated_additively_to_v3() {
+        let p = tmp_path("schema-v1-migration");
+        let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_file(p.with_extension("db-wal"));
+        let _ = std::fs::remove_file(p.with_extension("db-shm"));
+        {
+            let conn = Connection::open(&p).unwrap();
+            init_schema(&conn).unwrap();
+            conn.execute_batch(
+                "DROP TABLE verification_pages;
+                 DROP TABLE verification_runs;
+                 DROP TABLE discovery_events;
+                 DROP TABLE capture_attempt_resources;
+                 DROP TABLE capture_attempts;
+                 DROP TABLE browser_capture_components;
+                 DROP TABLE browser_observed_extension_ids;
+                 DROP TABLE browser_extensions;
+                 DROP TABLE browser_sessions;
+                 ALTER TABLE crawl_runs DROP COLUMN package_version;
+                 ALTER TABLE crawl_runs DROP COLUMN config_hash;
+                 ALTER TABLE crawl_runs DROP COLUMN config_snapshot;
+                 ALTER TABLE crawl_runs DROP COLUMN seed_origin;
+                 ALTER TABLE capture_manifest DROP COLUMN latest_attempt_id;
+                 PRAGMA user_version = 1;",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO pages(key, url, status) VALUES('preserved', 'https://example.test/', 'visited')",
+                [],
+            )
+            .unwrap();
+        }
+
+        let f = Seen::new(0);
+        let loaded = f.open(&p).unwrap();
+        assert_eq!(loaded.visited_count, 1);
+        assert!(f.is_visited("preserved"));
+
+        let conn = Connection::open(&p).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        let latest_column: bool = conn
+            .query_row(
+                "SELECT 1 FROM pragma_table_info('capture_manifest') WHERE name='latest_attempt_id'",
+                [],
+                |_| Ok(()),
+            )
+            .is_ok();
+        assert!(latest_column);
+        let attempts_exists: bool = conn
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='capture_attempts'",
+                [],
+                |_| Ok(()),
+            )
+            .is_ok();
+        assert!(attempts_exists);
+
+        let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_file(p.with_extension("db-wal"));
+        let _ = std::fs::remove_file(p.with_extension("db-shm"));
+    }
+
+    #[test]
+    fn test_v2_state_is_migrated_additively_to_v3() {
+        let p = tmp_path("schema-v2-migration");
+        let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_file(p.with_extension("db-wal"));
+        let _ = std::fs::remove_file(p.with_extension("db-shm"));
+        {
+            let conn = Connection::open(&p).unwrap();
+            init_schema(&conn).unwrap();
+            conn.execute_batch(
+                "DROP TABLE browser_observed_extension_ids;
+                 DROP TABLE browser_extensions;
+                 CREATE TABLE browser_extensions (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     browser_session_id INTEGER NOT NULL,
+                     extension_id TEXT NOT NULL DEFAULT '',
+                     name TEXT NOT NULL DEFAULT '',
+                     version TEXT NOT NULL DEFAULT '',
+                     enabled INTEGER NOT NULL DEFAULT 1,
+                     UNIQUE(browser_session_id, extension_id)
+                 );
+                 ALTER TABLE capture_attempt_resources DROP COLUMN failed;
+                 ALTER TABLE capture_attempt_resources DROP COLUMN failure_reason;
+                 ALTER TABLE capture_attempt_resources DROP COLUMN from_cache;
+                 ALTER TABLE capture_attempt_resources DROP COLUMN body_collected;
+                 PRAGMA user_version = 2;",
+            )
+            .unwrap();
+        }
+
+        let seen = Seen::new(0);
+        seen.open(&p).unwrap();
+        let conn = Connection::open(&p).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        let extension_hash: bool = conn
+            .query_row(
+                "SELECT 1 FROM pragma_table_info('browser_extensions') WHERE name='content_hash'",
+                [],
+                |_| Ok(()),
+            )
+            .is_ok();
+        let observed_ids: bool = conn
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='browser_observed_extension_ids'",
+                [],
+                |_| Ok(()),
+            )
+            .is_ok();
+        assert_eq!(version, SCHEMA_VERSION);
+        assert!(extension_hash);
+        assert!(observed_ids);
+
+        let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_file(p.with_extension("db-wal"));
+        let _ = std::fs::remove_file(p.with_extension("db-shm"));
+    }
+
+    #[test]
+    fn browser_sessions_deduplicate_one_generation_per_run() {
+        let seen = Seen::new(0);
+        seen.begin_run("crawl").unwrap();
+        let browser = shadowdriver::BrowserSessionProvenance {
+            native_compatibility: shadowdriver::NativeCompatibilityMode::Disabled,
+            instrumentation: shadowdriver::BrowserInstrumentation::InstrumentedCapture,
+            launch_policy_verified: true,
+            generation: 1,
+            product: "Chrome/152.0.0.0".to_owned(),
+            revision: "r123".to_owned(),
+            protocol_version: "1.3".to_owned(),
+            user_agent: "test-agent".to_owned(),
+            js_version: "12.3".to_owned(),
+            headless: true,
+            identity_mode: shadowdriver::BrowserIdentityMode::Emulated,
+            viewport_width: 1280,
+            viewport_height: 720,
+            locale: Some("en-US".to_owned()),
+            timezone: Some("America/Los_Angeles".to_owned()),
+            launch_policy_hash: "launch".to_owned(),
+            capture_build_hash: "capture".to_owned(),
+            extensions: vec![shadowdriver::ExtensionProvenance {
+                manifest_version: 3,
+                name: "Fixture extension".to_owned(),
+                version: "1.0.0".to_owned(),
+                content_hash: "extension-content".to_owned(),
+            }],
+            capture_components: vec![shadowdriver::CaptureComponentProvenance {
+                name: "fixture-component".to_owned(),
+                content_hash: "component-content".to_owned(),
+            }],
+            observed_extension_ids: vec!["abcdef".to_owned()],
+        };
+
+        let first = seen.record_browser_session(&browser).unwrap();
+        assert_eq!(seen.record_browser_session(&browser).unwrap(), first);
+        let mut replacement = browser.clone();
+        replacement.generation = 2;
+        let second = seen.record_browser_session(&replacement).unwrap();
+        assert_ne!(first, second);
+
+        let db = seen.db.lock().unwrap();
+        let sessions: i64 = db
+            .query_row("SELECT COUNT(*) FROM browser_sessions", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let extension: (i64, String) = db
+            .query_row(
+                "SELECT manifest_version,content_hash FROM browser_extensions WHERE browser_session_id=?1",
+                [first],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let observed: String = db
+            .query_row(
+                "SELECT extension_id FROM browser_observed_extension_ids WHERE browser_session_id=?1",
+                [first],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(sessions, 2);
+        assert_eq!(extension, (3, "extension-content".to_owned()));
+        assert_eq!(observed, "abcdef");
+    }
+
+    #[test]
+    fn capture_attempts_append_and_manifest_points_to_latest_attempt() {
+        let seen = Seen::new(0);
+        seen.begin_run("crawl").unwrap();
+        let key = "https://example.test/";
+        seen.offer_page(key, key, 0, "", "seed");
+
+        let first = seen
+            .begin_capture_attempt(CaptureAttemptStart {
+                kind: CaptureAttemptKind::Page,
+                key,
+                url: key,
+                browser_session_id: None,
+                capture_policy_hash: "policy-a",
+                site_policy_hash: "site-a",
+                policy_contributors_json: "[]",
+            })
+            .unwrap();
+        seen.finish_capture_attempt(
+            first,
+            CaptureAttemptFinish {
+                outcome: CaptureAttemptOutcome::Retry,
+                final_url: "",
+                http_status: Some(429),
+                content_type: "text/html",
+                content_length: Some(12),
+                content_hash: "",
+                failure_kind: "rate_limited",
+                failure_reason: "fixture retry",
+                readiness_termination: "",
+                readiness_json: "{}",
+                stage_timings_json: "[]",
+                hook_results_json: "[]",
+                fingerprint_json: "{}",
+                network_observations_truncated: false,
+                classifier_id: "fixture",
+                classification_decision: "failed",
+            },
+        )
+        .unwrap();
+
+        let second = seen
+            .begin_capture_attempt(CaptureAttemptStart {
+                kind: CaptureAttemptKind::Page,
+                key,
+                url: key,
+                browser_session_id: None,
+                capture_policy_hash: "policy-a",
+                site_policy_hash: "site-a",
+                policy_contributors_json: "[]",
+            })
+            .unwrap();
+        seen.record_attempt_resource(
+            second,
+            CaptureAttemptResource {
+                resource_url: "https://example.test/app.css",
+                canonical_key: "https://example.test/app.css",
+                resource_kind: "stylesheet",
+                outcome: "success",
+                http_status: Some(200),
+                content_type: "text/css",
+                content_length: Some(4),
+                content_hash: "csshash",
+                local_path: "app.css",
+                failed: false,
+                failure_reason: "",
+                from_cache: false,
+                body_collected: true,
+            },
+        )
+        .unwrap();
+        seen.finish_capture_attempt(
+            second,
+            CaptureAttemptFinish::success(key, "text/html", Some(99), "pagehash"),
+        )
+        .unwrap();
+        assert!(
+            seen.finish_capture_attempt(
+                second,
+                CaptureAttemptFinish::success(key, "text/html", None, "")
+            )
+            .is_err()
+        );
+        seen.mark_visited_meta(
+            key,
+            key,
+            ResourceMeta {
+                local_path: "index.html",
+                content_type: "text/html",
+                content_length: Some(99),
+                content_hash: "pagehash",
+                etag: None,
+                last_modified: None,
+            },
+        );
+        seen.set_manifest_latest_attempt(CaptureAttemptKind::Page, key, second)
+            .unwrap();
+
+        let db = seen.db.lock().unwrap();
+        let attempts: Vec<(i64, String, String)> = db
+            .prepare("SELECT attempt_index,outcome,failure_kind FROM capture_attempts ORDER BY attempt_index")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        let latest: i64 = db
+            .query_row(
+                "SELECT latest_attempt_id FROM capture_manifest WHERE kind='page' AND key=?1",
+                [key],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let resource: (i64, i64) = db
+            .query_row(
+                "SELECT body_collected,failed FROM capture_attempt_resources WHERE capture_attempt_id=?1",
+                [second],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            attempts,
+            vec![
+                (1, "retry".to_owned(), "rate_limited".to_owned()),
+                (2, "success".to_owned(), String::new()),
+            ]
+        );
+        assert_eq!(latest, second);
+        assert_eq!(resource, (1, 0));
+    }
+
+    #[test]
+    fn runtime_budget_closes_open_attempts_and_run_without_consuming_resume_work() {
+        let seen = Seen::new(0);
+        seen.begin_run("crawl").unwrap();
+        let key = "https://example.test/queued";
+        assert!(seen.offer_page(key, key, 0, "", "seed"));
+        let attempt = seen
+            .begin_capture_attempt(CaptureAttemptStart {
+                kind: CaptureAttemptKind::Page,
+                key,
+                url: key,
+                browser_session_id: None,
+                capture_policy_hash: "fixture-policy",
+                site_policy_hash: "fixture-site-policy",
+                policy_contributors_json: "[]",
+            })
+            .unwrap();
+
+        assert_eq!(
+            seen.interrupt_open_capture_attempts("runtime-budget").unwrap(),
+            1
+        );
+        seen.interrupt_run(&Progress::default(), "runtime-budget")
+            .unwrap();
+
+        let db = seen.db.lock().unwrap();
+        let run: (String, String, Option<String>) = db
+            .query_row(
+                "SELECT status,termination_reason,finished_at FROM crawl_runs",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(run.0, "interrupted");
+        assert_eq!(run.1, "runtime-budget");
+        assert!(run.2.is_some());
+        let evidence: (String, String, Option<String>) = db
+            .query_row(
+                "SELECT outcome,failure_kind,finished_at FROM capture_attempts WHERE id=?1",
+                [attempt],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(evidence.0, "retry");
+        assert_eq!(evidence.1, "runtime-budget");
+        assert!(evidence.2.is_some());
+        let scheduler_status: String = db
+            .query_row("SELECT status FROM pages WHERE key=?1", [key], |row| row.get(0))
+            .unwrap();
+        assert_eq!(scheduler_status, "seen");
+    }
+
+    #[test]
+    fn discovery_events_roll_up_identical_decisions_per_run() {
+        let seen = Seen::new(0);
+        seen.begin_run("crawl").unwrap();
+        for _ in 0..3 {
+            seen.record_discovery(
+                "page",
+                "https://example.test/about",
+                "https://example.test/about",
+                Some(1),
+                "link",
+                "https://example.test/",
+                false,
+                "outside_scope",
+            );
+        }
+        let db = seen.db.lock().unwrap();
+        let row: (i64, String, i64) = db
+            .query_row(
+                "SELECT occurrences,reason,accepted FROM discovery_events",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (3, "outside_scope".to_owned(), 0));
+    }
+
+    #[test]
+    fn test_old_state_db_is_discarded() {
+        let p = tmp_path("old-schema");
+        let _ = std::fs::remove_file(&p);
+        {
+            let conn = Connection::open(&p).unwrap();
+            conn.execute_batch(
+                "PRAGMA user_version = 0;
+                 CREATE TABLE pages (
+                     key TEXT PRIMARY KEY,
+                     url TEXT NOT NULL DEFAULT '',
+                     status TEXT NOT NULL,
+                     attempts INTEGER NOT NULL DEFAULT 0
+                 );",
+            )
+            .unwrap();
+        }
+
+        let f = Seen::new(0);
+        let lr = f.open(&p).unwrap();
+        assert!(lr.state_found);
+        assert_eq!(lr.visited_count, 0);
+        assert!(lr.unseen.is_empty());
+        assert!(f.offer_page("https://ex.com/new", "https://ex.com/new", 0, "", ""));
+
+        let _ = std::fs::remove_file(&p);
+    }
+
+    /// Regression: sitemap URLs often carry a trailing slash (/page/) while
+    /// crawled links may not (/page). The two must dedup to the same key so
+    /// that a resume doesn't re-render every sitemap URL.
+    #[test]
+    fn test_sitemap_trailing_slash_dedup() {
+        // Simulate a crawled link (no trailing slash).
+        let crawled = url::Url::parse("https://example.com/about").unwrap();
+        let crawled_key = crate::urlx::key(&crawled);
+
+        // Simulate a sitemap URL (with trailing slash).
+        let sitemap = url::Url::parse("https://example.com/about/").unwrap();
+        let sitemap_key = crate::urlx::key(&sitemap);
+
+        assert_eq!(
+            crawled_key, sitemap_key,
+            "trailing-slash sitemap URL must share the same key as the crawled URL"
+        );
+
+        let f = Seen::new(0);
+        f.offer(&crawled_key);
+        f.mark_visited(&crawled_key);
+
+        // The sitemap URL (normalized) must be recognised as already visited.
+        assert!(
+            f.is_visited(&sitemap_key),
+            "sitemap URL with trailing slash must match already-visited crawled URL"
+        );
+    }
+}
