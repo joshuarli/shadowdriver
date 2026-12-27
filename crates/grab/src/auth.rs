@@ -301,4 +301,90 @@ mod tests {
             assert_eq!(*pool.reads.lock().unwrap(), 2);
         });
     }
+
+    #[test]
+    fn test_downloader_http_fallback_uses_browser_cookie() {
+        use crate::asset::download::Downloader;
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let server_capture = Arc::clone(&captured);
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut data = Vec::new();
+            let mut buffer = [0u8; 1024];
+            while !data.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = stream.read(&mut buffer).unwrap();
+                if read == 0 {
+                    break;
+                }
+                data.extend_from_slice(&buffer[..read]);
+            }
+            server_capture
+                .lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&data).into_owned());
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/css\r\nContent-Length: 20\r\nConnection: close\r\n\r\nbody { color: red; }")
+                .unwrap();
+            stream.flush().unwrap();
+        });
+
+        let pool = Arc::new(FakePool {
+            cookies: Mutex::new(
+                r#"[{"name":"session","value":"ok","domain":"127.0.0.1","path":"/","expires":-1,"secure":false}]"#
+                    .to_string(),
+            ),
+            reads: Mutex::new(0),
+        });
+        let auth = Arc::new(BrowserCookieSource::new(pool, 60.0));
+        let downloader = Downloader::new(
+            "grab-test",
+            Duration::from_secs(5),
+            0,
+            0,
+            0,
+            2,
+            true,
+            Some(auth),
+            "127.0.0.1",
+        );
+        let url = url::Url::parse(&format!("http://{address}/asset.css")).unwrap();
+        let result = async_io::block_on(downloader.get(&url, "", false));
+        assert!(result.is_ok(), "fetch failed: {:?}", result.err());
+        server.join().unwrap();
+
+        let requests = captured.lock().unwrap();
+        let request = requests[0].to_ascii_lowercase();
+        assert!(
+            request.contains("\r\ncookie: session=ok\r\n"),
+            "request did not carry the browser cookie:\n{}",
+            requests[0]
+        );
+    }
+
+    #[test]
+    fn test_interactive_flag_forces_headed_browser() {
+        use crate::{ParseEnvironment, ParseResult, parse_config_from_with_env};
+
+        let parsed = parse_config_from_with_env(
+            ["--interactive", "--single", "https://example.test"],
+            ParseEnvironment {
+                grab_home: Some(std::path::PathBuf::from("/tmp/grab-test")),
+                home: Some(std::path::PathBuf::from("/tmp")),
+            },
+        )
+        .unwrap();
+        let ParseResult::Run { cfg, browser, .. } = parsed else {
+            panic!("expected run");
+        };
+        assert!(browser.interactive);
+        assert!(!cfg.headless);
+    }
 }
