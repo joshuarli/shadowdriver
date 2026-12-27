@@ -291,9 +291,11 @@ browser programs stay TypeScript. PY1 is next.
 
 - PY1 · `tools/`: port setup, its test, the sandbox helper, the fingerprint
   comparison and the `shadowdriver-tab` test to XSH.
-- PY2 · Design for `grab`: list every behavior its commands, flags, state database
-  and mirror files promise, save a corpus of inputs and outputs from the Python
-  version, and settle the split below.
+- PY2 · Parity corpus for `grab`. Six golden sites under
+  `grab/tests/fixtures/golden/` already pair inputs with expected mirrors. Add what
+  they miss: the `--events` and `--control` streams, the text of `status`, `explain`,
+  `diff` and `verify`, updates and retries, rate limits, and a saved schema 1
+  `_grab/state.db` that must resume.
 - PY3 · Port `grab` in slices, the commands that read a mirror first (`status`,
   `check`, `explain`, `diff`), then `verify`, then the crawl.
 - PY4 · Move the two outside users of the SDK, the qualification tests in bctl and
@@ -302,10 +304,17 @@ browser programs stay TypeScript. PY1 is next.
 
 ### Decisions
 
-- The starting split for `grab` is XSH for crawl policy, state and commands, with
-  small Rust programs for what XSH lacks: international host names, JPEG and PNG to
-  WebP, and HTML rewriting. XSH has HTTP, HTTP/2, TLS and SQLite. PY2 confirms or
-  changes this with evidence.
+- The language for `grab` is open and is the owner's choice between two costs.
+  - Rust, the recommendation. A complete Rust `grab` with its tests is at
+    `a9deed9^` in the archived `joshuarli/grab` repository, 34,700 lines that match
+    the Python modules one to one. It calls the browser pool directly, so `py/` has no
+    consumer here. The work is to port back the changes made since September 18.
+  - XSH. `shadowdriver-tab` drives one tab with three commands. `grab` needs a pool
+    of tabs, render policies and hooks, cookies, network rules, provenance and
+    telemetry, so a second and much larger driver protocol would come first. XSH also
+    has no IDNA, image codec or HTML parser. The result is a Rust and XSH hybrid.
+  - The move from Rust to Python was made so that editing `grab` needs no compile, and
+    ruled out a hybrid. Rust gives up the first; XSH gives up the second.
 - The Python version stays the reference until the port gives the same mirrors on the
   corpus. Existing mirrors must resume.
 - Do not start new Python. The Linux campaign's Python SDK and Grab items (part of
