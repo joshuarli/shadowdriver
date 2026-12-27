@@ -121,9 +121,30 @@ fn encode_jpeg(bytes: &[u8]) -> OptimizeResult {
     }
 }
 
+fn png_ihdr(bytes: &[u8]) -> Option<(u32, u32, u8, u8)> {
+    if !bytes.starts_with(PNG_SIGNATURE) || bytes.len() < 29 {
+        return None;
+    }
+    if &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+    let height = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+    Some((width, height, bytes[24], bytes[25]))
+}
+
 fn encode_png(bytes: &[u8]) -> OptimizeResult {
     if is_animated_png(bytes) {
         return OptimizeResult::Skipped("animated PNG is retained".to_string());
+    }
+    let Some((width, height, bit_depth, _color_type)) = png_ihdr(bytes) else {
+        return OptimizeResult::Skipped("PNG headers: invalid IHDR".to_string());
+    };
+    if bit_depth == 16 {
+        return OptimizeResult::Skipped("16-bit PNG is retained for fidelity".to_string());
+    }
+    if !within_pixel_limit(width, height) {
+        return OptimizeResult::Skipped("PNG exceeds decoded-pixel limit".to_string());
     }
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::EXPAND);
@@ -356,11 +377,61 @@ mod tests {
         );
     }
 
-    #[test]
-    fn fixture_jpeg_becomes_smaller_webp() {
-        let source = include_bytes!(
+    fn fixture_jpeg() -> &'static [u8] {
+        include_bytes!(
             "../../tests/fixtures/golden/sitemap-small/origin/hosts/sitemap.golden.localhost/images/normal.jpg"
-        );
+        )
+    }
+
+    fn with_app1_exif(source: &[u8], payload: &[u8]) -> Vec<u8> {
+        let mut segment = vec![0xff, 0xe1];
+        segment.extend_from_slice(&(payload.len() as u16 + 2).to_be_bytes());
+        segment.extend_from_slice(payload);
+        let mut insert_at = source.len();
+        let mut offset = 2;
+        while offset + 4 <= source.len() {
+            if source[offset] != 0xff {
+                break;
+            }
+            let marker = source[offset + 1];
+            if marker == 0xda {
+                insert_at = offset;
+                break;
+            }
+            if matches!(marker, 0xd0..=0xd9 | 0x01) {
+                offset += 2;
+                continue;
+            }
+            let length = usize::from(u16::from_be_bytes([
+                source[offset + 2],
+                source[offset + 3],
+            ]));
+            offset = offset.saturating_add(2 + length);
+        }
+        let mut patched = source[..insert_at].to_vec();
+        patched.extend_from_slice(&segment);
+        patched.extend_from_slice(&source[insert_at..]);
+        patched
+    }
+
+    fn tiff_orientation(orientation: u16) -> Vec<u8> {
+        let mut tiff = Vec::new();
+        tiff.extend_from_slice(b"II");
+        tiff.extend_from_slice(&42u16.to_le_bytes());
+        tiff.extend_from_slice(&8u32.to_le_bytes());
+        tiff.extend_from_slice(&1u16.to_le_bytes());
+        tiff.extend_from_slice(&0x0112u16.to_le_bytes());
+        tiff.extend_from_slice(&3u16.to_le_bytes());
+        tiff.extend_from_slice(&1u32.to_le_bytes());
+        tiff.extend_from_slice(&orientation.to_le_bytes());
+        tiff.extend_from_slice(&[0, 0]);
+        tiff.extend_from_slice(&0u32.to_le_bytes());
+        tiff
+    }
+
+    #[test]
+    fn test_jpeg_becomes_smaller_webp() {
+        let source = fixture_jpeg();
         let OptimizeResult::Encoded(encoded) = encode_webp(source) else {
             panic!("fixture JPEG should encode");
         };
@@ -372,7 +443,7 @@ mod tests {
     }
 
     #[test]
-    fn fixture_alpha_png_becomes_smaller_lossless_webp() {
+    fn test_alpha_png_becomes_smaller_lossless_webp() {
         let source = include_bytes!(
             "../../tests/fixtures/golden/finalization/origin/hosts/finalization.golden.localhost/logo.png"
         );
@@ -394,7 +465,7 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_images_are_skipped_and_never_panicked() {
+    fn corrupt_images_are_skipped_and_never_panic() {
         assert!(matches!(
             encode_webp(&[0xff, 0xd8, 0xff, 1]),
             OptimizeResult::Skipped(_)
@@ -423,6 +494,115 @@ mod tests {
             0,
         ];
         assert_eq!(jpeg_orientation(&exif), Ok(6));
+    }
+
+    #[test]
+    fn test_animated_png_is_retained() {
+        let source = png_bytes(png::ColorType::Rgba, &[255, 0, 0, 255, 0, 255, 0, 255]);
+        let mut apng = source[..33].to_vec();
+        apng.extend_from_slice(&0u32.to_be_bytes());
+        apng.extend_from_slice(b"acTL");
+        apng.extend_from_slice(&2u32.to_be_bytes());
+        apng.extend_from_slice(&0u32.to_be_bytes());
+        apng.extend_from_slice(&0u32.to_be_bytes());
+        apng.extend_from_slice(&source[33..]);
+        assert!(is_animated_png(&apng));
+        let result = encode_webp(&apng);
+        assert!(
+            matches!(result, OptimizeResult::Skipped(ref reason) if reason == "animated PNG is retained"),
+            "got: {result:?}"
+        );
+    }
+
+    #[test]
+    fn test_exif_oriented_jpeg_is_retained_and_default_orientation_is_not() {
+        let source = fixture_jpeg();
+        let mut payload = b"Exif\0\0".to_vec();
+        payload.extend_from_slice(&tiff_orientation(6));
+        let oriented = with_app1_exif(source, &payload);
+        let result = encode_webp(&oriented);
+        assert!(
+            matches!(result, OptimizeResult::Skipped(ref reason) if reason == "JPEG EXIF orientation is not safely preservable"),
+            "got: {result:?}"
+        );
+
+        let mut payload = b"Exif\0\0".to_vec();
+        payload.extend_from_slice(&tiff_orientation(1));
+        let upright = with_app1_exif(source, &payload);
+        assert!(
+            matches!(encode_webp(&upright), OptimizeResult::Encoded(_)),
+            "got: {:?}",
+            encode_webp(&upright)
+        );
+    }
+
+    #[test]
+    fn test_sixteen_bit_png_is_retained_for_fidelity() {
+        let mut source = Vec::new();
+        let mut encoder = png::Encoder::new(&mut source, 4, 1);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_depth(png::BitDepth::Sixteen);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
+        drop(writer);
+        assert!(png_ihdr(&source).is_some());
+        let result = encode_webp(&source);
+        assert!(
+            matches!(result, OptimizeResult::Skipped(ref reason) if reason == "16-bit PNG is retained for fidelity"),
+            "got: {result:?}"
+        );
+    }
+
+    #[test]
+    fn test_oversized_png_is_rejected_from_its_header() {
+        let mut patched = png_bytes(png::ColorType::Rgb, &[1, 2, 3, 12, 34, 56]);
+        patched[16..20].copy_from_slice(&100_000u32.to_be_bytes());
+        patched[20..24].copy_from_slice(&100_000u32.to_be_bytes());
+        let result = encode_webp(&patched);
+        assert!(
+            matches!(result, OptimizeResult::Skipped(ref reason) if reason == "PNG exceeds decoded-pixel limit"),
+            "got: {result:?}"
+        );
+    }
+
+    #[test]
+    fn test_non_image_bytes_are_skipped_with_a_reason() {
+        assert_eq!(
+            encode_webp(b"<html>not an image</html>"),
+            OptimizeResult::Skipped("not a JPEG or PNG".to_string())
+        );
+    }
+
+    #[test]
+    fn test_malformed_exif_fails_closed() {
+        let cases: [&[u8]; 5] = [
+            b"",
+            b"II*\0",
+            b"XX\0*",
+            &[
+                0x49, 0x49, 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 4, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0,
+                0, 0, 0,
+            ],
+            &[
+                0x49, 0x49, 42, 0, 8, 0, 0, 0, 9, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0,
+            ],
+        ];
+        for (index, exif) in cases.iter().enumerate() {
+            assert!(jpeg_orientation(exif).is_err(), "case {index}");
+        }
+    }
+
+    #[test]
+    fn test_jpeg_with_malformed_exif_is_skipped() {
+        let mut payload = b"Exif\0\0".to_vec();
+        payload.extend_from_slice(b"XX\0*");
+        payload.extend_from_slice(&[0, 0, 0, 0]);
+        let patched = with_app1_exif(fixture_jpeg(), &payload);
+        let result = encode_webp(&patched);
+        assert!(
+            matches!(result, OptimizeResult::Skipped(ref reason) if reason == "JPEG EXIF orientation is not safely preservable"),
+            "got: {result:?}"
+        );
     }
 
     #[test]

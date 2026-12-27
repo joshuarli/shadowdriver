@@ -180,6 +180,197 @@ mod tests {
     }
 
     #[test]
+    fn test_rewrite_css_rewrites_url_and_import_references() {
+        let base = url::Url::parse("https://example.com/css/site.css").unwrap();
+        for css in [
+            b"body { background: url(../img/logo.png); }".as_slice(),
+            b"body { background: url(\"../img/logo.png\"); }".as_slice(),
+        ] {
+            let out = rewrite_css(css, &base, &test_sink(), true, true);
+            assert!(
+                String::from_utf8_lossy(&out).contains("_grab/ex.com/img/logo.png"),
+                "got: {:?}",
+                String::from_utf8_lossy(&out)
+            );
+        }
+
+        let out = rewrite_css(b"@import \"other.css\";", &base, &test_sink(), true, true);
+        assert!(
+            String::from_utf8_lossy(&out).contains("_grab/ex.com/css/site.css"),
+            "got: {:?}",
+            String::from_utf8_lossy(&out)
+        );
+
+        let fonts = url::Url::parse("https://example.com/css/fonts.css").unwrap();
+        let out = rewrite_css(
+            b"@font-face { src: url(../fonts/f.woff2) format('woff2'); }",
+            &fonts,
+            &test_sink(),
+            true,
+            true,
+        );
+        assert!(
+            String::from_utf8_lossy(&out).contains("_grab/ex.com/fonts/f.woff2"),
+            "got: {:?}",
+            String::from_utf8_lossy(&out)
+        );
+    }
+
+    #[test]
+    fn test_rewrite_css_leaves_untouched_references_verbatim() {
+        let base = url::Url::parse("https://example.com/css/site.css").unwrap();
+        let cases: [(&[u8], &str); 2] = [
+            (
+                b"body { background: url(data:image/png;base64,ABC); }",
+                "data:image/png;base64,ABC",
+            ),
+            (b"body { background: url(#gradient); }", "#gradient"),
+        ];
+        for (css, needle) in cases {
+            let out = rewrite_css(css, &base, &test_sink(), true, true);
+            let out = String::from_utf8_lossy(&out);
+            assert!(out.contains(needle), "got: {out}");
+        }
+    }
+
+    #[test]
+    fn test_map_references_rewrites_import_and_url() {
+        let mut seen = Vec::new();
+        let out = map_references(
+            "@import 'nested.css'; .x { background: url(../img/a.jpg?x=1#part) }",
+            |reference| {
+                seen.push(reference.to_string());
+                if reference.ends_with("a.jpg?x=1#part") {
+                    Some("../img/a.webp?x=1#part".into())
+                } else {
+                    None
+                }
+            },
+        );
+        assert_eq!(seen, ["nested.css", "../img/a.jpg?x=1#part"]);
+        assert!(out.contains("@import 'nested.css'"), "got: {out}");
+        assert!(out.contains("a.webp?x=1#part"), "got: {out}");
+    }
+
+    #[test]
+    fn test_map_references_normalizes_rewritten_references() {
+        let out = map_references("a { b: url( x.png ) } c { d: url(\"y.png\") }", |_| {
+            Some("local.png".into())
+        });
+        assert_eq!(
+            out,
+            "a { b: url(\"local.png\") } c { d: url(\"local.png\") }"
+        );
+    }
+
+    #[test]
+    fn test_map_references_escapes_replacements() {
+        let out = map_references("a { b: url(x.png) }", |_| Some("we\"ird\\p.png".into()));
+        assert_eq!(out, "a { b: url(\"we\\\"ird\\\\p.png\") }");
+    }
+
+    #[test]
+    fn test_map_references_import_is_rewritten_before_url() {
+        let out = map_references("@import 'u(rl.jpg)';", |reference| {
+            Some(format!("[{reference}]"))
+        });
+        assert_eq!(out, "@import \"[u(rl.jpg)]\";");
+    }
+
+    #[test]
+    fn test_rewrite_css_decodes_invalid_utf8_lossily() {
+        let base = url::Url::parse("https://example.com/css/site.css").unwrap();
+        let out = rewrite_css(
+            b"/* \xff */ body { background: url(a.png) }",
+            &base,
+            &test_sink(),
+            true,
+            true,
+        );
+        assert!(
+            out.windows(3).any(|window| window == b"\xef\xbf\xbd"),
+            "got: {:?}",
+            String::from_utf8_lossy(&out)
+        );
+    }
+
+    #[test]
+    fn test_rewrite_css_reports_the_resolved_url_to_the_sink() {
+        let base = url::Url::parse("https://example.com/css/site.css").unwrap();
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&calls);
+        let sink: RefSink = Arc::new(move |u: url::Url, kind: urlx::Kind| {
+            let kind = match kind {
+                urlx::Kind::Asset => "ASSET",
+                urlx::Kind::Page => "PAGE",
+            };
+            recorded.lock().unwrap().push(format!("{kind}:{u}"));
+            "local.png".into()
+        });
+        let out = rewrite_css(b"body { background: url(a.png) }", &base, &sink, true, true);
+        assert_eq!(
+            calls.lock().unwrap().as_slice(),
+            ["ASSET:https://example.com/css/a.png"]
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out),
+            "body { background: url(\"local.png\") }"
+        );
+    }
+
+    #[test]
+    fn test_is_local() {
+        let cases = [
+            ("", true),
+            ("#gradient", true),
+            ("data:image/png;base64,ABC", true),
+            ("a.png", false),
+            ("/a.png", false),
+        ];
+        for (reference, expected) in cases {
+            assert_eq!(is_local(reference), expected, "is_local({reference:?})");
+        }
+    }
+
+    #[test]
+    fn test_unquote() {
+        let cases = [
+            ("  'a.png'  ", "a.png"),
+            ("\"a.png\"", "a.png"),
+            ("a.png", "a.png"),
+            ("'a.png", "'a.png"),
+            ("''", ""),
+        ];
+        for (quoted, expected) in cases {
+            assert_eq!(unquote(quoted), expected, "unquote({quoted:?})");
+        }
+    }
+
+    #[test]
+    fn test_escape_css_string() {
+        assert_eq!(escape_css_string("a\"b\\c\nd"), "a\\\"b\\\\c\\nd");
+        assert_eq!(escape_css_string("plain"), "plain");
+        assert_eq!(escape_css_string("it's"), "it's");
+    }
+
+    #[test]
+    fn test_custom_property_urls_are_anchored_at_the_mirror_root() {
+        let css = ":root { --arrow: url(\"../../_grab/ex.com/t/26/assets/arrow.png\"); --n: 1 }\n.a { --bg:url(x%20y.png) center; background: url(\"../img/logo.png\") }\n.b { --data: url(data:image/png;base64,AA); --abs: url(/already.png); --remote: url(https://cdn.test/a.png) }\n";
+        assert_eq!(
+            anchor_custom_property_urls(css, "pages/press"),
+            ":root { --arrow: url(\"/_grab/ex.com/t/26/assets/arrow.png\"); --n: 1 }\n.a { --bg:url(\"/pages/press/x%20y.png\") center; background: url(\"../img/logo.png\") }\n.b { --data: url(data:image/png;base64,AA); --abs: url(/already.png); --remote: url(https://cdn.test/a.png) }\n"
+        );
+        assert_eq!(
+            anchor_custom_property_urls("a { --x: url(\"../../../up.png\") }", "one"),
+            "a { --x: url(\"../../../up.png\") }"
+        );
+        assert_eq!(
+            anchor_custom_property_urls("a { --x: url(\"p.png\") }", ""),
+            "a { --x: url(\"/p.png\") }"
+        );
+    }
+
+    #[test]
     fn test_rewrite_url() {
         let base = url::Url::parse("https://example.com/css/site.css").unwrap();
         let css = b"body { background: url(../img/logo.png); }";

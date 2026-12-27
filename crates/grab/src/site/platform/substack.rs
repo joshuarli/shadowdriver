@@ -44,8 +44,16 @@ mod tests {
     }
 
     #[test]
-    fn rejects_an_individual_weak_marker() {
+    fn substack_rejects_an_individual_weak_marker() {
         assert!(detect("<html data-substack-shell=\"ready\">").is_none());
         assert!(detect("<header class=\"substack-shell-ready\">").is_none());
+    }
+
+    #[test]
+    fn test_substack_contribution_is_a_deliberate_no_op() {
+        let contribution = contribution();
+        assert_eq!(contribution.id, "platform.substack");
+        assert_eq!(contribution.reason, "rendered Substack shell markers");
+        assert_eq!(contribution.patch, PolicyPatch::default());
     }
 }

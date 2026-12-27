@@ -4,6 +4,20 @@
 
 use std::time::Duration;
 
+/// Whether a `<meta name=... content=...>` pair requests nofollow.
+pub(crate) fn meta_robots_nofollow(name: &str, content: &str) -> bool {
+    name.eq_ignore_ascii_case("robots")
+        && content
+            .split(',')
+            .map(str::trim)
+            .any(|token| token.eq_ignore_ascii_case("nofollow"))
+}
+
+/// Whether page links discovered on a page may be enqueued.
+pub(crate) fn should_enqueue_page_links(respect_robots: bool, meta_robots_nofollow: bool) -> bool {
+    !(respect_robots && meta_robots_nofollow)
+}
+
 /// rule is one Allow or Disallow directive.
 #[derive(Debug, Clone)]
 struct Rule {
@@ -229,10 +243,10 @@ fn split_field(line: &str) -> Option<(&str, &str)> {
 
 fn parse_delay(val: &str) -> Option<Duration> {
     let secs: f64 = val.trim().parse().ok()?;
-    if secs <= 0.0 {
+    if !secs.is_finite() || secs <= 0.0 {
         return None;
     }
-    Some(Duration::from_secs_f64(secs))
+    Duration::try_from_secs_f64(secs).ok()
 }
 
 #[cfg(test)]
@@ -240,7 +254,226 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_allow_all() {
+    fn test_allowed() {
+        let cases: &[(&str, &str, &str, bool)] = &[
+            ("User-agent: *\nDisallow: /\n", "grab", "/", false),
+            ("User-agent: *\nDisallow: /\n", "grab", "/anything", false),
+            (
+                "User-agent: *\nDisallow: /private\nAllow: /public\n",
+                "grab",
+                "/private",
+                false,
+            ),
+            (
+                "User-agent: *\nDisallow: /private\nAllow: /public\n",
+                "grab",
+                "/private/more",
+                false,
+            ),
+            (
+                "User-agent: *\nDisallow: /private\nAllow: /public\n",
+                "grab",
+                "/public",
+                true,
+            ),
+            (
+                "User-agent: *\nDisallow: /private\nAllow: /public\n",
+                "grab",
+                "/other",
+                true,
+            ),
+            (
+                "User-agent: *\nAllow: /foo/bar\nDisallow: /foo\n",
+                "grab",
+                "/foo/bar",
+                true,
+            ),
+            (
+                "User-agent: *\nAllow: /foo/bar\nDisallow: /foo\n",
+                "grab",
+                "/foo/baz",
+                false,
+            ),
+            (
+                "User-agent: google\nDisallow: /\nUser-agent: *\nAllow: /\n",
+                "google",
+                "/anything",
+                false,
+            ),
+            (
+                "User-agent: google\nDisallow: /\nUser-agent: *\nAllow: /\n",
+                "grab",
+                "/anything",
+                true,
+            ),
+            (
+                "User-agent: *\nDisallow: /*/private\n",
+                "grab",
+                "/a/private",
+                false,
+            ),
+            (
+                "User-agent: *\nDisallow: /*/private\n",
+                "grab",
+                "/foo/private/bar",
+                false,
+            ),
+            (
+                "User-agent: *\nDisallow: /*/private\n",
+                "grab",
+                "/public",
+                true,
+            ),
+            ("User-agent: *\nDisallow: /tmp$\n", "grab", "/tmp", false),
+            (
+                "User-agent: *\nDisallow: /tmp$\n",
+                "grab",
+                "/tmp/file",
+                true,
+            ),
+            ("User-agent: *\nDisallow:\n", "grab", "/", true),
+            ("User-agent: *\nDisallow:\n", "grab", "/anything", true),
+            (
+                "User-agent: *\nDisallow: /private\nDisallow:\n",
+                "grab",
+                "/private",
+                false,
+            ),
+            (
+                "User-agent: *\nDisallow: /private\nDisallow:\n",
+                "grab",
+                "/public",
+                true,
+            ),
+            ("User-agent: *\nDisallow: /\n", "grab", "", false),
+            (
+                "# header\nUser-agent: * # everything\nDisallow: /foo#bar\n",
+                "grab",
+                "/foo",
+                false,
+            ),
+            (
+                "# header\nUser-agent: * # everything\nDisallow: /foo#bar\n",
+                "grab",
+                "/foobar",
+                false,
+            ),
+            (
+                "User-agent: *\nDisallow\n\n: value\n   \nDisallow: /x\n",
+                "grab",
+                "/x",
+                false,
+            ),
+            (
+                "User-agent: *\nDisallow\n\n: value\n   \nDisallow: /x\n",
+                "grab",
+                "/other",
+                true,
+            ),
+            ("User-agent: *\nDisallow: /x", "grab", "/x", false),
+            (
+                "User-agent: *\r\nDisallow: /x\r\n",
+                "grab",
+                "/x",
+                false,
+            ),
+            ("User-agent: *\nDisallow: /x\n", "grab", "/x", false),
+            (
+                "User-agent: *\nDisallow: /search:old\n",
+                "grab",
+                "/search:old",
+                false,
+            ),
+            (
+                "User-agent: GOOGLEBOT\nDisallow: /\n",
+                "GoogleBot",
+                "/x",
+                false,
+            ),
+            (
+                "User-agent: GOOGLEBOT\nDisallow: /\n",
+                "googlebot",
+                "/x",
+                false,
+            ),
+            (
+                "User-agent: ra\nDisallow: /\nUser-agent: *\nAllow: /\n",
+                "grab",
+                "/x",
+                false,
+            ),
+            (
+                "User-agent: ra\nDisallow: /\nUser-agent: *\nAllow: /\n",
+                "other",
+                "/x",
+                true,
+            ),
+            (
+                "User-agent: grab\nAllow: /\nUser-agent: grabber\nDisallow: /\n",
+                "grab",
+                "/x",
+                true,
+            ),
+            (
+                "User-agent: grab\nAllow: /\nUser-agent: grabber\nDisallow: /\n",
+                "grabber",
+                "/x",
+                false,
+            ),
+            (
+                "User-agent: google\nDisallow: /\nUser-agent: *\nDisallow: /only\n",
+                "grab",
+                "/only",
+                false,
+            ),
+            (
+                "User-agent: google\nDisallow: /\nUser-agent: *\nDisallow: /only\n",
+                "grab",
+                "/other",
+                true,
+            ),
+            (
+                "User-agent: *\nDisallow: /a\nUser-agent: *\nDisallow: /b\n",
+                "grab",
+                "/a",
+                true,
+            ),
+            (
+                "User-agent: *\nDisallow: /a\nUser-agent: *\nDisallow: /b\n",
+                "grab",
+                "/b",
+                false,
+            ),
+            (
+                "User-agent: *\nDisallow: /same\nAllow: /same\n",
+                "grab",
+                "/same",
+                true,
+            ),
+            (
+                "User-agent: *\nAllow: /same\nDisallow: /same\n",
+                "grab",
+                "/same",
+                true,
+            ),
+            (
+                "Disallow: /\nAllow: /x\nSitemap: https://example.com/s.xml\n",
+                "grab",
+                "/anything",
+                true,
+            ),
+        ];
+        for (data, agent, path, expected) in cases {
+            assert_eq!(
+                allowed(&parse(data, agent), path),
+                *expected,
+                "allowed({data:?}, {agent:?}, {path:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn test_allow_all_permits_everything() {
         let m = allow_all();
         assert!(allowed(&m, "/anything"));
         assert!(allowed(&m, "/"));
@@ -303,5 +536,149 @@ mod tests {
         let data = "Sitemap: https://example.com/sitemap.xml\nUser-agent: *\nDisallow:\n";
         let m = parse(data, "grab");
         assert_eq!(m.sitemaps, vec!["https://example.com/sitemap.xml"]);
+    }
+
+    #[test]
+    fn test_parse_group_boundaries() {
+        let shared = "User-agent: a\nUser-agent: b\nDisallow: /x\n";
+        for agent in ["a", "b", "abc"] {
+            assert!(!allowed(&parse(shared, agent), "/x"), "{agent}");
+        }
+
+        let split = "User-agent: a\nDisallow: /x\nUser-agent: b\nDisallow: /y\n";
+        let a = parse(split, "a");
+        assert_eq!(a.rules.len(), 1);
+        assert_eq!((a.rules[0].pattern.as_str(), a.rules[0].allow), ("/x", false));
+        let b = parse(split, "b");
+        assert_eq!(b.rules.len(), 1);
+        assert_eq!((b.rules[0].pattern.as_str(), b.rules[0].allow), ("/y", false));
+
+        let delayed = "User-agent: a\nCrawl-delay: 5\nUser-agent: b\nDisallow: /x\n";
+        let group_a = parse(delayed, "a");
+        assert!(group_a.rules.is_empty());
+        assert_eq!(group_a.crawl_delay, Duration::from_secs(5));
+        let group_b = parse(delayed, "b");
+        assert_eq!(group_b.rules.len(), 1);
+        assert_eq!(
+            (group_b.rules[0].pattern.as_str(), group_b.rules[0].allow),
+            ("/x", false)
+        );
+
+        let orphan = parse(
+            "Disallow: /\nAllow: /x\nSitemap: https://example.com/s.xml\n",
+            "grab",
+        );
+        assert!(orphan.rules.is_empty());
+        assert!(allowed(&orphan, "/anything"));
+    }
+
+    #[test]
+    fn test_sitemaps_are_collected_across_groups() {
+        let data = "Sitemap: https://example.com/a.xml\nUser-agent: a\nDisallow: /\nSitemap: https://example.com/b.xml\n";
+        let matcher = parse(data, "a");
+        assert_eq!(
+            matcher.sitemaps,
+            vec![
+                "https://example.com/a.xml",
+                "https://example.com/b.xml"
+            ]
+        );
+        assert!(!allowed(&matcher, "/x"));
+
+        let empty = parse("Sitemap:\nSitemap: https://example.com/a.xml\n", "grab");
+        assert_eq!(empty.sitemaps, vec!["https://example.com/a.xml"]);
+    }
+
+    #[test]
+    fn test_match_pattern() {
+        let cases = [
+            ("/private", "/private", true),
+            ("/private", "/private/more", true),
+            ("/private", "/pub", false),
+            ("/*/private", "/a/private", true),
+            ("/*/private", "/a/b/private", true),
+            ("*/private", "/private", true),
+            ("*", "/anything", true),
+            ("*", "/", true),
+            ("", "/anything", true),
+            ("/tmp$", "/tmp", true),
+            ("/tmp$", "/tmp/file", false),
+            ("/foo*", "/foo", true),
+            ("/foo*", "/foobar", true),
+            ("/foo*$", "/foo", true),
+            ("/foo*$", "/foobar", false),
+            ("/foo*$", "/barfoo", false),
+            ("/a*b*c$", "/axxbyyc", true),
+            ("/a*b*c$", "/axxbyy", false),
+            ("/private$", "/private/more", false),
+            ("$", "", true),
+            ("$", "/", false),
+        ];
+        for (pattern, path, expected) in cases {
+            assert_eq!(
+                match_pattern(pattern, path),
+                expected,
+                "match_pattern({pattern:?}, {path:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn test_crawl_delay_parses() {
+        for value in ["1", "1.5", "0.25", " 2 ", "1e1", "0.1"] {
+            let matcher = parse(&format!("User-agent: *\nCrawl-delay: {value}\n"), "grab");
+            let secs: f64 = value.trim().parse().unwrap();
+            assert_eq!(matcher.crawl_delay, Duration::from_secs_f64(secs), "{value}");
+        }
+    }
+
+    #[test]
+    fn test_crawl_delay_rejects_invalid_values() {
+        for value in [
+            "0", "-1", "-0.5", "abc", "1s", "", "nan", "inf", "-inf", "1e20", "1e999",
+        ] {
+            let matcher = parse(&format!("User-agent: *\nCrawl-delay: {value}\n"), "grab");
+            assert_eq!(matcher.crawl_delay, Duration::ZERO, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn test_crawl_delay_is_per_group() {
+        let data = "User-agent: google\nCrawl-delay: 5\nUser-agent: *\nCrawl-delay: 1\n";
+        assert_eq!(parse(data, "google").crawl_delay, Duration::from_secs(5));
+        assert_eq!(parse(data, "grab").crawl_delay, Duration::from_secs(1));
+    }
+
+    #[test]
+    fn test_meta_robots_nofollow() {
+        let cases = [
+            ("robots", "nofollow", true),
+            ("ROBOTS", "NOFOLLOW", true),
+            ("robots", "noindex, nofollow", true),
+            ("robots", "noindex,  nofollow ", true),
+            ("robots", " nofollow ", true),
+            ("robots", "nofollow,nofollow", true),
+            ("robots", "noindex", false),
+            ("robots", "index, follow", false),
+            ("robots", "nofollowx", false),
+            ("robots", "", false),
+            ("description", "nofollow", false),
+            ("", "nofollow", false),
+        ];
+        for (name, content, expected) in cases {
+            assert_eq!(
+                meta_robots_nofollow(name, content),
+                expected,
+                "meta_robots_nofollow({name:?}, {content:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn test_should_enqueue_page_links_matrix() {
+        assert!(!should_enqueue_page_links(true, true));
+        assert!(should_enqueue_page_links(true, false));
+        assert!(should_enqueue_page_links(false, true));
+        assert!(should_enqueue_page_links(false, false));
     }
 }
