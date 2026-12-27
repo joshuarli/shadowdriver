@@ -1,5 +1,5 @@
 Prefix: SHD
-Next: 59
+Next: 60
 
 ### SHD-45 · P3 · every SDK-owned bctl session leaves a profile record because bctl cannot remove profiles
 
@@ -36,4 +36,13 @@ Next: 59
 - **Recommendation:** Print the name, the version and the source revision embedded at build time for `--version`, and end it with the maintainer footer once when stdout is a terminal. Keep the redirected output one plain line. Test both on a PTY and redirected.
 - **Acceptance:** A PTY test and a redirected test cover the version output, and the next release prints it.
 - **Fix with:** none
+- **Effort:** S
+
+### SHD-59 · P2 · make setup fails on a new machine because bctl is private
+
+- **Area:** Setup
+- **Where:** tools/setup.xsh `install_bctl`; tools/bctl-release.json
+- **Problem:** The bctl repository is private, so its release downloads answer 404 without a login. `make setup` stops with `setup: HTTP status 404 Not Found`. The Python version failed the same way. With the archive served locally the installer works, and then `bctl image pull` fails on its own download from the same release. Observed 2026-12-26.
+- **Recommendation:** Decide in bctl whether releases are public or its downloads take a credential. Setup and `bctl image pull` need the same answer.
+- **Fix with:** `do`
 - **Effort:** S

@@ -21,7 +21,7 @@ reconnected before the final capture. The session was stopped afterward. See
 The capture tools were removed with the IG application in SHD-51. The header
 probe in the collector contacted httpbin.org; it did not contact Instagram.
 
-`python3 tools/fingerprint_diff.py BEFORE AFTER` recursively reports added,
+`sh tools/xsh tools/fingerprint_diff.xsh BEFORE AFTER` recursively reports added,
 removed and changed JSON values, including headers, worker values, and getter
 descriptors. The `before-*-diff.json` and `after-*-diff.json` files compare
 each stage against that phase's bare capture. No captured field was redacted;

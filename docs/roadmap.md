@@ -16,7 +16,6 @@ This is the single plan for this repository: all current and future work, and th
 - L1 · Linux · `src/process.rs`, `src/rt.rs` · no prerequisite · `tools/linux-test.sh exec 'cargo test --locked -p shadowdriver --lib process::'`.
 - L2 · Linux · `src/chromium.rs`, `tests/fixtures/chromium_launch_args.json` · no prerequisite · `tools/linux-test.sh exec 'cargo test --locked --workspace chromium::tests'`.
 - CF1 · CloudFront · `grab/src/grab/page/`, `grab/src/grab/cloner.py`, capture evidence · no prerequisite · compare recorded headers and request IDs for denied and successful routes against interactive Chrome as described below.
-- PY1 · Python retirement · `tools/` · no prerequisite · see the campaign below.
 - PY2 · Python retirement · `grab/` read-only, this roadmap · no prerequisite · see the campaign below.
 - AUTH1 · Interactive authentication · `grab/` · no prerequisite · `cd grab && make build && make check && make integration`, then the manual checks below.
 
@@ -285,36 +284,37 @@ Do not introduce a login framework without failed examples. No automatic mid-cra
 
 Approved 2026-12-26. No Python remains in this repository: the `tools/` scripts, the
 `grab` application and the `py/` SDK. The browser core stays Rust, and the embedded
-browser programs stay TypeScript. PY1 is next.
+browser programs stay TypeScript. PY1 is done; PY2 is next.
 
 ### Slices
 
-- PY1 · `tools/`: port setup, its test, the sandbox helper, the fingerprint
-  comparison and the `shadowdriver-tab` test to XSH.
+- PY1 · `tools/`: done. Setup, its test, the fingerprint comparison and the
+  `shadowdriver-tab` test are XSH, and the CI sandbox helper is POSIX sh. Not run:
+  the sandbox helper on Linux.
 - PY2 · Parity corpus for `grab`. Six golden sites under
   `grab/tests/fixtures/golden/` already pair inputs with expected mirrors. Add what
   they miss: the `--events` and `--control` streams, the text of `status`, `explain`,
   `diff` and `verify`, updates and retries, rate limits, and a saved schema 1
   `_grab/state.db` that must resume.
-- PY3 · Port `grab` in slices, the commands that read a mirror first (`status`,
-  `check`, `explain`, `diff`), then `verify`, then the crawl.
+- PY3 · Rust `grab`, in `crates/grab` until it replaces `grab/`:
+  - PY3a · Import the September source and tests and build them on the current
+    `shadowdriver` API.
+  - PY3b · Bring over each behavior added to the Python version since, with its test.
+  - PY3c · Pass the PY2 corpus, resume a mirror the Python version started, then
+    delete `grab/` and move the crate's command into its place.
 - PY4 · Move the two outside users of the SDK, the qualification tests in bctl and
   the workload client in Manganese, then delete `py/` and its CI. Each move needs
   that repository's own plan to allow it.
 
 ### Decisions
 
-- The language for `grab` is open and is the owner's choice between two costs.
-  - Rust, the recommendation. A complete Rust `grab` with its tests is at
-    `a9deed9^` in the archived `joshuarli/grab` repository, 34,700 lines that match
-    the Python modules one to one. It calls the browser pool directly, so `py/` has no
-    consumer here. The work is to port back the changes made since September 18.
-  - XSH. `shadowdriver-tab` drives one tab with three commands. `grab` needs a pool
-    of tabs, render policies and hooks, cookies, network rules, provenance and
-    telemetry, so a second and much larger driver protocol would come first. XSH also
-    has no IDNA, image codec or HTML parser. The result is a Rust and XSH hybrid.
-  - The move from Rust to Python was made so that editing `grab` needs no compile, and
-    ruled out a hybrid. Rust gives up the first; XSH gives up the second.
+- `grab` returns to Rust. A complete Rust `grab` with its tests is at `a9deed9^` in
+  the archived `joshuarli/grab` repository, 34,700 lines that match the Python
+  modules one to one. It calls the browser pool directly, so `py/` loses its
+  consumer here. The cost is a compile after each edit, which was the reason for the
+  move to Python in September. XSH would avoid that cost but needs a second, much
+  larger driver protocol for the pool, render policies, cookies and telemetry, and
+  Rust helpers for host names, images and HTML.
 - The Python version stays the reference until the port gives the same mirrors on the
   corpus. Existing mirrors must resume.
 - Do not start new Python. The Linux campaign's Python SDK and Grab items (part of
