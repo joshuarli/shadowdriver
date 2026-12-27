@@ -4,7 +4,7 @@ use std::future::Future;
 use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -82,61 +82,35 @@ impl H2Pool {
 }
 
 struct PooledH1 {
-    sender: Arc<async_lock::Mutex<http1::SendRequest<RequestBody>>>,
+    sender: http1::SendRequest<RequestBody>,
     last_used: Instant,
 }
 
+/// Connections that no request owns. An HTTP/1 connection carries one request
+/// at a time, so `take` removes it from the pool.
 #[derive(Default)]
 struct H1Pool {
     connections: HashMap<String, Vec<PooledH1>>,
 }
 
 impl H1Pool {
-    fn take(
-        &mut self,
-        origin: &str,
-    ) -> Option<Arc<async_lock::Mutex<http1::SendRequest<RequestBody>>>> {
+    fn take(&mut self, origin: &str) -> Option<http1::SendRequest<RequestBody>> {
         self.prune();
         let connections = self.connections.get_mut(origin)?;
-        for connection in connections {
-            if let Some(sender) = connection.sender.try_lock()
-                && !sender.is_closed()
-                && sender.is_ready()
-            {
-                connection.last_used = Instant::now();
-                return Some(Arc::clone(&connection.sender));
-            }
-        }
-        None
+        let ready = connections
+            .iter()
+            .position(|connection| connection.sender.is_ready())?;
+        Some(connections.swap_remove(ready).sender)
     }
 
-    fn insert(
-        &mut self,
-        origin: String,
-        sender: http1::SendRequest<RequestBody>,
-    ) -> Arc<async_lock::Mutex<http1::SendRequest<RequestBody>>> {
+    fn insert(&mut self, origin: String, sender: http1::SendRequest<RequestBody>) {
         self.prune();
-        let sender = Arc::new(async_lock::Mutex::new(sender));
         let connections = self.connections.entry(origin).or_default();
         if connections.len() < H1_MAX_IDLE_CONNECTIONS {
             connections.push(PooledH1 {
-                sender: Arc::clone(&sender),
+                sender,
                 last_used: Instant::now(),
             });
-        }
-        sender
-    }
-
-    fn remove(
-        &mut self,
-        origin: &str,
-        sender: &Arc<async_lock::Mutex<http1::SendRequest<RequestBody>>>,
-    ) {
-        if let Some(connections) = self.connections.get_mut(origin) {
-            connections.retain(|connection| !Arc::ptr_eq(&connection.sender, sender));
-            if connections.is_empty() {
-                self.connections.remove(origin);
-            }
         }
     }
 
@@ -144,24 +118,27 @@ impl H1Pool {
         let now = Instant::now();
         self.connections.retain(|_, connections| {
             connections.retain(|connection| {
-                now.duration_since(connection.last_used) < H1_IDLE_TIMEOUT
-                    && connection
-                        .sender
-                        .try_lock()
-                        .is_none_or(|sender| !sender.is_closed())
+                !connection.sender.is_closed()
+                    && now.duration_since(connection.last_used) < H1_IDLE_TIMEOUT
             });
             !connections.is_empty()
         });
     }
 }
 
+enum Sender {
+    H1(http1::SendRequest<RequestBody>),
+    H2(http2::SendRequest<RequestBody>),
+}
+
 #[derive(Clone)]
 pub struct HttpClient {
     timeout: Duration,
-    h2_connections: Arc<async_lock::Mutex<H2Pool>>,
-    h2_connect_lock: Arc<async_lock::Mutex<()>>,
-    h1_connections: Arc<async_lock::Mutex<H1Pool>>,
-    h1_connect_lock: Arc<async_lock::Mutex<()>>,
+    h2_connections: Arc<Mutex<H2Pool>>,
+    h1_connections: Arc<Mutex<H1Pool>>,
+    /// One connection attempt at a time per origin that may speak HTTP/2, so
+    /// concurrent requests share the connection it produces.
+    connecting: Arc<Mutex<HashMap<String, Arc<async_lock::Mutex<()>>>>>,
     #[cfg(test)]
     force_http2: bool,
 }
@@ -170,10 +147,9 @@ impl HttpClient {
     pub fn new(timeout: Duration) -> Self {
         Self {
             timeout,
-            h2_connections: Arc::new(async_lock::Mutex::new(H2Pool::default())),
-            h2_connect_lock: Arc::new(async_lock::Mutex::new(())),
-            h1_connections: Arc::new(async_lock::Mutex::new(H1Pool::default())),
-            h1_connect_lock: Arc::new(async_lock::Mutex::new(())),
+            h2_connections: Arc::new(Mutex::new(H2Pool::default())),
+            h1_connections: Arc::new(Mutex::new(H1Pool::default())),
+            connecting: Arc::new(Mutex::new(HashMap::new())),
             #[cfg(test)]
             force_http2: false,
         }
@@ -197,10 +173,6 @@ impl HttpClient {
         });
         let origin = format!("{}://{host}:{port}", uri.scheme_str().unwrap_or("http"));
         let https = uri.scheme_str() == Some("https");
-        #[cfg(test)]
-        let may_use_http2 = https || self.force_http2;
-        #[cfg(not(test))]
-        let may_use_http2 = https;
         add_host_header(&mut request, &uri, &host, port)?;
         // Convert to origin-form (just path + query) for HTTP/1.1 connections.
         // Hyper preserves the full absolute URI for proxy-style requests, but
@@ -210,43 +182,67 @@ impl HttpClient {
             .parse()
             .map_err(|e| HttpError::Other(format!("origin-form URI {path_and_query}: {e}")))?;
         *request.uri_mut() = origin_uri;
-        if let Some(mut sender) = self.h2_connections.lock().await.take(&origin) {
-            return self.await_response(sender.send_request(request)).await;
-        }
-        if let Some(sender) = self.h1_connections.lock().await.take(&origin) {
-            return self.send_http1(&origin, sender, request).await;
-        }
-        let h1_connect_guard = if !may_use_http2 {
-            Some(self.h1_connect_lock.lock().await)
-        } else {
-            None
+        let pooled = self.idle_connection(&origin);
+        let sender = match pooled {
+            Some(sender) => sender,
+            None => self.connect(&origin, host, port, https).await?,
         };
-        if !may_use_http2 && let Some(sender) = self.h1_connections.lock().await.take(&origin) {
-            drop(h1_connect_guard);
-            return self.send_http1(&origin, sender, request).await;
+        match sender {
+            Sender::H2(mut sender) => self.await_response(sender.send_request(request)).await,
+            Sender::H1(mut sender) => {
+                let response = self.await_response(sender.send_request(request)).await?;
+                self.h1_connections.lock().unwrap().insert(origin, sender);
+                Ok(response)
+            }
         }
-        // Serialize cache misses for origins that can use HTTP/2 so concurrent
-        // requests cannot each open and handshake their own connection.
-        let connect_guard = if may_use_http2 {
-            Some(self.h2_connect_lock.lock().await)
-        } else {
-            None
+    }
+
+    fn idle_connection(&self, origin: &str) -> Option<Sender> {
+        let h2 = self.h2_connections.lock().unwrap().take(origin);
+        if let Some(sender) = h2 {
+            return Some(Sender::H2(sender));
+        }
+        self.h1_connections.lock().unwrap().take(origin).map(Sender::H1)
+    }
+
+    async fn connect(
+        &self,
+        origin: &str,
+        host: String,
+        port: u16,
+        https: bool,
+    ) -> Result<Sender, HttpError> {
+        #[cfg(test)]
+        let may_use_http2 = https || self.force_http2;
+        #[cfg(not(test))]
+        let may_use_http2 = https;
+        let connecting = may_use_http2.then(|| {
+            Arc::clone(
+                self.connecting
+                    .lock()
+                    .unwrap()
+                    .entry(origin.to_owned())
+                    .or_default(),
+            )
+        });
+        let _connecting = match &connecting {
+            Some(connecting) => {
+                let guard = connecting.lock().await;
+                let pooled = self.idle_connection(origin);
+                if let Some(sender) = pooled {
+                    return Ok(sender);
+                }
+                Some(guard)
+            }
+            None => None,
         };
-        if connect_guard.is_some()
-            && let Some(mut sender) = self.h2_connections.lock().await.take(&origin)
-        {
-            drop(connect_guard);
-            return self.await_response(sender.send_request(request)).await;
-        }
-        let host_owned = host.clone();
         let timeout = self.timeout;
-        let connected = shadowdriver::rt::spawn_blocking(move || {
-            connect_blocking(&host_owned, port, timeout, https)
+        let (connected, negotiated_http2) = shadowdriver::rt::spawn_blocking(move || {
+            connect_blocking(&host, port, timeout, https)
         })
         .await
         .map_err(|error| HttpError::connect(error.to_string()))?
         .map_err(HttpError::connect)?;
-        let (connected, negotiated_http2) = connected;
         let io = match connected {
             Connected::Plain(stream) => HttpIo::Plain(
                 async_io::Async::new(stream)
@@ -257,18 +253,10 @@ impl HttpClient {
                     .map_err(|error| HttpError::connect(error.to_string()))?,
             ),
         };
-        let http2 = {
-            #[cfg(test)]
-            {
-                negotiated_http2 || self.force_http2
-            }
-            #[cfg(not(test))]
-            {
-                negotiated_http2
-            }
-        };
+        #[cfg(test)]
+        let negotiated_http2 = negotiated_http2 || self.force_http2;
 
-        if http2 {
+        if negotiated_http2 {
             let (sender, connection) = http2::Builder::new(FuturesExecutor)
                 .handshake(HyperIo(io))
                 .await
@@ -278,11 +266,9 @@ impl HttpClient {
             });
             self.h2_connections
                 .lock()
-                .await
-                .insert(origin, sender.clone());
-            drop(connect_guard);
-            let mut sender = sender;
-            self.await_response(sender.send_request(request)).await
+                .unwrap()
+                .insert(origin.to_owned(), sender.clone());
+            Ok(Sender::H2(sender))
         } else {
             let (sender, connection) = http1::handshake(HyperIo(io))
                 .await
@@ -290,17 +276,7 @@ impl HttpClient {
             shadowdriver::rt::spawn(async move {
                 let _ = connection.await;
             });
-            let sender = if let Some(sender) = self.h1_connections.lock().await.take(&origin) {
-                sender
-            } else {
-                self.h1_connections
-                    .lock()
-                    .await
-                    .insert(origin.clone(), sender)
-            };
-            drop(h1_connect_guard);
-            drop(connect_guard);
-            self.send_http1(&origin, sender, request).await
+            Ok(Sender::H1(sender))
         }
     }
 
@@ -312,23 +288,6 @@ impl HttpClient {
             Ok(result) => result.map_err(HttpError::hyper),
             Err(_) => Err(HttpError::Timeout),
         }
-    }
-
-    async fn send_http1(
-        &self,
-        origin: &str,
-        sender: Arc<async_lock::Mutex<http1::SendRequest<RequestBody>>>,
-        request: Request<RequestBody>,
-    ) -> Result<Response<Incoming>, HttpError> {
-        let response = {
-            let mut sender_guard = sender.lock().await;
-            sender_guard.send_request(request)
-        };
-        let result = self.await_response(response).await;
-        if result.is_err() {
-            self.h1_connections.lock().await.remove(origin, &sender);
-        }
-        result
     }
 }
 
@@ -652,7 +611,7 @@ mod tests {
     use std::collections::HashMap;
     use std::net::TcpListener;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Condvar, Mutex};
+    use std::sync::Condvar;
     use std::thread;
     use std::time::Duration;
 
@@ -754,6 +713,17 @@ mod tests {
                 .expect("response body")
                 .to_bytes();
             assert_eq!(&body[..], expected);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while path == "/first" && Instant::now() < deadline {
+                let idle = client.h1_connections.lock().unwrap().connections
+                    [&format!("http://127.0.0.1:{port}")]
+                    .iter()
+                    .any(|connection| connection.sender.is_ready());
+                if idle {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
         }
         server.join().expect("server thread");
     }
@@ -1465,6 +1435,90 @@ mod tests {
         };
         assert!(!error.is_connect());
         assert!(!error.to_string().is_empty());
+    }
+
+    #[test]
+    fn concurrent_http1_requests_never_share_a_busy_connection() {
+        let server = RawServer::start("127.0.0.1");
+        server.route("GET", "/a", RouteSpec::simple(200, &[], b"body"));
+        let client = HttpClient::new(Duration::from_secs(20));
+        let url = format!("{}/a", server.base());
+        let tasks: Vec<_> = (0..16)
+            .map(|_| {
+                let client = client.clone();
+                let url = url.clone();
+                shadowdriver::rt::spawn(async move {
+                    for _ in 0..25 {
+                        let response = client.request(request(Method::GET, &url)).await?;
+                        let _ = response.into_body().collect().await;
+                    }
+                    Ok::<(), HttpError>(())
+                })
+            })
+            .collect();
+        let finished = async_io::block_on(shadowdriver::rt::timeout(
+            Duration::from_secs(60),
+            shadowdriver::rt::join_all(tasks),
+        ))
+        .ok()
+        .expect("the client stopped answering");
+        for result in finished {
+            result.expect("request task").expect("request");
+        }
+        assert_eq!(server.hits("GET").len(), 16 * 25);
+    }
+
+    #[test]
+    fn a_failed_request_on_a_reused_connection_does_not_block_later_requests() {
+        let server = RawServer::start("127.0.0.1");
+        server.route("GET", "/ok", RouteSpec::simple(200, &[], b"body"));
+        let mut slow = RouteSpec::simple(200, &[], b"late");
+        slow.delay_before = Some(Duration::from_secs(1));
+        server.route("GET", "/slow", slow);
+        let client = HttpClient::new(Duration::from_millis(500));
+        let fetch = |path: &str| {
+            let client = client.clone();
+            let request = request(Method::GET, &format!("{}{path}", server.base()));
+            async_io::block_on(shadowdriver::rt::timeout(Duration::from_secs(5), async move {
+                let response = client.request(request).await?;
+                let _ = response.into_body().collect().await;
+                Ok::<(), HttpError>(())
+            }))
+            .ok()
+            .expect("the client stopped answering")
+        };
+        fetch("/ok").unwrap();
+        thread::sleep(Duration::from_millis(50));
+        assert!(matches!(fetch("/slow"), Err(HttpError::Timeout)));
+        fetch("/ok").unwrap();
+    }
+
+    #[test]
+    fn a_stalled_origin_does_not_block_connections_to_another() {
+        let stalled = TcpListener::bind("127.0.0.1:0").unwrap();
+        let refusing = TcpListener::bind("127.0.0.1:0").unwrap();
+        let refusing_port = refusing.local_addr().unwrap().port();
+        let closer = thread::spawn(move || drop(refusing.accept()));
+        let client = HttpClient::new(Duration::from_secs(5));
+        let stalled_url = format!("https://127.0.0.1:{}/", stalled.local_addr().unwrap().port());
+        let refusing_url = format!("https://127.0.0.1:{refusing_port}/");
+        let first = async_io::block_on(futures_lite::future::race(
+            async {
+                let _ = client.request(request(Method::GET, &stalled_url)).await;
+                "stalled"
+            },
+            async {
+                let accepted = stalled.try_clone().unwrap();
+                let _held = shadowdriver::rt::spawn_blocking(move || accepted.accept())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let _ = client.request(request(Method::GET, &refusing_url)).await;
+                "refusing"
+            },
+        ));
+        assert_eq!(first, "refusing");
+        closer.join().unwrap();
     }
 
     #[test]
