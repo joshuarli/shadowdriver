@@ -310,7 +310,7 @@ impl HttpClient {
     {
         match shadowdriver::rt::timeout(self.timeout, future).await {
             Ok(result) => result.map_err(HttpError::hyper),
-            Err(_) => Err(HttpError::Other("request timed out".to_string())),
+            Err(_) => Err(HttpError::Timeout),
         }
     }
 
@@ -360,6 +360,7 @@ fn add_host_header(
 #[derive(Debug)]
 pub enum HttpError {
     Connect(String),
+    Timeout,
     Hyper(hyper::Error),
     Other(String),
 }
@@ -382,6 +383,7 @@ impl fmt::Display for HttpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Connect(message) => write!(f, "connection failed: {message}"),
+            Self::Timeout => f.write_str("request timed out"),
             Self::Hyper(error) => error.fmt(f),
             Self::Other(message) => f.write_str(message),
         }

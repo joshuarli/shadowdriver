@@ -14,7 +14,7 @@ use crate::auth::BrowserCookieSource;
 use crate::config::{
     ASSET_BACKOFF_CAP, BACKOFF_EXPONENT_CAP, RATE_LIMIT_INITIAL_BACKOFF, RATE_LIMIT_MAX_BACKOFF,
 };
-use crate::http::{HttpClient, RequestBody};
+use crate::http::{HttpClient, HttpError, RequestBody};
 use shadowdriver::{ResponseHeader, ResponseMetadata};
 
 /// Per-host setback state shared across all asset workers.
@@ -507,14 +507,10 @@ impl Downloader {
             )
         })?;
 
-        client.request(req).await.map_err(|e| {
-            let kind = if e.is_connect() {
-                NetworkErrorKind::Connect
-            } else {
-                NetworkErrorKind::Other
-            };
-            network_error(kind, format!("HEAD send: {e}"))
-        })
+        client
+            .request(req)
+            .await
+            .map_err(|error| request_error("HEAD send", error))
     }
 
     async fn try_fetch(&self, url: &url::Url, referer: &str) -> Result<AssetResult, DownloadError> {
@@ -555,14 +551,11 @@ impl Downloader {
             )
         })?;
 
-        let resp = self.client.request(req).await.map_err(|e| {
-            let kind = if e.is_connect() {
-                NetworkErrorKind::Connect
-            } else {
-                NetworkErrorKind::Other
-            };
-            network_error(kind, format!("send: {e}"))
-        })?;
+        let resp = self
+            .client
+            .request(req)
+            .await
+            .map_err(|error| request_error("send", error))?;
 
         let status = resp.status().as_u16();
 
@@ -767,6 +760,14 @@ pub fn is_transient(err: &DownloadError) -> bool {
         DownloadError::Network { .. } => true,
         DownloadError::Timeout => true,
         DownloadError::TooLarge | DownloadError::TooSmall | DownloadError::HostBanned => false,
+    }
+}
+
+fn request_error(action: &str, error: HttpError) -> DownloadError {
+    match error {
+        HttpError::Timeout => DownloadError::Timeout,
+        HttpError::Connect(_) => network_error(NetworkErrorKind::Connect, format!("{action}: {error}")),
+        _ => network_error(NetworkErrorKind::Other, format!("{action}: {error}")),
     }
 }
 
@@ -1101,6 +1102,7 @@ mod tests {
 
     fn handle_connection(stream: TcpStream, state: Arc<ServerState>) {
         let mut stream = stream;
+        stream.set_nonblocking(false).ok();
         stream
             .set_read_timeout(Some(Duration::from_millis(50)))
             .ok();
