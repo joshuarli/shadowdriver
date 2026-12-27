@@ -3,8 +3,7 @@
 #
 # Lanes:
 #   rust  `make rust-test`  (cargo workspace tests + codegen check)
-#   py    `make py-test`    (Python SDK maturin develop + pytest, plus Python
-#                            grab suite)
+#   py    `make py-test`    (Python SDK maturin develop + pytest)
 #   node  `make test-node`  (browser-program type check only)
 #
 # Each lane streams to a distinct log in the invocation’s scratch directory. While lanes run, the

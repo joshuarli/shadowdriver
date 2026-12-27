@@ -4,7 +4,7 @@ grab renders websites through shadowdriver, removes executable scripts, and writ
 
 ## Build, test, and check
 
-Use the workspace setup in [docs/development.md](docs/development.md). Run `make build`, `make test`, `make check`; `make integration`, `make network`, and `make stress` are opt-in.
+Build with `cargo build -p grab` and test with `cargo test --locked -p grab`. Tests that need a browser are opt-in; see [development](docs/development.md).
 
 ## Invariants
 

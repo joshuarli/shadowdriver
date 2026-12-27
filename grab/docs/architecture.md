@@ -1,6 +1,6 @@
 # Architecture
 
-grab is a Python command-line application. It owns crawl policy, URL mapping, persistence, rewriting, and mirror output. The sibling shadowdriver package owns Chromium startup and browser rendering.
+grab is a Rust command-line application. It owns crawl policy, URL mapping, persistence, rewriting, and mirror output. The shadowdriver crate at the repository root owns Chromium startup and browser rendering.
 
 ## Crawl flow
 
@@ -17,7 +17,7 @@ Worker settings are per website. With `-j N`, grab uses N page workers, N browse
 
 A single-site and multi-site crawl use the same coordinator. It owns the browser pool, signal handling, shared telemetry, and shutdown.
 
-The opt-in control loop also lives in the coordinator: `grab.events` defines the JSONL record types and `grab.control` provides the FIFO/file reader and the per-site `InteractionGate` that pauses navigation. The coordinator starts the reader thread, dispatches `resume` and `cancel`, and emits the single `finished` record. Each `Cloner` receives the shared event writer and its gate; page workers check the gate before navigating, and a challenge waits on it before retrying in the same browser.
+The opt-in control loop also lives in the coordinator: `src/events.rs` defines the JSONL record types and `src/control.rs` provides the FIFO/file reader and the per-site `InteractionGate` that pauses navigation. The coordinator starts the reader thread, dispatches `resume` and `cancel`, and emits the single `finished` record. Each `Cloner` receives the shared event writer and its gate; page workers check the gate before navigating, and a challenge waits on it before retrying in the same browser.
 
 Cancellation during startup or active crawl work joins site workers and closes each acquired shared resource before the original cancellation propagates. Each Cloner owns only one website's queues, SQLite state, downloader, retry state, and output tree. A site-local browser semaphore preserves its configured tab limit even when other sites share the pool.
 
@@ -47,14 +47,12 @@ Update requires an existing state database and re-renders previously captured te
 
 When a narrower update excludes a previously completed page, its prior completed status and manifest facts are restored. Widening scope later can therefore admit it again.
 
-## Deliberate port differences
+## Edge cases
 
-- Sitemap CDATA locations are preserved, and non-finite `Crawl-delay` values mean no delay; both avoid defects that caused the original implementation to drop data or panic.
-- robots matching indexes Unicode code points, so a non-ASCII pattern cannot be sliced mid-character.
-- Gzip sitemap bodies are not decoded; adding that support would change the established behavior.
+- Sitemap CDATA locations are preserved, and non-finite `Crawl-delay` values mean no delay.
+- Gzip sitemap bodies are not decoded.
 - Read-only `status` and `verify` report missing state without creating a database in the mirror.
 - Direct HTTP requests resolve `*.localhost` to loopback explicitly, including on musl systems.
 - A crawl raises its soft open-file limit to the hard limit before opening browser tabs.
 - `active_tabs_high_water` is site-local; browser-wide target counts are recorded separately.
 - A distinctive CloudFront access-denied document is recorded as a page-render failure, without challenge retries.
-- WebP encoders can produce different bytes from the former Rust encoder even when decoded pixels match; conversion eligibility and the strictly-smaller rule are unchanged.

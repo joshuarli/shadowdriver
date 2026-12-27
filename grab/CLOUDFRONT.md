@@ -2,13 +2,13 @@
 
 grab recognizes CloudFront's generated access-denied page
 and records it as a failed page render. `looks_like_cloudfront_block_page()` in
-`src/grab/page/classify.py` identifies the 403 template; the page worker in
-`src/grab/cloner.py` rejects it without saving it as site content or retrying it
+`src/page/classify.rs` identifies the 403 template; the page worker in
+`src/cloner.rs` rejects it without saving it as site content or retrying it
 as a JavaScript challenge.
 
 ## Evidence from analoguelife.com
 
-On 2026-10-01, `uv run grab -j1 --force analoguelife.com` completed in about
+On 2026-10-01, `grab -j1 --force analoguelife.com` completed in about
 29 minutes. It recorded 303 page attempts: 10 successful captures and 293
 CloudFront-generated 403 rejections. Of 322 asset attempts, 319 succeeded and
 3 returned HTTP 404. The run recorded no 429 responses. A search of saved HTML

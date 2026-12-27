@@ -48,7 +48,7 @@ Bctl owns the guest profile, extensions, adblock, and launch flags, so these req
 | --- | --- |
 | host binary, host profile directory, host extensions, `no_sandbox`, native compatibility, `SHADOWDRIVER_RENDERER_PROCESS_LIMIT` | Rust `CrawlerSession::ensure_chromium` (`src/crawler.rs`), Rust `Pool::new` (`src/chromium.rs`), also `http_only` for pools; Python `ensure_browser`, `browser_session`, `Pool.create` through the same code |
 | `file:` URLs | Rust `CrawlerTab::navigate`, `fetch_bytes`, `Pool::render_with` |
-| Grab `--interactive`, `--extension`, `--profile-root`, `--preserve-native-extensions`, `--no-ublock`, `--http-only`, file seeds | `grab/src/grab/coordinator.py` `run` |
+| Grab `--interactive`, `--extension`, `--profile-root`, `--preserve-native-extensions`, `--no-ublock`, `--http-only`, file seeds | `grab/src/coordinator.rs` |
 
 Grab verification replays the mirror from a loopback HTTP server on `127.0.0.1`. Native Chromium needs its HTTP-only launch flag so the `http://` mirror is not upgraded. Chromium does not upgrade IP-literal hosts, so on bctl verification uses neither the flag nor a host profile.
 
@@ -244,5 +244,5 @@ SHA-256, and caches the unpacked extension under
 | `ts/browser/src/` | Canonical browser-side TypeScript sources and ambient browser-type declarations. |
 | `ts/browser/generated/` | Compiler-emitted standalone browser programs embedded at compile time; never hand-edit. Includes lifecycle, readiness, preload, capture, stealth, and scroll helpers. |
 | `ts/` | Build toolchain for the browser programs the Rust driver embeds. |
-| `grab/` | Python website mirror CLI and crawler application. |
+| `grab/` | Website mirror CLI and crawler application. |
 | `tests/` | Rust integration tests, fixtures, stress diagnostics, the migration-guard and no-Tokio audits, and managed-browser cleanup. |

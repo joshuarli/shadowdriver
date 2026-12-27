@@ -13,11 +13,11 @@ Grab policy modules describe decisions; the crawler and shadowdriver perform net
 
 Use capture evidence and replay verification to rule out a generic issue before adding a platform or host rule.
 
-The [generic mirror policy](../src/grab/mirror_policy.py) owns offline reveal and static carousel hooks. These run through shadowdriver's named pre-capture hook and are not platform contributions.
+The [generic mirror policy](../src/mirror_policy.rs) owns offline reveal and static carousel hooks. These run through shadowdriver's named pre-capture hook and are not platform contributions.
 
 ## Composition
 
-The [registry](../src/grab/site/registry.py) resolves contributions in this order:
+The [registry](../src/site/registry.rs) resolves contributions in this order:
 
 1. generic grab defaults;
 2. detected platform;

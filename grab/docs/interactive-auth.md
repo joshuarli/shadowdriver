@@ -28,7 +28,7 @@ state, diagnostics, and outputs do not intentionally record cookie values.
 
 ## Authenticated asset fallback
 
-Previously, `--cookies` only affected Chromium; the `httpx2` asset
+Previously, `--cookies` only affected Chromium; the direct HTTP asset
 downloader sent no cookies. The new opt-in bridge reads Chromium cookies
 lazily, refreshes the snapshot every 60 seconds, and selects a Cookie header
 using host, domain, path, expiration, and Secure constraints. It operates
@@ -37,7 +37,7 @@ Partitioned cookies are deliberately excluded. Captured CDP asset bodies
 are still used before the HTTP fallback, and the normal unauthenticated
 path does not incur cookie polling overhead.
 
-This does **not** make the separate `httpx2` TLS fingerprint identical to
+This does **not** make the direct HTTP client's TLS fingerprint identical to
 Chromium. Cloudflare clearance, Turnstile, other WAF decisions, or third-party
 asset permissions can still prevent fallback resources from downloading.
 No challenge solving is automated. A future native-CDP resource fallback should

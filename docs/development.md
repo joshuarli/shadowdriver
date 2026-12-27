@@ -11,7 +11,7 @@ Use the Rust toolchain pinned in [rust-toolchain.toml](../rust-toolchain.toml).
 | Debug Rust build | `cargo build` |
 | Optimized Rust build | `make release` (rebuilds Rust std from source and writes to `target/<triple>/dist/`) |
 | Install browser-program dependencies | `make ts-deps` |
-| Install Python package dependencies | `make py-deps`, `make grab-deps` |
+| Install Python SDK dependencies | `make py-deps` |
 | Build browser scripts | `make ts-browser-build` |
 | Check browser scripts | `make ts-check` |
 | Build the Python extension | `cd py && uv run maturin develop` |
@@ -21,13 +21,13 @@ Use the Rust toolchain pinned in [rust-toolchain.toml](../rust-toolchain.toml).
 | Refresh the pinned CDP snapshot | `cargo run -p shadowdriver-cdp-codegen -- update <immutable-commit>` |
 
 `make lint` runs `cargo check` with warnings denied across the Rust workspace and checks the embedded
-browser programs. Python `grab` checks run via `make grab-check` (Ruff, ty, pytest).
+browser programs.
 
 Use the Node.js and pnpm versions declared in [the browser-program manifest](../ts/package.json).
 To refresh embedded browser programs, rebuild `ts/browser/generated/` with
 `make ts-browser-build` and commit the generated output.
 
-`make install` installs the Python `grab` application and the browser-program toolchain.
+`make install` builds the `grab` application and places it in `~/.local/bin`.
 
 TypeScript 7 provides the browser-program typecheck.
 

@@ -5,13 +5,13 @@ edition = "2024"
 rust-version.workspace = true
 description = "Clone a website into a self-contained offline folder"
 license = "MIT"
-repository = "https://github.com/joshuarli/grab"
+repository = "https://github.com/joshuarli/shadowdriver"
 readme = "README.md"
 keywords = ["web", "archiver", "offline", "clone"]
 categories = ["command-line-utilities", "web-programming"]
 
 [dependencies]
-shadowdriver = { path = "../.." }
+shadowdriver = { path = ".." }
 lexopt = "0.3"
 futures-lite = { package = "laputa-futures-lite", version = "0.3" }
 async-io = { package = "laputa-async-io", version = "0.3" }

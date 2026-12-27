@@ -35,29 +35,26 @@ The standard CI workflow runs `make browser-generated-check`, `make rust-check` 
 `make test` on Ubuntu with the pinned Rust toolchain, Node and pnpm, and uv-managed
 Python. `browser-generated-check` checks generated browser programs and `rust-check`
 runs `cargo check` with warnings denied. `test` runs Rust workspace tests and the CDP generator check, builds the
-Python extension and runs the Python SDK and Grab pytest suites, and typechecks the
+Python extension and runs the Python SDK pytest suite, and typechecks the
 embedded browser programs. The Python
-projects require Python 3.15 or newer. CI does not configure a Chromium binary:
+SDK requires Python 3.15 or newer. CI does not configure a Chromium binary:
 SDK tests gated by `SHADOWDRIVER_CHROMIUM_BINARY` are skipped, and Grab's
-browser, network and stress markers are excluded by its default pytest selection.
-IG's suite uses fakes for browser interactions. These runs do not establish
+browser, network and stress tests are ignored by default. These runs do not establish
 live-browser coverage.
 
 For SDK tests gated by `SHADOWDRIVER_CHROMIUM_BINARY`, set it to the intended
 executable before `make py-test`. The SDK pool round-trip tests use a separate
-gate: set `SHADOWDRIVER_POOL_BROWSER=1` and select an intended Chromium executable. Grab
-browser-marked tests require an explicit marker selection, for example
-`cd grab && uv run --locked pytest -m browser`; network or stress tests have
-their own markers and prerequisites.
+gate: set `SHADOWDRIVER_POOL_BROWSER=1` and select an intended Chromium executable. `make grab-browser-test`
+runs Grab's browser tests; see [Grab's tests](../grab/docs/development.md#tests).
 
 - `cargo test --locked --workspace` runs Rust unit and integration tests for
   every workspace member that do not require a live Chromium instance.
 - `cd py && uv sync --locked && uv run --locked maturin develop && uv run --locked pytest tests` runs the Python SDK suite.
 - `make ts-check` checks the embedded browser programs.
-- `make grab-check` checks the Python grab application.
-- `make test` runs the Rust, Python (SDK plus Grab), and browser-program checks
+- `make grab-browser-test` runs Grab's tests that need Chromium.
+- `make test` runs the Rust, Python SDK, and browser-program checks
   in three parallel lanes (rust, py, node), each logging to
-  `.work/tmp/test.*/test-<lane>.log`. The py lane runs the Python SDK plus the Python Grab suite.
+  `.work/tmp/test.*/test-<lane>.log`. The rust lane includes Grab.
 - `cargo test --test <name> -- --ignored --nocapture` runs a selected ignored
   browser or stress test when its prerequisites are available.
 

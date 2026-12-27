@@ -15,9 +15,9 @@ This is the single plan for this repository: all current and future work, and th
 - L0 · Linux · `tools/linux/Dockerfile`, `tools/linux-test.sh` · no prerequisite · `tools/linux-test.sh build`, `tools/linux-test.sh rust`, `tools/linux-test.sh browser chromium_tabs`.
 - L1 · Linux · `src/process.rs`, `src/rt.rs` · no prerequisite · `tools/linux-test.sh exec 'cargo test --locked -p shadowdriver --lib process::'`.
 - L2 · Linux · `src/chromium.rs`, `tests/fixtures/chromium_launch_args.json` · no prerequisite · `tools/linux-test.sh exec 'cargo test --locked --workspace chromium::tests'`.
-- CF1 · CloudFront · `grab/src/grab/page/`, `grab/src/grab/cloner.py`, capture evidence · no prerequisite · compare recorded headers and request IDs for denied and successful routes against interactive Chrome as described below.
-- PY2 · Python retirement · `grab/` read-only, this roadmap · no prerequisite · see the campaign below.
-- AUTH1 · Interactive authentication · `grab/` · no prerequisite · `cd grab && make build && make check && make integration`, then the manual checks below.
+- CF1 · CloudFront · `grab/src/page/`, `grab/src/cloner.rs`, capture evidence · no prerequisite · compare recorded headers and request IDs for denied and successful routes against interactive Chrome as described below.
+- PY4 · Python retirement · `py/` · bctl and Manganese plans must allow it · see the campaign below.
+- AUTH1 · Interactive authentication · `grab/` · no prerequisite · `cargo test --locked -p grab` and `make grab-browser-test`, then the manual checks below.
 
 ## Campaign: Linux as a first-class platform
 
@@ -98,7 +98,7 @@ Measured 2026-10-31 on the planning host, before `e96f7ed` retired the Node SDK 
   pytest lane was not reached.
 - Platform branches: 24 `target_os = "macos"` sites and 7 `target_os = "linux"`
   sites in Rust.
-- 41 ignored browser/stress tests. `grab/tests/test_local_contracts.py:305`
+- 41 ignored browser/stress tests. `grab/tests/integration.rs`
   asserts `--use-mock-keychain` unconditionally, so the Grab browser lane fails
   on Linux as written. `tests/fixtures/chromium_launch_args.json` has only
   macOS cases. Helium is absent from both discovery lists.
@@ -138,14 +138,14 @@ Measured 2026-10-31 on the planning host, before `e96f7ed` retired the Node SDK 
   `tools/linux-test.sh all` exits 0 locally; the owner-run CI push is green
   (Needs environment).
 - L4 Browser lane on Ubuntu CI. Owns `.github/workflows/ci.yml`,
-  `grab/tests/test_local_contracts.py`. Prereq: L3. After `make py-deps
-  grab-deps ts-deps`, run with
+  `grab/tests/integration.rs`. Prereq: L3. After `make py-deps
+  ts-deps`, run with
   `SHADOWDRIVER_CHROMIUM_BINARY=/usr/bin/google-chrome`:
   `cargo test --locked --test chromium_tabs --test capture_contract --test
   crawler_tabs --test browser_scripts --test extension_preflight -- --ignored`,
   `cargo test --locked --test zzz_cleanup`,
   `cd py && uv run --locked pytest -q tests`, and
-  `cd grab && uv run --locked pytest -q -m browser`. Skip staged acceptance,
+  `make grab-browser-test`. Skip staged acceptance,
   persistence, stress, and internet tests. Make the mock-keychain assertion
   platform-specific: macOS asserts the flag, Linux asserts its absence and
   `--disable-dev-shm-usage`. Acceptance: `tools/linux-test.sh browser` exits 0;
@@ -238,7 +238,7 @@ Owner-run; never blocks local completion. Record outputs in Status.
 - Browser tests: `tests/chromium_tabs.rs`, `tests/capture_contract.rs`,
   `tests/crawler_tabs.rs`, `tests/browser_scripts.rs`,
   `tests/extension_preflight.rs`, `tests/zzz_cleanup.rs`;
-  `grab/tests/test_local_contracts.py`.
+  `grab/tests/integration.rs`.
 - CI: `.github/workflows/ci.yml`, `.github/workflows/lint.yml`, `Makefile`.
 - Docs: `docs/testing.md:70`, `docs/debugging.md:11`,
   `docs/rendering.md:56`, `py/README.md:13`.
@@ -269,7 +269,7 @@ AUTH1 verifies the implemented interactive login and authenticated asset fallbac
 
 ### Acceptance and needs environment
 
-1. Run `cd grab && make build`, `make check`, and `make integration`; `test_auth.py` covers cookie scope, expiry, refresh, CLI and HTTP fallback.
+1. Run `cargo test --locked -p grab` and `make grab-browser-test`; `grab/src/auth.rs` covers cookie scope, expiry, refresh, CLI and HTTP fallback.
 2. On an authenticated site compare `--cookies` with `--interactive`, checking `grab verify` and `_grab/diagnostics/integrity.json`. Confirm the headed login tab and that the crawler retains the same Chromium PID and profile after Enter.
 3. For same-host protected CSS or images absent from the CDP cache, verify matching cookies reach fallback GET and HEAD, while unrelated CDNs receive none.
 4. Exercise multiple seeds, EOF/no-TTY rejection, cancellation while waiting, remote `--control-url` and profile reuse. Investigate Cloudflare or CloudFront failures separately; no challenge success is guaranteed.
@@ -284,24 +284,23 @@ Do not introduce a login framework without failed examples. No automatic mid-cra
 
 Approved 2026-12-26. No Python remains in this repository: the `tools/` scripts, the
 `grab` application and the `py/` SDK. The browser core stays Rust, and the embedded
-browser programs stay TypeScript. PY1 is done; PY2 is next.
+browser programs stay TypeScript. PY1 to PY3 are done. PY4 waits
+for its two consumers.
 
 ### Slices
 
 - PY1 · `tools/`: done. Setup, its test, the fingerprint comparison and the
   `shadowdriver-tab` test are XSH, and the CI sandbox helper is POSIX sh. Not run:
   the sandbox helper on Linux.
-- PY2 · Parity corpus for `grab`. Six golden sites under
-  `grab/tests/fixtures/golden/` already pair inputs with expected mirrors. Add what
-  they miss: the `--events` and `--control` streams, the text of `status`, `explain`,
-  `diff` and `verify`, updates and retries, rate limits, and a saved schema 1
-  `_grab/state.db` that must resume.
-- PY3 · Rust `grab`, in `crates/grab` until it replaces `grab/`:
-  - PY3a · Import the September source and tests and build them on the current
-    `shadowdriver` API.
-  - PY3b · Bring over each behavior added to the Python version since, with its test.
-  - PY3c · Pass the PY2 corpus, resume a mirror the Python version started, then
-    delete `grab/` and move the crate's command into its place.
+- PY2 · Parity corpus for `grab`: done. The Python help text and its command-line
+  cases are recorded in `grab/tests/support/cli_expected.rs`, a state database it
+  wrote is in `grab/tests/fixtures/python-state/`, and the six golden sites carried
+  over unchanged.
+- PY3 · Rust `grab`: done. It has a test for each behavior the Python tests covered.
+  Both versions ran the same crawl, resume, retry and update sequence against one
+  local site with redirects, 404, 429 and 503 responses, CSS, a PDF and a sitemap.
+  The final mirrors were identical, and so was a mirror started by the Python version
+  and finished by the Rust one. Not compared: the bctl backend, and live sites.
 - PY4 · Move the two outside users of the SDK, the qualification tests in bctl and
   the workload client in Manganese, then delete `py/` and its CI. Each move needs
   that repository's own plan to allow it.
@@ -315,8 +314,7 @@ browser programs stay TypeScript. PY1 is done; PY2 is next.
   move to Python in September. XSH would avoid that cost but needs a second, much
   larger driver protocol for the pool, render policies, cookies and telemetry, and
   Rust helpers for host names, images and HTML.
-- The Python version stays the reference until the port gives the same mirrors on the
-  corpus. Existing mirrors must resume.
+- Mirrors that the Python version started must resume.
 - Do not start new Python. The Linux campaign's Python SDK and Grab items (part of
   its D3) are not worth finishing first; its Rust and Chromium items still are.
 

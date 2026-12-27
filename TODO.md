@@ -13,7 +13,7 @@ Next: 60
 ### SHD-46 · P3 · grab --interactive and --extension are unavailable on the default bctl backend
 
 - **Area:** Grab
-- **Where:** grab/src/grab/coordinator.py `run`; src/backend.rs `BctlSession`; tools/bctl-release.json
+- **Where:** grab/src/coordinator.rs; src/backend.rs `BctlSession`; tools/bctl-release.json
 - **Problem:** Grab still rejects `--interactive`, `--extension`, `--profile-root`, `--preserve-native-extensions`, `--no-ublock`, and `--http-only` on bctl and asks for native Chromium. The pin (`2b858053`) predates `bctl control resume NAME`. The published bctl release `445499b0` supports handing a headed session back to automation with that command and setting `--adblock on|off` at launch.
 - **Recommendation:** Qualify a bctl release with `control resume`, then wire the headed sign-in handoff into `--interactive`. Evaluate whether bctl's adblock flag can support `--no-ublock` and determine what bctl needs to load custom `--extension` paths.
 - **Fix with:** `do`
@@ -22,7 +22,7 @@ Next: 60
 ### SHD-50 · P3 · The Chromium Pool stealth script fakes MacIntel, plugins and canvas noise
 
 - **Area:** Browser identity
-- **Where:** ts/browser/src/chromium/stealth.ts; src/chromium.rs `chromium_stealth_js`; grab/src/grab/coordinator.py `run`; docs/rendering.md
+- **Where:** ts/browser/src/chromium/stealth.ts; src/chromium.rs `chromium_stealth_js`; grab/src/coordinator.rs; docs/rendering.md
 - **Problem:** The Rust Pool's stealth script hardcodes `MacIntel`, synthesizes plugins, and randomly modifies small canvases before `toDataURL()`/`toBlob()`, writing the changed pixels back. Grab uses the Pool and enables stealth by default. `BrowserNative` omits these overrides when callers select it; the default `Emulated` identity still applies the script when stealth is enabled.
 - **Recommendation:** Review the Pool and Grab consumers, then remove the fabricated platform and plugins and the canvas mutation from the default path. If a caller needs these behaviors, require explicit opt-in and record the reason.
 - **Fix with:** delete
@@ -31,7 +31,7 @@ Next: 60
 ### SHD-58 · P3 · No version output to name the installed build
 
 - **Area:** Owned-tool CLI
-- **Where:** `grab/src/grab/help.py`; `grab/tests/test_help.py`; https://github.com/joshuarli/usr/blob/728d4a2b/dotfiles/base/.agents/standards/design-cli.md#owned-tools
+- **Where:** `grab/src/help.rs`; `grab/tests/cli_help.rs`; https://github.com/joshuarli/usr/blob/728d4a2b/dotfiles/base/.agents/standards/design-cli.md#owned-tools
 - **Problem:** `grab` has no `--version`, so nothing on the command line says which build is installed.
 - **Recommendation:** Print the name, the version and the source revision embedded at build time for `--version`, and end it with the maintainer footer once when stdout is a terminal. Keep the redirected output one plain line. Test both on a PTY and redirected.
 - **Acceptance:** A PTY test and a redirected test cover the version output, and the next release prints it.

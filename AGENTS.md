@@ -7,9 +7,9 @@ Headless Chromium automation for Rust, Python, and Node.js TypeScript callers, d
 `make clean` removes this checkout’s build output in `./target`. It refuses symlinks and ordinary files at those paths.
 
 - Build: `cargo build`; browser scripts: `make ts-browser-build`.
-- Test: `make test` runs Rust, Python (SDK plus Grab), and the embedded browser-program check.
+- Test: `make test` runs Rust (with Grab), the Python SDK, and the embedded browser-program check.
 - Check browser programs: `make ts-check`; build them with `make ts-browser-build`.
-- Check Python packages: `make grab-check`.
+- Check Grab in a real browser: `make grab-browser-test`.
 - Check generated CDP bindings: `cargo run -p shadowdriver-cdp-codegen -- check`.
 - Do not run formatters, linters, or pre-commit hooks.
 
@@ -19,7 +19,7 @@ Headless Chromium automation for Rust, Python, and Node.js TypeScript callers, d
 - Known CDP commands and events use generated protocol types; dynamic calls remain on the reviewed allowlist. See [architecture](docs/architecture.md).
 - `ts/browser/src/` is the browser-script source and `ts/browser/generated/` is embedded compiler output; keep classic-script completion behavior intact. See [build and check](docs/development.md#build-and-check).
 - `ts/` holds only the browser-side TypeScript programs the Rust driver compiles and embeds. It is not a Node SDK.
-- `grab/` is the only Python application.
+- `py/` is the only Python here; do not add more.
 
 ## Guides
 

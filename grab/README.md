@@ -21,7 +21,7 @@ Bctl owns the guest profile, extensions, and adblock. These options therefore fa
 
 ## Availability
 
-This checkout resolves the runtime `shadowdriver` package from the sibling workspace at `../py`; it does not define a standalone install command. The current workspace setup is in [docs/development.md](docs/development.md).
+Run `make install` in the repository to build `grab` and place it in `~/.local/bin`. See [development](docs/development.md) for tests.
 
 ## Run a crawl
 

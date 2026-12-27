@@ -1,25 +1,32 @@
-# Development setup
+# Development
 
-The application requires Python 3.15 or newer and uses uv. This workspace resolves runtime shadowdriver from `../py`; development dependencies, including `joshuarli-pytest-parallel`, come from the package index. shadowdriver uses a PyO3 extension, so building the local package requires its Rust toolchain. Chromium is required for browser-marked contracts and real crawls.
+grab is a workspace member. Use the Rust toolchain and commands in the
+[repository development guide](../../docs/development.md), from the repository root.
 
-## Setup and build
+## Build
 
-    uv sync
-    make build
+    cargo build -p grab
 
-`make clean` also runs `clean-browser`, which removes grab's managed browser profile. It leaves Shadowdriver's shared cache, profile, and extension data intact.
+`make install` builds an optimized `grab` and places it in `~/.local/bin`.
 
-## Test and check commands
+`make clean-browser` removes grab's managed browser profile. It leaves
+Shadowdriver's shared cache, profile and extension data intact.
 
-- `make test`: default offline tests; excludes browser, network, and stress markers.
-- `make integration`: browser contracts using local fixtures and a real Chromium.
-- `make network`: tests that contact public websites.
-- `make stress`: long-running operational tests.
-- `make profile`: the opt-in browser, network, and stress lanes.
-- `make lint`: Ruff checks.
-- `make typecheck`: ty checks.
-- `make parity`: compares test names with the frozen Rust inventory.
-- `make check`: lint, typecheck, default tests, and parity.
-- `make compare`: compares crawl-cost measurements with the recorded Rust baseline.
+## Tests
 
-The default test run uses local HTTP fixtures and does not require Chromium or public network access. Browser, network, and stress lanes are separate because they have different prerequisites and run times.
+`cargo test --locked -p grab` uses local HTTP fixtures. It needs neither Chromium
+nor public network access.
+
+`make grab-browser-test` runs the tests that need a real Chromium, against local
+fixtures. Set `SHADOWDRIVER_CHROMIUM_BINARY` to the browser. The target runs with a
+scratch `HOME`, so it does not touch your managed profile.
+
+These tests have further needs and run only when you name them:
+
+- `chromium_adblock_tester` (`tests/integration.rs`) contacts a public website and
+  needs uBlock Origin.
+- `tests/stress-baseline.rs` is a long-running load test.
+
+The help text and the command-line cases in `tests/support/cli_expected.rs`, and the
+state database in `tests/fixtures/python-state/`, were recorded from the Python
+version that this one replaced in December 2026. Mirrors it started must still resume.

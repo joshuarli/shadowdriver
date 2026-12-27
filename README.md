@@ -44,13 +44,11 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 ```
 
-## Python application
+## Website mirroring
 
-`grab` is the Python application in `grab/`. It requires Python 3.15 or newer,
-`uv`, and bctl. Installing from this checkout also builds the Rust extension;
-use the Rust, Node.js, and pnpm versions in the
-[development guide](docs/development.md). Run `make install` to install
-dependencies and place the `grab` command under `~/.local/bin`. Set `PREFIX` to change the install prefix, or
+`grab` clones a website into a folder that opens offline. It needs bctl or a
+native Chromium. Run `make install` to build it with the Rust toolchain in the
+[development guide](docs/development.md) and place the `grab` command under `~/.local/bin`. Set `PREFIX` to change the install prefix, or
 `BIN_DIR` to choose another command directory. Add that directory to `PATH`
 if needed.
 

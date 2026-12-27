@@ -840,14 +840,14 @@ where
         if std::env::var_os("GRAB_UPDATE_VISUAL_BASELINE").is_some() {
             fs::copy(&screenshot, &baseline).expect("write focused geometry baseline");
         }
-        assert_eq!(
-            fs::read(&screenshot).expect("read geometry screenshot"),
-            fs::read(&baseline).unwrap_or_else(|error| {
-                panic!(
-                    "read {}: {error}; set GRAB_UPDATE_VISUAL_BASELINE=1 to regenerate it",
-                    baseline.display()
-                )
-            }),
+        let expected = fs::read(&baseline).unwrap_or_else(|error| {
+            panic!(
+                "read {}: {error}; set GRAB_UPDATE_VISUAL_BASELINE=1 to regenerate it",
+                baseline.display()
+            )
+        });
+        assert!(
+            fs::read(&screenshot).expect("read geometry screenshot") == expected,
             "focused geometry screenshot differs from the reviewed baseline"
         );
     }

@@ -29,7 +29,7 @@ authenticated HTTP fallback. The browser retains ownership of the session.
 
 ## Telemetry
 
-`src/grab/chromium_telemetry.py` owns normal Chromium sampling. It writes process samples to each active site's `_grab/chromium.log` and records the telemetry mode in `_grab/chromium-telemetry.meta`. In a multi-site crawl, the samples describe the shared Chromium process, not a per-site resource attribution. A final sample is requested before a site is deactivated.
+`src/chromium_telemetry.rs` owns normal Chromium sampling. It writes process samples to each active site's `_grab/chromium.log` and records the telemetry mode in `_grab/chromium-telemetry.meta`. In a multi-site crawl, the samples describe the shared Chromium process, not a per-site resource attribution. A final sample is requested before a site is deactivated.
 
 The managed browser is terminated only after every site task, telemetry write, and site log has completed. The pool and coordinator also own shutdown after an interrupt.
 

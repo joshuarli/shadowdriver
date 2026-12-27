@@ -1,6 +1,6 @@
 # CLI behavior
 
-`grab --help` is the complete reference: usage, every option with its value name and default, every diagnostic command with its arguments, the environment inputs, one example per command, and the owned-tool footer that says where to report problems. A bare `grab` prints the same text and exits 0. `grab <command> --help` (or `-h`) prints that command's own page without reading mirror state or starting a browser. Help is rendered from the declaration in `src/grab/help.py`; `tests/test_help.py` checks it against the parser. This guide records the semantics that are easy to miss.
+`grab --help` is the complete reference: usage, every option with its value name and default, every diagnostic command with its arguments, the environment inputs, one example per command, and the owned-tool footer that says where to report problems. A bare `grab` prints the same text and exits 0. `grab <command> --help` (or `-h`) prints that command's own page without reading mirror state or starting a browser. Help is rendered from the declaration in `src/help.rs`; `tests/cli_help.rs` checks it against the parser. This guide records the semantics that are easy to miss.
 
 Exit codes: 0 on success; 1 for a failure, a usage error, `check` findings, `verify` failures, or `diff --check` differences.
 
@@ -71,7 +71,7 @@ Resume is on by default. `--no-resume` starts without loading saved crawl state.
 
 Pausing requires `--control-url`, `--events`, and `--control` together: grab attaches to a browser it does not own, announces the pause on the event stream, and waits for `resume` on the control channel. A WAF challenge that would otherwise end with "re-run with `--single --headful`" is retried in the same browser after `resume`; other pages stop issuing new navigation while the site is paused. Without all three flags the original behavior is unchanged, including the headful message. Login walls are not classified separately today; only a bot-protection challenge raises `needs_interaction`.
 
-SIGINT and SIGTERM keep their existing shutdown behavior. With `--events`, an interrupt ends with outcome `interrupted`.
+SIGINT and SIGTERM stop the crawl, save resumable state and close a browser that grab started, then exit with status 130 or 143. A signal during startup does the same without any state to save. With `--events`, an interrupt ends with outcome `interrupted`.
 
 ## Diagnostic commands
 
