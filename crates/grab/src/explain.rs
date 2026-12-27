@@ -72,6 +72,13 @@ struct PlatformDetectionExplanation {
 
 pub(crate) fn explain(root: &Path, target: &str) -> Result<ExplainReport, String> {
     let state_path = root.join("_grab").join("state.db");
+    if !state_path.is_file() {
+        return Err(format!(
+            "{}: no state.db found at '{}'",
+            root.display(),
+            state_path.display()
+        ));
+    }
     let connection = Connection::open(&state_path)
         .map_err(|error| format!("{}: failed to open state.db: {error}", root.display()))?;
     let canonical_key = urlx::parse_seed(target, true, true, false)

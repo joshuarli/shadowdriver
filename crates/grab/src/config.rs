@@ -573,15 +573,36 @@ mod tests {
 
     #[test]
     fn output_root_reports_missing_or_empty_inputs() {
-        assert!(
+        assert_eq!(
             resolve_output_root(None, Some(PathBuf::new()), Some(PathBuf::from("/home")))
-                .unwrap_err()
-                .contains("GRAB_HOME")
+                .unwrap_err(),
+            "GRAB_HOME is set but empty; set it to a directory or unset it"
         );
-        assert!(
-            resolve_output_root(None, None, None)
-                .unwrap_err()
-                .contains("no output root")
+        assert_eq!(
+            resolve_output_root(None, None, None).unwrap_err(),
+            "no output root: use --out, set GRAB_HOME, or set HOME"
+        );
+        assert_eq!(
+            resolve_output_root(Some(PathBuf::new()), Some(PathBuf::from("/grab-home")), Some(PathBuf::from("/home")))
+                .unwrap_err(),
+            "--out directory must not be empty"
+        );
+        assert_eq!(
+            resolve_output_root(None, None, Some(PathBuf::new())).unwrap_err(),
+            "HOME is set but empty; use --out or set GRAB_HOME"
+        );
+    }
+
+    #[test]
+    fn grab_home_is_not_shell_expanded() {
+        assert_eq!(
+            resolve_output_root(None, Some(PathBuf::from("~")), Some(PathBuf::from("/home/user")))
+                .unwrap(),
+            PathBuf::from("~/.grab")
+        );
+        assert_eq!(
+            resolve_output_root(None, Some(PathBuf::from("$HOME")), None).unwrap(),
+            PathBuf::from("$HOME/.grab")
         );
     }
 
@@ -609,6 +630,18 @@ mod tests {
     }
 
     #[test]
+    fn test_accept_and_media_extension_sets() {
+        let exts = default_accept_exts();
+        assert!(exts.contains(".png"));
+        assert!(exts.contains(".CSS"));
+        assert!(!exts.contains(".mp4"));
+        let media = media_exts();
+        assert!(media.iter().all(|ext| !exts.contains(ext)));
+        assert!(media.contains(&".mp4".to_string()));
+        assert!(media.contains(&".MP4".to_string()));
+    }
+
+    #[test]
     fn crawl_run_provenance_is_stable_and_never_records_cookie_path() {
         let seed = url::Url::parse("https://example.test/path").unwrap();
         let mut left = Config::default();
@@ -617,8 +650,57 @@ mod tests {
         let left = left.crawl_run_provenance(&seed);
         let right = right.crawl_run_provenance(&seed);
         assert_eq!(left, right);
+        assert_eq!(left.config_hash, right.config_hash);
         assert!(left.config_snapshot.contains("cookies_configured=true"));
         assert!(!left.config_snapshot.contains("token-bearing-cookies"));
+        assert!(left.config_snapshot.contains("schema=grab-config-v1"));
+        assert!(left.config_snapshot.contains("max_runtime_ms=0"));
+        assert!(left.config_snapshot.contains("settle_ms=1500"));
+        assert!(left.config_snapshot.contains("subdomains=all"));
+        assert!(
+            left.config_snapshot
+                .contains("ignored_target_url_prefixes=/accounts")
+        );
         assert_eq!(left.seed_origin, "https://example.test");
+    }
+
+    #[test]
+    fn test_config_hash_follows_output_affecting_options() {
+        let seed = url::Url::parse("https://example.test/").unwrap();
+        let base = Config::default().crawl_run_provenance(&seed).config_hash;
+        let mut workers = Config::default();
+        workers.workers = 5;
+        assert_ne!(base, workers.crawl_run_provenance(&seed).config_hash);
+        let mut max_runtime = Config::default();
+        max_runtime.max_runtime = Duration::from_secs(1);
+        assert_ne!(base, max_runtime.crawl_run_provenance(&seed).config_hash);
+        let mut subdomains = Config::default();
+        subdomains.subdomains = urlx::Subdomains::Some(vec!["a".to_string()]);
+        assert_ne!(base, subdomains.crawl_run_provenance(&seed).config_hash);
+    }
+
+    #[test]
+    fn test_capture_policy_hash_excludes_scheduler_choices() {
+        let base = Config::default();
+        let mut scheduler = Config::default();
+        scheduler.workers = 9;
+        scheduler.out_dir = PathBuf::from("/elsewhere");
+        assert_eq!(base.capture_policy_hash(), scheduler.capture_policy_hash());
+        let mut scroll = Config::default();
+        scroll.scroll = false;
+        assert_ne!(base.capture_policy_hash(), scroll.capture_policy_hash());
+        let mut settle = Config::default();
+        settle.settle = Duration::from_secs(1);
+        assert_ne!(base.capture_policy_hash(), settle.capture_policy_hash());
+    }
+
+    #[test]
+    fn test_snapshot_escapes_newlines_and_backslashes() {
+        let mut cfg = Config::default();
+        cfg.user_agent = "evil\nschema=forged\\path".to_string();
+        let seed = url::Url::parse("https://example.test/").unwrap();
+        let snapshot = cfg.crawl_run_provenance(&seed).config_snapshot;
+        assert!(snapshot.contains("user_agent=evil\\nschema=forged\\\\path"));
+        assert!(!snapshot.split("user_agent=").nth(1).unwrap().split('\n').next().unwrap().contains('\n'));
     }
 }
