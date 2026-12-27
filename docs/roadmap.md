@@ -390,7 +390,7 @@ nothing behind.
 
 Build it with `cargo build --locked --bin shadowdriver-tab`. Set
 `SHADOWDRIVER_CHROMIUM_BINARY` to a local Chrome executable and run
-`python3 tools/test-shadowdriver-tab.py` with a writable scratch TMPDIR. The
+`sh tools/xsh tools/test-shadowdriver-tab.xsh` with a writable scratch TMPDIR. The
 fixture covers held requests, ordered response capture, oversized and failed
 operations, leaving the origin, and tab cleanup after a cancelled navigation and
 after SIGKILL.

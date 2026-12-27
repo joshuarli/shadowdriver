@@ -57,7 +57,9 @@ source locations are in the [architecture guide](architecture.md).
 ## Root runtime setup
 
 `make setup` provisions the pinned Rust toolchain and bctl release used by the
-Rust driver and `grab`. It does not create an application runtime. Setup requires
+Rust driver and `grab`. It does not create an application runtime. Setup runs
+through the pinned XSH runtime in `tools/xsh-runtime.lock`, launched by
+`tools/xsh`, which verifies and caches the runtime before running. Setup requires
 `uv`, network access, and on macOS the Command Line Tools (`xcode-select --install`).
 On Linux, a working C compiler and system development tools are required.
 The current bctl release pin supports macOS arm64 only and includes headed
