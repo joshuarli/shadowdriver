@@ -398,16 +398,38 @@ enum Connected {
     Tls(StreamOwned<ClientConnection, TcpStream>),
 }
 
+fn is_localhost_name(host: &str) -> bool {
+    let name = host.trim_end_matches('.').to_ascii_lowercase();
+    name == "localhost" || name.ends_with(".localhost")
+}
+
 fn connect_blocking(
     host: &str,
     port: u16,
     timeout: Duration,
     https: bool,
 ) -> Result<(Connected, bool), String> {
-    let addresses = (host, port)
-        .to_socket_addrs()
-        .map_err(|error| error.to_string())?
-        .collect::<Vec<_>>();
+    let bare_host = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(host);
+    let addresses = if is_localhost_name(bare_host) {
+        vec![
+            std::net::SocketAddr::new(
+                std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+                port,
+            ),
+            std::net::SocketAddr::new(
+                std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                port,
+            ),
+        ]
+    } else {
+        (bare_host, port)
+            .to_socket_addrs()
+            .map_err(|error| error.to_string())?
+            .collect::<Vec<_>>()
+    };
     if addresses.is_empty() {
         return Err("DNS returned no addresses".to_string());
     }
@@ -438,7 +460,7 @@ fn connect_blocking(
     }
 
     let config = tls_client_config()?;
-    let server_name = ServerName::try_from(host.to_owned())
+    let server_name = ServerName::try_from(bare_host.to_owned())
         .map_err(|error| format!("TLS setup: invalid server name: {error}"))?;
     let connection = ClientConnection::new(config, server_name)
         .map_err(|error| format!("TLS setup: {error}"))?;
