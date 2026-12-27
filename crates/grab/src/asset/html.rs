@@ -641,10 +641,16 @@ fn lol_html_pass(
         if el.tag_name() == "iframe" {
             el.remove_attribute("srcdoc");
         }
-        for attr_name in EVENT_ATTRS {
-            if el.has_attribute(attr_name) {
+        let event_attrs: Vec<String> = el
+            .attributes()
+            .iter()
+            .map(|attribute| attribute.name())
+            .filter(|name| name.starts_with("on"))
+            .collect();
+        for attr_name in event_attrs {
+            if el.has_attribute(&attr_name) {
                 r.handlers_removed += 1;
-                el.remove_attribute(attr_name);
+                el.remove_attribute(&attr_name);
             }
         }
         for attr_name in JS_URL_ATTRS {
@@ -1169,6 +1175,113 @@ mod tests {
 
     fn test_base() -> Url {
         Url::parse("https://example.com").unwrap()
+    }
+
+    fn rewrite(html: &str, opts: &HtmlOptions) -> (String, HtmlReport) {
+        rewrite_html(html, &test_base(), &test_sink(), opts, true, true).unwrap()
+    }
+
+    fn rewrite_default(html: &str) -> (String, HtmlReport) {
+        rewrite(html, &HtmlOptions::default())
+    }
+
+    fn rewrite_with_sink(html: &str, opts: &HtmlOptions, sink: &RefSink) -> (String, HtmlReport) {
+        rewrite_html(html, &test_base(), sink, opts, true, true).unwrap()
+    }
+
+    fn element_predicate<F>(html: &str, predicate: F) -> bool
+    where
+        F: Fn(&Element) -> bool + 'static,
+    {
+        let result: Arc<std::sync::Mutex<Option<bool>>> =
+            Arc::new(std::sync::Mutex::new(None));
+        let capture = Arc::clone(&result);
+        let handler = element!("*", move |el| {
+            let mut slot = capture.lock().unwrap();
+            if slot.is_none() {
+                *slot = Some(predicate(&*el));
+            }
+            Ok(())
+        });
+        rewrite_str(
+            html,
+            RewriteStrSettings::new().append_element_content_handler(handler),
+        )
+        .unwrap();
+        result.lock().unwrap().expect("element matched")
+    }
+
+    #[test]
+    fn test_the_property_is_unicode_white_space_and_nothing_else() {
+        for codepoint in [
+            0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x85, 0xA0, 0x1680, 0x2000, 0x2001, 0x2002,
+            0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200A, 0x2028, 0x2029,
+            0x202F, 0x205F, 0x3000,
+        ] {
+            assert!(
+                char::from_u32(codepoint).unwrap().is_whitespace(),
+                "U+{codepoint:04X}"
+            );
+        }
+        for codepoint in [0x1C, 0x1D, 0x1E, 0x1F, 0x200B, 0xFEFF, 0x00] {
+            assert!(
+                !char::from_u32(codepoint).unwrap().is_whitespace(),
+                "U+{codepoint:04X}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_trim_stops_at_bytes_python_would_strip() {
+        let separator = "\u{1c}";
+        assert_eq!(
+            format!("{separator} padded {separator}").trim(),
+            format!("{separator} padded {separator}")
+        );
+        assert_eq!(" \t padded \n ".trim(), "padded");
+        assert_eq!(separator.trim(), separator);
+        assert_eq!("".trim(), "");
+    }
+
+    #[test]
+    fn test_split_whitespace_keeps_runs_python_would_split_on() {
+        assert_eq!(
+            "one two".split_whitespace().collect::<Vec<_>>(),
+            ["one", "two"]
+        );
+        assert_eq!(
+            "  one \n two  ".split_whitespace().collect::<Vec<_>>(),
+            ["one", "two"]
+        );
+        let separator = "\u{1c}";
+        let joined = format!("one{separator}two");
+        assert_eq!(
+            joined.split_whitespace().collect::<Vec<_>>(),
+            [joined.as_str()]
+        );
+        assert!("".split_whitespace().collect::<Vec<_>>().is_empty());
+        assert_eq!(
+            separator.split_whitespace().collect::<Vec<_>>(),
+            [separator]
+        );
+    }
+
+    #[test]
+    fn test_a_srcset_entry_holding_a_separator_is_one_field() {
+        for separator in ["\x1c", "\x1d", "\x1e", "\x1f"] {
+            let entry = format!("photo.png{separator}2x");
+            assert_eq!(merge_srcset_entries(&entry), [entry.clone()]);
+            assert_eq!(
+                highest_resolution_srcset_entry(&[entry, "other.png 1x".to_string()]),
+                Some("other.png 1x".to_string())
+            );
+        }
+    }
+
+    #[test]
+    fn test_a_hidden_style_holding_a_separator_is_not_compacted_away() {
+        assert!(is_hiding_style("display:none"));
+        assert!(!is_hiding_style("display:\x1cnone"));
     }
 
     #[test]
@@ -2514,5 +2627,846 @@ mod tests {
             !out.starts_with("<!--"),
             "empty accept set must not comment anything out (backwards compat), got: {out}"
         );
+    }
+
+    #[test]
+    fn test_meta_robots_nofollow_matches_case_insensitively() {
+        let opts = HtmlOptions {
+            respect_meta_robots: true,
+            ..Default::default()
+        };
+        let (_, report) = rewrite("<meta NAME=\"ROBOTS\" CONTENT=\"index, NoFollow\">", &opts);
+        assert!(report.meta_robots_nofollow);
+        let (_, report2) = rewrite("<meta name=\"robots\" content=\"nofollowish\">", &opts);
+        assert!(
+            !report2.meta_robots_nofollow,
+            "the token must match the whole word"
+        );
+    }
+
+    #[test]
+    fn test_dead_link_preload_of_a_script_href() {
+        let (_, report) = rewrite_default("<link rel=\"modulepreload\" href=\"/app.js\">");
+        assert_eq!(report.dead_links_removed, 1);
+        let (_, report2) = rewrite_default("<link rel=\"prefetch\" as=\"style\" href=\"/app.js\">");
+        assert_eq!(
+            report2.dead_links_removed, 1,
+            "a preload/prefetch of a .js href is dead whatever `as` says"
+        );
+        let (_, report3) = rewrite_default("<link rel=\"prefetch\" as=\"style\" href=\"/app.css\">");
+        assert_eq!(report3.dead_links_removed, 0);
+    }
+
+    #[test]
+    fn test_strip_all_html_and_svg_event_handlers() {
+        let (out, report) = rewrite_default(
+            "<details open ONtoggle=\"run()\" onunknown=\"run()\">details</details><svg><g onbegin=\"run()\"></g></svg>",
+        );
+        assert_eq!(report.handlers_removed, 3);
+        assert!(!out.contains("ONtoggle"));
+        assert!(!out.contains("onunknown"));
+        assert!(!out.contains("onbegin"));
+    }
+
+    #[test]
+    fn test_untouched_markup_is_byte_identical() {
+        let html = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>A &amp; B</title>\n</head>\n<body>\n<!-- keep me -->\n<p class='x' id=p1 data-q=\"say &quot;hi&quot;\">Hi &copy; there</p>\n<br/>\n<input type=text value=unquoted>\n</body>\n</html>";
+        let (out, _) = rewrite_default(html);
+        assert_eq!(
+            out,
+            html.replace("<head>", "<head><meta charset=\"utf-8\">")
+        );
+    }
+
+    #[test]
+    fn test_untouched_markup_is_byte_identical_without_head() {
+        let html = "<div class='a' DATA-X=1><br/><p>a &lt; b &#169;</p><!-- c --></div>";
+        let (out, _) = rewrite_default(html);
+        assert_eq!(out, html);
+    }
+
+    #[test]
+    fn test_doctype_and_processing_instructions_pass_through() {
+        let html = "<!DOCTYPE html><?php echo \"x\"; ?><p>ok</p>";
+        let (out, _) = rewrite_default(html);
+        assert_eq!(out, html);
+    }
+
+    #[test]
+    fn test_removed_element_leaves_no_gap() {
+        let (out, _) = rewrite_default("<div><script>var x = 1;</script><p>keep</p></div>");
+        assert_eq!(out, "<div><p>keep</p></div>");
+    }
+
+    #[test]
+    fn test_removed_void_element_keeps_following_content() {
+        let (out, report) = rewrite_default(
+            "<p><img src=\"https://example.com/a.png\" width=\"1\" height=\"1\">tail</p>",
+        );
+        assert_eq!(report.tracking_pixels_removed, 1);
+        assert_eq!(out, "<p>tail</p>");
+    }
+
+    #[test]
+    fn test_mutated_tag_keeps_source_spelling() {
+        let (out, _) = rewrite_default("<a HREF=\"/docs\" TITLE='X' data-a=1 tabindex>Docs</a>");
+        assert_eq!(
+            out,
+            "<a HREF=\"docs/index.html\" TITLE='X' data-a=1 tabindex>Docs</a>"
+        );
+    }
+
+    #[test]
+    fn test_set_attribute_targets_the_first_duplicate() {
+        let (out, _) =
+            rewrite_default("<a href=\"/docs\" data-x=\"1\" href=\"/other\">Docs</a>");
+        assert_eq!(
+            out,
+            "<a href=\"docs/index.html\" data-x=\"1\" href=\"/other\">Docs</a>"
+        );
+    }
+
+    #[test]
+    fn test_attribute_value_escaping_matches_lol_html() {
+        let sink: RefSink = Arc::new(|_u, _k| "a&b\"c.png".into());
+        let (out, _) =
+            rewrite_with_sink("<img src=\"/a.png\" alt=\"b\">", &HtmlOptions::default(), &sink);
+        assert_eq!(out, "<img src=\"a&b&quot;c.png\" alt=\"b\">");
+    }
+
+    #[test]
+    fn test_self_closing_start_tag_gains_a_space_when_rewritten() {
+        let (out, _) = rewrite_default("<svg><image href=\"a.png\"/></svg>");
+        assert_eq!(out, "<svg><image href=\"assets/a.png\" /></svg>");
+    }
+
+    #[test]
+    fn test_handlers_run_inside_removed_content() {
+        let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&captured);
+        let sink: RefSink = Arc::new(move |u: Url, _kind| {
+            recorded.lock().unwrap().push(u.to_string());
+            "assets/a.png".into()
+        });
+        let (out, report) = rewrite_with_sink(
+            "<template><img src=\"/img/a.png\"><input type=\"hidden\"></template>",
+            &HtmlOptions::default(),
+            &sink,
+        );
+        assert_eq!(out, "");
+        assert_eq!(report.templates_removed, 1);
+        assert_eq!(report.hidden_inputs_removed, 1);
+        assert_eq!(*captured.lock().unwrap(), ["https://example.com/img/a.png"]);
+
+        let (out2, report2) = rewrite_with_sink(
+            "<template><!--[if IE]><p>old</p><![endif]--></template>",
+            &HtmlOptions::default(),
+            &sink,
+        );
+        assert_eq!(out2, "");
+        assert_eq!(report2.cond_comments_removed, 1);
+    }
+
+    #[test]
+    fn test_remove_and_keep_content_keeps_content_verbatim() {
+        let opts = HtmlOptions {
+            keep_noscript: true,
+            ..Default::default()
+        };
+        let (out, report) = rewrite("<noscript>plain &amp; <b>bold</b></noscript>", &opts);
+        assert_eq!(out, "plain &amp; <b>bold</b>");
+        assert_eq!(report.noscript_unwrapped, 1);
+        assert_eq!(report.noscript_removed, 0);
+    }
+
+    #[test]
+    fn test_noscript_content_is_not_dispatched_to_handlers() {
+        let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&captured);
+        let sink: RefSink = Arc::new(move |u: Url, _maybe| {
+            recorded.lock().unwrap().push(u.to_string());
+            "assets/a.png".into()
+        });
+        let opts = HtmlOptions {
+            keep_noscript: true,
+            ..Default::default()
+        };
+        let (out, report) = rewrite_with_sink(
+            "<noscript><img src=\"/img/a.png\"></noscript>",
+            &opts,
+            &sink,
+        );
+        assert_eq!(out, "<img src=\"/img/a.png\">");
+        assert!(captured.lock().unwrap().is_empty());
+        assert_eq!(report.tracking_pixels_removed, 0);
+        let (out2, report2) = rewrite_with_sink(
+            "<noscript><img src=\"/img/a.png\"></noscript>",
+            &HtmlOptions::default(),
+            &sink,
+        );
+        assert_eq!(out2, "");
+        assert_eq!(report2.noscript_removed, 1);
+        assert!(captured.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_noscript_removed_by_default() {
+        let (out, report) = rewrite_default("<div>a</div><noscript><p>x</p></noscript><div>b</div>");
+        assert_eq!(out, "<div>a</div><div>b</div>");
+        assert_eq!(report.noscript_removed, 1);
+    }
+
+    #[test]
+    fn test_plaintext_makes_the_rest_of_the_document_opaque() {
+        let html = "<div>a</div><plaintext><script>alert(1)</script>";
+        let (out, report) = rewrite_default(html);
+        assert_eq!(out, html);
+        assert_eq!(report.scripts_removed, 0);
+    }
+
+    #[test]
+    fn test_script_content_with_markup_is_not_rewritten() {
+        let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&captured);
+        let sink: RefSink = Arc::new(move |u: Url, _kind| {
+            recorded.lock().unwrap().push(u.to_string());
+            "assets/a.png".into()
+        });
+        let (out, report) = rewrite_with_sink(
+            "<script>var s = '<img src=\"/a.png\">';</script>",
+            &HtmlOptions::default(),
+            &sink,
+        );
+        assert_eq!(out, "");
+        assert_eq!(report.scripts_removed, 1);
+        assert!(captured.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_unclosed_removed_element_drops_the_tail() {
+        let (out, report) = rewrite_default("<div><script>var x = 1;<p>tail</p>");
+        assert_eq!(report.scripts_removed, 1);
+        assert_eq!(out, "<div>");
+    }
+
+    #[test]
+    fn test_element_stack_pops_to_the_last_matching_element() {
+        let (out, _) = rewrite_default("<div><div><img src=\"/a.png\"></div></div>");
+        assert_eq!(out, "<div><div><img src=\"assets/a.png\"></div></div>");
+    }
+
+    #[test]
+    fn test_end_tag_without_an_open_element_is_preserved() {
+        let (out, _) = rewrite_default("</div><p>x</p>");
+        assert_eq!(out, "</div><p>x</p>");
+    }
+
+    #[test]
+    fn test_stray_start_tag_at_eof_is_preserved() {
+        let (out, _) = rewrite_default("<p>x</p><img src='/a.png'");
+        assert_eq!(out, "<p>x</p><img src='/a.png'");
+    }
+
+    #[test]
+    fn test_input_type_hidden_matches_case_insensitively() {
+        let (_, report) = rewrite_default("<input TYPE=\"HIDDEN\">");
+        assert_eq!(report.hidden_inputs_removed, 1);
+    }
+
+    #[test]
+    fn test_svg_namespace_uses_case_sensitive_attribute_values() {
+        let (_, report) = rewrite_default("<svg><link rel=\"STYLESHEET\"></svg>");
+        assert_eq!(
+            report.empty_stylesheet_links_removed, 0,
+            "SVG attribute values compare case-sensitively"
+        );
+        let (_, report2) = rewrite_default("<link rel=\"STYLESHEET\">");
+        assert_eq!(
+            report2.empty_stylesheet_links_removed, 1,
+            "HTML attribute values compare case-insensitively"
+        );
+    }
+
+    #[test]
+    fn test_font_with_a_face_attribute_leaves_foreign_content() {
+        let (_, report) =
+            rewrite_default("<svg><font color=\"red\"><link rel=\"STYLESHEET\"></font></svg>");
+        assert_eq!(report.empty_stylesheet_links_removed, 1);
+        let (_, report2) =
+            rewrite_default("<svg><font><link rel=\"STYLESHEET\"></font></svg>");
+        assert_eq!(report2.empty_stylesheet_links_removed, 0);
+    }
+
+    #[test]
+    fn test_svg_self_closing_child_stays_in_svg() {
+        let (out, _) =
+            rewrite_default("<svg><image href=\"a.png\"/><image href=\"b.png\"></image></svg>");
+        assert_eq!(
+            out,
+            "<svg><image href=\"assets/a.png\" /><image href=\"assets/b.png\"></image></svg>"
+        );
+    }
+
+    #[test]
+    fn test_integration_point_enters_html() {
+        let (_, report) = rewrite_default("<svg><title><link rel=\"STYLESHEET\"></title></svg>");
+        assert_eq!(report.empty_stylesheet_links_removed, 1);
+        let (_, report2) =
+            rewrite_default("<svg><title></title><link rel=\"STYLESHEET\"></svg>");
+        assert_eq!(report2.empty_stylesheet_links_removed, 0);
+    }
+
+    #[test]
+    fn test_annotation_xml_encoding_enters_html() {
+        let (_, report) = rewrite_default(
+            "<math><annotation-xml encoding=\"text/html\"><link rel=\"STYLESHEET\"></annotation-xml></math>",
+        );
+        assert_eq!(report.empty_stylesheet_links_removed, 1);
+        let (_, report2) = rewrite_default(
+            "<math><annotation-xml encoding=\"nope/html\"><link rel=\"STYLESHEET\"></annotation-xml></math>",
+        );
+        assert_eq!(report2.empty_stylesheet_links_removed, 0);
+    }
+
+    #[test]
+    fn test_foreign_content_exit_tag_returns_to_html() {
+        let (_, report) = rewrite_default("<svg><div><link rel=\"STYLESHEET\"></div></svg>");
+        assert_eq!(report.empty_stylesheet_links_removed, 1);
+    }
+
+    #[test]
+    fn test_rcdata_tags_are_markup_in_foreign_content() {
+        let (out, _) = rewrite_default("<title><img src=\"/a.png\"></title>");
+        assert_eq!(out, "<title><img src=\"/a.png\"></title>");
+        let (out2, _) = rewrite_default("<svg><title><img src=\"/a.png\"></title></svg>");
+        assert_eq!(out2, "<svg><title><img src=\"assets/a.png\"></title></svg>");
+    }
+
+    #[test]
+    fn test_noscript_content_is_markup_in_foreign_content() {
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&calls);
+        let sink: RefSink = Arc::new(move |u: Url, _kind| {
+            recorded.lock().unwrap().push(u.to_string());
+            "assets/a.png".into()
+        });
+        let (out, report) = rewrite_with_sink(
+            "<svg><noscript><img src=\"/a.png\"></noscript></svg>",
+            &HtmlOptions::default(),
+            &sink,
+        );
+        assert_eq!(out, "<svg></svg>");
+        assert_eq!(report.noscript_removed, 1);
+        assert_eq!(*calls.lock().unwrap(), ["https://example.com/a.png"]);
+        calls.lock().unwrap().clear();
+        let (_, report2) = rewrite_with_sink(
+            "<noscript><img src=\"/a.png\"></noscript>",
+            &HtmlOptions::default(),
+            &sink,
+        );
+        assert_eq!(report2.noscript_removed, 1);
+        assert!(calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_cdata_section_only_in_foreign_content() {
+        let (out, _) = rewrite_default("<svg><![CDATA[a > <img src=\"/x.png\">]]></svg>");
+        assert_eq!(out, "<svg><![CDATA[a > <img src=\"/x.png\">]]></svg>");
+        let (out2, _) = rewrite_default("<div><![CDATA[a > <img src=\"/x.png\">]]></div>");
+        assert_eq!(
+            out2,
+            "<div><![CDATA[a > <img src=\"assets/x.png\">]]></div>"
+        );
+    }
+
+    #[test]
+    fn test_self_closing_svg_is_still_pushed() {
+        let (out, report) =
+            rewrite_default("<svg/><template><p>gone</p></template></svg><p>kept</p>");
+        assert_eq!(out, "<svg/></svg><p>kept</p>");
+        assert_eq!(report.templates_removed, 1);
+    }
+
+    #[test]
+    fn test_svg_reference_fragment_is_left_alone() {
+        let (out, _) = rewrite_default(
+            "<svg><use href=\"#icon\"></use><use href=\"/sprite.svg#a\"></use></svg>",
+        );
+        assert_eq!(
+            out,
+            "<svg><use href=\"#icon\"></use><use href=\"assets/sprite.svg\"></use></svg>"
+        );
+    }
+
+    #[test]
+    fn test_url_attribute_handlers() {
+        let cases = [
+            (
+                "<iframe src=\"/frame.html\"></iframe>",
+                "<iframe src=\"frame.html/index.html\"></iframe>",
+            ),
+            (
+                "<source src=\"/media/a.mp4\">",
+                "<source src=\"assets/media/a.mp4\">",
+            ),
+            (
+                "<video src=\"/media/a.mp4\" poster=\"/media/p.png\"></video>",
+                "<video src=\"assets/media/a.mp4\" poster=\"assets/media/p.png\"></video>",
+            ),
+            (
+                "<audio src=\"/media/a.mp3\"></audio>",
+                "<audio src=\"assets/media/a.mp3\"></audio>",
+            ),
+            (
+                "<track src=\"/media/a.vtt\">",
+                "<track src=\"assets/media/a.vtt\">",
+            ),
+            (
+                "<embed src=\"/media/a.swf\">",
+                "<embed src=\"assets/media/a.swf\">",
+            ),
+            (
+                "<object data=\"/media/a.pdf\"></object>",
+                "<object data=\"assets/media/a.pdf\"></object>",
+            ),
+        ];
+        for (html, expected) in cases {
+            let (out, _) = rewrite_default(html);
+            assert_eq!(out, expected);
+        }
+    }
+
+    #[test]
+    fn test_style_attribute_css_is_rewritten() {
+        let (out, _) = rewrite_default(
+            "<div style=\"background: url(/img/a.png); color: red\">x</div>",
+        );
+        assert_eq!(
+            out,
+            "<div style=\"background: url(&quot;assets/img/a.png&quot;); color: red\">x</div>"
+        );
+    }
+
+    #[test]
+    fn test_lazy_load_attributes_are_promoted() {
+        let (out, _) =
+            rewrite_default("<img data-src=\"/img/a.png\" data-srcset=\"/img/b.png 2x\">");
+        assert_eq!(
+            out,
+            "<img src=\"assets/img/a.png\" srcset=\"assets/img/b.png 2x\">"
+        );
+    }
+
+    #[test]
+    fn test_img_srcset_highest_resolution_entry_wins() {
+        let (out, _) = rewrite_default(
+            "<img srcset=\"/img/a.jpg 480w, /img/b.jpg 1024w, /img/c.jpg 1024w\">",
+        );
+        assert_eq!(out, "<img srcset=\"assets/img/c.jpg 1024w\">");
+    }
+
+    #[test]
+    fn test_rewrite_srcset_urls_keeps_unresolved_entries() {
+        let out = rewrite_srcset_urls("a.jpg 1x, data:image/png;base64,AA 2x", |_| None);
+        assert_eq!(out, "a.jpg 1x, data:image/png;base64,AA 2x");
+    }
+
+    #[test]
+    fn test_highest_resolution_srcset_entry_last_maximum_wins() {
+        assert_eq!(
+            highest_resolution_srcset_entry(&["a.jpg 1x".into(), "b.jpg 1x".into()]),
+            Some("b.jpg 1x".into())
+        );
+        assert_eq!(
+            highest_resolution_srcset_entry(&["a.jpg 2x".into(), "b.jpg 1x".into()]),
+            Some("a.jpg 2x".into())
+        );
+        assert_eq!(highest_resolution_srcset_entry(&[]), None);
+    }
+
+    #[test]
+    fn test_normalize_html_url_decodes_amp_and_rejects_unusable() {
+        let decoded =
+            normalize_html_url(Some(&test_base()), "/p?a=1&amp;b=2", true, true).unwrap();
+        assert_eq!(decoded.query(), Some("a=1&b=2"));
+        assert!(normalize_html_url(Some(&test_base()), "javascript:void(0)", true, true).is_err());
+        assert!(normalize_html_url(Some(&test_base()), "#frag", true, true).is_err());
+    }
+
+    #[test]
+    fn test_decode_html_entities() {
+        assert_eq!(decode_html_entities("a&amp;b"), "a&b");
+        assert_eq!(decode_html_entities("a&AMP;b"), "a&b");
+        assert_eq!(decode_html_entities("a&#38;b"), "a&b");
+        assert_eq!(decode_html_entities("a&#x26;b"), "a&b");
+        assert_eq!(decode_html_entities("a&#X26;b"), "a&b");
+        assert_eq!(decode_html_entities("a&amp;amp;b"), "a&amp;b");
+        assert_eq!(decode_html_entities("a&nbsp;b"), "a&nbsp;b");
+    }
+
+    #[test]
+    fn test_link_rel_downloadable() {
+        assert!(link_rel_downloadable("stylesheet"));
+        assert!(link_rel_downloadable("alternate STYLESHEET"));
+        assert!(link_rel_downloadable("apple-touch-icon-precomposed"));
+        assert!(link_rel_downloadable("mask-icon"));
+        assert!(link_rel_downloadable("manifest"));
+        assert!(!link_rel_downloadable("iconic"));
+        assert!(!link_rel_downloadable("preloads"));
+        assert!(!link_rel_downloadable(""));
+    }
+
+    #[test]
+    fn test_link_is_script_preload() {
+        assert!(link_is_script_preload("preload", Some("script")));
+        assert!(link_is_script_preload("prefetch", Some("MODULE")));
+        assert!(!link_is_script_preload("preload", Some("style")));
+        assert!(!link_is_script_preload("preload", None));
+        assert!(!link_is_script_preload("stylesheet", Some("script")));
+    }
+
+    #[test]
+    fn test_is_protected_ui() {
+        assert!(element_predicate(
+            "<div id=\"cookie-banner\" style=\"display:none\">",
+            |el| is_protected_ui(el)
+        ));
+        assert!(element_predicate(
+            "<div class=\"Modal__root\" style=\"display:none\">",
+            |el| is_protected_ui(el)
+        ));
+        assert!(element_predicate(
+            "<div role=\"dialog\" style=\"display:none\">",
+            |el| is_protected_ui(el)
+        ));
+        assert!(!element_predicate(
+            "<div class=\"content\" style=\"display:none\">",
+            |el| is_protected_ui(el)
+        ));
+    }
+
+    #[test]
+    fn test_is_loading_ui() {
+        assert!(element_predicate("<div class=\"skeleton-row\">", |el| {
+            is_loading_ui(el)
+        }));
+        assert!(element_predicate("<div id=\"spinner\">", |el| {
+            is_loading_ui(el)
+        }));
+        assert!(element_predicate("<div aria-busy=\"true\">", |el| {
+            is_loading_ui(el)
+        }));
+        assert!(!element_predicate("<div class=\"content\">", |el| {
+            is_loading_ui(el)
+        }));
+    }
+
+    #[test]
+    fn test_is_tracking_pixel_el() {
+        assert!(element_predicate("<img width=\"1\" height=\"1\">", |el| {
+            is_tracking_pixel_el(el)
+        }));
+        assert!(element_predicate("<img hidden>", |el| {
+            is_tracking_pixel_el(el)
+        }));
+        assert!(element_predicate("<img aria-hidden=\"true\">", |el| {
+            is_tracking_pixel_el(el)
+        }));
+        assert!(element_predicate("<img id=\"wpstats\">", |el| {
+            is_tracking_pixel_el(el)
+        }));
+        assert!(element_predicate(
+            "<img src=\"https://pixel.wp.com/g.gif\">",
+            |el| is_tracking_pixel_el(el)
+        ));
+        assert!(!element_predicate(
+            "<img src=\"/logo.png\" width=\"200\" height=\"100\">",
+            |el| is_tracking_pixel_el(el)
+        ));
+        assert!(!element_predicate("<img src=\"not a url\">", |el| {
+            is_tracking_pixel_el(el)
+        }));
+    }
+
+    #[test]
+    fn test_is_conditional_comment() {
+        assert!(is_conditional_comment("[if IE]>x<![endif]"));
+        assert!(is_conditional_comment("[endif]"));
+        assert!(is_conditional_comment("<![endif]"));
+        assert!(!is_conditional_comment(" a normal comment "));
+        assert!(!is_conditional_comment(""));
+    }
+
+    #[test]
+    fn test_conditional_comments_removed() {
+        let (out, report) =
+            rewrite_default("<!--[if IE]><p>old</p><![endif]--><div>a</div><!-- keep -->");
+        assert_eq!(out, "<div>a</div><!-- keep -->");
+        assert_eq!(report.cond_comments_removed, 1);
+    }
+
+    #[test]
+    fn test_meta_refresh_removed_by_default() {
+        let (out, report) = rewrite_default("<meta http-equiv=\"refresh\" content=\"0; url=/next\">");
+        assert_eq!(out, "");
+        assert_eq!(report.meta_refresh_removed, 1);
+    }
+
+    #[test]
+    fn test_meta_refresh_kept_without_javascript() {
+        let opts = HtmlOptions {
+            keep_meta_refresh: true,
+            ..Default::default()
+        };
+        let (out, report) = rewrite("<meta http-equiv=\"refresh\" content=\"5\">", &opts);
+        assert_eq!(out, "<meta http-equiv=\"refresh\" content=\"5\">");
+        assert_eq!(report.meta_refresh_removed, 0);
+        let (out2, report2) = rewrite(
+            "<meta http-equiv=\"refresh\" content=\"0; url=javascript:alert(1)\">",
+            &opts,
+        );
+        assert_eq!(out2, "");
+        assert_eq!(report2.meta_refresh_removed, 1);
+    }
+
+    #[test]
+    fn test_base_removed() {
+        let (out, report) = rewrite_default(
+            "<html><head><base href=\"https://other.example/\"></head><body></body></html>",
+        );
+        assert!(!out.contains("<base"));
+        assert_eq!(report.base_removed, 1);
+    }
+
+    #[test]
+    fn test_computed_hidden_and_overlay_removed() {
+        let (out, report) = rewrite_default(
+            "<div data-grab-hidden>x</div><div data-grab-overlay>y</div><p>z</p>",
+        );
+        assert_eq!(out, "<p>z</p>");
+        assert_eq!(report.computed_hidden_removed, 1);
+        assert_eq!(report.overlays_removed, 1);
+    }
+
+    #[test]
+    fn test_computed_hidden_preserved_on_request() {
+        let opts = HtmlOptions {
+            preserve_hidden_states: true,
+            ..Default::default()
+        };
+        let (out, report) = rewrite("<div data-grab-hidden>x</div>", &opts);
+        assert_eq!(out, "<div data-grab-hidden>x</div>");
+        assert_eq!(report.computed_hidden_removed, 0);
+        assert_eq!(report.hidden_elements_removed, 0);
+    }
+
+    #[test]
+    fn test_ping_and_attributionsrc_are_stripped() {
+        let (out, _) =
+            rewrite_default("<a href=\"/docs\" ping=\"/track\" attributionsrc>Docs</a>");
+        assert_eq!(out, "<a href=\"docs/index.html\">Docs</a>");
+    }
+
+    #[test]
+    fn test_ping_stripped_from_a_removed_element_too() {
+        let (out, _) = rewrite_default("<template ping=\"/track\">x</template>");
+        assert_eq!(out, "");
+    }
+
+    #[test]
+    fn test_javascript_urls_removed_from_non_href_attributes() {
+        let (out, report) = rewrite_default(
+            "<img src=\"javascript:alert(1)\" alt=\"x\"><form action=\"javascript:go()\"></form>",
+        );
+        assert_eq!(report.js_urls_neutralized, 2);
+        assert_eq!(out, "<img alt=\"x\"><form></form>");
+    }
+
+    #[test]
+    fn test_banner_is_prepended_after_the_html_start_tag() {
+        let opts = HtmlOptions {
+            banner: "archived 2026-09-18".into(),
+            ..Default::default()
+        };
+        let (out, report) = rewrite("<html lang=\"en\"><body></body></html>", &opts);
+        assert_eq!(
+            out,
+            "<html lang=\"en\"><!-- archived 2026-09-18 --><body></body></html>"
+        );
+        assert!(report.banner_added);
+    }
+
+    #[test]
+    fn test_no_banner_handler_when_banner_is_empty() {
+        let (out, report) = rewrite_default("<html><body></body></html>");
+        assert_eq!(out, "<html><body></body></html>");
+        assert!(!report.banner_added);
+    }
+
+    #[test]
+    fn test_head_charset_is_prepended_to_every_head() {
+        let (out, report) = rewrite_default("<head><title>a</title></head><head></head>");
+        assert_eq!(
+            out,
+            "<head><meta charset=\"utf-8\"><title>a</title></head><head><meta charset=\"utf-8\"></head>"
+        );
+        assert!(report.charset_added);
+    }
+
+    #[test]
+    fn test_html_style_is_removed_when_nothing_legitimate_remains() {
+        let (out, _) = rewrite_default("<html style=\"transform: scale3d(1, 1, 1)\"><body></body></html>");
+        assert_eq!(out, "<html><body></body></html>");
+    }
+
+    #[test]
+    fn test_style_blocks_and_map_style_blocks() {
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&calls);
+        let out = map_style_blocks(
+            "<style media=\"screen\">a{}</style><style>b{}</style><link rel=stylesheet>",
+            |inner| {
+                recorded.lock().unwrap().push(inner.to_string());
+                "REWRITTEN".to_string()
+            },
+        );
+        assert_eq!(
+            out,
+            "<style media=\"screen\">REWRITTEN</style><style>REWRITTEN</style><link rel=stylesheet>"
+        );
+        assert_eq!(*calls.lock().unwrap(), ["a{}", "b{}"]);
+    }
+
+    #[test]
+    fn test_rewrite_style_blocks_rewrites_urls_only_inside_style() {
+        let out = rewrite_style_blocks(
+            "<style>a { background: url(/img/a.png) }</style><p>url(/img/a.png)</p>",
+            &test_base(),
+            &test_sink(),
+            true,
+            true,
+        );
+        assert_eq!(
+            out,
+            "<style>a { background: url(\"assets/img/a.png\") }</style><p>url(/img/a.png)</p>"
+        );
+    }
+
+    #[test]
+    fn test_iframe_srcdoc_is_removed_and_src_is_rewritten() {
+        for attributes in [
+            "srcdoc=\"&lt;script&gt;parent.marker=1&lt;/script&gt;\"",
+            "SRCDOC='<script>parent.marker=1</script>'",
+            "srcdoc=\"one\" SRCDOC=\"two\"",
+            "srcdoc=\"&lt;iframe srcdoc=&quot;payload&quot;&gt;\"",
+        ] {
+            let html = format!("<iframe {attributes} src=\"/frame.html\"></iframe>");
+            let (output, _) = rewrite_default(&html);
+            assert!(!output.to_lowercase().contains("srcdoc"), "{output}");
+            assert!(!output.contains("parent.marker"), "{output}");
+            assert!(output.contains("src=\""), "{output}");
+        }
+    }
+
+    fn chromium_dump_dom(document: &str, name: &str) -> String {
+        use std::io::Read as _;
+        use std::process::{Command, Stdio};
+        use std::time::Instant;
+        let root = std::env::temp_dir().join(format!(
+            "grab-html-browser-{}-{}-{}",
+            name,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let page = root.join("page.html");
+        std::fs::write(&page, document).unwrap();
+        let mut options = shadowdriver::ChromiumStartupOptions::new(root.join("profile"));
+        options.binary = std::env::var_os("SHADOWDRIVER_CHROMIUM_BINARY").map_or_else(
+            || std::path::PathBuf::from(shadowdriver::DEFAULT_CHROMIUM_BINARY),
+            std::path::PathBuf::from,
+        );
+        options.headless = true;
+        options.ublock = false;
+        let startup = async_io::block_on(shadowdriver::chromium_startup_environment(options))
+            .expect("chromium startup environment");
+        let mut args: Vec<String> = startup
+            .args
+            .into_iter()
+            .filter(|arg| arg != "about:blank" && !arg.starts_with("--remote-debugging-port="))
+            .collect();
+        let url = url::Url::from_file_path(&page).unwrap().to_string();
+        args.extend([
+            "--virtual-time-budget=1000".to_string(),
+            "--dump-dom".to_string(),
+            url,
+        ]);
+        let mut child = Command::new(&startup.binary)
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn chromium");
+        let deadline = Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            if let Some(_status) = child.try_wait().expect("poll chromium") {
+                break;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_dir_all(&root);
+                panic!("Chromium did not return the replay DOM");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let mut stdout = String::new();
+        if let Some(mut pipe) = child.stdout.take() {
+            let _ = pipe.read_to_string(&mut stdout);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        stdout
+    }
+
+    #[test]
+    #[ignore = "requires Chromium"]
+    fn test_sanitized_ontoggle_does_not_execute_in_chromium() {
+        let source = "<details open ontoggle=\"document.documentElement.setAttribute('data-ontoggle-proof','fired')\">details</details><a href=\"javascript:document.documentElement.setAttribute('data-javascript-url-proof','fired')\">link</a>";
+        let (sanitized, report) = rewrite_default(source);
+        assert_eq!(report.handlers_removed, 1);
+        assert_eq!(report.js_urls_neutralized, 1);
+        assert!(sanitized.contains("href=\"#\""));
+
+        let raw_dom = chromium_dump_dom(source, "raw");
+        let sanitized_dom = chromium_dump_dom(&sanitized, "sanitized");
+        assert!(raw_dom.contains("data-ontoggle-proof"));
+        assert!(sanitized_dom.contains("<details open"));
+        assert!(!sanitized_dom.contains("data-ontoggle-proof"));
+        assert!(!sanitized_dom.contains("data-javascript-url-proof"));
+    }
+
+    #[test]
+    fn test_custom_property_urls_in_style_blocks_and_attributes_are_anchored() {
+        let page = "<style>:root { --arrow: url(\"../../_grab/ex.com/a.png\") }</style><div style=\"--bg: url(&quot;../img/b.png&quot;); color: red\">x</div><p>--not: url(css.png)</p>";
+        assert_eq!(
+            anchor_custom_property_urls(page, "pages/press"),
+            "<style>:root { --arrow: url(\"/_grab/ex.com/a.png\") }</style><div style=\"--bg: url(&quot;/pages/img/b.png&quot;); color: red\">x</div><p>--not: url(css.png)</p>"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires Chromium"]
+    fn test_sanitized_srcdoc_cannot_execute_in_browser() {
+        let (output, _) =
+            rewrite_default("<iframe srcdoc=\"&lt;script&gt;parent.marker=1&lt;/script&gt;\"></iframe>");
+        let check = format!(
+            "{output}<script>document.documentElement.setAttribute('data-marker-undefined', String(window.marker === undefined));document.documentElement.setAttribute('data-has-srcdoc', String(document.querySelector('iframe').hasAttribute('srcdoc')));</script>"
+        );
+        let dom = chromium_dump_dom(&check, "srcdoc");
+        assert!(dom.contains("data-marker-undefined=\"true\""), "{dom}");
+        assert!(dom.contains("data-has-srcdoc=\"false\""), "{dom}");
     }
 }
