@@ -53,11 +53,12 @@ fn build_mirror(root: &Path) -> PathBuf {
 }
 
 fn command_help(name: &str) -> &'static str {
-    cli_expected::COMMAND_HELP
+    let help = cli_expected::COMMAND_HELP
         .iter()
         .find(|(candidate, _)| *candidate == name)
         .map(|(_, help)| *help)
-        .unwrap()
+        .unwrap();
+    help.strip_suffix('\n').unwrap_or(help)
 }
 
 fn run_ok(home: &Path, args: &[&str]) -> (String, String) {
