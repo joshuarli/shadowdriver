@@ -1,5 +1,5 @@
 Prefix: SHD
-Next: 61
+Next: 62
 
 ### SHD-59 · P2 · make setup fails on a new machine because bctl is private
 
@@ -19,6 +19,16 @@ Next: 61
 - **Acceptance:** A test launches native Chromium with the default uBlock Origin twice on one managed profile and both launches find the extension target; a caller-supplied profile keeps its settings.
 - **Fix with:** root-cause
 - **Effort:** S
+
+### SHD-61 · P2 · grab has state, traversal and rewriting defects inherited from the Python version
+
+- **Area:** Grab
+- **Where:** grab/src/seen.rs `retry_asset`, `mark_asset_done_meta`; grab/src/cloner.rs `enqueue_existing_page`, `should_open_state`; grab/src/urlx.rs `traversal_direction`; grab/src/finalize.rs `run`; grab/src/asset/html.rs; grab/src/robots.rs
+- **Problem:** The review of the Rust port found these, and the Python version behaved the same. Confirmed by reading the code: (1) `retry_asset` deletes the row, so a retried asset is stored with an empty URL and referer, and `--full-update` then skips it. (2) `--update` with `--max-depth` leaves pages beyond the depth pending, and the next resume renders them. (3) `traversal_direction` compares the last path segment too, so `/docs/b` counts as up from `/docs/a` and `--no-crawl-up` drops siblings. (4) `--refresh` and `--no-resume` keep state only in memory, so the old `state.db` stays and disagrees with the new mirror. Reported by the review and not yet reproduced: (5) an interruption while finalization converts images can leave pages pointing at files the manifest does not list. (6) `javascript:` links written with a tab, newline or control character inside or before the scheme are not neutralized. (7) robots rules that combine `*` and a final `$` are matched wrongly.
+- **Recommendation:** Write a failing test for each, fix them one at a time, and record each as a deliberate change from the earlier behavior.
+- **Acceptance:** Each item has a test that fails before its fix and passes after it, or a note here that it does not reproduce.
+- **Fix with:** root-cause
+- **Effort:** M
 
 ### SHD-45 · P3 · every SDK-owned bctl session leaves a profile record because bctl cannot remove profiles
 
