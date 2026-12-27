@@ -102,3 +102,47 @@ impl CrawlError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_kind_strings_are_stable_wire_values() {
+        let kinds = [
+            (ErrorKind::AssetHttp, "asset-http"),
+            (ErrorKind::AssetNetwork, "asset-network"),
+            (ErrorKind::AssetTooLarge, "asset-too-large"),
+            (ErrorKind::AssetTooSmall, "asset-too-small"),
+            (ErrorKind::AssetWrite, "asset-write"),
+            (ErrorKind::BrowserInfrastructure, "browser-infrastructure"),
+            (ErrorKind::Finalization, "finalization"),
+            (ErrorKind::HostBanned, "host-banned"),
+            (ErrorKind::OutOfScope, "out-of-scope"),
+            (ErrorKind::PageNotFound, "page-not-found"),
+            (ErrorKind::PageRender, "page-render"),
+            (ErrorKind::PageUnreachable, "page-unreachable"),
+            (ErrorKind::PageRewrite, "page-rewrite"),
+            (ErrorKind::PageWrite, "page-write"),
+            (ErrorKind::RateLimited, "rate-limited"),
+            (ErrorKind::RobotsDenied, "robots-denied"),
+            (ErrorKind::Timeout, "timeout"),
+        ];
+        assert_eq!(kinds.len(), 17);
+        for (kind, expected) in kinds {
+            assert_eq!(kind.as_str(), expected);
+            assert_eq!(kind.to_string(), expected);
+        }
+    }
+
+    #[test]
+    fn test_crawl_error_carries_optional_status() {
+        let plain = CrawlError::new(ErrorKind::PageRender, "no body");
+        assert_eq!(plain.kind, ErrorKind::PageRender);
+        assert_eq!(plain.reason, "no body");
+        assert_eq!(plain.http_status, None);
+
+        let with_status = CrawlError::with_status(ErrorKind::AssetHttp, "404", 404);
+        assert_eq!(with_status.http_status, Some(404));
+    }
+}
