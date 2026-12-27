@@ -210,26 +210,41 @@ fn checked_total(sites: usize, per_site: usize, name: &str) -> Result<usize, Str
 /// Start one shared browser and every preflighted site task. This is the only
 /// crawl path, including the one-site case, so lifecycle semantics cannot
 /// diverge between single and multi-site invocations.
+fn bctl_rejection(
+    flags: &BrowserFlags,
+    http_only: bool,
+    environment_binary: bool,
+    renderer_limit: bool,
+) -> Option<String> {
+    if flags.control_url.is_some() || flags.binary.is_some() || environment_binary {
+        return None;
+    }
+    let unsupported = bctl_unsupported(flags, http_only, renderer_limit);
+    if unsupported.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "bctl cannot use {}; set SHADOWDRIVER_CHROMIUM_BINARY or --binary to use native Chromium",
+        unsupported.join(", ")
+    ))
+}
+
 pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<(), String> {
     let environment_binary = std::env::var_os("SHADOWDRIVER_CHROMIUM_BINARY")
-        .filter(|value| !value.is_empty());
+        .is_some_and(|value| !value.is_empty());
+    let renderer_limit = std::env::var_os("SHADOWDRIVER_RENDERER_PROCESS_LIMIT")
+        .is_some_and(|value| !value.is_empty());
+    if let Some(error) = bctl_rejection(
+        &flags,
+        plan.sites[0].cfg.http_only,
+        environment_binary,
+        renderer_limit,
+    ) {
+        return Err(error);
+    }
     let use_bctl = flags.control_url.is_none()
         && flags.binary.is_none()
-        && environment_binary.is_none();
-    if use_bctl {
-        let unsupported = bctl_unsupported(
-            &flags,
-            plan.sites[0].cfg.http_only,
-            std::env::var_os("SHADOWDRIVER_RENDERER_PROCESS_LIMIT")
-                .is_some_and(|value| !value.is_empty()),
-        );
-        if !unsupported.is_empty() {
-            return Err(format!(
-                "bctl cannot use {}; set SHADOWDRIVER_CHROMIUM_BINARY or --binary to use native Chromium",
-                unsupported.join(", ")
-            ));
-        }
-    }
+        && !environment_binary;
     if flags.interactive && !std::io::stdin().is_terminal() {
         return Err("--interactive requires a terminal on standard input".into());
     }
@@ -919,8 +934,66 @@ mod tests {
             .collect()
     }
 
+    struct TempRoot(PathBuf);
+
+    impl TempRoot {
+        fn new(label: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "grab-coordinator-{label}-{}-{}",
+                std::process::id(),
+                fastrand::u64(..)
+            ));
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempRoot {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
-    fn plans_checked_per_website_totals_in_input_order() {
+    fn test_helium_binary_uses_browser_owned_extensions() {
+        assert!(is_helium_binary(Some(Path::new(
+            "/Applications/Helium.app/Contents/MacOS/Helium"
+        ))));
+        assert!(is_helium_binary(Some(Path::new("/tmp/helium"))));
+        assert!(!is_helium_binary(Some(Path::new(
+            "/Applications/Chromium.app/Contents/MacOS/Chromium"
+        ))));
+        assert!(!is_helium_binary(None));
+
+        let helium = BrowserFlags {
+            binary: Some(PathBuf::from("/Applications/Helium.app/Contents/MacOS/Helium")),
+            ..BrowserFlags::default()
+        };
+        assert!(preserve_native_extensions(&helium));
+        assert!(!preserve_native_extensions(&BrowserFlags {
+            ublock: false,
+            ..helium.clone()
+        }));
+        assert!(!preserve_native_extensions(&BrowserFlags {
+            preserve_native_extensions: true,
+            ublock: false,
+            ..BrowserFlags::default()
+        }));
+        assert!(!preserve_native_extensions(&BrowserFlags {
+            binary: Some(PathBuf::from("/tmp/chromium")),
+            ..BrowserFlags::default()
+        }));
+        assert!(preserve_native_extensions(&BrowserFlags {
+            preserve_native_extensions: true,
+            ..BrowserFlags::default()
+        }));
+    }
+
+    #[test]
+    fn test_plans_checked_per_website_totals_in_input_order() {
         let mut cfg = cfg();
         cfg.workers = 7;
         cfg.browser_pages = 7;
@@ -944,10 +1017,17 @@ mod tests {
         assert!(plan.sites.iter().all(|site| site.cfg.workers == 7
             && site.cfg.browser_pages == 7
             && site.cfg.asset_workers == 28));
+        assert_eq!(
+            plan.sites
+                .iter()
+                .map(|site| site.input_index)
+                .collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
     }
 
     #[test]
-    fn explicit_worker_overrides_remain_per_website() {
+    fn test_explicit_worker_overrides_remain_per_website() {
         let mut cfg = cfg();
         cfg.workers = 16;
         cfg.browser_pages = 4;
@@ -967,7 +1047,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_overflow_and_output_collisions() {
+    fn test_rejects_an_empty_seed_list() {
+        let error = BatchPlan::build(Vec::new(), cfg()).unwrap_err();
+        assert!(error.contains("at least one WEBSITE is required"));
+    }
+
+    #[test]
+    fn test_rejects_overflow_and_output_collisions() {
         let mut overflow = cfg();
         overflow.workers = usize::MAX;
         assert!(
@@ -986,13 +1072,11 @@ mod tests {
     }
 
     #[test]
-    fn update_preflight_lists_every_missing_state_database() {
+    fn test_update_preflight_lists_every_missing_state_database() {
+        let tmp = TempRoot::new("update-missing");
         let mut cfg = cfg();
         cfg.update = true;
-        cfg.out_dir = std::env::temp_dir().join(format!(
-            "grab-batch-preflight-missing-{}",
-            std::process::id()
-        ));
+        cfg.out_dir = tmp.path().join("mirrors");
         let plan = BatchPlan::build(seeds(&["a.example", "b.example"]), cfg).unwrap();
         let error = plan.preflight().unwrap_err();
         assert!(error.contains("a.example"));
@@ -1001,63 +1085,148 @@ mod tests {
     }
 
     #[test]
-    fn force_preflight_removes_only_noncolliding_planned_roots() {
-        let root = std::env::temp_dir().join(format!(
-            "grab-force-preflight-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+    fn test_force_preflight_removes_only_noncolliding_planned_roots() {
+        let tmp = TempRoot::new("force-preflight");
+        let root = tmp.path().join("mirrors");
         let sentinel = root.join("example.com").join("sentinel");
         std::fs::create_dir_all(sentinel.parent().unwrap()).unwrap();
         std::fs::write(&sentinel, "stale").unwrap();
         let mut cfg = cfg();
-        cfg.out_dir = root.clone();
+        cfg.out_dir = root;
         cfg.force = true;
         let plan = BatchPlan::build(seeds(&["example.com"]), cfg).unwrap();
         plan.preflight().unwrap();
         assert!(!sentinel.exists());
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
-    fn bctl_rejects_each_host_only_option_with_the_python_message() {
-        let mut flags = BrowserFlags::default();
-        assert_eq!(bctl_unsupported(&flags, false, false), Vec::<&str>::new());
+    fn test_collision_prevents_force_preflight_from_touching_output() {
+        let tmp = TempRoot::new("force-collision");
+        let root = tmp.path().join("mirrors");
+        let sentinel = root.join("example.com").join("sentinel");
+        std::fs::create_dir_all(sentinel.parent().unwrap()).unwrap();
+        std::fs::write(&sentinel, "keep").unwrap();
+        let mut cfg = cfg();
+        cfg.out_dir = root;
+        cfg.force = true;
+        assert!(
+            BatchPlan::build(
+                seeds(&["https://example.com/a", "http://www.example.com/b"]),
+                cfg
+            )
+            .unwrap_err()
+            .contains("same output directory")
+        );
+        assert!(sentinel.exists());
+    }
 
-        let cases: Vec<(BrowserFlags, bool, bool, &str)> = vec![
-            (
-                BrowserFlags::default(),
-                false,
-                true,
-                "SHADOWDRIVER_RENDERER_PROCESS_LIMIT",
-            ),
+    #[test]
+    fn test_preflight_creates_the_output_root_when_absent() {
+        let tmp = TempRoot::new("preflight-create");
+        let root = tmp.path().join("mirrors");
+        let mut cfg = cfg();
+        cfg.out_dir = root.clone();
+        let plan = BatchPlan::build(seeds(&["example.com"]), cfg).unwrap();
+        plan.preflight().unwrap();
+        assert!(root.is_dir());
+    }
+
+    #[test]
+    fn test_preflight_rejects_an_output_root_that_is_a_file() {
+        let tmp = TempRoot::new("preflight-file");
+        std::fs::create_dir_all(tmp.path()).unwrap();
+        let root = tmp.path().join("mirrors");
+        std::fs::write(&root, "not a directory").unwrap();
+        let mut cfg = cfg();
+        cfg.out_dir = root;
+        let plan = BatchPlan::build(seeds(&["example.com"]), cfg).unwrap();
+        assert!(
+            plan.preflight()
+                .unwrap_err()
+                .contains("exists but is not a directory")
+        );
+    }
+
+    #[test]
+    fn test_update_preflight_passes_when_every_state_database_exists() {
+        let tmp = TempRoot::new("update-present");
+        let root = tmp.path().join("mirrors");
+        for host in ["a.example", "b.example"] {
+            let state = root.join(host).join("_grab");
+            std::fs::create_dir_all(&state).unwrap();
+            std::fs::write(state.join("state.db"), b"").unwrap();
+        }
+        let mut cfg = cfg();
+        cfg.update = true;
+        cfg.out_dir = root;
+        let plan = BatchPlan::build(seeds(&["a.example", "b.example"]), cfg).unwrap();
+        plan.preflight().unwrap();
+    }
+
+    #[test]
+    fn test_force_removal_is_skipped_without_the_flag() {
+        let tmp = TempRoot::new("no-force");
+        let root = tmp.path().join("mirrors");
+        let sentinel = root.join("example.com").join("sentinel");
+        std::fs::create_dir_all(sentinel.parent().unwrap()).unwrap();
+        std::fs::write(&sentinel, "keep").unwrap();
+        let mut cfg = cfg();
+        cfg.out_dir = root;
+        let plan = BatchPlan::build(seeds(&["example.com"]), cfg).unwrap();
+        plan.preflight().unwrap();
+        assert!(sentinel.exists());
+    }
+
+    #[test]
+    fn test_collision_decisions_use_final_www_canonicalization_setting() {
+        assert!(
+            BatchPlan::build(
+                seeds(&["https://example.com/a", "http://www.example.com/b"]),
+                cfg()
+            )
+            .unwrap_err()
+            .contains("same output directory")
+        );
+        let unstripped: Vec<Url> = ["https://example.com/a", "http://www.example.com/b"]
+            .iter()
+            .map(|value| urlx::parse_seed(value, true, false, false).unwrap())
+            .collect();
+        let mut cfg = cfg();
+        cfg.strip_www = false;
+        let plan = BatchPlan::build(unstripped, cfg).unwrap();
+        assert_eq!(
+            plan.sites
+                .iter()
+                .map(|site| site.out_root.file_name().unwrap().to_string_lossy().to_string())
+                .collect::<Vec<_>>(),
+            vec!["example.com", "www.example.com"]
+        );
+    }
+
+    #[test]
+    fn test_bctl_rejects_host_only_flags_before_start() {
+        let cases: Vec<(BrowserFlags, bool, &str)> = vec![
             (
                 BrowserFlags {
                     interactive: true,
                     ..BrowserFlags::default()
                 },
                 false,
-                false,
                 "--interactive",
             ),
             (
                 BrowserFlags {
-                    extensions: vec![PathBuf::from("/ext")],
+                    extensions: vec![PathBuf::from("/host/extension")],
                     ..BrowserFlags::default()
                 },
-                false,
                 false,
                 "--extension",
             ),
             (
                 BrowserFlags {
-                    profile_root: Some(PathBuf::from("/profile")),
+                    profile_root: Some(PathBuf::from("/host/profile")),
                     ..BrowserFlags::default()
                 },
-                false,
                 false,
                 "--profile-root",
             ),
@@ -1067,7 +1236,6 @@ mod tests {
                     ..BrowserFlags::default()
                 },
                 false,
-                false,
                 "--preserve-native-extensions",
             ),
             (
@@ -1076,65 +1244,23 @@ mod tests {
                     ..BrowserFlags::default()
                 },
                 false,
-                false,
                 "--no-ublock",
             ),
-            (BrowserFlags::default(), true, false, "--http-only"),
+            (BrowserFlags::default(), true, "--http-only"),
         ];
-        for (mut flag, http_only, renderer_limit, expected) in cases {
-            let names = bctl_unsupported(&flag, http_only, renderer_limit);
-            assert_eq!(names, vec![expected]);
-            flag = BrowserFlags::default();
-            let _ = flag;
+        for (flags, http_only, option) in cases {
+            let error = bctl_rejection(&flags, http_only, false, false)
+                .expect("bctl must reject the host-only option");
+            assert!(error.contains(option));
+            assert!(error.contains("SHADOWDRIVER_CHROMIUM_BINARY"));
         }
+        assert!(bctl_rejection(&BrowserFlags::default(), false, false, false).is_none());
     }
 
     #[test]
-    fn helium_and_preserve_native_extensions_keep_browser_extensions() {
-        let default = BrowserFlags::default();
-        assert!(!preserve_native_extensions(&default));
-        let preserved = BrowserFlags {
-            preserve_native_extensions: true,
-            ..BrowserFlags::default()
-        };
-        assert!(preserve_native_extensions(&preserved));
-        let helium = BrowserFlags {
-            binary: Some(PathBuf::from("/Applications/Helium.app/Contents/MacOS/Helium")),
-            ..BrowserFlags::default()
-        };
-        assert!(preserve_native_extensions(&helium));
-        let disabled = BrowserFlags {
-            binary: Some(PathBuf::from("/Applications/Helium.app/Contents/MacOS/Helium")),
-            ublock: false,
-            ..BrowserFlags::default()
-        };
-        assert!(!preserve_native_extensions(&disabled));
-    }
-
-    #[test]
-    fn collision_prevents_force_preflight_from_touching_output() {
-        let root = std::env::temp_dir().join(format!(
-            "grab-force-collision-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let sentinel = root.join("example.com").join("sentinel");
-        std::fs::create_dir_all(sentinel.parent().unwrap()).unwrap();
-        std::fs::write(&sentinel, "keep").unwrap();
-        let mut cfg = cfg();
-        cfg.out_dir = root.clone();
-        cfg.force = true;
-        assert!(
-            BatchPlan::build(
-                seeds(&["https://example.com/a", "http://www.example.com/b"]),
-                cfg
-            )
-            .is_err()
-        );
-        assert!(sentinel.exists());
-        let _ = std::fs::remove_dir_all(root);
+    fn test_bctl_rejects_renderer_process_limit() {
+        let error = bctl_rejection(&BrowserFlags::default(), false, false, true)
+            .expect("bctl must reject the renderer process limit");
+        assert!(error.contains("SHADOWDRIVER_RENDERER_PROCESS_LIMIT"));
     }
 }

@@ -1,9 +1,16 @@
 use std::collections::{BTreeMap, VecDeque};
+#[cfg(test)]
+use std::future::Future;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use http_body_util::BodyExt;
+use hyper::Request;
 
 #[cfg(test)]
 use std::io::Write;
@@ -28,6 +35,7 @@ use crate::asset::html::{self, HtmlOptions};
 use crate::auth::BrowserCookieSource;
 use crate::control::InteractionGate;
 use crate::events::EventWriter;
+use crate::http::{HttpClient, RequestBody};
 use crate::config::{
     BROWSER_INFRA_REQUEUES, BROWSER_REQUEUE_BACKOFF_CAP, BROWSER_REQUEUE_EXPONENT_CAP,
     CHECKPOINT_INTERVAL, Config, MAX_ASSET_RETRIES, MIN_PAGE_BYTES, PAGE_RENDER_RETRIES,
@@ -126,6 +134,129 @@ impl RuntimeBudget {
             .await;
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::sync::atomic::AtomicU32;
+    use std::sync::{Mutex, MutexGuard};
+
+    use super::*;
+
+    static LOCK: Mutex<()> = Mutex::new(());
+    static ZERO_BACKOFF: AtomicBool = AtomicBool::new(false);
+    static ZERO_REQUEUE_DELAY: AtomicBool = AtomicBool::new(false);
+    static PAGE_RENDER_LIMIT: AtomicU32 = AtomicU32::new(u32::MAX);
+    static RETRY_GATE: Mutex<Option<Arc<runtime::sync::Notify>>> = Mutex::new(None);
+    static FINISH_ASSET_HOOK: Mutex<Option<Arc<FinishAssetHook>>> = Mutex::new(None);
+
+    pub(crate) const FINISH_OK: u8 = 0;
+    pub(crate) const FINISH_FAIL: u8 = 1;
+    pub(crate) const FINISH_PANIC: u8 = 2;
+
+    pub(crate) struct FinishAssetHook {
+        pub entered: AtomicBool,
+        pub release: runtime::sync::Notify,
+        pub outcome: u8,
+    }
+
+    pub(crate) struct TestKnobs {
+        _guard: MutexGuard<'static, ()>,
+    }
+
+    impl TestKnobs {
+        pub(crate) fn zero_backoff(&self) {
+            ZERO_BACKOFF.store(true, Ordering::Release);
+        }
+
+        pub(crate) fn zero_requeue_delay(&self) {
+            ZERO_REQUEUE_DELAY.store(true, Ordering::Release);
+        }
+
+        pub(crate) fn page_render_retries(&self, retries: u32) {
+            PAGE_RENDER_LIMIT.store(retries, Ordering::Release);
+        }
+
+        pub(crate) fn retry_gate(&self, gate: Arc<runtime::sync::Notify>) {
+            *RETRY_GATE.lock().unwrap() = Some(gate);
+        }
+
+        pub(crate) fn finish_asset_hook(&self, hook: Arc<FinishAssetHook>) {
+            *FINISH_ASSET_HOOK.lock().unwrap() = Some(hook);
+        }
+    }
+
+    impl Drop for TestKnobs {
+        fn drop(&mut self) {
+            ZERO_BACKOFF.store(false, Ordering::Release);
+            ZERO_REQUEUE_DELAY.store(false, Ordering::Release);
+            PAGE_RENDER_LIMIT.store(u32::MAX, Ordering::Release);
+            *RETRY_GATE.lock().unwrap() = None;
+            *FINISH_ASSET_HOOK.lock().unwrap() = None;
+        }
+    }
+
+    pub(crate) fn knobs() -> TestKnobs {
+        let guard = LOCK.lock().unwrap();
+        ZERO_BACKOFF.store(false, Ordering::Release);
+        ZERO_REQUEUE_DELAY.store(false, Ordering::Release);
+        PAGE_RENDER_LIMIT.store(u32::MAX, Ordering::Release);
+        *RETRY_GATE.lock().unwrap() = None;
+        *FINISH_ASSET_HOOK.lock().unwrap() = None;
+        TestKnobs { _guard: guard }
+    }
+
+    pub(crate) fn page_render_retries() -> u32 {
+        let limit = PAGE_RENDER_LIMIT.load(Ordering::Acquire);
+        if limit == u32::MAX {
+            PAGE_RENDER_RETRIES
+        } else {
+            limit
+        }
+    }
+
+    pub(crate) fn backoff_enabled() -> bool {
+        !ZERO_BACKOFF.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn requeue_delay_enabled() -> bool {
+        !ZERO_REQUEUE_DELAY.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn retry_gate() -> Option<Arc<runtime::sync::Notify>> {
+        RETRY_GATE.lock().unwrap().clone()
+    }
+
+    pub(crate) fn finish_asset_hook() -> Option<Arc<FinishAssetHook>> {
+        FINISH_ASSET_HOOK.lock().unwrap().clone()
+    }
+}
+
+fn page_render_retries() -> u32 {
+    #[cfg(test)]
+    {
+        return test_support::page_render_retries();
+    }
+    #[cfg(not(test))]
+    {
+        PAGE_RENDER_RETRIES
+    }
+}
+
+fn effective_backoff(attempt: u32) -> Duration {
+    #[cfg(test)]
+    if !test_support::backoff_enabled() {
+        return Duration::ZERO;
+    }
+    backoff(attempt)
+}
+
+fn effective_requeue_delay(attempt: u32) -> Duration {
+    #[cfg(test)]
+    if !test_support::requeue_delay_enabled() {
+        return Duration::ZERO;
+    }
+    browser_requeue_delay(attempt)
 }
 
 /// Wait for a site-local cancellation without relying solely on a Notify
@@ -613,6 +744,11 @@ impl BrowserAdmission {
             .copied()
             .unwrap_or(0)
     }
+
+    #[cfg(test)]
+    fn waiting_is_empty(&self) -> bool {
+        self.state.lock().unwrap().waiting.is_empty()
+    }
 }
 
 fn next_waiting_site(waiting: &BTreeMap<usize, usize>, after: Option<usize>) -> Option<usize> {
@@ -738,12 +874,60 @@ struct CollectedAsset {
     metadata: ResponseMetadata,
 }
 
+#[cfg(test)]
+pub(crate) trait TestRenderPool: Send + Sync {
+    fn default_render_policy(&self) -> RenderPolicy;
+    fn provenance_for_generation(
+        &self,
+        generation: u64,
+    ) -> Option<shadowdriver::BrowserSessionProvenance>;
+    fn render_with<'a>(
+        &'a self,
+        request: RenderRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<RenderResult, RenderFailure>> + Send + 'a>>;
+}
+
+enum PoolHandle {
+    Real(Arc<Pool>),
+    #[cfg(test)]
+    Test(Arc<dyn TestRenderPool>),
+}
+
+impl PoolHandle {
+    fn default_render_policy(&self) -> RenderPolicy {
+        match self {
+            Self::Real(pool) => pool.default_render_policy(),
+            #[cfg(test)]
+            Self::Test(pool) => pool.default_render_policy(),
+        }
+    }
+
+    fn provenance_for_generation(
+        &self,
+        generation: u64,
+    ) -> Option<shadowdriver::BrowserSessionProvenance> {
+        match self {
+            Self::Real(pool) => pool.provenance_for_generation(generation),
+            #[cfg(test)]
+            Self::Test(pool) => pool.provenance_for_generation(generation),
+        }
+    }
+
+    async fn render_with(&self, request: RenderRequest) -> Result<RenderResult, RenderFailure> {
+        match self {
+            Self::Real(pool) => pool.render_with(request).await,
+            #[cfg(test)]
+            Self::Test(pool) => pool.render_with(request).await,
+        }
+    }
+}
+
 struct Inner {
     cfg: Config,
     seed: Url,
     seed_host: String,
     out_root: PathBuf,
-    pool: Arc<Pool>,
+    pool: PoolHandle,
     /// The shared pool enforces process capacity. This gate preserves the
     /// configured browser-page limit for this one website before a render can
     /// consume another site's aggregate capacity.
@@ -859,6 +1043,60 @@ impl Cloner {
         interaction: Option<Arc<InteractionGate>>,
         attached: bool,
     ) -> Self {
+        Self::build(
+            seed,
+            cfg,
+            PoolHandle::Real(pool),
+            runtime_budget,
+            browser_admission,
+            site_index,
+            auth_cookies,
+            events,
+            interaction,
+            attached,
+        )
+    }
+
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn with_test_context(
+        seed: Url,
+        cfg: Config,
+        pool: Arc<dyn TestRenderPool>,
+        runtime_budget: Arc<RuntimeBudget>,
+        browser_admission: Arc<BrowserAdmission>,
+        site_index: usize,
+        events: Option<Arc<EventWriter>>,
+        interaction: Option<Arc<InteractionGate>>,
+        attached: bool,
+    ) -> Self {
+        Self::build(
+            seed,
+            cfg,
+            PoolHandle::Test(pool),
+            runtime_budget,
+            browser_admission,
+            site_index,
+            None,
+            events,
+            interaction,
+            attached,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        seed: Url,
+        cfg: Config,
+        pool: PoolHandle,
+        runtime_budget: Arc<RuntimeBudget>,
+        browser_admission: Arc<BrowserAdmission>,
+        site_index: usize,
+        auth_cookies: Option<Arc<BrowserCookieSource>>,
+        events: Option<Arc<EventWriter>>,
+        interaction: Option<Arc<InteractionGate>>,
+        attached: bool,
+    ) -> Self {
         let seed_host = seed.host_str().unwrap_or("").to_string();
         let out_root = cfg.host_dir(&seed_host);
 
@@ -953,149 +1191,17 @@ impl Cloner {
             "crawl"
         };
         let run_provenance = c.cfg.crawl_run_provenance(&c.seed);
-        let mut run_started = false;
         if c.cfg.respect_robots {
-            load_robots(&c).await;
+            load_robots(&c).await.map_err(SiteRunError::new)?;
         }
 
         // Open state DB when resuming, updating, or retrying failed assets.
         let should_open_state = (c.cfg.resume && !c.cfg.refresh) || c.cfg.retry_failed;
-        if should_open_state {
-            let resume_started = Instant::now();
-            match c.seen.open(&state_path) {
-                Ok(lr) => {
-                    if let Err(error) = c.seen.reconcile_done_assets(&c.canon_root) {
-                        warn!("could not reconcile done assets: {error}");
-                    }
-                    if let Err(e) = c.seen.begin_run_with_provenance(run_mode, &run_provenance) {
-                        warn!("could not record crawl start: {e}");
-                    } else {
-                        run_started = true;
-                    }
-                    let pending_pages = lr.unseen.len();
-                    let pending_assets = lr.assets_unseen.len();
-                    info!(
-                        "resume: loaded state in {:.3}s ({} visited, {} pending pages, {} pending assets)",
-                        resume_started.elapsed().as_secs_f64(),
-                        lr.visited_count,
-                        pending_pages,
-                        pending_assets,
-                    );
-                    if c.cfg.update && !lr.state_found {
-                        warn!(
-                            "--update requested but no prior state.db was found; starting a normal crawl"
-                        );
-                    }
-                    if lr.visited_count > 0 {
-                        info!("resume: {} pages already done", lr.visited_count);
-                    }
-                    // Re-enqueue pages that were offered but not yet visited.
-                    if c.cfg.resume && !c.cfg.refresh {
-                        for entry in &lr.unseen {
-                            if let Ok(u) = Url::parse(&entry.url) {
-                                let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
-                                enqueue_restored_page(&c, u, entry.depth);
-                            }
-                        }
-                        // Re-enqueue failed pages.
-                        for (_, url_str) in c.seen.failed_entries() {
-                            if let Ok(u) = Url::parse(&url_str) {
-                                let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
-                                enqueue_page(&c, &u, 0, "", "retry");
-                            }
-                        }
-                    }
-
-                    // Re-enqueue assets that were seen but not yet processed.
-                    // open() has already deleted them from the DB, so they must
-                    // be enqueued here or they are permanently lost.
-                    let mut asset_unseen_count: u64 = 0;
-                    if c.cfg.resume && !c.cfg.refresh {
-                        for asset in lr.assets_unseen {
-                            if let Ok(u) = Url::parse(&asset.url) {
-                                let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
-                                enqueue_asset_pending(&c, &u, &asset.referer, "resume");
-                                asset_unseen_count += 1;
-                            }
-                        }
-                        let mut asset_failed_count: u64 = 0;
-                        for (url_str, referer) in c.seen.asset_failed_entries() {
-                            if let Ok(u) = Url::parse(&url_str) {
-                                let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
-                                enqueue_asset(&c, &u, &referer, "retry");
-                                asset_failed_count += 1;
-                            }
-                        }
-                        let asset_total = asset_unseen_count + asset_failed_count;
-                        if asset_total > 0 {
-                            info!(
-                                "resume: {} asset downloads queued ({} unseen, {} failed retries)",
-                                asset_total, asset_unseen_count, asset_failed_count
-                            );
-                        }
-                    } else if c.cfg.retry_failed {
-                        for asset in lr.assets_unseen {
-                            if let Ok(u) = Url::parse(&asset.url) {
-                                let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
-                                enqueue_asset_pending(&c, &u, &asset.referer, "retry-failed");
-                                asset_unseen_count += 1;
-                            }
-                        }
-                        for (url_str, referer) in c.seen.asset_failed_entries() {
-                            if let Ok(u) = Url::parse(&url_str) {
-                                let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
-                                enqueue_asset_pending(&c, &u, &referer, "retry-failed");
-                                asset_unseen_count += 1;
-                            }
-                        }
-                        if asset_unseen_count > 0 {
-                            info!("--retry-failed: {asset_unseen_count} failed assets requeued");
-                        } else {
-                            info!("--retry-failed: no failed assets to retry");
-                        }
-                    }
-
-                    if c.cfg.update && lr.state_found {
-                        let update_pages = c.seen.prepare_update();
-                        for entry in update_pages {
-                            if let Ok(u) = Url::parse(&entry.url) {
-                                let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
-                                enqueue_existing_page(&c, &u, entry.depth, &entry.referer);
-                            }
-                        }
-                        if c.cfg.full_update {
-                            for asset in c.seen.prepare_asset_update() {
-                                if let Ok(u) = Url::parse(&asset.url) {
-                                    let u =
-                                        urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
-                                    enqueue_existing_asset(&c, &u, &asset.referer);
-                                }
-                            }
-                        }
-                    }
-                    info!(
-                        "resume: restored scheduler work in {:.3}s ({} pages, {} assets)",
-                        resume_started.elapsed().as_secs_f64(),
-                        pending_pages,
-                        pending_assets,
-                    );
-
-                    let _ = c.seen.store_meta("workers", &c.cfg.workers.to_string());
-                    let _ = c
-                        .seen
-                        .store_meta("asset_workers", &c.cfg.asset_workers.to_string());
-                    let _ = c
-                        .seen
-                        .store_meta("asset_per_host", &c.cfg.asset_workers.max(1).to_string());
-                    let _ = c
-                        .seen
-                        .store_meta("browser_pages", &c.cfg.browser_pages.to_string());
-                }
-                Err(e) => {
-                    warn!("could not load state: {e}");
-                }
-            }
-        }
+        let run_started = if should_open_state {
+            resume_state(&c, &state_path, run_mode, &run_provenance).await?
+        } else {
+            false
+        };
 
         if !run_started && let Err(e) = c.seen.begin_run_with_provenance(run_mode, &run_provenance)
         {
@@ -1248,11 +1354,19 @@ impl Cloner {
                     )
                     .await;
                     drop(claim);
-                    if result.is_some_and(|result| result.is_err()) {
-                        let reason = "asset worker panicked".to_string();
-                        abort_pending_work(&c);
-                        let _ = worker_error_tx.try_send(reason.clone());
-                        return Err(SiteRunError::new(reason));
+                    match result {
+                        Some(Ok(Ok(()))) | None => {}
+                        Some(Ok(Err(error))) => {
+                            abort_pending_work(&c);
+                            let _ = worker_error_tx.try_send(error.to_string());
+                            return Err(error);
+                        }
+                        Some(Err(_)) => {
+                            let reason = "asset worker panicked".to_string();
+                            abort_pending_work(&c);
+                            let _ = worker_error_tx.try_send(reason.clone());
+                            return Err(SiteRunError::new(reason));
+                        }
                     }
                 }
                 Ok::<(), SiteRunError>(())
@@ -1380,7 +1494,9 @@ impl Cloner {
             infrastructure_errors.push(error.to_string());
         }
         if !infrastructure_errors.is_empty() {
-            return Err(SiteRunError::new(infrastructure_errors.join("; ")));
+            let reason = infrastructure_errors.join("; ");
+            record_failure_outcome(&c, &state_path, &reason);
+            return Err(SiteRunError::new(reason));
         }
 
         let stop_reason = c.runtime_budget.termination_reason();
@@ -1455,6 +1571,158 @@ impl Cloner {
             finalization,
             required_resources,
         })
+    }
+}
+
+async fn resume_state(
+    c: &Arc<Inner>,
+    state_path: &Path,
+    run_mode: &str,
+    run_provenance: &crate::seen::CrawlRunProvenance,
+) -> Result<bool, SiteRunError> {
+    let resume_started = Instant::now();
+    let lr = match c.seen.open(state_path) {
+        Ok(lr) => lr,
+        Err(error) => {
+            warn!("could not load state: {error}");
+            return Ok(false);
+        }
+    };
+    if let Err(error) = c.seen.reconcile_done_assets(&c.canon_root) {
+        warn!("could not reconcile done assets: {error}");
+    }
+    let mut run_started = false;
+    if let Err(error) = c.seen.begin_run_with_provenance(run_mode, run_provenance) {
+        warn!("could not record crawl start: {error}");
+    } else {
+        run_started = true;
+    }
+    let pending_pages = lr.unseen.len();
+    let pending_assets = lr.assets_unseen.len();
+    info!(
+        "resume: loaded state in {:.3}s ({} visited, {} pending pages, {} pending assets)",
+        resume_started.elapsed().as_secs_f64(),
+        lr.visited_count,
+        pending_pages,
+        pending_assets,
+    );
+    if c.cfg.update && !lr.state_found {
+        warn!("--update requested but no prior state.db was found; starting a normal crawl");
+    }
+    if lr.visited_count > 0 {
+        info!("resume: {} pages already done", lr.visited_count);
+    }
+    if c.cfg.resume && !c.cfg.refresh {
+        for entry in &lr.unseen {
+            if let Ok(u) = Url::parse(&entry.url) {
+                let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
+                enqueue_restored_page(c, u, entry.depth);
+            }
+        }
+        for (_, url_str) in c.seen.failed_entries() {
+            if let Ok(u) = Url::parse(&url_str) {
+                let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
+                enqueue_page(c, &u, 0, "", "retry");
+            }
+        }
+    }
+
+    let mut asset_unseen_count: u64 = 0;
+    if c.cfg.resume && !c.cfg.refresh {
+        for asset in lr.assets_unseen {
+            if let Ok(u) = Url::parse(&asset.url) {
+                let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
+                enqueue_asset_pending(c, &u, &asset.referer, "resume");
+                asset_unseen_count += 1;
+            }
+        }
+        let mut asset_failed_count: u64 = 0;
+        for (url_str, referer) in c.seen.asset_failed_entries() {
+            if let Ok(u) = Url::parse(&url_str) {
+                let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
+                enqueue_asset(c, &u, &referer, "retry");
+                asset_failed_count += 1;
+            }
+        }
+        let asset_total = asset_unseen_count + asset_failed_count;
+        if asset_total > 0 {
+            info!(
+                "resume: {} asset downloads queued ({} unseen, {} failed retries)",
+                asset_total, asset_unseen_count, asset_failed_count
+            );
+        }
+    } else if c.cfg.retry_failed {
+        for asset in lr.assets_unseen {
+            if let Ok(u) = Url::parse(&asset.url) {
+                let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
+                enqueue_asset_pending(c, &u, &asset.referer, "retry-failed");
+                asset_unseen_count += 1;
+            }
+        }
+        for (url_str, referer) in c.seen.asset_failed_entries() {
+            if let Ok(u) = Url::parse(&url_str) {
+                let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
+                enqueue_asset_pending(c, &u, &referer, "retry-failed");
+                asset_unseen_count += 1;
+            }
+        }
+        if asset_unseen_count > 0 {
+            info!("--retry-failed: {asset_unseen_count} failed assets requeued");
+        } else {
+            info!("--retry-failed: no failed assets to retry");
+        }
+    }
+
+    if c.cfg.update && lr.state_found {
+        let update_pages = c.seen.prepare_update();
+        for entry in update_pages {
+            if let Ok(u) = Url::parse(&entry.url) {
+                let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
+                enqueue_existing_page(c, &u, entry.depth, &entry.referer);
+            }
+        }
+        if c.cfg.full_update {
+            for asset in c.seen.prepare_asset_update() {
+                if let Ok(u) = Url::parse(&asset.url) {
+                    let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
+                    enqueue_existing_asset(c, &u, &asset.referer);
+                }
+            }
+        }
+    }
+    info!(
+        "resume: restored scheduler work in {:.3}s ({} pages, {} assets)",
+        resume_started.elapsed().as_secs_f64(),
+        pending_pages,
+        pending_assets,
+    );
+    c.seen
+        .store_meta("workers", &c.cfg.workers.to_string())
+        .map_err(SiteRunError::new)?;
+    c.seen
+        .store_meta("asset_workers", &c.cfg.asset_workers.to_string())
+        .map_err(SiteRunError::new)?;
+    c.seen
+        .store_meta("asset_per_host", &c.cfg.asset_workers.max(1).to_string())
+        .map_err(SiteRunError::new)?;
+    c.seen
+        .store_meta("browser_pages", &c.cfg.browser_pages.to_string())
+        .map_err(SiteRunError::new)?;
+    Ok(run_started)
+}
+
+fn record_failure_outcome(c: &Inner, state_path: &Path, reason: &str) {
+    if let Err(error) = c.seen.interrupt_open_capture_attempts(reason) {
+        warn!("could not close interrupted capture attempts: {error}");
+    }
+    let progress = c.stats.snapshot();
+    if let Err(error) = c.seen.interrupt_run(&progress, reason) {
+        warn!("could not record interrupted crawl: {error}");
+    }
+    if c.cfg.persist
+        && let Err(error) = save_state(c, state_path)
+    {
+        warn!("could not save interrupted resume state: {error}");
     }
 }
 
@@ -2333,14 +2601,11 @@ fn stage_timings_json(diagnostics: &shadowdriver::RenderDiagnostics) -> String {
     format!("[{}]", values.join(","))
 }
 
-fn hook_results_json(diagnostics: &shadowdriver::RenderDiagnostics) -> String {
-    const MAX_PERSISTED_HOOKS: usize = 64;
-    // Keep this below Seen's per-column limit. Escaping a browser-returned
-    // string can expand it substantially; cutting final JSON in `Seen` would
-    // turn useful evidence into invalid JSON.
-    const MAX_JSON_BYTES: usize = 128 * 1024;
-    const MAX_RESULT_BYTES: usize = 4 * 1024;
+const MAX_PERSISTED_HOOKS: usize = 64;
+const MAX_JSON_BYTES: usize = 128 * 1024;
+const MAX_RESULT_BYTES: usize = 4 * 1024;
 
+fn hook_results_json(diagnostics: &shadowdriver::RenderDiagnostics) -> String {
     let mut values = Vec::new();
     let mut used = 2; // opening and closing brackets
     let capped_len = diagnostics.hook_results.len().min(MAX_PERSISTED_HOOKS);
@@ -2627,8 +2892,43 @@ async fn retry_after_interaction(
     }
 }
 
+fn rewrite_asset_reference(
+    c: &Inner,
+    u: &Url,
+    file_dir: &str,
+    referer_url: &str,
+    discovered: &Mutex<FxHashSet<(Url, String)>>,
+) -> String {
+    if c.cfg.asset_same_domain && !urlx::same_registrable_domain(&c.seed, u) {
+        return u.to_string();
+    }
+    let extension = urlx::ext(u);
+    if !extension.is_empty()
+        && !c.accept_exts.is_empty()
+        && !c.accept_exts.contains(&extension)
+    {
+        return u.to_string();
+    }
+    if urlx::blacklisted_asset(u) {
+        return u.to_string();
+    }
+    if let Some(original) = urlx::original_image(u) {
+        c.asset_fallbacks
+            .lock()
+            .unwrap()
+            .insert(urlx::key(u), original);
+    }
+    let path = urlx::rel(
+        file_dir,
+        &urlx::local_path(&c.seed_host, u, urlx::Kind::Asset, &c.cfg.reserved),
+    );
+    discovered.lock().unwrap().insert((u.clone(), referer_url.to_string()));
+    path
+}
+
 async fn process_page(inner: &Arc<Inner>, j: PageItem) -> Result<(), SiteRunError> {
     let c = inner.as_ref();
+    let retries = page_render_retries();
     if c.cfg.respect_robots && !robots::allowed(&c.robots.lock().unwrap(), j.u.path()) {
         let page_key = urlx::key(&j.u);
         c.seen.mark_page_skipped(
@@ -2728,9 +3028,9 @@ async fn process_page(inner: &Arc<Inner>, j: PageItem) -> Result<(), SiteRunErro
     }
 
     if res.is_none() {
-        for attempt in 0..=PAGE_RENDER_RETRIES {
+        for attempt in 0..=retries {
             if attempt > 0 {
-                runtime::time::sleep(backoff(attempt)).await;
+                runtime::time::sleep(effective_backoff(attempt)).await;
             }
             let PageRenderAttempt {
                 id,
@@ -2759,7 +3059,7 @@ async fn process_page(inner: &Arc<Inner>, j: PageItem) -> Result<(), SiteRunErro
                             RetryReason::RateLimited.as_str(),
                             "rate-limit page detected",
                         );
-                        if attempt < PAGE_RENDER_RETRIES {
+                        if attempt < retries {
                             // The server is rate-limiting us.  Sleep long enough
                             // for the rate-limit window to clear — shorter than a
                             // WAF challenge because rate limiters typically use
@@ -2793,7 +3093,7 @@ async fn process_page(inner: &Arc<Inner>, j: PageItem) -> Result<(), SiteRunErro
                         finish_page_render_attempt(
                             c,
                             id,
-                            if attempt < PAGE_RENDER_RETRIES {
+                            if attempt < retries {
                                 CaptureAttemptOutcome::Retry
                             } else {
                                 CaptureAttemptOutcome::Failed
@@ -2815,7 +3115,7 @@ async fn process_page(inner: &Arc<Inner>, j: PageItem) -> Result<(), SiteRunErro
                         finish_page_render_attempt(
                             c,
                             id,
-                            if attempt < PAGE_RENDER_RETRIES {
+                            if attempt < retries {
                                 CaptureAttemptOutcome::Retry
                             } else {
                                 CaptureAttemptOutcome::Rejected
@@ -2825,7 +3125,7 @@ async fn process_page(inner: &Arc<Inner>, j: PageItem) -> Result<(), SiteRunErro
                             ChallengeKind::Waf.as_str(),
                             "generic bot-protection challenge detected",
                         );
-                        if attempt < PAGE_RENDER_RETRIES {
+                        if attempt < retries {
                             last_reason =
                                 "WAF challenge detected; waiting for JS challenge to resolve"
                                     .to_string();
@@ -2877,7 +3177,7 @@ async fn process_page(inner: &Arc<Inner>, j: PageItem) -> Result<(), SiteRunErro
                         finish_page_render_attempt(
                             c,
                             id,
-                            if attempt < PAGE_RENDER_RETRIES {
+                            if attempt < retries {
                                 CaptureAttemptOutcome::Retry
                             } else {
                                 CaptureAttemptOutcome::Rejected
@@ -2933,7 +3233,7 @@ async fn process_page(inner: &Arc<Inner>, j: PageItem) -> Result<(), SiteRunErro
                     }
                 }
             }
-            if attempt < PAGE_RENDER_RETRIES {
+            if attempt < retries {
                 tracing::debug!(
                     url = %j.u,
                     attempt = attempt + 1,
@@ -2969,7 +3269,7 @@ async fn process_page(inner: &Arc<Inner>, j: PageItem) -> Result<(), SiteRunErro
             if rate_limit_requeue_allowed(&j) {
                 tracing::warn!(
                     url = %j.u,
-                    attempts = PAGE_RENDER_RETRIES + 1,
+                    attempts = retries + 1,
                     rate_limit_retries = j.rate_limit_retries + 1,
                     reason = %last_reason,
                     "rate-limited by server, requeueing"
@@ -2996,7 +3296,7 @@ async fn process_page(inner: &Arc<Inner>, j: PageItem) -> Result<(), SiteRunErro
                 });
                 tracing::warn!(
                     url = %j.u,
-                    attempts = PAGE_RENDER_RETRIES + 1,
+                    attempts = retries + 1,
                     rate_limit_retries = j.rate_limit_retries,
                     "rate-limited page deferred to a future resume"
                 );
@@ -3010,14 +3310,14 @@ async fn process_page(inner: &Arc<Inner>, j: PageItem) -> Result<(), SiteRunErro
         {
             tracing::debug!(
                 url = %j.u,
-                attempts = PAGE_RENDER_RETRIES + 1,
+                attempts = retries + 1,
                 reason = %last_reason,
                 "page render disrupted by browser failure"
             );
         } else {
             tracing::warn!(
                 url = %j.u,
-                attempts = PAGE_RENDER_RETRIES + 1,
+                attempts = retries + 1,
                 reason = %last_reason,
                 "page render failed"
             );
@@ -3055,18 +3355,20 @@ async fn process_page(inner: &Arc<Inner>, j: PageItem) -> Result<(), SiteRunErro
             }
             if let Some((url, content_type)) = non_html {
                 let page_key = urlx::key(&j.u);
-                c.seen.mark_visited_meta(
-                    &page_key,
-                    &url,
-                    crate::seen::ResourceMeta {
-                        local_path: "",
-                        content_type: &content_type,
-                        content_length: None,
-                        content_hash: "",
-                        etag: None,
-                        last_modified: None,
-                    },
-                );
+                c.seen
+                    .mark_visited_meta(
+                        &page_key,
+                        &url,
+                        crate::seen::ResourceMeta {
+                            local_path: "",
+                            content_type: &content_type,
+                            content_length: None,
+                            content_hash: "",
+                            etag: None,
+                            last_modified: None,
+                        },
+                    )
+                    .map_err(SiteRunError::new)?;
                 link_page_attempt(c, &page_key, last_render_attempt_id);
                 c.stats.record_skipped();
                 let asset_url = Url::parse(&url).unwrap_or_else(|_| j.u.clone());
@@ -3329,11 +3631,9 @@ async fn process_page(inner: &Arc<Inner>, j: PageItem) -> Result<(), SiteRunErro
         let file_dir = file_dir.clone();
         let depth = j.depth + 1;
         let referer_url = referer_url.clone();
-        let want_asset_domain = c.cfg.asset_same_domain;
-        let accept_exts = Arc::clone(&c.accept_exts);
+        let sink_inner = Arc::clone(inner);
         let discovered_pages = Arc::clone(&discovered_pages);
         let discovered_assets = Arc::clone(&discovered_assets);
-        let asset_fallbacks = Arc::clone(&c.asset_fallbacks);
         let page_url = j.u.clone();
         let crawl_up = c.cfg.crawl_up;
         let crawl_down = c.cfg.crawl_down;
@@ -3371,41 +3671,7 @@ async fn process_page(inner: &Arc<Inner>, j: PageItem) -> Result<(), SiteRunErro
                     path
                 }
                 urlx::Kind::Asset => {
-                    if want_asset_domain && !urlx::same_registrable_domain(&seed, &u) {
-                        return u.to_string();
-                    }
-                    {
-                        let ext = urlx::ext(&u);
-                        if !ext.is_empty() && !accept_exts.is_empty() && !accept_exts.contains(&ext)
-                        {
-                            return u.to_string();
-                        }
-                    }
-                    if urlx::blacklisted_asset(&u) {
-                        return u.to_string();
-                    }
-                    // Preserve the browser-selected image variant as the
-                    // primary resource. CDN transformations can change the
-                    // decoded aspect ratio or content, so replacing a
-                    // rendered `width=` URL with the untransformed source
-                    // can change the offline layout. Keep the source image
-                    // as a fallback for servers that reject the variant.
-                    if let Some(original) = urlx::original_image(&u) {
-                        asset_fallbacks
-                            .lock()
-                            .unwrap()
-                            .insert(urlx::key(&u), original);
-                    }
-                    let asset_url = &u;
-                    let path = urlx::rel(
-                        &file_dir,
-                        &urlx::local_path(&seed_host, asset_url, urlx::Kind::Asset, &reserved),
-                    );
-                    discovered_assets
-                        .lock()
-                        .unwrap()
-                        .insert((asset_url.clone(), referer_url.clone()));
-                    path
+                    rewrite_asset_reference(&sink_inner, &u, &file_dir, &referer_url, &discovered_assets)
                 }
             }
         })
@@ -3597,18 +3863,20 @@ async fn process_page(inner: &Arc<Inner>, j: PageItem) -> Result<(), SiteRunErro
         &html_report,
         &res.readiness.policy_changes,
     );
-    c.seen.mark_visited_meta(
-        &page_key,
-        &res.final_url,
-        crate::seen::ResourceMeta {
-            local_path: &local_file,
-            content_type: "text/html",
-            content_length: Some(data.len() as u64),
-            content_hash: &hash,
-            etag: res.document_metadata.header("etag"),
-            last_modified: res.document_metadata.header("last-modified"),
-        },
-    );
+    c.seen
+        .mark_visited_meta(
+            &page_key,
+            &res.final_url,
+            crate::seen::ResourceMeta {
+                local_path: &local_file,
+                content_type: "text/html",
+                content_length: Some(data.len() as u64),
+                content_hash: &hash,
+                etag: res.document_metadata.header("etag"),
+                last_modified: res.document_metadata.header("last-modified"),
+            },
+        )
+        .map_err(SiteRunError::new)?;
     c.seen.record_readiness(&page_key, &res.readiness);
     c.seen.set_link_set_hash(&page_key, &link_set_hash);
     record_body_capture(c, &page_key, &res);
@@ -3771,11 +4039,16 @@ fn json_escape(value: &str) -> String {
         .replace('\t', "\\t")
 }
 
+enum FallbackFailure {
+    Download(DownloadError),
+    Fatal(SiteRunError),
+}
+
 async fn try_asset_fallback(
     inner: &Arc<Inner>,
     item: &AssetItem,
     source: &Url,
-) -> Result<(), DownloadError> {
+) -> Result<(), FallbackFailure> {
     let c = inner.as_ref();
     let asset_key = urlx::key(&item.u);
     let force_fallback = source.path().to_lowercase().ends_with(".pdf");
@@ -3801,11 +4074,16 @@ async fn try_asset_fallback(
             AssetBody::Memory(collected.body),
             collected.content_type.starts_with("text/css") || source.path().ends_with(".css"),
         )
-        .await;
+        .await
+        .map_err(FallbackFailure::Fatal)?;
         return Ok(());
     }
 
-    let res = c.dl.get(source, &item.referer, item.retries > 0).await?;
+    let res = c
+        .dl
+        .get(source, &item.referer, item.retries > 0)
+        .await
+        .map_err(FallbackFailure::Download)?;
     let ct = res.content_type.clone();
     finish_asset(
         inner,
@@ -3821,7 +4099,8 @@ async fn try_asset_fallback(
         res.body,
         res.is_css,
     )
-    .await;
+    .await
+    .map_err(FallbackFailure::Fatal)?;
     Ok(())
 }
 
@@ -3834,14 +4113,31 @@ fn discard_asset_fallback_cache(c: &Inner, item: &AssetItem) {
     }
 }
 
-async fn process_asset(inner: &Arc<Inner>, j: AssetItem) {
+struct PendingAssetGuard<'a> {
+    c: &'a Inner,
+    key: &'a str,
+    retrying: bool,
+}
+
+impl Drop for PendingAssetGuard<'_> {
+    fn drop(&mut self) {
+        if !self.retrying {
+            self.c.pending_assets.lock().unwrap().remove(self.key);
+            self.c.collected_cache.lock().unwrap().remove(self.key);
+        }
+    }
+}
+
+async fn process_asset(inner: &Arc<Inner>, j: AssetItem) -> Result<(), SiteRunError> {
     let c = inner.as_ref();
     let asset_key = urlx::key(&j.u);
+    let mut guard = PendingAssetGuard {
+        c,
+        key: &asset_key,
+        retrying: false,
+    };
     let asset_attempt_id = begin_asset_attempt(c, &asset_key, &j.u);
 
-    // PDFs must never be opened by the browser — always use the HTTP
-    // fallback downloader even if the browser's preload script already
-    // fetched the bytes into collected_cache.
     let force_fallback = j.u.path().to_lowercase().ends_with(".pdf");
 
     let collected = if force_fallback {
@@ -3852,7 +4148,8 @@ async fn process_asset(inner: &Arc<Inner>, j: AssetItem) {
     };
 
     if let Some(collected) = collected {
-        let is_css = collected.content_type.starts_with("text/css") || j.u.path().ends_with(".css");
+        let is_css =
+            collected.content_type.starts_with("text/css") || j.u.path().ends_with(".css");
         let ct = collected.content_type.clone();
         finish_asset(
             inner,
@@ -3868,14 +4165,12 @@ async fn process_asset(inner: &Arc<Inner>, j: AssetItem) {
             AssetBody::Memory(collected.body),
             is_css,
         )
-        .await;
+        .await?;
         finish_asset_attempt_from_manifest(c, asset_attempt_id, &asset_key);
         discard_asset_fallback_cache(c, &j);
-        clear_pending_asset(c, &asset_key);
-        return;
+        return Ok(());
     }
 
-    // Fall back to HTTP download.
     let res = match c.dl.get(&j.u, &j.referer, j.retries > 0).await {
         Ok(r) => r,
         Err(DownloadError::TooLarge) => {
@@ -3890,8 +4185,7 @@ async fn process_asset(inner: &Arc<Inner>, j: AssetItem) {
                 &error,
             );
             c.stats.record_asset_skipped();
-            clear_pending_asset(c, &asset_key);
-            return;
+            return Ok(());
         }
         Err(DownloadError::TooSmall) => {
             c.seen
@@ -3906,22 +4200,23 @@ async fn process_asset(inner: &Arc<Inner>, j: AssetItem) {
             );
             c.stats.record_asset_skipped();
             warn!(target: "cloner::progress", "  {} (too small, skipped)", j.u);
-            clear_pending_asset(c, &asset_key);
-            return;
+            return Ok(());
         }
         Err(e) => {
             if let Some(fallback) = &j.fallback
                 && (!is_transient(&e) || j.retries >= MAX_ASSET_RETRIES)
-                && try_asset_fallback(inner, &j, fallback).await.is_ok()
             {
-                finish_asset_attempt_from_manifest(c, asset_attempt_id, &asset_key);
-                clear_pending_asset(c, &asset_key);
-                return;
+                match try_asset_fallback(inner, &j, fallback).await {
+                    Ok(()) => {
+                        finish_asset_attempt_from_manifest(c, asset_attempt_id, &asset_key);
+                        return Ok(());
+                    }
+                    Err(FallbackFailure::Download(_)) => {}
+                    Err(FallbackFailure::Fatal(error)) => return Err(error),
+                }
             }
             let error = CrawlError::from_download_error(&e);
             if is_transient(&e) && j.retries < MAX_ASSET_RETRIES {
-                // Requeue with exponential backoff so the worker is never
-                // blocked sleeping on a retry loop.
                 c.seen.mark_asset_failed_reason(
                     &asset_key,
                     &j.referer,
@@ -3936,8 +4231,9 @@ async fn process_asset(inner: &Arc<Inner>, j: AssetItem) {
                     CaptureAttemptOutcome::Retry,
                     &error,
                 );
+                guard.retrying = true;
                 requeue_asset_after_failure(inner, &j);
-                return;
+                return Ok(());
             }
             c.seen.mark_asset_failed_reason(
                 &asset_key,
@@ -3961,8 +4257,7 @@ async fn process_asset(inner: &Arc<Inner>, j: AssetItem) {
                 reason: error.reason.clone(),
             });
             warn!("asset error: {}\n    {}", error.reason, j.u);
-            clear_pending_asset(c, &asset_key);
-            return;
+            return Ok(());
         }
     };
 
@@ -3986,10 +4281,10 @@ async fn process_asset(inner: &Arc<Inner>, j: AssetItem) {
         res.body,
         res.is_css,
     )
-    .await;
+    .await?;
     finish_asset_attempt_from_manifest(c, asset_attempt_id, &asset_key);
     discard_asset_fallback_cache(c, &j);
-    clear_pending_asset(c, &asset_key);
+    Ok(())
 }
 
 fn clear_pending_asset(c: &Inner, key: &str) {
@@ -4280,7 +4575,7 @@ fn enqueue_existing_asset(c: &Inner, u: &Url, referer: &str) -> bool {
 }
 
 fn requeue_page_after_browser_failure(inner: &Arc<Inner>, j: &PageItem, reason: &str) {
-    let delay = browser_requeue_delay(j.browser_retries + 1);
+    let delay = effective_requeue_delay(j.browser_retries + 1);
     tracing::warn!(
         url = %j.u,
         browser_retries = j.browser_retries + 1,
@@ -4339,7 +4634,7 @@ fn rate_limit_requeue_allowed(j: &PageItem) -> bool {
 }
 
 fn requeue_page_after_rate_limit(inner: &Arc<Inner>, j: &PageItem, reason: &str) {
-    let delay = browser_requeue_delay(j.rate_limit_retries + 1);
+    let delay = effective_requeue_delay(j.rate_limit_retries + 1);
     tracing::warn!(
         url = %j.u,
         rate_limit_retries = j.rate_limit_retries + 1,
@@ -4395,7 +4690,7 @@ fn requeue_page_after_rate_limit(inner: &Arc<Inner>, j: &PageItem, reason: &str)
 
 fn requeue_asset_after_failure(inner: &Arc<Inner>, j: &AssetItem) {
     let host = j.u.host_str().unwrap_or("").to_string();
-    let delay = backoff(j.retries + 1);
+    let delay = effective_backoff(j.retries + 1);
     let until = runtime::time::Instant::now() + delay;
 
     tracing::debug!(
@@ -4448,11 +4743,22 @@ fn requeue_asset_after_failure(inner: &Arc<Inner>, j: &AssetItem) {
                 let Some(until) = sleep_until else {
                     return;
                 };
+                #[cfg(test)]
+                let gate = test_support::retry_gate();
+                #[cfg(not(test))]
+                let gate: Option<Arc<runtime::sync::Notify>> = None;
+                #[cfg(not(test))]
+                let _ = &gate;
 
                 let cancelled = c.cancellation.notified();
                 if c.cancelled.load(Ordering::Acquire)
                     || !futures_lite::future::race(
                         async {
+                            #[cfg(test)]
+                            if let Some(gate) = gate.as_ref() {
+                                gate.notified().await;
+                                return true;
+                            }
                             runtime::time::sleep_until(until).await;
                             true
                         },
@@ -4781,8 +5087,24 @@ struct AssetCtx<'a> {
     last_modified: Option<&'a str>,
 }
 
-async fn finish_asset(inner: &Arc<Inner>, ctx: AssetCtx<'_>, body: AssetBody, is_css: bool) {
+async fn finish_asset(
+    inner: &Arc<Inner>,
+    ctx: AssetCtx<'_>,
+    body: AssetBody,
+    is_css: bool,
+) -> Result<(), SiteRunError> {
     let c = inner.as_ref();
+    #[cfg(test)]
+    if let Some(hook) = test_support::finish_asset_hook() {
+        let release = hook.release.notified();
+        hook.entered.store(true, Ordering::Release);
+        release.await;
+        match hook.outcome {
+            test_support::FINISH_FAIL => return Err(SiteRunError::new("publication failed")),
+            test_support::FINISH_PANIC => panic!("publication failed"),
+            _ => {}
+        }
+    }
     let local_file = urlx::local_path(&c.seed_host, ctx.u, urlx::Kind::Asset, &c.cfg.reserved);
 
     // CSS is always in memory (needs rewriting). Non-CSS may be a temp file
@@ -4794,7 +5116,7 @@ async fn finish_asset(inner: &Arc<Inner>, ctx: AssetCtx<'_>, body: AssetBody, is
                     .mark_asset_skipped(ctx.asset_key, ErrorKind::AssetTooLarge, "asset too large");
                 c.stats.record_asset_skipped();
                 warn!("  {} (too large, skipped)", ctx.u);
-                return;
+                return Ok(());
             }
             let (rewritten, discovered) = if is_css {
                 let file_dir = urlx::dir(&local_file);
@@ -4819,7 +5141,7 @@ async fn finish_asset(inner: &Arc<Inner>, ctx: AssetCtx<'_>, body: AssetBody, is
                     .mark_asset_skipped(ctx.asset_key, ErrorKind::AssetTooLarge, "asset too large");
                 c.stats.record_asset_skipped();
                 warn!("  {} (too large after rewriting, skipped)", ctx.u);
-                return;
+                return Ok(());
             }
             (rewritten, discovered)
         }
@@ -4838,7 +5160,7 @@ async fn finish_asset(inner: &Arc<Inner>, ctx: AssetCtx<'_>, body: AssetBody, is
                         .mark_asset_skipped(ctx.asset_key, ErrorKind::AssetTooLarge, &message);
                     c.stats.record_asset_skipped();
                     warn!("  {} (too large, skipped)", ctx.u);
-                    return;
+                    return Ok(());
                 }
                 Err(message) => {
                     let error = CrawlError::new(ErrorKind::AssetWrite, format!("write: {message}"));
@@ -4851,24 +5173,26 @@ async fn finish_asset(inner: &Arc<Inner>, ctx: AssetCtx<'_>, body: AssetBody, is
                     );
                     c.stats.record_asset_error();
                     warn!("write {}: {message}", local_file);
-                    return;
+                    return Ok(());
                 }
             };
-            c.seen.mark_asset_done_meta(
-                ctx.asset_key,
-                crate::seen::ResourceMeta {
-                    local_path: &local_file,
-                    content_type: ctx.content_type,
-                    content_length: Some(size as u64),
-                    content_hash: &hash,
-                    etag: ctx.etag,
-                    last_modified: ctx.last_modified,
-                },
-            );
+            c.seen
+                .mark_asset_done_meta(
+                    ctx.asset_key,
+                    crate::seen::ResourceMeta {
+                        local_path: &local_file,
+                        content_type: ctx.content_type,
+                        content_length: Some(size as u64),
+                        content_hash: &hash,
+                        etag: ctx.etag,
+                        last_modified: ctx.last_modified,
+                    },
+                )
+                .map_err(SiteRunError::new)?;
             c.stats.record_asset();
             emit_progress(c);
             info!(target: "cloner::progress", "  {} ({}){}", local_file, format_size(size), ctx.log_suffix);
-            return;
+            return Ok(());
         }
     };
 
@@ -4892,23 +5216,26 @@ async fn finish_asset(inner: &Arc<Inner>, ctx: AssetCtx<'_>, body: AssetBody, is
         );
         c.stats.record_asset_error();
         warn!("write {}: {e}", local_file);
-        return;
+        return Ok(());
     }
     let hash = sha256_hex(&bytes);
-    c.seen.mark_asset_done_meta(
-        ctx.asset_key,
-        crate::seen::ResourceMeta {
-            local_path: &local_file,
-            content_type: ctx.content_type,
-            content_length: Some(bytes.len() as u64),
-            content_hash: &hash,
-            etag: ctx.etag,
-            last_modified: ctx.last_modified,
-        },
-    );
+    c.seen
+        .mark_asset_done_meta(
+            ctx.asset_key,
+            crate::seen::ResourceMeta {
+                local_path: &local_file,
+                content_type: ctx.content_type,
+                content_length: Some(bytes.len() as u64),
+                content_hash: &hash,
+                etag: ctx.etag,
+                last_modified: ctx.last_modified,
+            },
+        )
+        .map_err(SiteRunError::new)?;
     c.stats.record_asset();
     emit_progress(c);
     info!(target: "cloner::progress", "  {} ({}){}", local_file, format_size(bytes.len()), ctx.log_suffix);
+    Ok(())
 }
 
 pub(crate) fn collected_cache_key(raw: &str, sort_query: bool, strip_www: bool) -> Option<String> {
@@ -4965,7 +5292,9 @@ fn make_css_sink(inner: &Arc<Inner>, file_dir: &str, referer: &str) -> (RefSink,
     (sink, discovered)
 }
 
-async fn load_robots(c: &Inner) {
+const MAX_ROBOTS_BODY_BYTES: usize = 500 * 1024;
+
+fn robots_candidates(c: &Inner) -> Vec<Url> {
     let robots_url = if let Some(port) = c.seed.port() {
         format!(
             "{}://{}:{port}/robots.txt",
@@ -4983,28 +5312,96 @@ async fn load_robots(c: &Inner) {
         Ok(u) => u,
         Err(e) => {
             tracing::debug!("robots.txt URL parse error {robots_url:?}: {e}");
-            return;
+            return Vec::new();
         }
     };
-    match c.dl.get(&u, "", false).await {
-        Ok(result) => {
-            let bytes = match &result.body {
-                AssetBody::Memory(b) => b.as_slice(),
-                AssetBody::File(p) => &std::fs::read(p).unwrap_or_default(),
-            };
-            let text = String::from_utf8_lossy(bytes);
-            let matcher = robots::parse(&text, "grab");
-            tracing::debug!(
-                "robots.txt: {} sitemaps, crawl_delay {:?}",
-                matcher.sitemaps.len(),
-                matcher.crawl_delay,
-            );
-            *c.robots.lock().unwrap() = matcher;
+    if c.cfg.http_only {
+        let downgraded = u
+            .as_str()
+            .replacen("https://", "http://", 1)
+            .parse::<Url>()
+            .unwrap_or_else(|_| u.clone());
+        return vec![downgraded];
+    }
+    if u.scheme() == "http" {
+        let mut candidates = Vec::new();
+        if let Ok(https) = u.as_str().replacen("http://", "https://", 1).parse::<Url>() {
+            candidates.push(https);
         }
-        Err(e) => {
-            tracing::debug!("robots.txt fetch failed ({u}): {e}");
+        candidates.push(u);
+        return candidates;
+    }
+    vec![u]
+}
+
+async fn load_robots(c: &Inner) -> Result<(), String> {
+    let candidates = robots_candidates(c);
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    let client = HttpClient::new(c.cfg.timeout);
+    let mut raw: Option<Vec<u8>> = None;
+    for candidate in &candidates {
+        let fetch = runtime::time::timeout(c.cfg.timeout, async {
+            let request = Request::builder()
+                .method(hyper::Method::GET)
+                .uri(candidate.as_str())
+                .header("user-agent", &c.cfg.user_agent)
+                .header("referer", "")
+                .body(RequestBody::new())
+                .map_err(|error| format!("build robots request: {error}"))?;
+            let response = client
+                .request(request)
+                .await
+                .map_err(|error| format!("robots fetch failed: {error}"))?;
+            if response.status().as_u16() >= 400 {
+                tracing::debug!(
+                    "robots.txt fetch returned HTTP {} ({})",
+                    response.status().as_u16(),
+                    candidate
+                );
+                return Ok::<Option<Vec<u8>>, String>(None);
+            }
+            use futures_lite::StreamExt;
+            let mut stream = response.into_body().into_data_stream();
+            let mut body = Vec::new();
+            while let Some(chunk) = stream.next().await {
+                let chunk = chunk.map_err(|error| format!("robots read failed: {error}"))?;
+                if body.len() + chunk.len() > MAX_ROBOTS_BODY_BYTES {
+                    return Err("robots.txt body exceeds limit".to_string());
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Ok(Some(body))
+        })
+        .await;
+        match fetch {
+            Err(()) => {
+                tracing::debug!("robots.txt fetch failed ({candidate}): timed out");
+            }
+            Ok(Err(error)) if error.contains("exceeds limit") => return Err(error),
+            Ok(Err(error)) => {
+                tracing::debug!("robots.txt fetch failed ({candidate}): {error}");
+            }
+            Ok(Ok(None)) => {}
+            Ok(Ok(Some(body))) => {
+                raw = Some(body);
+                break;
+            }
         }
     }
+    let Some(raw) = raw else {
+        return Ok(());
+    };
+    let text = String::from_utf8_lossy(&raw);
+    let matcher = robots::parse(&text, "grab");
+    tracing::debug!(
+        "robots.txt: {} sitemaps, crawl_delay {:?}",
+        matcher.sitemaps.len(),
+        matcher.crawl_delay,
+    );
+    *c.robots.lock().unwrap() = matcher;
+    Ok(())
 }
 
 async fn seed_sitemaps(c: &Arc<Inner>) {
@@ -5064,6 +5461,11 @@ async fn seed_sitemaps(c: &Arc<Inner>) {
         return;
     }
 
+    enqueue_sitemaps(c, &discovered).await;
+}
+
+async fn enqueue_sitemaps(c: &Arc<Inner>, discovered: &[crate::sitemap::SitemapEntry]) {
+    let count = discovered.len();
     let mut total_enqueued = 0;
     for chunk in discovered.chunks(256) {
         let mut offers = Vec::with_capacity(chunk.len());
@@ -5076,6 +5478,19 @@ async fn seed_sitemaps(c: &Arc<Inner>) {
                 || urlx::substack_archive_page(&u)
                 || !urlx::likely_page(&u)
             {
+                continue;
+            }
+            if !page_in_scope(c, &u) {
+                c.seen.record_discovery(
+                    "page",
+                    &urlx::key(&u),
+                    u.as_str(),
+                    Some(1),
+                    "sitemap",
+                    "",
+                    false,
+                    "out-of-scope",
+                );
                 continue;
             }
             offers.push(crate::seen::PageOffer {
@@ -5130,11 +5545,48 @@ async fn seed_sitemaps(c: &Arc<Inner>) {
     }
 
     let mut by_sitemap: FxHashMap<&str, usize> = FxHashMap::default();
-    for entry in &discovered {
+    for entry in discovered {
         *by_sitemap.entry(entry.sitemap.as_str()).or_insert(0) += 1;
     }
     for (url, n) in &by_sitemap {
         info!("sitemap {url} collected {n} URLs");
+    }
+}
+
+struct SitemapPolicy {
+    seed: Url,
+    subdomains: urlx::Subdomains,
+    sort_query: bool,
+    strip_www: bool,
+}
+
+impl SitemapPolicy {
+    fn new(seed: Url, cfg: &Config) -> Self {
+        Self {
+            seed,
+            subdomains: cfg.subdomains.clone(),
+            sort_query: cfg.sort_query,
+            strip_www: cfg.strip_www,
+        }
+    }
+
+    fn canonicalize(&self, raw: &str) -> String {
+        Url::parse(raw)
+            .map(|u| urlx::canonicalize(u, self.sort_query, self.strip_www).to_string())
+            .unwrap_or_else(|_| raw.to_string())
+    }
+
+    fn resolve_page(&self, raw: &str) -> Option<Url> {
+        let u = Url::parse(raw).ok()?;
+        let scope = urlx::ScopeConfig {
+            subdomains: self.subdomains.clone(),
+            scope_prefix: String::new(),
+            exclude_paths: Vec::new(),
+        };
+        if !urlx::in_scope(&self.seed, &u, &scope) {
+            return None;
+        }
+        urlx::likely_page(&u).then_some(u)
     }
 }
 
@@ -5204,7 +5656,6 @@ fn link_file(out_root: &Path, canon_slash: &str, target_slash: &str) -> Result<(
         return Err("refusing to link outside mirror root".into());
     }
     crate::mirror::link_file(out_root, canon_slash, target_slash)
-        .map_err(|_| "hard link failed".to_string())
 }
 
 fn format_size(n: usize) -> String {
@@ -5220,8 +5671,10 @@ fn format_size(n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        WaitGroup, WorkQueue, cpu_sample, format_size, hook_results_json,
-        wait_for_work_or_site_cancellation,
+        ActivePageGuard, BROWSER_CIRCUIT_MAX_BACKOFF, BROWSER_CIRCUIT_THRESHOLD, BrowserAdmission,
+        BrowserCircuit, INITIAL_PAGE_ORIGIN_CONCURRENCY, MAX_PAGE_ORIGIN_QUIET_PERIOD,
+        PageOriginBackoff, RuntimeBudget, WaitGroup, WorkClaim, WorkQueue, cpu_sample,
+        format_size, hook_results_json, wait_for_work_or_site_cancellation,
     };
     use crate::runtime;
     use crate::seen::Seen;
@@ -5481,45 +5934,806 @@ mod tests {
     }
 
     #[test]
-    fn test_work_queue_fifo_and_lifo_modes() {
+    fn test_work_queue_preserves_fifo_and_lifo_ordering() {
         async_io::block_on(async {
-            let fifo = WorkQueue::new(8);
-            assert!(fifo.push_back(1));
-            assert!(fifo.push_back(2));
-            assert_eq!(fifo.recv().await, Some(1));
-            assert_eq!(fifo.recv().await, Some(2));
-            fifo.close();
-            assert_eq!(fifo.recv().await, None);
-
-            let lifo = WorkQueue::new(8);
-            assert!(lifo.push_front(1));
-            assert!(lifo.push_front(2));
-            assert_eq!(lifo.recv().await, Some(2));
-            assert_eq!(lifo.recv().await, Some(1));
-            lifo.close();
-            assert_eq!(lifo.recv().await, None);
+            let queue: WorkQueue<&str> = WorkQueue::new(8);
+            assert!(queue.push_back("a"));
+            assert!(queue.push_back("b"));
+            assert!(queue.push_front("front"));
+            assert_eq!(queue.recv().await, Some("front"));
+            assert_eq!(queue.recv().await, Some("a"));
+            assert_eq!(queue.recv().await, Some("b"));
         });
     }
 
     #[test]
-    fn explicit_cancellation_does_not_wait_for_a_stale_work_claim() {
-        let work = WaitGroup::new();
-        work.add(1);
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let cancellation_for_thread = Arc::clone(&cancelled);
-        let trigger = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(10));
-            cancellation_for_thread.store(true, Ordering::Release);
+    fn test_work_queue_recv_returns_none_once_closed_and_drained() {
+        async_io::block_on(async {
+            let queue: WorkQueue<&str> = WorkQueue::new(8);
+            assert!(queue.push_back("a"));
+            queue.close();
+            assert_eq!(queue.recv().await, Some("a"));
+            assert_eq!(queue.recv().await, None);
         });
+    }
 
-        let started = std::time::Instant::now();
-        let drained = async_io::block_on(wait_for_work_or_site_cancellation(&work, &cancelled));
-        trigger.join().expect("join cancellation trigger");
-        assert!(!drained, "the deliberately stale claim must not drain");
-        assert!(
-            started.elapsed() < Duration::from_secs(1),
-            "cancellation waited for a stale normal-work claim"
+    #[test]
+    fn test_work_queue_rejects_pushes_after_close() {
+        let queue: WorkQueue<&str> = WorkQueue::new(8);
+        queue.close();
+        assert!(!queue.push_back("a"));
+        assert!(!queue.push_front("a"));
+    }
+
+    #[test]
+    fn test_work_queue_cancel_discards_unclaimed_and_reports_the_count() {
+        async_io::block_on(async {
+            let queue: WorkQueue<&str> = WorkQueue::new(8);
+            assert!(queue.push_back("a"));
+            assert!(queue.push_back("b"));
+            assert_eq!(queue.recv().await, Some("a"));
+            assert_eq!(queue.cancel(), 1);
+            assert_eq!(queue.recv().await, None);
+        });
+    }
+
+    #[test]
+    fn test_work_queue_push_back_wait_blocks_at_capacity_and_resumes() {
+        async_io::block_on(async {
+            let queue: Arc<WorkQueue<&str>> = Arc::new(WorkQueue::new(1));
+            assert!(queue.push_back_wait("first").await);
+            let (result_tx, result_rx) = runtime::sync::oneshot::channel();
+            let blocked_queue = Arc::clone(&queue);
+            let blocked = runtime::spawn(async move {
+                let result = blocked_queue.push_back_wait("second").await;
+                let _ = result_tx.send(result);
+            });
+            runtime::time::sleep(Duration::from_millis(10)).await;
+            assert!(!matches!(result_rx.try_recv(), Ok(Some(_))));
+            assert_eq!(queue.recv().await, Some("first"));
+            let result = runtime::time::timeout(Duration::from_secs(1), result_rx)
+                .await
+                .expect("blocked push must resume")
+                .expect("push result");
+            assert!(result);
+            assert_eq!(queue.recv().await, Some("second"));
+            blocked.await.expect("blocked push task");
+        });
+    }
+
+    #[test]
+    fn test_work_queue_push_back_wait_returns_false_when_cancelled_first() {
+        async_io::block_on(async {
+            let queue: Arc<WorkQueue<&str>> = Arc::new(WorkQueue::new(1));
+            assert!(queue.push_back_wait("first").await);
+            let (result_tx, result_rx) = runtime::sync::oneshot::channel();
+            let blocked_queue = Arc::clone(&queue);
+            let blocked = runtime::spawn(async move {
+                let result = blocked_queue.push_back_wait("second").await;
+                let _ = result_tx.send(result);
+            });
+            runtime::time::sleep(Duration::from_millis(10)).await;
+            assert_eq!(queue.cancel(), 1);
+            let result = runtime::time::timeout(Duration::from_secs(1), result_rx)
+                .await
+                .expect("cancelled push must resume")
+                .expect("push result");
+            assert!(!result);
+            blocked.await.expect("blocked push task");
+        });
+    }
+
+    #[test]
+    fn test_wait_group_returns_immediately_at_zero() {
+        async_io::block_on(async {
+            let wg = WaitGroup::new();
+            runtime::time::timeout(Duration::from_millis(500), wg.wait())
+                .await
+                .expect("zero-claim wait must return immediately");
+        });
+    }
+
+    #[test]
+    fn test_wait_group_waits_for_every_claim() {
+        async_io::block_on(async {
+            let wg = Arc::new(WaitGroup::new());
+            wg.add(3);
+            let (done_tx, done_rx) = async_channel::bounded(1);
+            let waiter_wg = Arc::clone(&wg);
+            let waiter = runtime::spawn(async move {
+                waiter_wg.wait().await;
+                done_tx.send(()).await.expect("report done");
+            });
+            runtime::time::sleep(Duration::from_millis(10)).await;
+            assert!(done_rx.try_recv().is_err());
+            wg.done();
+            wg.done();
+            runtime::time::sleep(Duration::from_millis(10)).await;
+            assert!(done_rx.try_recv().is_err());
+            wg.done();
+            runtime::time::timeout(Duration::from_secs(1), done_rx.recv())
+                .await
+                .expect("waiter must finish")
+                .expect("done signal");
+            waiter.await.expect("waiter task");
+        });
+    }
+
+    #[test]
+    fn test_wait_group_done_n_releases_several_claims() {
+        async_io::block_on(async {
+            let wg = WaitGroup::new();
+            wg.add(4);
+            wg.done_n(4);
+            runtime::time::timeout(Duration::from_millis(500), wg.wait())
+                .await
+                .expect("done_n must release every claim");
+        });
+    }
+
+    #[test]
+    fn test_work_claim_releases_even_when_the_body_raises() {
+        async_io::block_on(async {
+            let wg = WaitGroup::new();
+            wg.add(1);
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _claim = WorkClaim { wg: &wg };
+                panic!("worker panicked");
+            }));
+            assert!(outcome.is_err());
+            runtime::time::timeout(Duration::from_millis(500), wg.wait())
+                .await
+                .expect("work claim must release while unwinding");
+        });
+    }
+
+    #[test]
+    fn test_work_claim_releases_a_claim_on_every_path() {
+        let wg = WaitGroup::new();
+        wg.add(1);
+        {
+            let _claim = WorkClaim { wg: &wg };
+            assert_eq!(wg.count.load(Ordering::Relaxed), 1);
+        }
+        assert_eq!(wg.count.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn test_work_claim_releases_a_claim_while_unwinding() {
+        let wg = WaitGroup::new();
+        wg.add(1);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _claim = WorkClaim { wg: &wg };
+            panic!("worker error");
+        }));
+        assert!(outcome.is_err());
+        assert_eq!(wg.count.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn test_wait_for_work_reports_drain_when_no_work_remains() {
+        async_io::block_on(async {
+            let wg = WaitGroup::new();
+            let cancelled = AtomicBool::new(false);
+            let drained = runtime::time::timeout(
+                Duration::from_secs(1),
+                wait_for_work_or_site_cancellation(&wg, &cancelled),
+            )
+            .await
+            .expect("empty work must drain");
+            assert!(drained);
+        });
+    }
+
+    #[test]
+    fn test_wait_for_work_reports_cancellation_over_a_stale_claim() {
+        async_io::block_on(async {
+            let wg = WaitGroup::new();
+            wg.add(1);
+            let cancelled = AtomicBool::new(true);
+            let drained = runtime::time::timeout(
+                Duration::from_secs(1),
+                wait_for_work_or_site_cancellation(&wg, &cancelled),
+            )
+            .await
+            .expect("cancellation must break a stale claim");
+            assert!(!drained);
+        });
+    }
+
+    #[test]
+    fn test_runtime_budget_is_first_writer_wins() {
+        let budget = RuntimeBudget::new();
+        assert!(!budget.is_cancelled());
+        assert_eq!(budget.termination_reason(), None);
+        budget.cancel();
+        assert!(budget.is_cancelled());
+        assert_eq!(budget.termination_reason(), Some("runtime-budget"));
+        budget.interrupt();
+        assert_eq!(budget.termination_reason(), Some("runtime-budget"));
+    }
+
+    #[test]
+    fn test_runtime_budget_interrupt_is_a_distinct_reason() {
+        let budget = RuntimeBudget::new();
+        budget.interrupt();
+        assert_eq!(budget.termination_reason(), Some("interrupted"));
+    }
+
+    #[test]
+    fn test_runtime_budget_wakes_waiters() {
+        async_io::block_on(async {
+            let budget = Arc::new(RuntimeBudget::new());
+            let (done_tx, done_rx) = runtime::sync::oneshot::channel();
+            let waiter_budget = Arc::clone(&budget);
+            let waiter = runtime::spawn(async move {
+                waiter_budget.cancelled().await;
+                let _ = done_tx.send(());
+            });
+            runtime::time::sleep(Duration::from_millis(10)).await;
+            budget.cancel();
+            runtime::time::timeout(Duration::from_secs(1), done_rx)
+                .await
+                .expect("cancel must wake waiters")
+                .expect("waiter completion");
+            waiter.await.expect("waiter task");
+        });
+    }
+
+    #[test]
+    fn test_runtime_budget_cancelled_is_a_noop_when_already_active() {
+        let budget = RuntimeBudget::new();
+        budget.cancel();
+        budget.cancel();
+        assert_eq!(budget.termination_reason(), Some("runtime-budget"));
+    }
+
+    #[test]
+    fn test_adaptive_quiet_period_doubles_then_caps() {
+        let base = Duration::from_secs(1);
+        for (count, expected) in [(1, 1), (2, 2), (3, 4), (5, 16), (6, 16), (99, 16)] {
+            assert_eq!(
+                PageOriginBackoff::adaptive_quiet_period(base, count),
+                Duration::from_secs(expected),
+                "consecutive_rate_limits={count}"
+            );
+        }
+        assert_eq!(
+            PageOriginBackoff::adaptive_quiet_period(Duration::from_secs(60), 4),
+            MAX_PAGE_ORIGIN_QUIET_PERIOD
         );
+    }
+
+    fn fresh_backoff() -> PageOriginBackoff {
+        PageOriginBackoff {
+            until: runtime::time::Instant::now(),
+            in_flight: 0,
+            concurrency: INITIAL_PAGE_ORIGIN_CONCURRENCY,
+            recovering: false,
+            consecutive_rate_limits: 0,
+            successful_documents: 0,
+            probe_active: false,
+        }
+    }
+
+    #[test]
+    fn test_origin_starts_at_one_document_and_grows_after_two_successes() {
+        let mut backoff = fresh_backoff();
+        assert_eq!(backoff.concurrency, INITIAL_PAGE_ORIGIN_CONCURRENCY);
+        assert!(backoff.wait_until_or_claim_admission(runtime::time::Instant::now()).is_ok());
+        assert!(backoff.wait_until_or_claim_admission(runtime::time::Instant::now()).is_err());
+        backoff.finish(false, None, true, 8);
+        assert_eq!(backoff.concurrency, 1);
+        assert!(backoff.wait_until_or_claim_admission(runtime::time::Instant::now()).is_ok());
+        backoff.finish(false, None, true, 8);
+        assert_eq!(backoff.concurrency, 2);
+    }
+
+    #[test]
+    fn test_origin_concurrency_never_exceeds_the_configured_maximum() {
+        let mut backoff = fresh_backoff();
+        for _ in 0..10 {
+            assert!(backoff.wait_until_or_claim_admission(runtime::time::Instant::now()).is_ok());
+            backoff.finish(false, None, true, 2);
+        }
+        assert_eq!(backoff.concurrency, 2);
+    }
+
+    #[test]
+    fn test_rate_limit_collapses_concurrency_and_arms_a_quiet_period() {
+        let mut backoff = fresh_backoff();
+        assert!(backoff.wait_until_or_claim_admission(runtime::time::Instant::now()).is_ok());
+        let quiet = backoff.finish(false, Some(Duration::from_secs(2)), false, 8);
+        assert_eq!(quiet, Some(Duration::from_secs(2)));
+        assert_eq!(backoff.concurrency, 1);
+        assert!(backoff.recovering);
+        assert_eq!(backoff.consecutive_rate_limits, 1);
+        assert!(backoff.wait_until_or_claim_admission(runtime::time::Instant::now()).is_err());
+    }
+
+    #[test]
+    fn test_consecutive_rate_limits_extend_the_quiet_period() {
+        let mut backoff = fresh_backoff();
+        assert!(backoff.wait_until_or_claim_admission(runtime::time::Instant::now()).is_ok());
+        assert_eq!(
+            backoff.finish(false, Some(Duration::from_secs(1)), false, 8),
+            Some(Duration::from_secs(1))
+        );
+        backoff.until = runtime::time::Instant::now() - Duration::from_secs(1);
+        assert!(backoff.wait_until_or_claim_admission(runtime::time::Instant::now()).is_ok());
+        assert_eq!(
+            backoff.finish(true, Some(Duration::from_secs(1)), false, 8),
+            Some(Duration::from_secs(2))
+        );
+        backoff.until = runtime::time::Instant::now() - Duration::from_secs(1);
+        assert!(backoff.wait_until_or_claim_admission(runtime::time::Instant::now()).is_ok());
+        assert_eq!(
+            backoff.finish(true, Some(Duration::from_secs(1)), false, 8),
+            Some(Duration::from_secs(4))
+        );
+    }
+
+    #[test]
+    fn test_recovering_origin_admits_exactly_one_probe_at_a_time() {
+        let mut backoff = fresh_backoff();
+        assert!(backoff.wait_until_or_claim_admission(runtime::time::Instant::now()).is_ok());
+        backoff.finish(false, Some(Duration::from_secs(1)), false, 8);
+        backoff.until = runtime::time::Instant::now() - Duration::from_secs(1);
+        assert!(backoff.wait_until_or_claim_admission(runtime::time::Instant::now()).is_ok());
+        assert!(backoff.wait_until_or_claim_admission(runtime::time::Instant::now()).is_err());
+    }
+
+    #[test]
+    fn test_successful_probe_leaves_recovery_and_expands_immediately() {
+        let mut backoff = fresh_backoff();
+        assert!(backoff.wait_until_or_claim_admission(runtime::time::Instant::now()).is_ok());
+        backoff.finish(false, Some(Duration::from_secs(1)), false, 8);
+        backoff.until = runtime::time::Instant::now() - Duration::from_secs(1);
+        assert!(backoff.wait_until_or_claim_admission(runtime::time::Instant::now()).is_ok());
+        backoff.finish(true, None, true, 8);
+        assert!(!backoff.recovering);
+        assert_eq!(backoff.concurrency, 2);
+    }
+
+    #[test]
+    fn test_failed_probe_keeps_the_one_at_a_time_gate() {
+        let mut backoff = fresh_backoff();
+        assert!(backoff.wait_until_or_claim_admission(runtime::time::Instant::now()).is_ok());
+        backoff.finish(false, Some(Duration::from_secs(1)), false, 8);
+        backoff.until = runtime::time::Instant::now() - Duration::from_secs(1);
+        assert!(backoff.wait_until_or_claim_admission(runtime::time::Instant::now()).is_ok());
+        backoff.finish(true, None, false, 8);
+        assert!(backoff.recovering);
+        assert!(!backoff.probe_active);
+        assert!(backoff.wait_until_or_claim_admission(runtime::time::Instant::now()).is_ok());
+        assert!(backoff.wait_until_or_claim_admission(runtime::time::Instant::now()).is_err());
+    }
+
+    #[test]
+    fn test_browser_admission_rejects_zero_capacity() {
+        let panic = match std::panic::catch_unwind(|| BrowserAdmission::new(0)) {
+            Err(panic) => panic,
+            Ok(_) => panic!("zero capacity must be rejected"),
+        };
+        let message = if let Some(message) = panic.downcast_ref::<&str>() {
+            message.to_string()
+        } else if let Some(message) = panic.downcast_ref::<String>() {
+            message.clone()
+        } else {
+            String::new()
+        };
+        assert!(message.contains("capacity must be nonzero"));
+    }
+
+    #[test]
+    fn test_browser_admission_grants_up_to_capacity_immediately() {
+        async_io::block_on(async {
+            let admission = Arc::new(BrowserAdmission::new(2));
+            let cancelled = AtomicBool::new(false);
+            let cancellation = runtime::sync::Notify::new();
+            let first = admission
+                .acquire(0, &cancelled, &cancellation)
+                .await
+                .expect("first permit");
+            let second = admission
+                .acquire(1, &cancelled, &cancellation)
+                .await
+                .expect("second permit");
+            assert!(admission.waiting_is_empty());
+            drop(first);
+            drop(second);
+        });
+    }
+
+    #[test]
+    fn test_browser_admission_waits_when_capacity_is_exhausted() {
+        async_io::block_on(async {
+            let admission = Arc::new(BrowserAdmission::new(1));
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let cancellation = Arc::new(runtime::sync::Notify::new());
+            let permit = admission
+                .acquire(0, cancelled.as_ref(), cancellation.as_ref())
+                .await
+                .expect("initial permit");
+            let (result_tx, result_rx) = runtime::sync::oneshot::channel();
+            let waiting_admission = Arc::clone(&admission);
+            let waiting_cancelled = Arc::clone(&cancelled);
+            let waiting_cancellation = Arc::clone(&cancellation);
+            let waiter = runtime::spawn(async move {
+                let result = waiting_admission
+                    .acquire(
+                        1,
+                        waiting_cancelled.as_ref(),
+                        waiting_cancellation.as_ref(),
+                    )
+                    .await
+                    .is_some();
+                let _ = result_tx.send(result);
+            });
+            for _ in 0..100 {
+                if admission.waiting_count(1) == 1 {
+                    break;
+                }
+                runtime::time::sleep(Duration::from_millis(1)).await;
+            }
+            assert_eq!(admission.waiting_count(1), 1);
+            assert!(!matches!(result_rx.try_recv(), Ok(Some(_))));
+            drop(permit);
+            let second = runtime::time::timeout(Duration::from_secs(1), result_rx)
+                .await
+                .expect("waiter must receive a permit")
+                .expect("waiter result");
+            assert!(second);
+            waiter.await.expect("waiter task");
+        });
+    }
+
+    #[test]
+    fn test_browser_admission_grant_rotates_round_robin_between_sites() {
+        async_io::block_on(async {
+            let admission = Arc::new(BrowserAdmission::new(1));
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let cancellation = Arc::new(runtime::sync::Notify::new());
+            let first = admission
+                .acquire(0, cancelled.as_ref(), cancellation.as_ref())
+                .await
+                .expect("initial admission");
+            let (one_tx, one_rx) = runtime::sync::oneshot::channel();
+            let (two_tx, two_rx) = runtime::sync::oneshot::channel();
+            let first_admission = Arc::clone(&admission);
+            let first_cancelled = Arc::clone(&cancelled);
+            let first_cancellation = Arc::clone(&cancellation);
+            let one = runtime::spawn(async move {
+                let permit = first_admission
+                    .acquire(1, first_cancelled.as_ref(), first_cancellation.as_ref())
+                    .await;
+                let _ = one_tx.send(permit.is_some());
+                permit
+            });
+            for _ in 0..100 {
+                if admission.waiting_count(1) == 1 {
+                    break;
+                }
+                runtime::time::sleep(Duration::from_millis(1)).await;
+            }
+            let second_admission = Arc::clone(&admission);
+            let second_cancelled = Arc::clone(&cancelled);
+            let second_cancellation = Arc::clone(&cancellation);
+            let two = runtime::spawn(async move {
+                let permit = second_admission
+                    .acquire(2, second_cancelled.as_ref(), second_cancellation.as_ref())
+                    .await;
+                let _ = two_tx.send(permit.is_some());
+                permit
+            });
+            for _ in 0..100 {
+                if admission.waiting_count(2) == 1 {
+                    break;
+                }
+                runtime::time::sleep(Duration::from_millis(1)).await;
+            }
+            assert_eq!(admission.waiting_count(1), 1);
+            assert_eq!(admission.waiting_count(2), 1);
+            drop(first);
+            let granted_one = runtime::time::timeout(Duration::from_secs(1), one_rx)
+                .await
+                .expect("site one must be granted")
+                .expect("site one result");
+            assert!(granted_one);
+            runtime::time::sleep(Duration::from_millis(10)).await;
+            assert!(!matches!(two_rx.try_recv(), Ok(Some(_))));
+            let granted_one_permit = one.await.expect("site one task");
+            assert!(granted_one_permit.is_some());
+            drop(granted_one_permit);
+            let granted_two = runtime::time::timeout(Duration::from_secs(1), two_rx)
+                .await
+                .expect("site two must be granted")
+                .expect("site two result");
+            assert!(granted_two);
+            let granted_two_permit = two.await.expect("site two task");
+            assert!(granted_two_permit.is_some());
+            drop(granted_two_permit);
+        });
+    }
+
+    #[test]
+    fn test_browser_admission_returns_none_when_cancelled() {
+        async_io::block_on(async {
+            let admission = Arc::new(BrowserAdmission::new(1));
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let cancellation = Arc::new(runtime::sync::Notify::new());
+            let held = admission
+                .acquire(0, cancelled.as_ref(), cancellation.as_ref())
+                .await
+                .expect("initial admission");
+            let (result_tx, result_rx) = runtime::sync::oneshot::channel();
+            let waiting_admission = Arc::clone(&admission);
+            let waiting_cancelled = Arc::clone(&cancelled);
+            let waiting_cancellation = Arc::clone(&cancellation);
+            let waiter = runtime::spawn(async move {
+                let result = waiting_admission
+                    .acquire(
+                        1,
+                        waiting_cancelled.as_ref(),
+                        waiting_cancellation.as_ref(),
+                    )
+                    .await;
+                let _ = result_tx.send(result.is_some());
+            });
+            for _ in 0..100 {
+                if admission.waiting_count(1) == 1 {
+                    break;
+                }
+                runtime::time::sleep(Duration::from_millis(1)).await;
+            }
+            assert_eq!(admission.waiting_count(1), 1);
+            cancelled.store(true, Ordering::Release);
+            cancellation.notify_waiters();
+            assert!(
+                !runtime::time::timeout(Duration::from_secs(1), result_rx)
+                    .await
+                    .expect("waiter must finish")
+                    .expect("waiter result")
+            );
+            waiter.await.expect("waiter task");
+            assert!(admission.waiting_is_empty());
+            drop(held);
+        });
+    }
+
+    #[test]
+    fn test_browser_admission_permit_release_is_idempotent() {
+        async_io::block_on(async {
+            let admission = Arc::new(BrowserAdmission::new(1));
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let cancellation = Arc::new(runtime::sync::Notify::new());
+            let permit = admission
+                .acquire(0, cancelled.as_ref(), cancellation.as_ref())
+                .await
+                .expect("first permit");
+            drop(permit);
+            let second = admission
+                .acquire(0, cancelled.as_ref(), cancellation.as_ref())
+                .await
+                .expect("capacity stays exactly one");
+            let (result_tx, result_rx) = runtime::sync::oneshot::channel();
+            let waiting_admission = Arc::clone(&admission);
+            let waiting_cancelled = Arc::clone(&cancelled);
+            let waiting_cancellation = Arc::clone(&cancellation);
+            let third = runtime::spawn(async move {
+                let result = waiting_admission
+                    .acquire(
+                        0,
+                        waiting_cancelled.as_ref(),
+                        waiting_cancellation.as_ref(),
+                    )
+                    .await;
+                let _ = result_tx.send(result.is_some());
+            });
+            for _ in 0..100 {
+                if admission.waiting_count(0) == 1 {
+                    break;
+                }
+                runtime::time::sleep(Duration::from_millis(1)).await;
+            }
+            assert_eq!(admission.waiting_count(0), 1);
+            assert!(!matches!(result_rx.try_recv(), Ok(Some(_))));
+            cancelled.store(true, Ordering::Release);
+            cancellation.notify_waiters();
+            third.await.expect("third waiter task");
+            assert!(!result_rx.await.expect("third result"));
+            drop(second);
+        });
+    }
+
+    #[test]
+    fn test_browser_circuit_stays_closed_below_the_threshold() {
+        let circuit = BrowserCircuit::new();
+        circuit.observe(true, "");
+        assert!(!circuit.is_open());
+    }
+
+    #[test]
+    fn test_browser_circuit_opens_at_the_threshold() {
+        let circuit = BrowserCircuit::new();
+        for _ in 0..BROWSER_CIRCUIT_THRESHOLD {
+            circuit.observe(true, "");
+        }
+        assert!(circuit.is_open());
+    }
+
+    #[test]
+    fn test_browser_circuit_logs_the_failure_that_opened_it() {
+        struct CaptureWriter(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for CaptureWriter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CaptureWriter {
+            type Writer = CaptureWriter;
+            fn make_writer(&'a self) -> Self::Writer {
+                CaptureWriter(Arc::clone(&self.0))
+            }
+        }
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(CaptureWriter(Arc::clone(&captured)))
+            .with_max_level(tracing::Level::WARN)
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            let circuit = BrowserCircuit::new();
+            for _ in 0..BROWSER_CIRCUIT_THRESHOLD {
+                circuit.observe(true, "render timed out url=https://example.test/a");
+            }
+        });
+        let text = String::from_utf8_lossy(&captured.lock().unwrap()).to_string();
+        assert!(text.contains("reason=render timed out url=https://example.test/a"));
+    }
+
+    #[test]
+    fn test_browser_circuit_open_delays_acquire() {
+        async_io::block_on(async {
+            let circuit = Arc::new(BrowserCircuit::new());
+            for _ in 0..BROWSER_CIRCUIT_THRESHOLD {
+                circuit.observe(true, "");
+            }
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let cancellation = Arc::new(runtime::sync::Notify::new());
+            let (done_tx, done_rx) = async_channel::bounded(1);
+            let waiter_circuit = Arc::clone(&circuit);
+            let waiter_cancelled = Arc::clone(&cancelled);
+            let waiter_cancellation = Arc::clone(&cancellation);
+            let waiter = runtime::spawn(async move {
+                waiter_circuit
+                    .acquire(waiter_cancelled.as_ref(), waiter_cancellation.as_ref())
+                    .await;
+                done_tx.send(()).await.expect("report acquire");
+            });
+            runtime::time::sleep(Duration::from_millis(10)).await;
+            assert!(done_rx.try_recv().is_err());
+            circuit.observe(false, "");
+            runtime::time::timeout(Duration::from_secs(1), done_rx.recv())
+                .await
+                .expect("success must release the waiter")
+                .expect("acquire signal");
+            waiter.await.expect("waiter task");
+            assert!(!circuit.is_open());
+        });
+    }
+
+    #[test]
+    fn test_browser_circuit_backoff_is_bounded() {
+        let circuit = BrowserCircuit::new();
+        for _ in 0..20 {
+            circuit.observe(true, "");
+        }
+        assert!(circuit.is_open());
+        assert_eq!(BROWSER_CIRCUIT_MAX_BACKOFF, Duration::from_secs(30));
+        let opened_at = circuit.state.lock().unwrap().open_until;
+        let opened_at = opened_at.expect("open circuit records its deadline");
+        let remaining = opened_at.saturating_duration_since(runtime::time::Instant::now());
+        assert!(remaining <= BROWSER_CIRCUIT_MAX_BACKOFF);
+        assert!(remaining >= BROWSER_CIRCUIT_MAX_BACKOFF - Duration::from_secs(1));
+    }
+
+    #[test]
+    fn test_browser_circuit_success_resets_the_failure_count() {
+        let circuit = BrowserCircuit::new();
+        circuit.observe(true, "");
+        circuit.observe(false, "");
+        circuit.observe(true, "");
+        assert!(!circuit.is_open());
+    }
+
+    #[test]
+    fn test_browser_circuit_cancellation_releases_a_waiting_acquire() {
+        async_io::block_on(async {
+            let circuit = Arc::new(BrowserCircuit::new());
+            for _ in 0..BROWSER_CIRCUIT_THRESHOLD {
+                circuit.observe(true, "");
+            }
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let cancellation = Arc::new(runtime::sync::Notify::new());
+            let (done_tx, done_rx) = async_channel::bounded(1);
+            let waiter_circuit = Arc::clone(&circuit);
+            let waiter_cancelled = Arc::clone(&cancelled);
+            let waiter_cancellation = Arc::clone(&cancellation);
+            let waiter = runtime::spawn(async move {
+                waiter_circuit
+                    .acquire(waiter_cancelled.as_ref(), waiter_cancellation.as_ref())
+                    .await;
+                done_tx.send(()).await.expect("report acquire");
+            });
+            runtime::time::sleep(Duration::from_millis(10)).await;
+            assert!(done_rx.try_recv().is_err());
+            cancelled.store(true, Ordering::Release);
+            cancellation.notify_waiters();
+            runtime::time::timeout(Duration::from_secs(1), done_rx.recv())
+                .await
+                .expect("cancellation must release waiter")
+                .expect("acquire signal");
+            waiter.await.expect("waiter task");
+        });
+    }
+
+    #[test]
+    fn test_race_returns_the_first_result_and_cancels_the_rest() {
+        struct DropFlag(Arc<AtomicBool>);
+        impl Drop for DropFlag {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        async_io::block_on(async {
+            let dropped = Arc::new(AtomicBool::new(false));
+            let loser = DropFlag(Arc::clone(&dropped));
+            let result = futures_lite::future::race(
+                async {
+                    let _loser = loser;
+                    runtime::time::sleep(Duration::from_secs(30)).await;
+                    "slow"
+                },
+                async { "fast" },
+            )
+            .await;
+            assert_eq!(result, "fast");
+            assert!(dropped.load(Ordering::Acquire));
+        });
+    }
+
+    #[test]
+    fn test_cancelled_race_drains_its_inner_tasks() {
+        struct DropFlag(Arc<AtomicBool>);
+        impl Drop for DropFlag {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let dropped_a = Arc::new(AtomicBool::new(false));
+        let dropped_b = Arc::new(AtomicBool::new(false));
+        let flag_a = DropFlag(Arc::clone(&dropped_a));
+        let flag_b = DropFlag(Arc::clone(&dropped_b));
+        {
+            let race = futures_lite::future::race(
+                async {
+                    let _flag = flag_a;
+                    futures_lite::future::pending::<()>().await;
+                },
+                async {
+                    let _flag = flag_b;
+                    futures_lite::future::pending::<()>().await;
+                },
+            );
+            drop(race);
+        }
+        assert!(dropped_a.load(Ordering::Acquire));
+        assert!(dropped_b.load(Ordering::Acquire));
     }
 
     #[test]
@@ -6010,231 +7224,6 @@ mod tests {
             "same-policy",
             "same-policy",
         ));
-    }
-
-    #[test]
-    fn browser_circuit_opens_after_correlated_failures_and_recovers() {
-        let circuit = super::BrowserCircuit::new();
-        for _ in 0..super::BROWSER_CIRCUIT_THRESHOLD - 1 {
-            circuit.observe(true, "");
-            assert!(!circuit.is_open());
-        }
-        circuit.observe(true, "");
-        assert!(circuit.is_open());
-        // Any completed browser round-trip that is not an infrastructure
-        // failure proves the site can leave the recovery state.
-        circuit.observe(false, "");
-        assert!(!circuit.is_open());
-    }
-
-    #[test]
-    fn page_origin_window_bounds_initial_and_recovery_admission() {
-        let now = runtime::time::Instant::now();
-        let mut backoff = super::PageOriginBackoff {
-            until: now,
-            in_flight: 0,
-            concurrency: 1,
-            recovering: false,
-            consecutive_rate_limits: 0,
-            successful_documents: 0,
-            probe_active: false,
-        };
-
-        assert!(
-            matches!(backoff.wait_until_or_claim_admission(now), Ok(false)),
-            "the first document must enter the cautious bootstrap window"
-        );
-        assert!(
-            backoff.wait_until_or_claim_admission(now).is_err(),
-            "an unknown origin must not fan out after just one admitted document"
-        );
-
-        backoff.finish(false, None, true, 16);
-        assert!(
-            matches!(backoff.wait_until_or_claim_admission(now), Ok(false)),
-            "one successful seed permits the second bootstrap document"
-        );
-        backoff.finish(false, None, true, 16);
-        assert_eq!(
-            backoff.concurrency, 2,
-            "two stable documents may grow the ordinary origin window"
-        );
-
-        assert!(matches!(backoff.wait_until_or_claim_admission(now), Ok(false)));
-        assert_eq!(
-            backoff.finish(false, Some(Duration::from_secs(30)), false, 16),
-            Some(Duration::from_secs(30)),
-            "the first throttle honors the server's requested quiet period"
-        );
-        assert!(
-            backoff.wait_until_or_claim_admission(now).is_err(),
-            "a 429 must hold every later page behind its cooldown"
-        );
-
-        let after_cooldown = now + Duration::from_secs(31);
-        assert!(
-            matches!(
-                backoff.wait_until_or_claim_admission(after_cooldown),
-                Ok(true)
-            ),
-            "only one document may probe a recovered rate-limited origin"
-        );
-        assert!(
-            backoff.wait_until_or_claim_admission(after_cooldown).is_err(),
-            "a second recovery worker must remain behind the probe"
-        );
-        backoff.finish(true, None, false, 16);
-        assert!(
-            matches!(
-                backoff.wait_until_or_claim_admission(after_cooldown),
-                Ok(true)
-            ),
-            "an unsuccessful recovery probe must leave the one-at-a-time gate active"
-        );
-        backoff.finish(true, None, true, 16);
-        assert!(
-            !backoff.recovering,
-            "only a successful recovery probe may reopen the origin window"
-        );
-        assert_eq!(
-            backoff.consecutive_rate_limits, 0,
-            "a successful document resets the adaptive quiet-period history"
-        );
-        assert_eq!(
-            backoff.concurrency, 2,
-            "a successful serialized recovery probe may restore useful parallelism"
-        );
-    }
-
-    #[test]
-    fn page_origin_quiet_period_escalates_and_caps() {
-        assert_eq!(
-            super::PageOriginBackoff::adaptive_quiet_period(Duration::from_secs(30), 1),
-            Duration::from_secs(30)
-        );
-        assert_eq!(
-            super::PageOriginBackoff::adaptive_quiet_period(Duration::from_secs(30), 2),
-            Duration::from_secs(60)
-        );
-        assert_eq!(
-            super::PageOriginBackoff::adaptive_quiet_period(Duration::from_secs(30), 4),
-            Duration::from_secs(4 * 60)
-        );
-        assert_eq!(
-            super::PageOriginBackoff::adaptive_quiet_period(Duration::from_secs(30), 8),
-            super::MAX_PAGE_ORIGIN_QUIET_PERIOD,
-            "repeated throttles must not create an unbounded in-process sleep"
-        );
-    }
-
-    #[test]
-    fn browser_admission_round_robins_waiting_sites() {
-        async_io::block_on(async {
-            let admission = Arc::new(super::BrowserAdmission::new(1));
-            let cancelled = Arc::new(AtomicBool::new(false));
-            let cancellation = Arc::new(runtime::sync::Notify::new());
-            let initial = admission
-                .acquire(0, cancelled.as_ref(), cancellation.as_ref())
-                .await
-                .expect("initial admission");
-            let (acquired_tx, acquired_rx) = async_channel::bounded(2);
-            let (first_release_tx, first_release_rx) = runtime::sync::oneshot::channel();
-            let (second_release_tx, second_release_rx) = runtime::sync::oneshot::channel();
-
-            let first_admission = Arc::clone(&admission);
-            let first_tx = acquired_tx.clone();
-            let first_cancelled = Arc::clone(&cancelled);
-            let first_cancellation = Arc::clone(&cancellation);
-            let first = runtime::spawn(async move {
-                let permit = first_admission
-                    .acquire(0, first_cancelled.as_ref(), first_cancellation.as_ref())
-                    .await
-                    .expect("first admission");
-                first_tx.send(0usize).await.expect("report first admission");
-                let _ = first_release_rx.await;
-                drop(permit);
-            });
-            for _ in 0..100 {
-                if admission.waiting_count(0) == 1 {
-                    break;
-                }
-                runtime::time::sleep(Duration::from_millis(1)).await;
-            }
-            assert_eq!(admission.waiting_count(0), 1, "first site is queued");
-
-            let second_admission = Arc::clone(&admission);
-            let second_tx = acquired_tx.clone();
-            let second_cancelled = Arc::clone(&cancelled);
-            let second_cancellation = Arc::clone(&cancellation);
-            let second = runtime::spawn(async move {
-                let permit = second_admission
-                    .acquire(1, second_cancelled.as_ref(), second_cancellation.as_ref())
-                    .await
-                    .expect("second admission");
-                second_tx.send(1usize).await.expect("report second admission");
-                let _ = second_release_rx.await;
-                drop(permit);
-            });
-            for _ in 0..100 {
-                if admission.waiting_count(1) == 1 {
-                    break;
-                }
-                runtime::time::sleep(Duration::from_millis(1)).await;
-            }
-            assert_eq!(admission.waiting_count(1), 1, "second site is queued");
-
-            drop(initial);
-            assert_eq!(acquired_rx.recv().await.expect("first admission"), 1);
-            second_release_tx.send(()).expect("release second admission");
-            assert_eq!(acquired_rx.recv().await.expect("second admission"), 0);
-            first_release_tx.send(()).expect("release first admission");
-            first.await.expect("first admission task");
-            second.await.expect("second admission task");
-        });
-    }
-
-    #[test]
-    fn browser_admission_cancellation_withdraws_queued_site() {
-        async_io::block_on(async {
-            let admission = Arc::new(super::BrowserAdmission::new(1));
-            let cancelled = Arc::new(AtomicBool::new(false));
-            let cancellation = Arc::new(runtime::sync::Notify::new());
-            let held = admission
-                .acquire(0, cancelled.as_ref(), cancellation.as_ref())
-                .await
-                .expect("initial admission");
-            let (result_tx, result_rx) = runtime::sync::oneshot::channel();
-            let waiting_admission = Arc::clone(&admission);
-            let waiting_cancelled = Arc::clone(&cancelled);
-            let waiting_cancellation = Arc::clone(&cancellation);
-            let waiter = runtime::spawn(async move {
-                let result = waiting_admission
-                    .acquire(
-                        1,
-                        waiting_cancelled.as_ref(),
-                        waiting_cancellation.as_ref(),
-                    )
-                    .await;
-                let _ = result_tx.send(result.is_some());
-            });
-            for _ in 0..100 {
-                if admission.waiting_count(1) == 1 {
-                    break;
-                }
-                runtime::time::sleep(Duration::from_millis(1)).await;
-            }
-            assert_eq!(admission.waiting_count(1), 1, "site is queued");
-
-            cancelled.store(true, Ordering::Release);
-            cancellation.notify_waiters();
-            assert!(
-                !result_rx.await.expect("waiting result"),
-                "cancelled site must not receive a browser slot"
-            );
-            waiter.await.expect("waiting task");
-            assert_eq!(admission.waiting_count(1), 0, "cancelled waiter removed");
-            drop(held);
-        });
     }
 
     #[test]
