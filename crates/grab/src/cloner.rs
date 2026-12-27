@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 #[cfg(test)]
 use std::future::Future;
 use std::io::Read;
@@ -497,7 +497,7 @@ impl<T> WorkQueue<T> {
     }
 }
 
-type Discovered = Arc<Mutex<FxHashSet<(Url, String)>>>;
+type Discovered = Arc<Mutex<BTreeSet<(Url, String)>>>;
 
 #[derive(Clone)]
 struct PageItem {
@@ -2893,7 +2893,7 @@ fn rewrite_asset_reference(
     u: &Url,
     file_dir: &str,
     referer_url: &str,
-    discovered: &Mutex<FxHashSet<(Url, String)>>,
+    discovered: &Mutex<BTreeSet<(Url, String)>>,
 ) -> String {
     if c.cfg.asset_same_domain && !urlx::same_registrable_domain(&c.seed, u) {
         return u.to_string();
@@ -3632,10 +3632,9 @@ async fn process_page(inner: &Arc<Inner>, j: PageItem) -> Result<(), SiteRunErro
     // Collect discovered page and asset refs during HTML rewrite (sync).
     // Sets give us free dedup — same URL can appear many times in one page.
     // After rewrite succeeds we drain them through bounded async channels.
-    let discovered_pages: Arc<Mutex<FxHashSet<(Url, usize, String)>>> =
-        Arc::new(Mutex::new(FxHashSet::default()));
-    let discovered_assets: Arc<Mutex<FxHashSet<(Url, String)>>> =
-        Arc::new(Mutex::new(FxHashSet::default()));
+    // They are ordered by URL, so a page limit admits the same pages on every run.
+    let discovered_pages: Arc<Mutex<BTreeSet<(Url, usize, String)>>> = Arc::default();
+    let discovered_assets = Discovered::default();
 
     let sink: RefSink = {
         let seed = c.seed.clone();
@@ -3780,15 +3779,14 @@ async fn process_page(inner: &Arc<Inner>, j: PageItem) -> Result<(), SiteRunErro
     // Drain collected refs through bounded channels. The set already
     // deduplicated by URL, so each key hits offer() at most once.
     if !html_report.meta_robots_nofollow {
-        let pending_pages: Vec<(Url, usize, String)> =
-            discovered_pages.lock().unwrap().drain().collect();
+        let pending_pages = std::mem::take(&mut *discovered_pages.lock().unwrap());
         for (u, depth, referer) in pending_pages {
             enqueue_page(inner, &u, depth, &referer, "html");
         }
     } else {
         discovered_pages.lock().unwrap().clear();
     }
-    let pending_assets: Vec<(Url, String)> = discovered_assets.lock().unwrap().drain().collect();
+    let pending_assets = std::mem::take(&mut *discovered_assets.lock().unwrap());
     let mut queued_keys = Vec::new();
     for (u, referer) in pending_assets {
         let key = urlx::key(&u);
@@ -5271,7 +5269,7 @@ async fn finish_asset(
     // Drain CSS-discovered assets through bounded channels.
     // The set already deduplicated by URL.
     if let Some(discovered) = css_discovered {
-        let pending: Vec<(Url, String)> = discovered.lock().unwrap().drain().collect();
+        let pending = std::mem::take(&mut *discovered.lock().unwrap());
         for (u, referer) in pending {
             enqueue_asset(inner, &u, &referer, "css");
         }
@@ -5331,7 +5329,7 @@ fn make_css_sink(inner: &Arc<Inner>, file_dir: &str, referer: &str) -> (RefSink,
     let want_asset_domain = c.cfg.asset_same_domain;
     let accept_exts = Arc::clone(&c.accept_exts);
     let file_dir = file_dir.to_string();
-    let discovered: Discovered = Arc::new(Mutex::new(FxHashSet::default()));
+    let discovered = Discovered::default();
     let discovered2 = Arc::clone(&discovered);
     let sink: RefSink = Arc::new(move |u: Url, _kind: urlx::Kind| -> String {
         if want_asset_domain && !urlx::same_registrable_domain(&seed, &u) {
@@ -5768,6 +5766,7 @@ mod tests {
     };
     use crate::urlx;
     use rustc_hash::{FxHashMap, FxHashSet};
+    use std::collections::BTreeSet;
     use shadowdriver::{
         HookFailurePolicy, HookPhase, NetworkAccessPolicy, ReadinessSnapshot, RenderDiagnostics,
         RenderFailure, RenderPolicy, RenderRequest, RenderResult, ResponseMetadata,
@@ -6589,7 +6588,7 @@ mod tests {
         let inner = &cloner.inner;
         let shopify =
             Url::parse("https://example.com/cdn/shopifycloud/checkout-web/app.js").unwrap();
-        let discovered = Mutex::new(FxHashSet::default());
+        let discovered = Mutex::new(BTreeSet::new());
         assert_eq!(
             rewrite_asset_reference(
                 inner,
@@ -6608,7 +6607,7 @@ mod tests {
         let (cloner, _) = make_inner(tmp.path(), Vec::new());
         let inner = &cloner.inner;
         let image = Url::parse("https://example.com/img/a.png").unwrap();
-        let discovered = Mutex::new(FxHashSet::default());
+        let discovered = Mutex::new(BTreeSet::new());
         rewrite_asset_reference(
             inner,
             &image,
@@ -6618,7 +6617,7 @@ mod tests {
         );
         assert_eq!(
             *discovered.lock().unwrap(),
-            FxHashSet::from_iter([(image, "https://example.com/".to_owned())])
+            BTreeSet::from([(image, "https://example.com/".to_owned())])
         );
     }
 
@@ -6633,7 +6632,7 @@ mod tests {
             &variant,
             "",
             &inner.seed.to_string(),
-            &Mutex::new(FxHashSet::default()),
+            &Mutex::new(BTreeSet::new()),
         );
         assert_eq!(
             inner
@@ -6845,7 +6844,7 @@ mod tests {
             &external,
             "",
             &permissive.inner.seed.to_string(),
-            &Mutex::new(FxHashSet::default()),
+            &Mutex::new(BTreeSet::new()),
         );
         assert!(!rewritten.starts_with("https://"));
         assert!(rewritten.starts_with("_grab/"));
@@ -6869,7 +6868,7 @@ mod tests {
                 &external,
                 "",
                 &strict.inner.seed.to_string(),
-                &Mutex::new(FxHashSet::default()),
+                &Mutex::new(BTreeSet::new()),
             ),
             external.to_string()
         );
@@ -6887,7 +6886,7 @@ mod tests {
                 &mp4,
                 "",
                 &cloner.inner.seed.to_string(),
-                &Mutex::new(FxHashSet::default()),
+                &Mutex::new(BTreeSet::new()),
             ),
             mp4.to_string()
         );
@@ -8762,6 +8761,25 @@ Request ID: example
         assert_eq!(inner.wg.count.load(Ordering::Relaxed), 3);
         let page = async_io::block_on(drain_pages(&inner.page_queue));
         assert_eq!(page[0].depth, 1);
+    }
+
+    #[test]
+    fn a_page_limit_admits_links_in_url_order() {
+        let tmp = TempDir::new();
+        let links: Vec<String> = [7, 2, 9, 1, 5, 8, 3, 6, 4]
+            .iter()
+            .map(|n| format!(r#"<a href="/p{n}">{n}</a>"#))
+            .collect();
+        let html = page_html(&links.iter().map(String::as_str).collect::<Vec<_>>());
+        let mut cfg = test_config(tmp.path());
+        cfg.max_pages = 3;
+        let pool: Arc<dyn TestRenderPool> = fake_pool(vec![Script::Ok(simple_render(html))]);
+        let cloner = build_cloner(cfg, "https://example.com/", pool, true, None, None, false);
+        let inner = cloner.inner.clone();
+        async_io::block_on(process_page(&inner, page_item(&inner.seed, 0))).unwrap();
+        let queued = async_io::block_on(drain_pages(&inner.page_queue));
+        let paths: Vec<&str> = queued.iter().map(|item| item.u.path()).collect();
+        assert_eq!(paths, ["/p1", "/p2", "/p3"]);
     }
 
     #[test]
