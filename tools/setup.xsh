@@ -128,12 +128,12 @@ proc download(url: Str, destination: Path, digest: Str) -> Result[Unit, Error] {
       headers_timeout: 60s,
       body_idle_timeout: 60s,
     })?
+    defer { response.close()? }
     if response.status >= 300 and response.status < 400 {
       var location = ""
       for header in response.headers {
         if header.name.lower() == "location" { location = header.value }
       }
-      let _ = response.close()
       if location == "" { return Err(fail_setup(f"download redirected without a location: {current}")) }
       let next = resolve_location(current, location)?
       if current_secure and !next.starts_with("https://") {
@@ -145,10 +145,10 @@ proc download(url: Str, destination: Path, digest: Str) -> Result[Unit, Error] {
       continue
     }
     if current_secure and !response.effective_url.starts_with("https://") {
-      let _ = response.close()
       return Err(fail_setup("download redirected to an insecure connection"))
     }
     let out = fs.open_file(destination, create: true, exclusive: true)?
+    defer { out.close()? }
     var offset = 0
     while true {
       let chunk = response.read(1024 * 1024, timeout: 60s)?
@@ -156,8 +156,6 @@ proc download(url: Str, destination: Path, digest: Str) -> Result[Unit, Error] {
       out.write_at(offset, chunk)?
       offset += chunk.len()
     }
-    let _ = response.close()
-    out.close()
     if hash.sha256(destination)?.hex() != digest {
       return Err(fail_setup(f"checksum mismatch for {destination.name()}"))
     }
@@ -387,8 +385,22 @@ export proc install_bctl(pin: Pin, triple: Str, cache: Path, venv_bin: Path, env
   match published {
     Ok(_) => {}
     Err(e) => {
-      if installed_images.exists()? { installed_images.rename(to: images, overwrite: true)? }
-      if had_images { previous.rename(to: installed_images, overwrite: true)? }
+      match installed_images.exists() {
+        Ok(true) => {
+          match installed_images.rename(to: images, overwrite: true) {
+            Ok(_) => {}
+            Err(restore) => { eprint f"setup: rollback failed: {restore.message}" }
+          }
+        }
+        Ok(false) => {}
+        Err(check) => { eprint f"setup: rollback failed: {check.message}" }
+      }
+      if had_images {
+        match previous.rename(to: installed_images, overwrite: true) {
+          Ok(_) => {}
+          Err(restore) => { eprint f"setup: rollback failed: {restore.message}" }
+        }
+      }
       return Err(e)
     }
   }

@@ -23,6 +23,7 @@ proc respond(conn: TcpConnection, status: Str, body: Bytes) -> Result[Unit, Erro
 let assets = fp"{args[0]}"
 let port_file = fp"{args[1]}"
 let stop_file = fp"{args[2]}"
+let hold_file = if args.len() >= 4 { fp"{args[3]}" } else { fp"" }
 let listener = net.listen("127.0.0.1", 0)?
 port_file.write_atomic(f"{listener.port}\n")?
 while !stop_file.exists()? {
@@ -33,8 +34,15 @@ while !stop_file.exists()? {
       let target = if pieces.len() >= 2 { pieces[1] } else { "/" }
       let raw = target.split("?")[0]
       let name = if raw.starts_with("/") { raw[1..] } else { raw }
-      let file = assets / name
-      if name != "" and file.exists()? and !file.is_dir()? {
+      if hold_file != "" and hold_file.exists()? {
+        let _ = fp"{hold_file.display()}.held".write_atomic(target)
+        let deadline = time.monotonic()? + 30000000000
+        while !stop_file.exists()? and time.monotonic()? < deadline {
+          time.sleep(50ms)
+        }
+        let _ = conn.close()
+      } else if name != "" and !name.starts_with("/") and !(".." in name.split("/")) and (assets / name).exists()? and !(assets / name).is_dir()? {
+        let file = assets / name
         respond(conn, "200 OK", file.read_bytes()?)?
       } else {
         respond(conn, "404 Not Found", b"")?
