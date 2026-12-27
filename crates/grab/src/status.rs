@@ -160,14 +160,14 @@ struct QueueStats {
 }
 
 #[derive(Debug, Default)]
-struct FinalizationStatus {
-    images_converted: usize,
-    images_kept_original: usize,
-    images_skipped: usize,
-    bytes_saved: u64,
-    broken_local_references: usize,
-    remote_resource_dependencies: usize,
-    integrity_clean: bool,
+pub(crate) struct FinalizationStatus {
+    pub(crate) images_converted: usize,
+    pub(crate) images_kept_original: usize,
+    pub(crate) images_skipped: usize,
+    pub(crate) bytes_saved: u64,
+    pub(crate) broken_local_references: usize,
+    pub(crate) remote_resource_dependencies: usize,
+    pub(crate) integrity_clean: bool,
 }
 
 pub(crate) fn status(root: &Path, show_cpu: bool) -> Result<StatusReport, String> {
@@ -848,7 +848,7 @@ fn load_queue_stats(conn: &Connection) -> Result<(QueueStats, QueueStats), Strin
     Ok((load_table(conn, "pages")?, load_table(conn, "assets")?))
 }
 
-fn load_finalization_status(path: &Path) -> Result<Option<FinalizationStatus>, String> {
+pub(crate) fn load_finalization_status(path: &Path) -> Result<Option<FinalizationStatus>, String> {
     if !path.is_file() {
         return Ok(None);
     }
