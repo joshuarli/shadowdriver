@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use http_body_util::BodyExt;
+use http_body_util::{BodyExt, Limited};
 use hyper::{Method, Request};
 use quick_xml::Reader;
 use quick_xml::events::Event;
@@ -166,6 +166,9 @@ async fn fetch_sitemap_with_retries(
     None
 }
 
+/// The sitemap protocol's limit for one document.
+const MAX_SITEMAP_BODY_BYTES: usize = 50 * 1024 * 1024;
+
 /// fetch_sitemap downloads and parses one sitemap, returning page locations
 /// and child sitemap URLs. Each HTTP request is bounded by `timeout`.
 pub async fn fetch_sitemap(
@@ -188,7 +191,8 @@ pub async fn fetch_sitemap(
         return None;
     }
 
-    let body = runtime::time::timeout(timeout, resp.into_body().collect())
+    let body = Limited::new(resp.into_body(), MAX_SITEMAP_BODY_BYTES).collect();
+    let body = runtime::time::timeout(timeout, body)
         .await
         .ok()?
         .ok()?
@@ -544,6 +548,26 @@ mod tests {
     /// Parse using the same function as fetch_sitemap.
     fn parse_xml(xml: &str) -> (Vec<String>, Vec<String>) {
         super::parse_sitemap_xml(xml).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_sitemap_over_the_protocol_limit_is_rejected() {
+        let server = TestServer::start("127.0.0.1");
+        let sitemap = "<urlset><url><loc>https://example.com/a</loc></url></urlset>";
+        let padded = |size: usize| {
+            let mut body = sitemap.as_bytes().to_vec();
+            body.resize(size, b'\n');
+            body
+        };
+        server.route("GET", "/fits.xml", 200, &padded(MAX_SITEMAP_BODY_BYTES));
+        server.route("GET", "/over.xml", 200, &padded(MAX_SITEMAP_BODY_BYTES + 1));
+        let client = HttpClient::new(Duration::from_secs(60));
+        let fetch = |path: &str| {
+            let url = format!("http://127.0.0.1:{}{path}", server.port);
+            async_io::block_on(fetch_sitemap(&client, "ua", &url, Duration::from_secs(60)))
+        };
+        assert_eq!(fetch("/fits.xml").unwrap().0, ["https://example.com/a"]);
+        assert!(fetch("/over.xml").is_none());
     }
 
     #[test]
