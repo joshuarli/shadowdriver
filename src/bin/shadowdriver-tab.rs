@@ -33,7 +33,8 @@ closes the tab. So does ending this process with a signal such as Ctrl-C.
   {"op":"show","url":U}   open U in a visible tab, for a person to act in
   {"op":"hide"}           close that tab; ending the session closes it too
 
-Every command accepts "timeout_ms" (default 30000).
+"request_body" (default false) also returns the text body of the request, or null.
+That body can hold secrets. Every command accepts "timeout_ms" (default 30000).
 
 Example:
   shadowdriver-tab http://127.0.0.1:9222 https://example.com
@@ -231,6 +232,11 @@ impl Driver<'_> {
     async fn response(&self, command: &Object) -> Result<Value> {
         let path = required(command, "path")?;
         let names = strings(command, "headers")?;
+        let with_request_body = match command.get("request_body") {
+            None => false,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => return Err("expected a boolean: request_body".into()),
+        };
         let (response, succeeded) = self.wait(|observed| observed.take_response(path)).await?;
         if !succeeded {
             return Err("response interrupted".into());
@@ -249,7 +255,7 @@ impl Driver<'_> {
         result.insert("status".into(), response.status);
         result.insert("headers".into(), Value::Object(headers));
         result.insert("body".into(), Value::String(body));
-        if matches!(command.get("request_body"), Some(Value::Bool(true))) {
+        if with_request_body {
             result.insert("request_body".into(), response.request_body.map_or(Value::Null, Value::String));
         }
         Ok(Value::Object(result))
