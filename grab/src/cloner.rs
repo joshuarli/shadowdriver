@@ -2192,8 +2192,9 @@ fn retry_after(metadata: &ResponseMetadata) -> Duration {
         .header("retry-after")
         .and_then(|value| value.trim().parse::<f64>().ok())
         .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
-        .map(Duration::from_secs_f64)
-        .unwrap_or(Duration::from_secs(10))
+        .map_or(Duration::from_secs(10), |seconds| {
+            Duration::try_from_secs_f64(seconds).unwrap_or(MAX_PAGE_ORIGIN_QUIET_PERIOD)
+        })
 }
 
 /// Release one origin admission after a document render. A rate limit shrinks
@@ -8184,6 +8185,18 @@ mod tests {
         assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(root);
         let _ = std::fs::remove_dir_all(outside);
+    }
+
+    #[test]
+    fn an_unrepresentable_retry_after_is_the_longest_quiet_period() {
+        let metadata = shadowdriver::ResponseMetadata {
+            status: 429,
+            headers: vec![shadowdriver::ResponseHeader {
+                name: "retry-after".into(),
+                value: "1e30".into(),
+            }],
+        };
+        assert_eq!(retry_after(&metadata), MAX_PAGE_ORIGIN_QUIET_PERIOD);
     }
 
     #[test]
