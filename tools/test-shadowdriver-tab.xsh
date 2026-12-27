@@ -411,6 +411,15 @@ proc exercise(control_url: Str, origin: Str, other: Str, driver_path: Path) -> R
   check(limited_status == 429 and json.encode(limited_headers)? == json.encode({"x-remaining": "0"})?,
     f"limited response: {json.encode(limited_reply)?}")?
 
+  let posts = "async () => { for (const q of ['b', 'c']) await (await fetch('/probe?' + q, {method: 'POST', body: 'sent=' + q})).text(); return (await fetch('/probe?d')).text() }"
+  let _ = driver_call(driver, {op: "evaluate", function: posts})?
+  let sent = driver_call(driver, {op: "response", path: "/probe", request_body: true})?
+  check(json.get(sent, ["value", "request_body"])? == "sent=b", f"request body: {json.encode(sent)?}")?
+  let unasked = driver_call(driver, {op: "response", path: "/probe"})?
+  check(!("sent=" in json.encode(unasked)?), f"request body was not asked for: {json.encode(unasked)?}")?
+  let bodiless = driver_call(driver, {op: "response", path: "/probe", request_body: true})?
+  check(json.get(bodiless, ["value", "request_body"])? == null, f"absent request body: {json.encode(bodiless)?}")?
+
   let checks: List[Check] = [
     Check(command: {op: "response", path: "/probe", timeout_ms: 200}, error: "timed out"),
     Check(command: {op: "evaluate", path: "/other", function: "r => r", timeout_ms: 200}, error: "timed out"),
