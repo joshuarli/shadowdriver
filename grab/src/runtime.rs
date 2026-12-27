@@ -305,9 +305,11 @@ pub mod signal {
         let fd = SIGNAL_FD.load(Ordering::Acquire);
         if fd >= 0 {
             let byte = [signum as u8];
+            let errno = nix::errno::Errno::last_raw();
             unsafe {
                 nix::libc::write(fd, byte.as_ptr().cast(), 1);
             }
+            nix::errno::Errno::set_raw(errno);
         }
     }
 

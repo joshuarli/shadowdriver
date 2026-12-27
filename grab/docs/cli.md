@@ -62,7 +62,7 @@ Resume is on by default. `--no-resume` starts without loading saved crawl state.
 `--events PATH` writes one JSON object per line, flushing after every record. With no flags the output is unchanged. The records are:
 
 - `{"type":"started","version":1,"urls":[...],"out":"<mirror dir>"}` — once, before the crawl.
-- `{"type":"progress","pages_done":N,"pages_queued":N,"assets_done":N}` — when a page or asset completes, at the same moments the existing per-file progress text is written. `pages_queued` counts pages waiting in the queue plus pages rendering.
+- `{"type":"progress","pages_done":N,"pages_queued":N,"assets_done":N,"browser_failures":N,"rate_limit_waits":N}` — when a page or asset completes, at the same moments the existing per-file progress text is written. `pages_queued` counts pages waiting in the queue plus pages rendering.
 - `{"type":"needs_interaction","reason":"login"|"challenge","url":"..."}` — the crawl paused for a human to act in the browser.
 - `{"type":"resumed"}` — a pause was released.
 - `{"type":"finished","outcome":"succeeded"|"failed"|"cancelled"|"interrupted","detail":"..."}` — exactly once, at the end.

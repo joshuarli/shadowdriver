@@ -1943,6 +1943,84 @@ fn chromium_ctrl_c_during_startup_closes_the_browser() {
     assert!(!alive.success(), "Chromium {browser_pid} outlived grab");
 }
 
+#[test]
+#[ignore = "requires local Chromium"]
+fn chromium_ctrl_c_during_verify_closes_the_browser() {
+    let temp_dir = TempDir::new();
+    let site = temp_dir.path().join("site");
+    let output = temp_dir.path().join("output");
+    let scratch = temp_dir.path().join("scratch");
+    fs::create_dir(&site).expect("create site");
+    fs::create_dir(&scratch).expect("create scratch");
+    fs::write(
+        site.join("index.html"),
+        format!("<!doctype html><title>page</title><main>{}</main>", "fixture text ".repeat(40)),
+    )
+    .expect("write page");
+    let mut server = LocalHttpServer::bind(site, temp_dir.path().join("server.log"));
+    run_local_grab(&output, &format!("http://127.0.0.1:{}/", server.port()));
+    server.stop();
+    let mirror = output.join("127.0.0.1");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_grab"))
+        .env("TMPDIR", &scratch)
+        .arg("verify")
+        .arg(&mirror)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn verify");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let browser_pid = loop {
+        let started = fs::read_dir(&scratch)
+            .expect("read scratch")
+            .flatten()
+            .find_map(|entry| fs::read_to_string(entry.path().join("profile/browser-pid")).ok())
+            .filter(|pid| !pid.trim().is_empty());
+        if let Some(pid) = started {
+            break pid.trim().to_owned();
+        }
+        if Instant::now() >= deadline || child.try_wait().expect("poll verify").is_some() {
+            let _ = child.kill();
+            let output = child.wait_with_output().expect("collect verify");
+            panic!(
+                "Chromium never started\nstdout:\n{}\nstderr:\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        thread::sleep(Duration::from_millis(5));
+    };
+    let signalled = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .expect("send SIGINT");
+    assert!(signalled.success());
+    let output = wait_for_output(child, Duration::from_secs(60), "interrupted verify");
+    assert_eq!(
+        output.status.signal(),
+        Some(2),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let alive = Command::new("kill")
+        .args(["-0", &browser_pid])
+        .stderr(Stdio::null())
+        .status()
+        .expect("probe browser");
+    assert!(!alive.success(), "Chromium {browser_pid} outlived grab");
+    assert_eq!(fs::read_dir(&scratch).expect("read scratch").count(), 0);
+    let running: i64 = Connection::open(mirror.join("_grab/state.db"))
+        .expect("open state")
+        .query_row(
+            "SELECT COUNT(*) FROM verification_runs WHERE status='running'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("count running verifications");
+    assert_eq!(running, 0);
+}
+
 /// A broken site's incomplete documents exercise the browser-infrastructure
 /// recovery path without taking the healthy site down with the shared pool.
 #[test]

@@ -483,7 +483,7 @@ impl TelemetryHandle {
     }
 }
 
-enum ShutdownGuard {
+pub(crate) enum ShutdownGuard {
     Real(runtime::signal::Shutdown),
     #[cfg(test)]
     Test(Arc<dyn test_support::FakeShutdown>),
@@ -565,7 +565,7 @@ fn make_telemetry(pool: &PoolHandle, destinations: Vec<TelemetryDestination>) ->
     }
 }
 
-fn install_shutdown(interruption: &Arc<Interruption>) -> Result<ShutdownGuard, ()> {
+pub(crate) fn install_shutdown(interruption: &Arc<Interruption>) -> Result<ShutdownGuard, ()> {
     let interruption = Arc::clone(interruption);
     let callback = move |signum| interruption.signal(signum);
     #[cfg(test)]
@@ -586,14 +586,14 @@ struct InterruptionState {
 /// During startup a signal abandons the current step so the caller can close
 /// what it already owns. Once sites are crawling, it cancels them through the
 /// runtime budget and closes Chromium to break live navigations.
-struct Interruption {
+pub(crate) struct Interruption {
     state: Mutex<InterruptionState>,
     received: runtime::sync::Notify,
     runtime_budget: Arc<RuntimeBudget>,
 }
 
 impl Interruption {
-    fn new(runtime_budget: Arc<RuntimeBudget>) -> Self {
+    pub(crate) fn new(runtime_budget: Arc<RuntimeBudget>) -> Self {
         Self {
             state: Mutex::new(InterruptionState::default()),
             received: runtime::sync::Notify::new(),
@@ -629,19 +629,22 @@ impl Interruption {
         }
     }
 
-    /// Runs one startup step, or returns `None` once a signal has arrived.
-    async fn unless_interrupted<T>(&self, step: impl Future<Output = T>) -> Option<T> {
+    /// Runs one step to its end, or abandons it once a signal has arrived.
+    pub(crate) async fn unless_interrupted<T>(
+        &self,
+        step: impl Future<Output = Result<T, String>>,
+    ) -> Result<T, RunError> {
         futures_lite::future::race(
             async {
                 loop {
                     let received = self.received.notified();
-                    if self.signum().is_some() {
-                        return None;
+                    if let Some(signum) = self.signum() {
+                        return Err(RunError::Interrupted(signum));
                     }
                     received.await;
                 }
             },
-            async { Some(step.await) },
+            async { step.await.map_err(RunError::Failed) },
         )
         .await
     }
@@ -900,7 +903,14 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
         options.ublock = flags.ublock && !keep_browser_extensions;
         options.keep_browser_extensions = keep_browser_extensions;
         options.extensions = flags.extensions.clone();
-        Some(chromium_startup_environment(options).await?)
+        match chromium_startup_environment(options).await {
+            Ok(environment) => Some(environment),
+            Err(error) => {
+                let message = error.to_string();
+                finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, &message);
+                return Err(message.into());
+            }
+        }
     } else {
         None
     };
@@ -1035,15 +1045,10 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
     }
 
     let mut log_mux = None;
-    let startup_error = match interruption
+    let startup = interruption
         .unless_interrupted(prepare_sites(&pool, &plan, flags.interactive, &mut log_mux))
-        .await
-    {
-        Some(Ok(())) => None,
-        Some(Err(message)) => Some(RunError::Failed(message)),
-        None => interruption.signum().map(RunError::Interrupted),
-    };
-    if let Some(error) = startup_error {
+        .await;
+    if let Err(error) = startup {
         match &error {
             RunError::Failed(message) => {
                 finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, message);
@@ -1186,7 +1191,6 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
             task_failures.push(format!("site task: {error}"));
         }
     }
-    shutdown_guard.cancel();
     if let Some(runtime_budget_done_tx) = runtime_budget_done_tx {
         let _ = runtime_budget_done_tx.send(());
     }
@@ -1262,6 +1266,7 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
             "crawl completed",
         );
     }
+    shutdown_guard.cancel();
     let aggregate = match aggregate {
         Ok(aggregate) => aggregate,
         Err(error) => {

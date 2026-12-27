@@ -22,7 +22,9 @@ use shadowdriver::{
 };
 use url::Url;
 
+use crate::cloner::RuntimeBudget;
 use crate::config::{DEFAULT_USER_AGENT, TAB_START_JITTER};
+use crate::coordinator::{Interruption, RunError, install_shutdown};
 use crate::seen::{Seen, VerificationFailureKind, VerificationPageStatus};
 
 pub(crate) const REPLAY_CHECKS: &str = "no external HTTP(S) request, no failed mirror-local stylesheet or image, no gross visible-text loss";
@@ -66,22 +68,26 @@ struct SourcePage {
 pub(crate) async fn verify(
     root: &Path,
     target: Option<&str>,
-) -> Result<VerificationReport, String> {
+) -> Result<VerificationReport, RunError> {
     let state_path = root.join("_grab").join("state.db");
     let pages = load_source_pages(&state_path, target)?;
     if pages.is_empty() {
         return Err(match target {
             Some(target) => format!("no captured page matches {target:?}"),
             None => "no captured pages available for verification".to_owned(),
-        });
+        }
+        .into());
     }
     let source_missing = load_source_missing_assets(&state_path)?;
 
+    let interruption = Arc::new(Interruption::new(Arc::new(RuntimeBudget::new())));
+    let _shutdown_guard = install_shutdown(&interruption)
+        .map_err(|()| "failed to install shutdown signal handlers")?;
+    let mut server = MirrorServer::start(root.to_path_buf())?;
     let audit = Seen::new(0);
     audit.open_for_audit(&state_path)?;
     let verification_run_id = audit.begin_verification_run(VERIFIER_VERSION)?;
 
-    let mut server = MirrorServer::start(root.to_path_buf())?;
     // Replay is an audit operation, not part of the mirror. Keep Chromium's
     // disposable profile outside the artifact so verification cannot leave
     // browser cache files under `_grab/`.
@@ -92,7 +98,7 @@ pub(crate) async fn verify(
             let _ = audit.finish_verification_run(verification_run_id, 0, 0, 1);
             server.stop();
             let _ = fs::remove_dir_all(&profile_dir);
-            return Err(format!("start replay browser: {error}"));
+            return Err(format!("start replay browser: {error}").into());
         }
     };
     if let Ok(provenance) = pool.provenance().await
@@ -102,19 +108,26 @@ pub(crate) async fn verify(
         let _ = audit.set_verification_browser_session(verification_run_id, session_id);
     }
 
-    let report = verify_pages(
-        &pool,
-        &server.origin,
-        pages,
-        verification_run_id,
-        &audit,
-        &source_missing,
-    )
-    .await;
+    let report = interruption
+        .unless_interrupted(verify_pages(
+            &pool,
+            &server.origin,
+            pages,
+            verification_run_id,
+            &audit,
+            &source_missing,
+        ))
+        .await;
     pool.terminate().await;
     let _ = fs::remove_dir_all(&profile_dir);
     server.stop();
-    let report = report?;
+    let report = match report {
+        Ok(report) => report,
+        Err(error) => {
+            let _ = audit.finish_verification_run(verification_run_id, 0, 0, 1);
+            return Err(error);
+        }
+    };
     audit.finish_verification_run(
         verification_run_id,
         report.pages_checked,
@@ -2121,9 +2134,15 @@ mod tests {
         let seen = Seen::new(0);
         seen.open(&state_path).unwrap();
         let error = async_io::block_on(verify(&root, None)).unwrap_err();
-        assert_eq!(error, "no captured pages available for verification");
+        assert!(
+            matches!(&error, RunError::Failed(message) if message == "no captured pages available for verification"),
+            "{error:?}"
+        );
         let error = async_io::block_on(verify(&root, Some("https://x.test/"))).unwrap_err();
-        assert_eq!(error, "no captured page matches \"https://x.test/\"");
+        assert!(
+            matches!(&error, RunError::Failed(message) if message == "no captured page matches \"https://x.test/\""),
+            "{error:?}"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

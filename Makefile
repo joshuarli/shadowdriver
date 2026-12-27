@@ -53,7 +53,7 @@ ts-check: ts-deps
 grab-browser-test:
 	@test -n "$(SHADOWDRIVER_CHROMIUM_BINARY)" || { printf '%s\n' 'set SHADOWDRIVER_CHROMIUM_BINARY to a Chromium executable' >&2; exit 1; }
 	@mkdir -p .work/tmp
-	@scratch=$$(mktemp -d "$(CURDIR)/.work/tmp/grab-home.XXXXXX") && trap 'rm -rf -- "$$scratch"' EXIT && \
+	@scratch=$$(mktemp -d "$(CURDIR)/.work/tmp/grab-home.XXXXXX") && trap 'rm -rf -- "$$scratch"' EXIT && trap 'exit 130' INT && trap 'exit 143' TERM && \
 		CARGO_HOME="$${CARGO_HOME:-$$HOME/.cargo}" RUSTUP_HOME="$${RUSTUP_HOME:-$$HOME/.rustup}" HOME="$$scratch" \
 		cargo test --locked -p grab --no-fail-fast -- --ignored --test-threads=1 --skip stress --skip adblock
 

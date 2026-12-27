@@ -730,8 +730,12 @@ async fn async_main() {
                     }
                 }
                 Err(error) => {
-                    eprintln!("grab verify: {error}");
-                    std::process::exit(1);
+                    if let coordinator::RunError::Failed(message) = &error {
+                        eprintln!("grab verify: {message}");
+                        std::process::exit(1);
+                    }
+                    eprintln!("grab verify: interrupted");
+                    error.exit();
                 }
             }
             return;
