@@ -565,15 +565,8 @@ fn lol_html_pass(
             return Ok(());
         }
         let name = el.get_attribute("name").unwrap_or_default();
-        if !name.eq_ignore_ascii_case("robots") {
-            return Ok(());
-        }
         let content = el.get_attribute("content").unwrap_or_default();
-        if content
-            .split(',')
-            .map(|token| token.trim())
-            .any(|token| token.eq_ignore_ascii_case("nofollow"))
-        {
+        if crate::robots::meta_robots_nofollow(&name, &content) {
             let mut r = rep_meta_robots.take();
             r.meta_robots_nofollow = true;
             rep_meta_robots.set(r);
