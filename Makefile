@@ -9,7 +9,7 @@ PREFIX ?= $(HOME)/.local
 BIN_DIR ?= $(PREFIX)/bin
 
 setup:
-	uv run --no-project --managed-python --python 3.15 python tools/setup.py
+	sh tools/xsh tools/setup_main.xsh
 
 lint: ts-deps
 	CARGO_BUILD_WARNINGS=deny cargo check --all-targets --all-features
