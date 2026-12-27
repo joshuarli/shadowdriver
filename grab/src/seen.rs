@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, ErrorCode};
 
 use crate::errors::ErrorKind;
 use crate::stats::Progress;
@@ -1825,9 +1825,18 @@ impl Seen {
 
         let mut conn = Connection::open(path).map_err(|e| format!("open db: {e}"))?;
         if state_found {
-            let version: i64 = conn
-                .query_row("PRAGMA user_version;", [], |row| row.get(0))
-                .unwrap_or(0);
+            let version = match conn.query_row("PRAGMA user_version;", [], |row| row.get(0)) {
+                Ok(version) => version,
+                Err(error)
+                    if matches!(
+                        error.sqlite_error_code(),
+                        Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)
+                    ) =>
+                {
+                    0
+                }
+                Err(error) => return Err(format!("read state schema version: {error}")),
+            };
             if version != SCHEMA_VERSION {
                 drop(conn);
                 std::fs::remove_file(path).map_err(|e| format!("remove old state db: {e}"))?;
@@ -3419,6 +3428,27 @@ mod tests {
         let _ = std::fs::remove_file(&p);
         let _ = std::fs::remove_file(p.with_extension("db-wal"));
         let _ = std::fs::remove_file(p.with_extension("db-shm"));
+    }
+
+    #[test]
+    fn a_state_db_that_cannot_be_read_yet_is_kept() {
+        let path = tmp_path("locked-state");
+        let _ = std::fs::remove_file(&path);
+        Seen::new(0).open(&path).unwrap();
+        let holder = Connection::open(&path).unwrap();
+        holder
+            .execute_batch(
+                "PRAGMA locking_mode = EXCLUSIVE;
+                 INSERT INTO meta(key, value) VALUES('kept', 'yes');",
+            )
+            .unwrap();
+        assert!(Seen::new(0).open(&path).is_err());
+        drop(holder);
+        let seen = Seen::new(0);
+        seen.open(&path).unwrap();
+        assert_eq!(seen.load_meta("kept").unwrap().as_deref(), Some("yes"));
+        drop(seen);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
