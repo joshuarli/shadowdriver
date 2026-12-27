@@ -260,42 +260,171 @@ pub mod task {
     }
 }
 
+pub fn raise_open_file_limit() {
+    let limit = rustix::process::getrlimit(rustix::process::Resource::Nofile);
+    let soft = limit.current;
+    let hard = limit.maximum;
+    let targets = match hard {
+        Some(hard) => vec![hard],
+        None => vec![1 << 20, 10240],
+    };
+    for target in targets {
+        if soft.is_some_and(|soft| soft >= target) {
+            return;
+        }
+        let next = rustix::process::Rlimit {
+            current: Some(target),
+            maximum: hard,
+        };
+        if rustix::process::setrlimit(rustix::process::Resource::Nofile, next).is_ok() {
+            return;
+        }
+    }
+}
+
 pub mod signal {
-    pub async fn ctrl_c() -> Result<(), ()> {
-        ctrl_c_with(|| {}).await
-    }
+    use std::future::Future;
+    use std::io::Read;
+    use std::net::Shutdown as SocketShutdown;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixStream;
+    use std::pin::Pin;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicI32, Ordering};
+    use std::task::{Context, Poll};
+    use std::thread::{self, JoinHandle};
 
-    pub async fn ctrl_c_with<F>(on_interrupt: F) -> Result<(), ()>
-    where
-        F: Fn() + Send + Sync + 'static,
-    {
-        install_ctrl_c_with(on_interrupt)
-            .map_err(|_| ())?
-            .await
-            .map_err(|_| ())
-    }
+    use nix::sys::signal::{SaFlags, SigAction, SigHandler, SigSet, Signal, sigaction};
 
-    /// Register the process-global Ctrl-C handler immediately. Coordinators
-    /// use this before beginning work so registration failure is not silently
-    /// deferred inside a detached task.
-    pub fn install_ctrl_c_with<F>(
-        on_interrupt: F,
-    ) -> Result<shadowdriver::rt::sync::oneshot::Receiver<()>, ()>
-    where
-        F: Fn() + Send + Sync + 'static,
-    {
-        let (tx, rx) = shadowdriver::rt::sync::oneshot::channel();
-        let tx = std::sync::Arc::new(std::sync::Mutex::new(Some(tx)));
-        let handler_tx = std::sync::Arc::clone(&tx);
-        let on_interrupt = std::sync::Arc::new(on_interrupt);
-        ctrlc::set_handler(move || {
-            on_interrupt();
-            if let Some(tx) = handler_tx.lock().unwrap().take() {
-                let _ = tx.send(());
+    pub const SIGINT: i32 = Signal::SIGINT as i32;
+    pub const SIGTERM: i32 = Signal::SIGTERM as i32;
+
+    static SIGNAL_FD: AtomicI32 = AtomicI32::new(-1);
+
+    extern "C" fn handle_signal(signum: nix::libc::c_int) {
+        let fd = SIGNAL_FD.load(Ordering::Acquire);
+        if fd >= 0 {
+            let byte = [signum as u8];
+            unsafe {
+                nix::libc::write(fd, byte.as_ptr().cast(), 1);
             }
+        }
+    }
+
+    /// Resolves on the first shutdown signal and restores the previous signal
+    /// handlers when dropped or completed.
+    pub struct Shutdown {
+        receiver: shadowdriver::rt::sync::oneshot::Receiver<()>,
+        previous: Vec<(Signal, SigAction)>,
+        writer: Option<UnixStream>,
+        join: Option<JoinHandle<()>>,
+    }
+
+    impl Shutdown {
+        pub fn cancel(&mut self) {
+            self.restore();
+        }
+
+        fn restore(&mut self) {
+            if self.previous.is_empty() && self.writer.is_none() && self.join.is_none() {
+                return;
+            }
+            for (signal, action) in std::mem::take(&mut self.previous) {
+                unsafe {
+                    let _ = sigaction(signal, &action);
+                }
+            }
+            SIGNAL_FD.store(-1, Ordering::Release);
+            if let Some(writer) = self.writer.take() {
+                let _ = writer.shutdown(SocketShutdown::Write);
+            }
+            if let Some(join) = self.join.take() {
+                let _ = join.join();
+            }
+        }
+    }
+
+    impl Drop for Shutdown {
+        fn drop(&mut self) {
+            self.restore();
+        }
+    }
+
+    impl Future for Shutdown {
+        type Output = ();
+
+        fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+            let this = unsafe { self.get_unchecked_mut() };
+            let ready = unsafe { Pin::new_unchecked(&mut this.receiver) }
+                .poll(cx)
+                .is_ready();
+            if ready {
+                this.restore();
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        }
+    }
+
+    /// Register the process-global shutdown handlers immediately. The callback
+    /// receives the signal number so the coordinator can report the
+    /// conventional exit status (130 for SIGINT, 143 for SIGTERM).
+    pub fn install_shutdown_with<F>(on_interrupt: F) -> Result<Shutdown, ()>
+    where
+        F: Fn(i32) + Send + Sync + 'static,
+    {
+        let (reader, writer) = UnixStream::pair().map_err(|_| ())?;
+        let write_fd = writer.as_raw_fd();
+        let callback: Arc<dyn Fn(i32) + Send + Sync> = Arc::new(on_interrupt);
+        let (tx, rx) = shadowdriver::rt::sync::oneshot::channel();
+        let join = thread::Builder::new()
+            .name("grab-shutdown-signal".into())
+            .spawn(move || {
+                let mut reader = reader;
+                let mut sender = Some(tx);
+                let mut buffer = [0u8; 1];
+                loop {
+                    match reader.read(&mut buffer) {
+                        Ok(1) => {
+                            callback(i32::from(buffer[0]));
+                            if let Some(tx) = sender.take() {
+                                let _ = tx.send(());
+                            }
+                        }
+                        _ => return,
+                    }
+                }
+            })
+            .map_err(|_| ())?;
+        let action = SigAction::new(
+            SigHandler::Handler(handle_signal),
+            SaFlags::empty(),
+            SigSet::empty(),
+        );
+        SIGNAL_FD.store(write_fd, Ordering::Release);
+        let mut previous = Vec::new();
+        for signal in [Signal::SIGINT, Signal::SIGTERM] {
+            match unsafe { sigaction(signal, &action) } {
+                Ok(old) => previous.push((signal, old)),
+                Err(_) => {
+                    let mut shutdown = Shutdown {
+                        receiver: rx,
+                        previous,
+                        writer: Some(writer),
+                        join: Some(join),
+                    };
+                    shutdown.restore();
+                    return Err(());
+                }
+            }
+        }
+        Ok(Shutdown {
+            receiver: rx,
+            previous,
+            writer: Some(writer),
+            join: Some(join),
         })
-        .map_err(|_| ())?;
-        Ok(rx)
     }
 }
 
@@ -554,5 +683,135 @@ mod tests {
         });
 
         assert!(cancelled.load(Ordering::Acquire));
+    }
+
+    fn current_signal_handler(signum: i32) -> usize {
+        let mut action: nix::libc::sigaction = unsafe { std::mem::zeroed() };
+        let result = unsafe { nix::libc::sigaction(signum, std::ptr::null(), &mut action) };
+        assert_eq!(result, 0, "query signal handler");
+        action.sa_sigaction
+    }
+
+    #[test]
+    fn test_shutdown_handler_fires_and_restores_previous_handlers() {
+        if let Ok(value) = std::env::var("GRAB_SIGNAL_CHILD") {
+            let signum: i32 = value.parse().unwrap();
+            let before = (
+                current_signal_handler(signal::SIGINT),
+                current_signal_handler(signal::SIGTERM),
+            );
+            let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let seen_callback = Arc::clone(&seen);
+            let shutdown = signal::install_shutdown_with(move |signum| {
+                seen_callback.lock().unwrap().push(signum);
+            })
+            .unwrap();
+            unsafe {
+                nix::libc::kill(nix::libc::getpid(), signum);
+            }
+            async_io::block_on(race(shutdown, async {
+                time::sleep(Duration::from_secs(10)).await;
+                panic!("the shutdown future must resolve after a signal");
+            }));
+            let after = (
+                current_signal_handler(signal::SIGINT),
+                current_signal_handler(signal::SIGTERM),
+            );
+            assert_eq!(*seen.lock().unwrap(), vec![signum]);
+            assert_eq!(after, before);
+            println!("shutdown-ok");
+            return;
+        }
+        for signum in [signal::SIGINT, signal::SIGTERM] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "runtime::tests::test_shutdown_handler_fires_and_restores_previous_handlers",
+                    "--nocapture",
+                ])
+                .env("GRAB_SIGNAL_CHILD", signum.to_string())
+                .output()
+                .expect("spawn shutdown signal probe");
+            assert!(
+                output.status.success(),
+                "signal {signum} probe failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stdout).contains("shutdown-ok"),
+                "signal {signum} probe did not confirm shutdown"
+            );
+        }
+    }
+
+    fn format_open_file_limit(value: Option<u64>) -> String {
+        match value {
+            Some(value) => value.to_string(),
+            None => "unlimited".to_owned(),
+        }
+    }
+
+    #[test]
+    fn test_raise_open_file_limit_lifts_the_soft_limit_to_the_hard_limit() {
+        if std::env::var_os("GRAB_OPEN_FILE_LIMIT_CHILD").is_some() {
+            raise_open_file_limit();
+            let limit = rustix::process::getrlimit(rustix::process::Resource::Nofile);
+            println!(
+                "rlimit {} {}",
+                format_open_file_limit(limit.current),
+                format_open_file_limit(limit.maximum)
+            );
+            return;
+        }
+        let hard = rustix::process::getrlimit(rustix::process::Resource::Nofile).maximum;
+        let low: u64 = 64;
+        let hard_raw = hard
+            .map(|value| value as nix::libc::rlim_t)
+            .unwrap_or(nix::libc::RLIM_INFINITY);
+        let low_raw = low as nix::libc::rlim_t;
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "runtime::tests::test_raise_open_file_limit_lifts_the_soft_limit_to_the_hard_limit",
+                "--nocapture",
+            ])
+            .env("GRAB_OPEN_FILE_LIMIT_CHILD", "1");
+        use std::os::unix::process::CommandExt;
+        unsafe {
+            command.pre_exec(move || {
+                let limit = nix::libc::rlimit {
+                    rlim_cur: low_raw,
+                    rlim_max: hard_raw,
+                };
+                if nix::libc::setrlimit(nix::libc::RLIMIT_NOFILE, &limit) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let output = command
+            .output()
+            .expect("spawn open-file-limit probe");
+        assert!(
+            output.status.success(),
+            "open-file-limit probe failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let line = stdout
+            .lines()
+            .find(|line| line.starts_with("rlimit "))
+            .expect("rlimit probe output");
+        let mut parts = line.split_whitespace();
+        assert_eq!(parts.next(), Some("rlimit"));
+        let soft_after = parts.next().expect("soft limit").to_string();
+        let hard_after = parts.next().expect("hard limit").to_string();
+        assert_eq!(hard_after, format_open_file_limit(hard));
+        let soft_after: u64 = soft_after.parse().expect("finite soft limit");
+        assert!(soft_after > low);
+        if hard.is_some() {
+            assert_eq!(Some(soft_after), hard);
+        }
     }
 }

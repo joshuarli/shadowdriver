@@ -1008,6 +1008,8 @@ mod tests {
         ResourceMeta,
     };
 
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn fingerprint(text_bytes: u64) -> PageFingerprint {
         PageFingerprint {
             visible_text_sha256: "source".to_owned(),
@@ -1088,7 +1090,8 @@ mod tests {
                 etag: None,
                 last_modified: None,
             },
-        );
+        )
+        .unwrap();
         let attempt = seen
             .begin_capture_attempt(CaptureAttemptStart {
                 kind: CaptureAttemptKind::Page,
@@ -1319,7 +1322,8 @@ mod tests {
                 etag: None,
                 last_modified: None,
             },
-        );
+        )
+        .unwrap();
         let attempt = seen
             .begin_capture_attempt(CaptureAttemptStart {
                 kind: CaptureAttemptKind::Page,
@@ -1598,8 +1602,44 @@ mod tests {
     }
 
     #[test]
+    fn test_verification_options_select_the_backend() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let old = std::env::var_os("SHADOWDRIVER_CHROMIUM_BINARY");
+        unsafe { std::env::remove_var("SHADOWDRIVER_CHROMIUM_BINARY") };
+        let bctl = verification_browser_options(Path::new("/host/profile"));
+        unsafe {
+            match &old {
+                Some(value) => std::env::set_var("SHADOWDRIVER_CHROMIUM_BINARY", value),
+                None => std::env::remove_var("SHADOWDRIVER_CHROMIUM_BINARY"),
+            }
+        }
+        assert_eq!(
+            bctl.backend.backend,
+            Some(shadowdriver::BrowserBackend::Bctl)
+        );
+        assert!(bctl.backend.binary.as_os_str().is_empty());
+        assert!(bctl.backend.profile_dir.as_os_str().is_empty());
+        assert!(!bctl.common.http_only);
+
+        unsafe { std::env::set_var("SHADOWDRIVER_CHROMIUM_BINARY", "/host/chromium") };
+        let native = verification_browser_options(Path::new("/host/profile"));
+        unsafe {
+            match old {
+                Some(value) => std::env::set_var("SHADOWDRIVER_CHROMIUM_BINARY", value),
+                None => std::env::remove_var("SHADOWDRIVER_CHROMIUM_BINARY"),
+            }
+        }
+        assert_eq!(
+            native.backend.backend,
+            Some(shadowdriver::BrowserBackend::Native)
+        );
+        assert_eq!(native.backend.binary, PathBuf::from("/host/chromium"));
+        assert_eq!(native.backend.profile_dir, PathBuf::from("/host/profile"));
+        assert!(native.common.http_only);
+    }
+
+    #[test]
     fn test_verification_browser_options_are_single_worker_and_headless() {
-        static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _lock = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let old = std::env::var_os("SHADOWDRIVER_CHROMIUM_BINARY");
         unsafe { std::env::set_var("SHADOWDRIVER_CHROMIUM_BINARY", "/host/chromium") };
@@ -2040,7 +2080,8 @@ mod tests {
                 etag: None,
                 last_modified: None,
             },
-        );
+        )
+        .unwrap();
         let pages = load_source_pages(&state_path, None).unwrap();
         assert_eq!(pages.len(), 2);
         let failed = &pages[1];

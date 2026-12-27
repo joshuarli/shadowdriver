@@ -160,25 +160,6 @@ impl<'a> CaptureAttemptFinish<'a> {
     }
 }
 
-/// Metadata-only resource observation retained beneath an attempt. Response
-/// bytes continue to be owned by the capture cache and mirror writer; evidence
-/// stores just enough to explain why a resource did or did not materialize.
-pub struct CaptureAttemptResource<'a> {
-    pub resource_url: &'a str,
-    pub canonical_key: &'a str,
-    pub resource_kind: &'a str,
-    pub outcome: &'a str,
-    pub http_status: Option<u16>,
-    pub content_type: &'a str,
-    pub content_length: Option<u64>,
-    pub content_hash: &'a str,
-    pub local_path: &'a str,
-    pub failed: bool,
-    pub failure_reason: &'a str,
-    pub from_cache: bool,
-    pub body_collected: bool,
-}
-
 pub struct ResourceMeta<'a> {
     pub local_path: &'a str,
     pub content_type: &'a str,
@@ -574,43 +555,6 @@ impl Seen {
             rusqlite::params![kind.as_str(), key, attempt_id],
         )
         .map_err(|error| format!("link manifest attempt: {error}"))?;
-        Ok(())
-    }
-
-    pub fn record_attempt_resource(
-        &self,
-        attempt_id: i64,
-        resource: CaptureAttemptResource<'_>,
-    ) -> Result<(), String> {
-        let db = self.db.lock().unwrap();
-        db.execute(
-            "INSERT OR REPLACE INTO capture_attempt_resources(
-                capture_attempt_id,resource_url,canonical_key,resource_kind,outcome,http_status,
-                content_type,content_length,content_hash,local_path,failed,failure_reason,
-                from_cache,body_collected
-             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
-            rusqlite::params![
-                attempt_id,
-                bounded_evidence_text(resource.resource_url, MAX_DISCOVERY_EVIDENCE_BYTES),
-                bounded_evidence_text(resource.canonical_key, MAX_DISCOVERY_EVIDENCE_BYTES),
-                bounded_evidence_text(resource.resource_kind, 128),
-                bounded_evidence_text(resource.outcome, 128),
-                resource.http_status.map(i64::from),
-                bounded_evidence_text(resource.content_type, 256),
-                resource.content_length.map(|value| value as i64),
-                bounded_evidence_text(resource.content_hash, 256),
-                bounded_evidence_text(resource.local_path, MAX_DISCOVERY_EVIDENCE_BYTES),
-                if resource.failed { 1_i64 } else { 0_i64 },
-                bounded_evidence_text(resource.failure_reason, MAX_DISCOVERY_EVIDENCE_BYTES),
-                if resource.from_cache { 1_i64 } else { 0_i64 },
-                if resource.body_collected {
-                    1_i64
-                } else {
-                    0_i64
-                },
-            ],
-        )
-        .map_err(|error| format!("record attempt resource: {error}"))?;
         Ok(())
     }
 
@@ -1099,6 +1043,47 @@ impl Seen {
         entries.into_iter().map(|(_, entry)| entry).collect()
     }
 
+    pub fn restore_page_after_update_scope_rejection(&self, key: &str) -> Result<(), String> {
+        let mut db = self.db.lock().unwrap();
+        let row: Option<(String, String)> = db
+            .query_row(
+                "SELECT p.content_type,COALESCE(m.failure_kind,'') \
+                 FROM pages AS p LEFT JOIN capture_manifest AS m \
+                 ON m.kind='page' AND m.key=p.key WHERE p.key=?1 AND p.status='seen'",
+                [key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .ok();
+        let Some((content_type, failure_kind)) = row else {
+            return Ok(());
+        };
+        let status = if failure_kind == ErrorKind::PageNotFound.as_str() {
+            "not_found"
+        } else if content_type.starts_with("text/html") {
+            "visited"
+        } else {
+            return Ok(());
+        };
+        let tx = db
+            .transaction()
+            .map_err(|error| format!("restore scoped update page {key}: {error}"))?;
+        tx.execute(
+            "UPDATE pages SET status=?2 WHERE key=?1 AND status='seen'",
+            rusqlite::params![key, status],
+        )
+        .map_err(|error| format!("restore scoped update page {key}: {error}"))?;
+        tx.execute(
+            "UPDATE capture_manifest SET status=?2, \
+             updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') \
+             WHERE kind='page' AND key=?1 AND status='seen'",
+            rusqlite::params![key, status],
+        )
+        .map_err(|error| format!("restore scoped update page {key}: {error}"))?;
+        tx.commit()
+            .map_err(|error| format!("restore scoped update page {key}: {error}"))?;
+        Ok(())
+    }
+
     pub fn prepare_asset_update(&self) -> Vec<AssetResumeEntry> {
         let mut db = self.db.lock().unwrap();
         let mut stmt = db
@@ -1271,8 +1256,8 @@ impl Seen {
 
     /// Record the final on-disk representation of an asset while retaining its
     /// source URL, referer, and discovery provenance.
-    pub fn mark_asset_finalized(&self, key: &str, meta: ResourceMeta<'_>) {
-        self.mark_asset_done_meta(key, meta);
+    pub fn mark_asset_finalized(&self, key: &str, meta: ResourceMeta<'_>) -> Result<(), String> {
+        self.mark_asset_done_meta(key, meta)
     }
 
     pub fn set_link_set_hash(&self, key: &str, hash: &str) {
@@ -2407,24 +2392,6 @@ fn create_v2_evidence_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
          );
          CREATE INDEX IF NOT EXISTS capture_attempts_current_idx
              ON capture_attempts(run_id, kind, key, attempt_index);
-         CREATE TABLE IF NOT EXISTS capture_attempt_resources (
-             id INTEGER PRIMARY KEY AUTOINCREMENT,
-             capture_attempt_id INTEGER NOT NULL,
-             resource_url TEXT NOT NULL,
-             canonical_key TEXT NOT NULL DEFAULT '',
-             resource_kind TEXT NOT NULL DEFAULT '',
-             outcome TEXT NOT NULL DEFAULT '',
-             http_status INTEGER,
-             content_type TEXT NOT NULL DEFAULT '',
-             content_length INTEGER,
-             content_hash TEXT NOT NULL DEFAULT '',
-             local_path TEXT NOT NULL DEFAULT '',
-             failed INTEGER NOT NULL DEFAULT 0,
-             failure_reason TEXT NOT NULL DEFAULT '',
-             from_cache INTEGER NOT NULL DEFAULT 0,
-             body_collected INTEGER NOT NULL DEFAULT 0,
-             UNIQUE(capture_attempt_id, resource_url, resource_kind)
-         );
          CREATE TABLE IF NOT EXISTS discovery_events (
              run_id INTEGER NOT NULL,
              kind TEXT NOT NULL CHECK (kind IN ('page','asset')),
@@ -2498,160 +2465,6 @@ fn create_v2_evidence_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
          CREATE INDEX IF NOT EXISTS body_omissions_asset_idx
              ON body_omissions(asset_key);",
     )
-}
-
-fn migrate_v1_to_v3(conn: &Connection) -> Result<(), rusqlite::Error> {
-    conn.execute_batch(
-        "BEGIN IMMEDIATE;
-         ALTER TABLE crawl_runs ADD COLUMN package_version TEXT NOT NULL DEFAULT '';
-         ALTER TABLE crawl_runs ADD COLUMN config_hash TEXT NOT NULL DEFAULT '';
-         ALTER TABLE crawl_runs ADD COLUMN config_snapshot TEXT NOT NULL DEFAULT '';
-         ALTER TABLE crawl_runs ADD COLUMN seed_origin TEXT NOT NULL DEFAULT '';
-         ALTER TABLE capture_manifest ADD COLUMN latest_attempt_id INTEGER;",
-    )?;
-    create_v2_evidence_schema(conn)?;
-    conn.execute_batch("PRAGMA user_version = 3; COMMIT;")
-}
-
-/// Version 2 was introduced during the evidence work. Its browser-extension
-/// table lacked a content identity and its resource rows did not yet explain
-/// cache/body collection. This is intentionally a small additive migration.
-fn migrate_v2_to_v3(conn: &Connection) -> Result<(), rusqlite::Error> {
-    conn.execute_batch(
-        "BEGIN IMMEDIATE;
-         ALTER TABLE browser_extensions ADD COLUMN extension_key TEXT NOT NULL DEFAULT '';
-         ALTER TABLE browser_extensions ADD COLUMN manifest_version INTEGER NOT NULL DEFAULT 0;
-         ALTER TABLE browser_extensions ADD COLUMN content_hash TEXT NOT NULL DEFAULT '';
-         ALTER TABLE capture_attempt_resources ADD COLUMN failed INTEGER NOT NULL DEFAULT 0;
-         ALTER TABLE capture_attempt_resources ADD COLUMN failure_reason TEXT NOT NULL DEFAULT '';
-         ALTER TABLE capture_attempt_resources ADD COLUMN from_cache INTEGER NOT NULL DEFAULT 0;
-         ALTER TABLE capture_attempt_resources ADD COLUMN body_collected INTEGER NOT NULL DEFAULT 0;
-         CREATE TABLE IF NOT EXISTS browser_observed_extension_ids (
-             browser_session_id INTEGER NOT NULL,
-             extension_id TEXT NOT NULL,
-             UNIQUE(browser_session_id, extension_id)
-         );
-         UPDATE browser_extensions
-             SET extension_key=CASE WHEN extension_id != '' THEN extension_id ELSE printf('legacy-%d', id) END
-             WHERE extension_key='';
-         CREATE UNIQUE INDEX IF NOT EXISTS browser_extensions_session_key_idx
-             ON browser_extensions(browser_session_id, extension_key);
-         PRAGMA user_version = 3;
-         COMMIT;",
-    )
-}
-
-/// Replay verification has its own Chromium process. Preserve historical
-/// browser-session IDs while allowing that immutable snapshot to be owned by
-/// a verification run instead of a crawl run.
-fn migrate_v3_to_v4(conn: &Connection) -> Result<(), rusqlite::Error> {
-    conn.execute_batch(
-        "BEGIN IMMEDIATE;
-         ALTER TABLE browser_sessions RENAME TO browser_sessions_v3;
-         CREATE TABLE browser_sessions (
-             id INTEGER PRIMARY KEY AUTOINCREMENT,
-             run_id INTEGER,
-             verification_run_id INTEGER,
-             generation INTEGER NOT NULL,
-             product TEXT NOT NULL DEFAULT '',
-             revision TEXT NOT NULL DEFAULT '',
-             protocol_version TEXT NOT NULL DEFAULT '',
-             user_agent TEXT NOT NULL DEFAULT '',
-             js_version TEXT NOT NULL DEFAULT '',
-             headless INTEGER NOT NULL DEFAULT 0,
-             viewport_width INTEGER NOT NULL DEFAULT 0,
-             viewport_height INTEGER NOT NULL DEFAULT 0,
-             locale TEXT NOT NULL DEFAULT '',
-             timezone TEXT NOT NULL DEFAULT '',
-             launch_policy_hash TEXT NOT NULL DEFAULT '',
-             capture_build_hash TEXT NOT NULL DEFAULT '',
-             created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-             CHECK ((run_id IS NOT NULL AND verification_run_id IS NULL)
-                    OR (run_id IS NULL AND verification_run_id IS NOT NULL)),
-             UNIQUE(run_id, generation),
-             UNIQUE(verification_run_id, generation)
-         );
-         INSERT INTO browser_sessions(
-             id,run_id,generation,product,revision,protocol_version,user_agent,js_version,
-             headless,viewport_width,viewport_height,locale,timezone,launch_policy_hash,
-             capture_build_hash,created_at
-         ) SELECT
-             id,run_id,generation,product,revision,protocol_version,user_agent,js_version,
-             headless,viewport_width,viewport_height,locale,timezone,launch_policy_hash,
-             capture_build_hash,created_at
-           FROM browser_sessions_v3;
-         DROP TABLE browser_sessions_v3;
-         PRAGMA user_version = 4;
-         COMMIT;",
-    )
-}
-
-/// A rendered page is produced by both shadowdriver's execution policy and
-/// grab's resolved policy plane. Persist their identities independently so an
-/// explanation never has to infer the latter from historical CLI flags.
-fn migrate_v4_to_v5(conn: &Connection) -> Result<(), rusqlite::Error> {
-    conn.execute_batch("BEGIN IMMEDIATE;")?;
-    // v1/v2 upgrades create the current evidence table before reaching this
-    // step, whereas a true v4 database needs both additions. SQLite has no
-    // ADD COLUMN IF NOT EXISTS, so intentionally ignore only its duplicate
-    // column result while retaining the transaction boundary.
-    let _ = conn.execute(
-        "ALTER TABLE capture_attempts ADD COLUMN site_policy_hash TEXT NOT NULL DEFAULT ''",
-        [],
-    );
-    let _ = conn.execute(
-        "ALTER TABLE capture_attempts ADD COLUMN policy_contributors_json TEXT NOT NULL DEFAULT ''",
-        [],
-    );
-    conn.execute_batch("PRAGMA user_version = 5; COMMIT;")
-}
-
-fn migrate_v5_to_v6(conn: &Connection) -> Result<(), rusqlite::Error> {
-    conn.execute_batch(
-        "BEGIN IMMEDIATE;
-         CREATE TABLE IF NOT EXISTS platform_detections (
-             run_id INTEGER NOT NULL,
-             page_key TEXT NOT NULL,
-             host TEXT NOT NULL DEFAULT '',
-             platform TEXT NOT NULL,
-             detector_id TEXT NOT NULL,
-             evidence TEXT NOT NULL DEFAULT '',
-             seed_recaptured INTEGER NOT NULL DEFAULT 0,
-             detected_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-             PRIMARY KEY(run_id,page_key,platform,detector_id)
-         );
-         CREATE INDEX IF NOT EXISTS platform_detections_run_idx
-             ON platform_detections(run_id,host);
-         PRAGMA user_version = 6;
-         COMMIT;",
-    )
-}
-
-fn migrate_v6_to_v7(conn: &Connection) -> Result<(), rusqlite::Error> {
-    conn.execute_batch("BEGIN IMMEDIATE;")?;
-    // Same idempotence rationale as v4→v5: older multi-step upgrades may
-    // already have created the current `capture_attempts` definition.
-    let _ = conn.execute(
-        "ALTER TABLE capture_attempts ADD COLUMN classifier_id TEXT NOT NULL DEFAULT ''",
-        [],
-    );
-    let _ = conn.execute(
-        "ALTER TABLE capture_attempts ADD COLUMN classification_decision TEXT NOT NULL DEFAULT ''",
-        [],
-    );
-    conn.execute_batch("PRAGMA user_version = 7; COMMIT;")
-}
-
-fn migrate_v7_to_v8(conn: &Connection) -> Result<(), rusqlite::Error> {
-    conn.execute_batch("BEGIN IMMEDIATE;")?;
-    // Fresh-schema initialization can run while stepping through legacy
-    // upgrades, so this additive column may already exist by the time the
-    // version reaches seven. SQLite lacks ADD COLUMN IF NOT EXISTS.
-    let _ = conn.execute(
-        "ALTER TABLE crawl_runs ADD COLUMN termination_reason TEXT NOT NULL DEFAULT ''",
-        [],
-    );
-    conn.execute_batch("PRAGMA user_version = 8; COMMIT;")
 }
 
 struct PageContext {
@@ -2941,7 +2754,7 @@ mod tests {
     fn test_mark_visited() {
         let f = Seen::new(0);
         f.offer("a");
-        f.mark_visited("a");
+        f.mark_visited("a").unwrap();
         assert!(f.is_visited("a"));
         assert_eq!(f.visited_count(), 1);
     }
@@ -2961,7 +2774,7 @@ mod tests {
         f.mark_failed("a", "https://ex.com/a");
         assert_eq!(f.failed_entries().len(), 1);
         f.offer("a");
-        f.mark_visited("a");
+        f.mark_visited("a").unwrap();
         assert_eq!(f.failed_entries().len(), 0);
     }
 
@@ -2989,7 +2802,7 @@ mod tests {
     fn test_done_asset_is_not_offered_again() {
         let f = Seen::new(0);
         assert!(f.offer_asset("https://ex.com/a.png", "https://ex.com/"));
-        f.mark_asset_done("https://ex.com/a.png");
+        f.mark_asset_done("https://ex.com/a.png").unwrap();
         assert!(!f.offer_asset("https://ex.com/a.png", "https://ex.com/again"));
     }
 
@@ -3001,14 +2814,14 @@ mod tests {
         let f = Seen::new(0);
         f.open(&p).unwrap();
         f.offer("k1");
-        f.mark_visited("k1");
+        f.mark_visited("k1").unwrap();
         f.offer("k2");
         f.mark_failed("k2", "https://ex.com/fail");
         f.offer("k3");
         f.mark_not_found("k4", "https://ex.com/nf");
         f.offer_asset("https://ex.com/a.png", "https://ex.com/");
         f.offer_asset("https://ex.com/b.png", "https://ex.com/");
-        f.mark_asset_done("https://ex.com/b.png");
+        f.mark_asset_done("https://ex.com/b.png").unwrap();
         f.offer_asset("https://ex.com/c.png", "https://ex.com/");
         f.mark_asset_failed("https://ex.com/c.png", "https://ex.com/");
 
@@ -3067,7 +2880,7 @@ mod tests {
     fn test_visited_count_only_counts_visited() {
         let f = Seen::new(0);
         f.offer("a");
-        f.mark_visited("a");
+        f.mark_visited("a").unwrap();
         f.mark_failed("b", "https://ex.com/b");
         f.mark_not_found("c", "https://ex.com/c");
         f.offer("d"); // offered but not yet visited
@@ -3078,7 +2891,7 @@ mod tests {
     fn test_visited_blocks_reoffer() {
         let f = Seen::new(0);
         f.offer("a");
-        f.mark_visited("a");
+        f.mark_visited("a").unwrap();
         assert!(f.is_visited("a"));
         assert!(!f.offer("a"));
     }
@@ -3091,7 +2904,7 @@ mod tests {
         let f = Seen::new(0);
         f.open(&p).unwrap();
         f.offer_asset("https://ex.com/a.css", "https://ex.com/");
-        f.mark_asset_done("https://ex.com/a.css");
+        f.mark_asset_done("https://ex.com/a.css").unwrap();
         f.offer_asset("https://ex.com/b.js", "https://ex.com/");
         f.mark_asset_failed("https://ex.com/b.js", "https://ex.com/");
         f.save(&p).unwrap();
@@ -3128,7 +2941,8 @@ mod tests {
                 etag: None,
                 last_modified: None,
             },
-        );
+        )
+        .unwrap();
         f.mark_asset_finalized(
             key,
             ResourceMeta {
@@ -3139,7 +2953,8 @@ mod tests {
                 etag: None,
                 last_modified: None,
             },
-        );
+        )
+        .unwrap();
         assert_eq!(
             f.asset_local_path(key).as_deref(),
             Some("_grab/ex.com/photo.webp")
@@ -3186,7 +3001,8 @@ mod tests {
                 etag: Some("\"abc\""),
                 last_modified: Some("Sun, 21 Jun 2026 00:00:00 GMT"),
             },
-        );
+        )
+        .unwrap();
         f.record_readiness(
             "https://ex.com/page",
             &shadowdriver::ReadinessSnapshot {
@@ -3216,7 +3032,8 @@ mod tests {
                 etag: None,
                 last_modified: None,
             },
-        );
+        )
+        .unwrap();
         f.save(&p).unwrap();
 
         let conn = Connection::open(&p).unwrap();
@@ -3327,7 +3144,8 @@ mod tests {
                 etag: None,
                 last_modified: None,
             },
-        );
+        )
+        .unwrap();
         f.set_link_set_hash("https://ex.com/", "links");
         f.offer_page(
             "https://ex.com/file.pdf",
@@ -3347,7 +3165,8 @@ mod tests {
                 etag: None,
                 last_modified: None,
             },
-        );
+        )
+        .unwrap();
 
         let entries = f.prepare_update();
         assert_eq!(entries.len(), 1);
@@ -3405,7 +3224,7 @@ mod tests {
         for i in 0..KEYS / 2 {
             let key = format!("https://example.com/page{i}");
             assert!(seen.offer(&key));
-            seen.mark_visited(&key);
+            seen.mark_visited(&key).unwrap();
         }
 
         // Concurrently: one thread tries to re-offer the visited keys,
@@ -3428,7 +3247,7 @@ mod tests {
             for i in KEYS / 2..KEYS {
                 let key = format!("https://example.com/page{i}");
                 seen_b.offer(&key);
-                seen_b.mark_visited(&key);
+                seen_b.mark_visited(&key).unwrap();
             }
         });
 
@@ -3516,7 +3335,6 @@ mod tests {
             "browser_observed_extension_ids",
             "browser_capture_components",
             "capture_attempts",
-            "capture_attempt_resources",
             "discovery_events",
             "platform_detections",
             "verification_runs",
@@ -3546,7 +3364,6 @@ mod tests {
             ("capture_attempts", "classifier_id"),
             ("capture_attempts", "classification_decision"),
             ("browser_extensions", "content_hash"),
-            ("capture_attempt_resources", "body_collected"),
             ("discovery_events", "occurrences"),
             ("platform_detections", "seed_recaptured"),
             ("verification_pages", "failure_reason"),
@@ -3759,25 +3576,6 @@ mod tests {
                 policy_contributors_json: "[]",
             })
             .unwrap();
-        seen.record_attempt_resource(
-            second,
-            CaptureAttemptResource {
-                resource_url: "https://example.test/app.css",
-                canonical_key: "https://example.test/app.css",
-                resource_kind: "stylesheet",
-                outcome: "success",
-                http_status: Some(200),
-                content_type: "text/css",
-                content_length: Some(4),
-                content_hash: "csshash",
-                local_path: "app.css",
-                failed: false,
-                failure_reason: "",
-                from_cache: false,
-                body_collected: true,
-            },
-        )
-        .unwrap();
         seen.finish_capture_attempt(
             second,
             CaptureAttemptFinish::success(key, "text/html", Some(99), "pagehash"),
@@ -3801,7 +3599,8 @@ mod tests {
                 etag: None,
                 last_modified: None,
             },
-        );
+        )
+        .unwrap();
         seen.set_manifest_latest_attempt(CaptureAttemptKind::Page, key, second)
             .unwrap();
 
@@ -3820,13 +3619,6 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        let resource: (i64, i64) = db
-            .query_row(
-                "SELECT body_collected,failed FROM capture_attempt_resources WHERE capture_attempt_id=?1",
-                [second],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .unwrap();
         assert_eq!(
             attempts,
             vec![
@@ -3835,7 +3627,6 @@ mod tests {
             ]
         );
         assert_eq!(latest, second);
-        assert_eq!(resource, (1, 0));
     }
 
     #[test]
@@ -3965,7 +3756,7 @@ mod tests {
 
         let f = Seen::new(0);
         f.offer(&crawled_key);
-        f.mark_visited(&crawled_key);
+        f.mark_visited(&crawled_key).unwrap();
 
         // The sitemap URL (normalized) must be recognised as already visited.
         assert!(

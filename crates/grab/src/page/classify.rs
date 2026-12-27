@@ -61,18 +61,21 @@ impl RetryReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChallengeKind {
     Waf,
+    Cloudfront,
 }
 
 impl ChallengeKind {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Waf => "waf_challenge",
+            Self::Cloudfront => "cloudfront_blocked",
         }
     }
 
     pub(crate) const fn classifier_id(self) -> &'static str {
         match self {
             Self::Waf => "generic.waf_challenge",
+            Self::Cloudfront => "generic.cloudfront_blocked",
         }
     }
 }
@@ -85,6 +88,11 @@ pub fn classify_rendered_html(html: &str, minimum_bytes: usize) -> PageDispositi
     if looks_like_rate_limit_page(html) {
         return PageDisposition::Retry {
             reason: RetryReason::RateLimited,
+        };
+    }
+    if looks_like_cloudfront_block_page(html) {
+        return PageDisposition::Blocked {
+            challenge: ChallengeKind::Cloudfront,
         };
     }
     if html.len() < minimum_bytes {
@@ -236,6 +244,12 @@ mod tests {
     fn test_cloudfront_access_denial_is_blocked_before_the_size_guard() {
         assert!(looks_like_cloudfront_block_page(CLOUDFRONT_BLOCK_BODY));
         assert_eq!(
+            classify_rendered_html(CLOUDFRONT_BLOCK_BODY, 4096),
+            PageDisposition::Blocked {
+                challenge: ChallengeKind::Cloudfront
+            }
+        );
+        assert_eq!(
             classify_rendered_html(ORDINARY_BODY, 1),
             PageDisposition::Accept
         );
@@ -300,6 +314,9 @@ mod tests {
             "generic.waf_challenge"
         );
         assert_eq!(classify_rendered_html(WAF_BODY, 1).decision(), "blocked");
+        let cloudfront = classify_rendered_html(CLOUDFRONT_BLOCK_BODY, 1);
+        assert_eq!(cloudfront.classifier_id(), "generic.cloudfront_blocked");
+        assert_eq!(cloudfront.decision(), "blocked");
         assert_eq!(
             classify_rendered_html(NOT_FOUND_BODY, 1).classifier_id(),
             "generic.soft_not_found"
@@ -312,6 +329,7 @@ mod tests {
         assert_eq!(RetryReason::TooSmall.as_str(), "page_too_small");
         assert_eq!(RetryReason::BrowserErrorPage.as_str(), "browser_error_page");
         assert_eq!(ChallengeKind::Waf.as_str(), "waf_challenge");
+        assert_eq!(ChallengeKind::Cloudfront.as_str(), "cloudfront_blocked");
     }
 
     #[test]

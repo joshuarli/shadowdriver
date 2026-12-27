@@ -750,6 +750,7 @@ async fn async_main() {
         }
     };
 
+    runtime::raise_open_file_limit();
     let plan = match coordinator::BatchPlan::build(seeds, cfg) {
         Ok(plan) => plan,
         Err(error) => {

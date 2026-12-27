@@ -5,11 +5,10 @@
 //! convert useful images, update exact local references, and audit the result.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 
 use lol_html::html_content::Element;
 use lol_html::{RewriteStrSettings, element, rewrite_str};
@@ -176,7 +175,7 @@ pub fn run(root: &Path, seen: &Seen) -> Result<FinalizationSummary, String> {
                 etag: None,
                 last_modified: None,
             },
-        );
+        )?;
         summary.images_converted += 1;
         summary.bytes_after += size;
         if conversion.was_encoded {
@@ -589,6 +588,7 @@ fn json_escape(value: &str) -> String {
 mod tests {
     use super::*;
     use crate::seen::ResourceMeta;
+    use std::sync::atomic::Ordering;
 
     fn temporary_root(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
@@ -639,7 +639,8 @@ mod tests {
                 etag: None,
                 last_modified: None,
             },
-        );
+        )
+        .unwrap();
         seen.offer_asset_url(
             "https://cdn.test/style.css",
             "https://cdn.test/style.css",
@@ -656,7 +657,8 @@ mod tests {
                 etag: None,
                 last_modified: None,
             },
-        );
+        )
+        .unwrap();
         let key = format!("https://cdn.test/{name}");
         seen.offer_asset_url(&key, &key, "", "html");
         seen.mark_asset_done_meta(
@@ -669,7 +671,8 @@ mod tests {
                 etag: None,
                 last_modified: None,
             },
-        );
+        )
+        .unwrap();
         seen
     }
 
@@ -1374,7 +1377,8 @@ mod tests {
                 etag: None,
                 last_modified: None,
             },
-        );
+        )
+        .unwrap();
         for path in [
             root.join("index.html"),
             root.join("_grab/cdn.test/style.css"),

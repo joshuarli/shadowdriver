@@ -308,14 +308,6 @@ fn chromium_local_capture_attempt_evidence_is_append_only_and_generation_linked(
         )
         .expect("count asset attempts");
     assert!(asset_attempts >= 1);
-    let network_resources: i64 = state
-        .query_row(
-            "SELECT COUNT(*) FROM capture_attempt_resources",
-            [],
-            |row| row.get(0),
-        )
-        .expect("count network evidence");
-    assert!(network_resources >= 1);
     server.stop();
 }
 
@@ -555,19 +547,6 @@ fn chromium_local_rendered_html_excludes_javascript() {
     assert!(
         browser_session_id.is_some(),
         "browser generation was not recorded"
-    );
-    let network_resources: i64 = state
-        .query_row(
-            "SELECT COUNT(*) FROM capture_attempt_resources WHERE capture_attempt_id=(
-                SELECT id FROM capture_attempts WHERE kind='page' ORDER BY id DESC LIMIT 1
-             )",
-            [],
-            |row| row.get(0),
-        )
-        .expect("count page network observations");
-    assert!(
-        network_resources > 0,
-        "no browser network evidence was persisted"
     );
     let successful_asset_attempts: i64 = state
         .query_row(
