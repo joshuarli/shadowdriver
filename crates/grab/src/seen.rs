@@ -822,7 +822,7 @@ impl Seen {
                 run_id,kind,raw_url,canonical_key,source_url,discovery_source,accepted,reason
              ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
              ON CONFLICT(
-                run_id,kind,raw_url,canonical_key,source_url,discovery_source,accepted,reason,policy_id
+                run_id,kind,canonical_key,accepted,reason,policy_id
              ) DO UPDATE SET occurrences=occurrences+1,
                            last_seen_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
             rusqlite::params![
@@ -1083,12 +1083,12 @@ impl Seen {
         };
         for (key, _) in &entries {
             tx.execute(
-                "UPDATE pages SET status='seen', discovery_source='update' WHERE key=?1",
+                "UPDATE pages SET status='seen' WHERE key=?1",
                 [key],
             )
             .ok();
             tx.execute(
-                "UPDATE capture_manifest SET status='seen', discovery_source='update', \
+                "UPDATE capture_manifest SET status='seen', \
                  updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') \
                  WHERE kind='page' AND key=?1",
                 [key],
@@ -2438,8 +2438,10 @@ fn create_v2_evidence_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
              occurrences INTEGER NOT NULL DEFAULT 1,
              first_seen_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
              last_seen_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-             PRIMARY KEY(run_id, kind, raw_url, canonical_key, source_url, discovery_source, accepted, reason, policy_id)
+             PRIMARY KEY(run_id, kind, canonical_key, accepted, reason, policy_id)
          );
+         CREATE INDEX IF NOT EXISTS discovery_events_key_idx
+             ON discovery_events(canonical_key);
          CREATE TABLE IF NOT EXISTS platform_detections (
              run_id INTEGER NOT NULL,
              page_key TEXT NOT NULL,
@@ -2976,7 +2978,10 @@ mod tests {
         let f = Seen::new(0);
         f.offer("a");
         f.mark_failed("a", "https://ex.com/a");
-        let _ = f.failed_entries();
+        assert_eq!(
+            f.failed_entries(),
+            vec![("a".to_string(), "https://ex.com/a".to_string())]
+        );
         assert!(f.offer("a"));
     }
 
@@ -3516,6 +3521,8 @@ mod tests {
             "platform_detections",
             "verification_runs",
             "verification_pages",
+            "body_capture_pages",
+            "body_omissions",
         ] {
             let exists: bool = conn
                 .query_row(
@@ -3624,6 +3631,9 @@ mod tests {
         assert!(tables > 0);
         assert!(!f.is_visited("k1"));
         assert!(f.open(&p).is_ok());
+        let resumed = Seen::new(0);
+        resumed.open(&p).unwrap();
+        assert!(!resumed.is_visited("k1"));
 
         let _ = std::fs::remove_file(&p);
         let _ = std::fs::remove_file(p.with_extension("db-wal"));
@@ -4022,5 +4032,1553 @@ mod tests {
         let _ = std::fs::remove_file(&p);
         let _ = std::fs::remove_file(p.with_extension("db-wal"));
         let _ = std::fs::remove_file(p.with_extension("db-shm"));
+    }
+
+    fn browser_provenance(generation: u64) -> shadowdriver::BrowserSessionProvenance {
+        shadowdriver::BrowserSessionProvenance {
+            native_compatibility: shadowdriver::NativeCompatibilityMode::Disabled,
+            instrumentation: shadowdriver::BrowserInstrumentation::InstrumentedCapture,
+            launch_policy_verified: true,
+            generation,
+            product: "Chrome/152.0.0.0".to_owned(),
+            revision: "r123".to_owned(),
+            protocol_version: "1.3".to_owned(),
+            user_agent: "test-agent".to_owned(),
+            js_version: "12.3".to_owned(),
+            headless: true,
+            identity_mode: shadowdriver::BrowserIdentityMode::Emulated,
+            viewport_width: 1280,
+            viewport_height: 720,
+            locale: Some("en-US".to_owned()),
+            timezone: Some("America/Los_Angeles".to_owned()),
+            launch_policy_hash: "launch".to_owned(),
+            capture_build_hash: "capture".to_owned(),
+            extensions: vec![shadowdriver::ExtensionProvenance {
+                manifest_version: 3,
+                name: "Fixture extension".to_owned(),
+                version: "1.0.0".to_owned(),
+                content_hash: "extension-content".to_owned(),
+            }],
+            capture_components: vec![shadowdriver::CaptureComponentProvenance {
+                name: "fixture-component".to_owned(),
+                content_hash: "component-content".to_owned(),
+            }],
+            observed_extension_ids: vec!["abcdef".to_owned()],
+        }
+    }
+
+    fn attempt_start<'a>(
+        kind: CaptureAttemptKind,
+        key: &'a str,
+        url: &'a str,
+    ) -> CaptureAttemptStart<'a> {
+        CaptureAttemptStart {
+            kind,
+            key,
+            url,
+            browser_session_id: None,
+            capture_policy_hash: "policy-a",
+            site_policy_hash: "site-a",
+            policy_contributors_json: "[]",
+        }
+    }
+
+    fn fresh_db_path(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "grab-seen-{name}-{}-{}",
+            std::process::id(),
+            fastrand::u64(..)
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        path.join("state.db")
+    }
+
+    fn remove_db(path: &Path) {
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(path.with_file_name("state.db-wal"));
+        let _ = std::fs::remove_file(path.with_file_name("state.db-shm"));
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
+    }
+
+    fn scalar_i64(seen: &Seen, sql: &str) -> i64 {
+        let db = seen.db.lock().unwrap();
+        db.query_row(sql, [], |row| row.get(0)).unwrap()
+    }
+
+    #[test]
+    fn test_schema_matches_the_ddl() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let mut created = std::collections::BTreeMap::new();
+        let mut stmt = conn
+            .prepare("SELECT name, sql FROM sqlite_master")
+            .unwrap();
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                ))
+            })
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect::<Vec<_>>();
+        for (name, sql) in rows {
+            created.insert(
+                name,
+                sql.unwrap_or_default()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            );
+        }
+        assert!(created["pages"].contains("CREATE TABLE pages"));
+        assert!(created["pages"].contains(
+            "CHECK (status IN ('seen','visited','failed','not_found','skipped','retry'))"
+        ));
+        assert!(created["assets"].contains("CHECK (status IN ('seen','done','failed','retry'))"));
+        assert!(created["capture_manifest"].contains("PRIMARY KEY(kind, key)"));
+        assert!(
+            created["browser_sessions"]
+                .contains("CHECK ((run_id IS NOT NULL AND verification_run_id IS NULL)")
+        );
+        assert!(created["browser_sessions"].contains("UNIQUE(run_id, generation)"));
+        assert!(
+            created["browser_sessions"]
+                .contains("UNIQUE(verification_run_id, generation)")
+        );
+        assert!(created["capture_attempts"].contains("CHECK (kind IN ('page','asset'))"));
+        assert!(
+            created["capture_attempts"]
+                .contains("UNIQUE(run_id, kind, key, attempt_index)")
+        );
+        assert!(created["discovery_events"].contains(
+            "PRIMARY KEY(run_id, kind, canonical_key, accepted, reason, policy_id)"
+        ));
+        assert!(created.contains_key("discovery_events_key_idx"));
+        assert!(
+            created["platform_detections"]
+                .contains("PRIMARY KEY(run_id,page_key,platform,detector_id)")
+        );
+        assert!(
+            created["verification_pages"]
+                .contains("UNIQUE(verification_run_id, page_key)")
+        );
+        assert_eq!(
+            created["capture_manifest_status_idx"],
+            "CREATE INDEX capture_manifest_status_idx ON capture_manifest(status, kind)"
+        );
+        init_schema(&conn).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn test_pragmas_are_durable() {
+        let path = fresh_db_path("pragmas");
+        let seen = Seen::new(0);
+        seen.open(&path).unwrap();
+        let db = seen.db.lock().unwrap();
+        let journal_mode: String = db
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        let synchronous: i64 = db
+            .query_row("PRAGMA synchronous", [], |row| row.get(0))
+            .unwrap();
+        let busy_timeout: i64 = db
+            .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+            .unwrap();
+        let foreign_keys: i64 = db
+            .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal_mode, "wal");
+        assert_eq!(synchronous, 1);
+        assert_eq!(busy_timeout, 5000);
+        assert_eq!(foreign_keys, 0);
+        drop(db);
+        remove_db(&path);
+    }
+
+    #[test]
+    fn test_bounded_evidence_text_truncates_on_a_character_boundary() {
+        assert_eq!(bounded_evidence_text("short", 32), "short");
+        assert_eq!(bounded_evidence_text("exactly-ten", 11), "exactly-ten");
+        assert_eq!(
+            bounded_evidence_text("abcdefghij", 4),
+            "abcd…[truncated]"
+        );
+        assert_eq!(bounded_evidence_text("✓✓", 2), "…[truncated]");
+        assert_eq!(bounded_evidence_text("a✓", 2), "a…[truncated]");
+    }
+
+    #[test]
+    fn test_attempt_evidence_is_bounded() {
+        let seen = Seen::new(0);
+        seen.begin_run("crawl").unwrap();
+        let policy = "p".repeat(400);
+        let attempt = seen
+            .begin_capture_attempt(CaptureAttemptStart {
+                kind: CaptureAttemptKind::Asset,
+                key: "asset-key",
+                url: "https://example.com/a.png",
+                browser_session_id: None,
+                capture_policy_hash: &policy,
+                site_policy_hash: "s",
+                policy_contributors_json: "j",
+            })
+            .unwrap();
+        let stored: String = seen
+            .db
+            .lock()
+            .unwrap()
+            .query_row("SELECT capture_policy_hash FROM capture_attempts", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(stored, format!("{}…[truncated]", "p".repeat(256)));
+        seen.finish_capture_attempt(
+            attempt,
+            CaptureAttemptFinish {
+                outcome: CaptureAttemptOutcome::Failed,
+                final_url: "https://example.com/a.png",
+                http_status: Some(500),
+                content_type: "image/png",
+                content_length: None,
+                content_hash: "",
+                failure_kind: crate::errors::ErrorKind::AssetHttp.as_str(),
+                failure_reason: "boom",
+                readiness_termination: "",
+                readiness_json: "",
+                stage_timings_json: "",
+                hook_results_json: "",
+                fingerprint_json: "",
+                network_observations_truncated: true,
+                classifier_id: "",
+                classification_decision: "",
+            },
+        )
+        .unwrap();
+        let row: (String, Option<i64>, Option<i64>, String, i64) = seen
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT outcome, http_status, content_length, failure_kind, network_observations_truncated FROM capture_attempts WHERE id=?1",
+                [attempt],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (
+                "failed".to_string(),
+                Some(500),
+                None,
+                "asset-http".to_string(),
+                1
+            )
+        );
+    }
+
+    #[test]
+    fn test_attempt_state_updates_require_an_open_row() {
+        let seen = Seen::new(0);
+        seen.begin_run("crawl").unwrap();
+        let attempt = seen
+            .begin_capture_attempt(attempt_start(
+                CaptureAttemptKind::Page,
+                "p",
+                "https://example.com/",
+            ))
+            .unwrap();
+        seen.set_capture_attempt_browser_session(attempt, 7).unwrap();
+        seen.set_capture_attempt_policy_hash(attempt, "resolved")
+            .unwrap();
+        let row: (Option<i64>, String) = seen
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT browser_session_id, capture_policy_hash FROM capture_attempts",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (Some(7), "resolved".to_string()));
+        seen.finish_capture_attempt(
+            attempt,
+            CaptureAttemptFinish::success("", "text/html", None, ""),
+        )
+        .unwrap();
+        assert!(
+            seen.set_capture_attempt_browser_session(attempt, 8)
+                .is_err()
+        );
+        assert!(
+            seen.set_capture_attempt_policy_hash(attempt, "late")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn test_evidence_requires_an_active_run() {
+        let seen = Seen::new(0);
+        assert!(seen.record_browser_session(&browser_provenance(1)).is_err());
+        assert!(
+            seen.begin_capture_attempt(attempt_start(
+                CaptureAttemptKind::Page,
+                "p",
+                "https://example.com/",
+            ))
+            .is_err()
+        );
+        seen.record_discovery("page", "k", "u", None, "link", "", true, "accepted");
+        seen.record_platform_detection("k", "host", "platform", "detector", "evidence", false);
+        assert_eq!(scalar_i64(&seen, "SELECT COUNT(*) FROM discovery_events"), 0);
+        assert_eq!(
+            scalar_i64(&seen, "SELECT COUNT(*) FROM platform_detections"),
+            0
+        );
+    }
+
+    #[test]
+    fn test_begin_run_closes_an_abandoned_run() {
+        let seen = Seen::new(0);
+        seen.begin_run("crawl").unwrap();
+        seen.begin_run_with_provenance(
+            "update",
+            &CrawlRunProvenance {
+                package_version: "2.0.0".to_string(),
+                ..CrawlRunProvenance::empty()
+            },
+        )
+        .unwrap();
+        let rows: Vec<(String, String, String)> = seen
+            .db
+            .lock()
+            .unwrap()
+            .prepare("SELECT status, termination_reason, mode FROM crawl_runs ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (
+                    "interrupted".to_string(),
+                    "abandoned".to_string(),
+                    "crawl".to_string()
+                ),
+                (
+                    "running".to_string(),
+                    String::new(),
+                    "update".to_string()
+                ),
+            ]
+        );
+        assert_eq!(
+            scalar_i64(
+                &seen,
+                "SELECT COUNT(*) FROM crawl_runs WHERE status='running'"
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn test_finish_and_interrupt_are_noops_without_a_run() {
+        let seen = Seen::new(0);
+        seen.finish_run(&Progress {
+            pages: 1,
+            ..Progress::default()
+        })
+        .unwrap();
+        seen.interrupt_run(
+            &Progress {
+                pages: 1,
+                ..Progress::default()
+            },
+            "signal",
+        )
+        .unwrap();
+        assert_eq!(seen.interrupt_open_capture_attempts("signal").unwrap(), 0);
+        assert_eq!(scalar_i64(&seen, "SELECT COUNT(*) FROM crawl_runs"), 0);
+    }
+
+    #[test]
+    fn test_max_attempts_exhaustion_deletes_failed_rows() {
+        let seen = Seen::new(3);
+        seen.offer("a");
+        seen.mark_failed("a", "https://example.com/a");
+        assert_eq!(
+            seen.failed_entries(),
+            vec![(
+                "a".to_string(),
+                "https://example.com/a".to_string()
+            )]
+        );
+        assert!(seen.offer_page("a", "https://example.com/a", 0, "", ""));
+        seen.mark_failed("a", "https://example.com/a");
+        assert!(seen.failed_entries().is_empty());
+        assert_eq!(scalar_i64(&seen, "SELECT COUNT(*) FROM pages"), 0);
+        assert!(seen.offer_page("a", "https://example.com/a", 0, "", ""));
+        let attempts: i64 = seen
+            .db
+            .lock()
+            .unwrap()
+            .query_row("SELECT attempts FROM pages WHERE key='a'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(attempts, 0);
+
+        seen.offer_asset("asset", "");
+        seen.mark_asset_failed("asset", "");
+        assert_eq!(
+            seen.asset_failed_entries(),
+            vec![("asset".to_string(), String::new())]
+        );
+        assert!(seen.offer_asset("asset", ""));
+        seen.mark_asset_failed("asset", "");
+        assert!(seen.asset_failed_entries().is_empty());
+        assert_eq!(scalar_i64(&seen, "SELECT COUNT(*) FROM assets"), 0);
+    }
+
+    #[test]
+    fn test_mark_asset_failed_keeps_url_and_referer() {
+        let seen = Seen::new(0);
+        seen.offer_asset_url("k", "https://example.com/a.png", "https://example.com/", "img");
+        seen.mark_asset_failed_reason(
+            "k",
+            "https://example.com/page",
+            crate::errors::ErrorKind::Timeout,
+            "slow",
+            None,
+        );
+        let asset: (String, String, String, i64) = seen
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT url, referer, status, attempts FROM assets WHERE key='k'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            asset,
+            (
+                "https://example.com/a.png".to_string(),
+                "https://example.com/page".to_string(),
+                "failed".to_string(),
+                1
+            )
+        );
+        let manifest: (String, String, String, Option<i64>, String) = seen
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT status, failure_kind, failure_reason, http_status, local_path FROM capture_manifest WHERE kind='asset' AND key='k'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            manifest,
+            (
+                "failed".to_string(),
+                "timeout".to_string(),
+                "slow".to_string(),
+                None,
+                String::new()
+            )
+        );
+    }
+
+    #[test]
+    fn test_retry_asset_clears_only_failed_rows() {
+        let seen = Seen::new(0);
+        seen.offer_asset_url("k", "https://example.com/a.png", "https://example.com/", "img");
+        seen.mark_asset_failed_reason(
+            "k",
+            "https://example.com/",
+            crate::errors::ErrorKind::AssetHttp,
+            "500",
+            Some(500),
+        );
+        assert_eq!(
+            seen.asset_failed_entries(),
+            vec![(
+                "k".to_string(),
+                "https://example.com/".to_string()
+            )]
+        );
+        assert!(seen.offer_asset("k", "https://example.com/"));
+        assert!(seen.asset_failed_entries().is_empty());
+        seen.mark_asset_failed("k", "");
+        assert!(seen.retry_asset("k"));
+        assert!(!seen.retry_asset("k"));
+    }
+
+    #[test]
+    fn test_mark_asset_skipped_records_a_done_scheduler_row() {
+        let seen = Seen::new(0);
+        seen.offer_asset("k", "");
+        seen.mark_asset_skipped("k", crate::errors::ErrorKind::RobotsDenied, "robots.txt");
+        assert!(seen.asset_is_done("k"));
+        assert!(!seen.offer_asset("k", ""));
+        let manifest: Vec<(String, String, String)> = seen
+            .db
+            .lock()
+            .unwrap()
+            .prepare("SELECT status, failure_kind, failure_reason FROM capture_manifest")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(
+            manifest,
+            vec![(
+                "skipped".to_string(),
+                "robots-denied".to_string(),
+                "robots.txt".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn test_page_skipped_and_not_found_manifest_rows() {
+        let seen = Seen::new(0);
+        seen.offer_page(
+            "p",
+            "https://example.com/p",
+            2,
+            "https://example.com/",
+            "link",
+        );
+        seen.mark_page_skipped(
+            "p",
+            "https://example.com/p",
+            crate::errors::ErrorKind::RobotsDenied,
+            "disallowed",
+        );
+        assert!(seen.is_visited("p"));
+        let skipped: Vec<(String, String, String, String, i64, String, String)> = seen
+            .db
+            .lock()
+            .unwrap()
+            .prepare(
+                "SELECT kind, status, failure_kind, failure_reason, depth, referer, discovery_source FROM capture_manifest",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                ))
+            })
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(
+            skipped,
+            vec![(
+                "page".to_string(),
+                "skipped".to_string(),
+                "robots-denied".to_string(),
+                "disallowed".to_string(),
+                2,
+                "https://example.com/".to_string(),
+                "link".to_string()
+            )]
+        );
+
+        seen.offer_page(
+            "missing",
+            "https://example.com/missing",
+            1,
+            "",
+            "sitemap",
+        );
+        seen.mark_not_found_status("missing", "https://example.com/missing", Some(404));
+        let missing: Vec<(String, Option<i64>, String, String)> = seen
+            .db
+            .lock()
+            .unwrap()
+            .prepare(
+                "SELECT status, http_status, failure_kind, final_url FROM capture_manifest WHERE key='missing'",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(
+            missing,
+            vec![(
+                "not_found".to_string(),
+                Some(404),
+                "page-not-found".to_string(),
+                "https://example.com/missing".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn test_manifest_upsert_preserves_previously_known_fields() {
+        let seen = Seen::new(0);
+        seen.offer_page(
+            "p",
+            "https://example.com/p",
+            2,
+            "https://example.com/",
+            "link",
+        );
+        seen.mark_visited_meta(
+            "p",
+            "https://example.com/p",
+            ResourceMeta {
+                local_path: "p.html",
+                content_type: "text/html",
+                content_length: Some(10),
+                content_hash: "hash",
+                etag: Some("\"e\""),
+                last_modified: Some("Mon, 01 Jan 2024 00:00:00 GMT"),
+            },
+        )
+        .unwrap();
+        seen.mark_failed_reason(
+            "p",
+            "",
+            crate::errors::ErrorKind::PageRender,
+            "boom",
+        );
+        let row: (
+            String,
+            String,
+            i64,
+            String,
+            String,
+            i64,
+            String,
+            String,
+            String,
+            String,
+        ) = seen
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT status, url, depth, referer, content_type, content_length, content_hash, failure_kind, failure_reason, render_backend FROM capture_manifest WHERE key='p'",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                        row.get(7)?,
+                        row.get(8)?,
+                        row.get(9)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (
+                "failed".to_string(),
+                "https://example.com/p".to_string(),
+                2,
+                "https://example.com/".to_string(),
+                "text/html".to_string(),
+                10,
+                "hash".to_string(),
+                "page-render".to_string(),
+                "boom".to_string(),
+                "browser".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn test_completed_resources_lists_only_terminal_rows() {
+        let seen = Seen::new(0);
+        seen.offer("p");
+        seen.mark_visited_meta(
+            "p",
+            "",
+            ResourceMeta {
+                local_path: "index.html",
+                content_type: "text/html",
+                content_length: None,
+                content_hash: "",
+                etag: None,
+                last_modified: None,
+            },
+        )
+        .unwrap();
+        seen.offer_asset("a", "");
+        seen.mark_asset_done_meta(
+            "a",
+            ResourceMeta {
+                local_path: "a.css",
+                content_type: "text/css",
+                content_length: None,
+                content_hash: "",
+                etag: None,
+                last_modified: None,
+            },
+        )
+        .unwrap();
+        seen.offer_asset("skipped", "");
+        seen.mark_asset_skipped(
+            "skipped",
+            crate::errors::ErrorKind::AssetTooSmall,
+            "tiny",
+        );
+        seen.offer("pending");
+        let resources: Vec<(String, String, String)> = seen
+            .completed_resources()
+            .into_iter()
+            .map(|resource| (resource.kind, resource.key, resource.local_path))
+            .collect();
+        assert_eq!(
+            resources,
+            vec![
+                (
+                    "asset".to_string(),
+                    "a".to_string(),
+                    "a.css".to_string()
+                ),
+                (
+                    "page".to_string(),
+                    "p".to_string(),
+                    "index.html".to_string()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_link_set_hash_and_page_hashes() {
+        let seen = Seen::new(0);
+        assert_eq!(
+            seen.page_hashes("p"),
+            (String::new(), String::new())
+        );
+        seen.offer("p");
+        seen.mark_visited_meta(
+            "p",
+            "",
+            ResourceMeta {
+                local_path: "",
+                content_type: "",
+                content_length: None,
+                content_hash: "content-hash",
+                etag: None,
+                last_modified: None,
+            },
+        )
+        .unwrap();
+        seen.set_link_set_hash("p", "links-hash");
+        assert_eq!(
+            seen.page_hashes("p"),
+            ("content-hash".to_string(), "links-hash".to_string())
+        );
+    }
+
+    #[test]
+    fn test_asset_attempt_evidence() {
+        let seen = Seen::new(0);
+        assert!(seen.asset_attempt_evidence("missing").is_none());
+        seen.offer_asset_url("a", "https://example.com/a.png", "https://example.com/", "img");
+        seen.mark_asset_done_meta(
+            "a",
+            ResourceMeta {
+                local_path: "a.png",
+                content_type: "image/png",
+                content_length: Some(4),
+                content_hash: "h",
+                etag: None,
+                last_modified: None,
+            },
+        )
+        .unwrap();
+        let evidence = seen.asset_attempt_evidence("a").unwrap();
+        assert_eq!(
+            (
+                evidence.status.as_str(),
+                evidence.final_url.as_str(),
+                evidence.http_status,
+                evidence.content_length
+            ),
+            ("done", "https://example.com/a.png", Some(200), Some(4))
+        );
+    }
+
+    fn scalar_string(seen: &Seen, sql: &str) -> String {
+        let db = seen.db.lock().unwrap();
+        db.query_row(sql, [], |row| row.get(0)).unwrap()
+    }
+
+    #[test]
+    fn test_prepare_asset_update_requeues_done_assets() {
+        let seen = Seen::new(0);
+        seen.offer_asset_url("a", "https://example.com/a.png", "https://example.com/", "img");
+        seen.mark_asset_done("a").unwrap();
+        seen.offer_asset_url("b", "https://example.com/b.png", "https://example.com/", "img");
+        seen.mark_asset_done("b").unwrap();
+        seen.offer_asset("c", "");
+
+        let mut urls: Vec<String> = seen
+            .prepare_asset_update()
+            .into_iter()
+            .map(|entry| entry.url)
+            .collect();
+        urls.sort();
+        assert_eq!(
+            urls,
+            vec![
+                "https://example.com/a.png".to_string(),
+                "https://example.com/b.png".to_string()
+            ]
+        );
+        assert!(!seen.prepare_asset_for_update(
+            "a",
+            "https://example.com/a.png",
+            "",
+            "full-update"
+        ));
+        assert!(!seen.asset_is_done("a"));
+        assert_eq!(
+            scalar_string(
+                &seen,
+                "SELECT discovery_source FROM capture_manifest WHERE key='a'"
+            ),
+            "full-update"
+        );
+    }
+
+    #[test]
+    fn test_mark_asset_reused_publishes_manifest() {
+        let seen = Seen::new(0);
+        seen.mark_asset_reused(
+            "a",
+            "https://example.com/a.png",
+            "https://example.com/",
+            "images/a.png",
+        );
+        assert!(seen.asset_is_done("a"));
+        let rows: Vec<(String, String, String)> = seen
+            .db
+            .lock()
+            .unwrap()
+            .prepare(
+                "SELECT status, discovery_source, local_path FROM capture_manifest WHERE kind='asset' AND key='a'",
+            )
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(
+            rows,
+            vec![(
+                "done".to_string(),
+                "update-existing".to_string(),
+                "images/a.png".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn test_mark_asset_done_rolls_back_when_manifest_publication_fails() {
+        let key = "https://example.com/a.png";
+        let seen = Seen::new(0);
+        seen.offer_asset_url(key, key, "https://example.com/", "img");
+        seen.db
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reject_asset_manifest BEFORE INSERT ON capture_manifest \
+                 WHEN NEW.kind='asset' BEGIN SELECT RAISE(ABORT, 'manifest unavailable'); END",
+            )
+            .unwrap();
+        let error = seen
+            .mark_asset_done_meta(
+                key,
+                ResourceMeta {
+                    local_path: "_grab/example.com/a.png",
+                    content_type: "",
+                    content_length: None,
+                    content_hash: "",
+                    etag: None,
+                    last_modified: None,
+                },
+            )
+            .unwrap_err();
+        assert!(error.contains("manifest"), "{error}");
+        assert!(!seen.asset_is_done(key));
+        assert_eq!(
+            scalar_i64(
+                &seen,
+                &format!(
+                    "SELECT COUNT(*) FROM capture_manifest WHERE kind='asset' AND key='{key}'"
+                )
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn test_resume_recovers_a_done_asset_with_a_file_but_no_manifest() {
+        let root = std::env::temp_dir().join(format!(
+            "grab-seen-resume-{}-{}",
+            std::process::id(),
+            fastrand::u64(..)
+        ));
+        let state_path = root.join("_grab").join("state.db");
+        let asset_path = "_grab/cdn.example.com/image.bin";
+        let url = "https://cdn.example.com/image.bin";
+        let payload = b"saved before the crash";
+        let file = root.join(asset_path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, payload).unwrap();
+
+        let first = Seen::new(0);
+        first.open(&state_path).unwrap();
+        first.offer_asset_url(url, url, "https://example.com/", "img");
+        first
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE assets SET status='done', local_path=?2, content_type='application/octet-stream', \
+                 content_length=?3 WHERE key=?1",
+                rusqlite::params![url, asset_path, payload.len() as i64],
+            )
+            .unwrap();
+        first.save(&state_path).unwrap();
+
+        let resumed = Seen::new(0);
+        resumed.open(&state_path).unwrap();
+        resumed.reconcile_done_assets(&root).unwrap();
+
+        use sha2::{Digest, Sha256};
+        let mut digest = Sha256::new();
+        digest.update(payload);
+        let expected_hash = format!("{:x}", digest.finalize());
+        let row: (String, String, i64, String) = resumed
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT status, local_path, content_length, content_hash FROM capture_manifest \
+                 WHERE kind='asset' AND key=?1",
+                [url],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (
+                "done".to_string(),
+                asset_path.to_string(),
+                payload.len() as i64,
+                expected_hash
+            )
+        );
+        let paths: Vec<String> = resumed
+            .completed_resources()
+            .into_iter()
+            .map(|resource| resource.local_path)
+            .collect();
+        assert_eq!(paths, vec![asset_path.to_string()]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn page_offer(
+        key: &str,
+        url: &str,
+        depth: usize,
+        referer: &str,
+        discovery_source: &str,
+    ) -> PageOffer {
+        PageOffer {
+            key: key.to_string(),
+            url: url.to_string(),
+            depth,
+            referer: referer.to_string(),
+            discovery_source: discovery_source.to_string(),
+        }
+    }
+
+    #[test]
+    fn test_offer_pages_bulk_returns_accepted_indexes() {
+        let seen = Seen::new(0);
+        let offers = vec![
+            page_offer("a", "https://example.com/a", 1, "", "link"),
+            page_offer("b", "https://example.com/b", 1, "", "link"),
+            page_offer("a", "https://example.com/a", 1, "", "link"),
+        ];
+        assert_eq!(seen.offer_pages_bulk(&offers).unwrap(), vec![0, 1]);
+        seen.mark_failed("a", "https://example.com/a");
+        assert!(seen.offer_pages_bulk(&offers[..1]).unwrap().is_empty());
+        seen.failed_entries();
+        assert_eq!(seen.offer_pages_bulk(&offers[..1]).unwrap(), vec![0]);
+    }
+
+    #[test]
+    fn test_open_preserves_unfinished_rows_across_restarts() {
+        let path = fresh_db_path("drain");
+        let seen = Seen::new(0);
+        seen.open(&path).unwrap();
+        seen.offer("parent");
+        seen.mark_visited("parent").unwrap();
+        seen.offer_page("p", "https://example.com/p", 1, "", "link");
+        seen.offer_asset("a", "");
+        seen.save(&path).unwrap();
+
+        let first = Seen::new(0);
+        let loaded = first.open(&path).unwrap();
+        assert_eq!(
+            loaded
+                .unseen
+                .iter()
+                .map(|entry| entry.url.as_str())
+                .collect::<Vec<_>>(),
+            vec!["p"]
+        );
+        assert_eq!(
+            loaded
+                .assets_unseen
+                .iter()
+                .map(|entry| entry.url.as_str())
+                .collect::<Vec<_>>(),
+            vec!["a"]
+        );
+        assert_eq!(
+            scalar_i64(
+                &first,
+                "SELECT COUNT(*) FROM pages WHERE status='seen'"
+            ),
+            1
+        );
+
+        let second = Seen::new(0);
+        let again = second.open(&path).unwrap();
+        assert!(again.state_found);
+        assert_eq!(again.visited_count, 1);
+        assert!(second.is_visited("parent"));
+        assert_eq!(again.unseen, loaded.unseen);
+        assert_eq!(again.assets_unseen, loaded.assets_unseen);
+        remove_db(&path);
+    }
+
+    #[test]
+    fn test_open_for_audit_does_not_drain_or_destroy() {
+        let path = fresh_db_path("audit");
+        let seen = Seen::new(0);
+        seen.open(&path).unwrap();
+        seen.offer("p");
+        seen.mark_visited("p").unwrap();
+        seen.save(&path).unwrap();
+
+        let auditor = Seen::new(0);
+        auditor.open_for_audit(&path).unwrap();
+        assert_eq!(auditor.visited_count(), 1);
+        assert!(seen.is_visited("p"));
+
+        let absent = path.with_file_name("absent.db");
+        assert!(Seen::new(0).open_for_audit(&absent).is_err());
+
+        seen.db
+            .lock()
+            .unwrap()
+            .execute_batch("PRAGMA user_version = 99;")
+            .unwrap();
+        assert!(Seen::new(0).open_for_audit(&path).is_err());
+        assert!(path.exists());
+        remove_db(&path);
+    }
+
+    #[test]
+    fn test_stale_wal_sidecars_do_not_survive_a_missing_db() {
+        let path = fresh_db_path("stale-wal");
+        let wal = path.with_file_name("state.db-wal");
+        let shm = path.with_file_name("state.db-shm");
+        std::fs::write(&wal, vec![0u8; 512]).unwrap();
+        std::fs::write(&shm, vec![0u8; 512]).unwrap();
+        let handle = Seen::new(0);
+        let loaded = handle.open(&path).unwrap();
+        assert!(!loaded.state_found);
+        assert_eq!(loaded.visited_count, 0);
+        assert!(handle.offer_page(
+            "https://example.com/",
+            "https://example.com/",
+            0,
+            "",
+            "seed"
+        ));
+        assert_ne!(std::fs::read(&wal).unwrap(), vec![0u8; 512]);
+        remove_db(&path);
+    }
+
+    #[test]
+    fn test_readiness_evidence_json_matches_the_documented_shape() {
+        assert_eq!(
+            readiness_evidence_json(&shadowdriver::ReadinessSnapshot::default()),
+            "{\"termination\":\"\",\"reason\":\"unknown\",\"dom_mutations\":0,\"pending_network\":0,\"pending_images\":0,\"pending_xhr\":0,\"pending_fonts\":0,\"pending_custom_elements\":0,\"cdp_active_requests\":0,\"cdp_seen_requests\":0,\"stable_frames\":0,\"layout_shifts\":0}"
+        );
+        let encoded = readiness_evidence_json(&shadowdriver::ReadinessSnapshot {
+            termination: "quote \" and slash \\ and newline\n".to_string(),
+            termination_reason: shadowdriver::ReadinessReason::Deadline,
+            dom_mutations: 3,
+            pending_network: 1,
+            stable_frames: 2,
+            ..Default::default()
+        });
+        assert!(
+            encoded.starts_with(
+                "{\"termination\":\"quote \\\" and slash \\\\ and newline\\n\",\"reason\":\"deadline\""
+            ),
+            "{encoded}"
+        );
+        assert!(encoded.contains("\"dom_mutations\":3,"));
+        assert!(encoded.contains("\"stable_frames\":2,"));
+    }
+
+    #[test]
+    fn test_record_readiness_renders_every_field() {
+        let seen = Seen::new(0);
+        seen.offer("p");
+        seen.mark_visited("p").unwrap();
+        seen.record_readiness(
+            "p",
+            &shadowdriver::ReadinessSnapshot {
+                termination: "stable".to_string(),
+                termination_reason: shadowdriver::ReadinessReason::Stable,
+                dom_mutations: 7,
+                last_mutation_ms: 12.5,
+                cdp_request_types: vec!["Document".to_string(), "Script".to_string()],
+                active_network: vec![shadowdriver::ActiveNetworkSnapshot {
+                    session_id: "s".to_string(),
+                    target_type: "page".to_string(),
+                    frame_id: "f".to_string(),
+                    resource_type: "XHR".to_string(),
+                    url: "https://example.com/x".to_string(),
+                }],
+                visual_stable: true,
+                stylesheet_count: 1,
+                hidden_content_samples: vec!["#modal".to_string()],
+                hidden_content_bounds: vec![shadowdriver::HiddenContentBounds {
+                    selector: "#modal".to_string(),
+                    x: 1.0,
+                    y: 2.0,
+                    width: 3.0,
+                    height: 4.0,
+                }],
+                stylesheet_order: vec!["a.css".to_string()],
+                stylesheet_details: vec![shadowdriver::StylesheetSnapshot {
+                    url: "https://example.com/a.css".to_string(),
+                    media: "all".to_string(),
+                    disabled: false,
+                    readable: true,
+                    rule_count: 5,
+                    order: 0,
+                }],
+                ..Default::default()
+            },
+        );
+        let (termination, summary): (String, String) = seen
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT readiness_termination, readiness_json FROM capture_manifest WHERE key='p'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(termination, "stable");
+        assert!(
+            summary.starts_with(
+                "{\"termination\":\"stable\",\"termination_reason\":\"stable\",\"dom_mutations\":7"
+            ),
+            "{summary}"
+        );
+        assert!(summary.contains("\"last_mutation_ms\":12.5"), "{summary}");
+        assert!(
+            summary.contains("\"cdp_request_types\":[\"Document\",\"Script\"]"),
+            "{summary}"
+        );
+        assert!(
+            summary.contains(
+                "\"active_network\":[{\"session_id\":\"s\",\"target_type\":\"page\",\"frame_id\":\"f\",\"resource_type\":\"XHR\","
+            ),
+            "{summary}"
+        );
+        assert!(summary.contains("\"visual_stable\":true"), "{summary}");
+        assert!(
+            summary.contains(
+                "\"hidden_content_bounds\":[{\"selector\":\"#modal\",\"x\":1,\"y\":2,\"width\":3,\"height\":4}]"
+            ),
+            "{summary}"
+        );
+        assert!(summary.contains("\"stylesheet_order\":[\"a.css\"]"), "{summary}");
+        assert!(
+            summary.contains("\"rule_count\":5,\"order\":0}]"),
+            "{summary}"
+        );
+        assert!(summary.contains("\"visual_layout_height\":0"), "{summary}");
+        assert!(summary.contains("\"termination\":"), "{summary}");
+        assert!(summary.ends_with('}'));
+    }
+
+    #[test]
+    fn test_record_readiness_defaults() {
+        let seen = Seen::new(0);
+        seen.offer("p");
+        seen.mark_visited("p").unwrap();
+        seen.record_readiness(
+            "p",
+            &shadowdriver::ReadinessSnapshot {
+                termination: "timeout".to_string(),
+                ..Default::default()
+            },
+        );
+        let summary = scalar_string(
+            &seen,
+            "SELECT readiness_json FROM capture_manifest WHERE key='p'",
+        );
+        assert!(
+            summary.starts_with(
+                "{\"termination\":\"timeout\",\"termination_reason\":\"unknown\""
+            ),
+            "{summary}"
+        );
+        assert!(summary.contains("\"last_mutation_ms\":0"), "{summary}");
+        assert!(summary.contains("\"stylesheet_details\":[]"), "{summary}");
+        assert!(summary.contains("\"visual_stable\":false"), "{summary}");
+    }
+
+    #[test]
+    fn test_verification_run_lifecycle() {
+        let seen = Seen::new(0);
+        let verification = seen.begin_verification_run("0.1.0").unwrap();
+        let browser = browser_provenance(1);
+        let session = seen
+            .record_verification_browser_session(verification, &browser)
+            .unwrap();
+        seen.set_verification_browser_session(verification, session)
+            .unwrap();
+        seen.record_verification_page(
+            verification,
+            "page-key",
+            "https://example.com/",
+            "index.html",
+            VerificationPageStatus::Failed,
+            Some(VerificationFailureKind::ExternalRequest),
+            "external request to cdn.example.com",
+            "{}",
+        )
+        .unwrap();
+        seen.record_verification_page(
+            verification,
+            "page-key",
+            "https://example.com/",
+            "index.html",
+            VerificationPageStatus::Passed,
+            None,
+            "",
+            "{}",
+        )
+        .unwrap();
+        seen.finish_verification_run(verification, 1, 1, 0)
+            .unwrap();
+
+        let pages: Vec<(String, String, String)> = seen
+            .db
+            .lock()
+            .unwrap()
+            .prepare("SELECT page_key, status, failure_kind FROM verification_pages")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(
+            pages,
+            vec![(
+                "page-key".to_string(),
+                "passed".to_string(),
+                String::new()
+            )]
+        );
+        let runs: Vec<(String, Option<i64>, i64, i64, i64)> = seen
+            .db
+            .lock()
+            .unwrap()
+            .prepare(
+                "SELECT status, browser_session_id, pages_checked, pages_passed, pages_failed FROM verification_runs",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(
+            runs,
+            vec![(
+                "completed".to_string(),
+                Some(session),
+                1,
+                1,
+                0
+            )]
+        );
+        let sessions: Vec<(Option<i64>, Option<i64>, i64)> = seen
+            .db
+            .lock()
+            .unwrap()
+            .prepare("SELECT run_id, verification_run_id, generation FROM browser_sessions")
+            .unwrap()
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(sessions, vec![(None, Some(verification), 1)]);
+        assert!(
+            seen.finish_verification_run(verification, 1, 1, 0)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn test_a_new_verification_run_fails_the_abandoned_one() {
+        let seen = Seen::new(0);
+        seen.begin_verification_run("0.1.0").unwrap();
+        let second = seen.begin_verification_run("0.1.0").unwrap();
+        let rows: Vec<(String, Option<String>)> = seen
+            .db
+            .lock()
+            .unwrap()
+            .prepare("SELECT status, finished_at FROM verification_runs ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("failed".to_string(), rows[0].1.clone()),
+                ("running".to_string(), None)
+            ]
+        );
+        assert!(
+            seen.db
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT COUNT(*) FROM verification_runs WHERE id=?1",
+                    [second],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap()
+                == 1
+        );
+    }
+
+    #[test]
+    fn test_page_completion_rolls_back_and_reopens_pending() {
+        let path = fresh_db_path("page-rollback");
+        let state = Seen::new(0);
+        state.open(&path).unwrap();
+        let key = "https://example.com/child";
+        state.offer_page(key, key, 1, "https://example.com/", "link");
+        state
+            .db
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reject_page BEFORE INSERT ON capture_manifest \
+                 WHEN NEW.kind='page' BEGIN SELECT RAISE(ABORT, 'manifest unavailable'); END",
+            )
+            .unwrap();
+        let error = state
+            .mark_visited_meta(
+                key,
+                key,
+                ResourceMeta {
+                    local_path: "child.html",
+                    content_type: "",
+                    content_length: None,
+                    content_hash: "",
+                    etag: None,
+                    last_modified: None,
+                },
+            )
+            .unwrap_err();
+        assert!(error.contains("manifest"), "{error}");
+        assert!(!state.is_visited(key));
+        let loaded = Seen::new(0).open(&path).unwrap();
+        assert_eq!(loaded.unseen[0].url, key);
+        remove_db(&path);
+    }
+
+    #[test]
+    fn test_legacy_visited_page_without_manifest_is_requeued() {
+        let path = fresh_db_path("legacy-visited");
+        let state = Seen::new(0);
+        state.open(&path).unwrap();
+        let key = "https://example.com/";
+        state.offer_page(key, key, 0, "", "seed");
+        state
+            .db
+            .lock()
+            .unwrap()
+            .execute_batch("UPDATE pages SET status='visited'")
+            .unwrap();
+        let loaded = Seen::new(0).open(&path).unwrap();
+        assert_eq!(loaded.visited_count, 0);
+        assert_eq!(loaded.unseen[0].url, key);
+        remove_db(&path);
+    }
+
+    fn schema_snapshot(path: &Path) -> (i64, Vec<(String, String)>) {
+        let conn = Connection::open(path).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        let mut stmt = conn
+            .prepare("SELECT name, COALESCE(sql, '') FROM sqlite_master ORDER BY name")
+            .unwrap();
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        (version, rows)
+    }
+
+    #[test]
+    fn test_python_state_fixture_resumes_in_rust() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/python-state/state.db");
+        assert!(fixture.is_file(), "missing fixture at {}", fixture.display());
+        let path = fresh_db_path("python-state");
+        std::fs::copy(&fixture, &path).unwrap();
+        let before = schema_snapshot(&path);
+
+        let seen = Seen::new(0);
+        let loaded = seen.open(&path).unwrap();
+        assert!(loaded.state_found);
+        assert_eq!(loaded.visited_count, 1);
+        assert_eq!(
+            loaded.unseen,
+            vec![
+                PageResumeEntry {
+                    url: "https://example.com/queued".to_string(),
+                    depth: 2,
+                    referer: "https://example.com/".to_string(),
+                },
+                PageResumeEntry {
+                    url: "https://example.com/queued-two".to_string(),
+                    depth: 1,
+                    referer: String::new(),
+                },
+            ]
+        );
+        assert_eq!(
+            loaded.assets_unseen,
+            vec![AssetResumeEntry {
+                url: "https://example.com/pending.png".to_string(),
+                referer: "https://example.com/".to_string(),
+            }]
+        );
+
+        assert!(seen.is_visited("https://example.com/"));
+        assert!(seen.is_visited("https://example.com/private"));
+        assert!(seen.is_visited("https://example.com/missing"));
+        assert!(seen.asset_is_done("https://example.com/app.css"));
+        assert!(seen.asset_is_done("https://example.com/skip.png"));
+        assert_eq!(
+            seen.asset_local_path("https://example.com/app.css")
+                .as_deref(),
+            Some("_grab/example.com/app.css")
+        );
+
+        let db = seen.db.lock().unwrap();
+        let failed_page: (String, String) = db
+            .query_row(
+                "SELECT p.status, m.status FROM pages p JOIN capture_manifest m \
+                 ON m.kind='page' AND m.key=p.key WHERE p.key='https://example.com/broken'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            failed_page,
+            ("failed".to_string(), "failed".to_string())
+        );
+        let failed_asset: (String, String) = db
+            .query_row(
+                "SELECT a.status, m.status FROM assets a JOIN capture_manifest m \
+                 ON m.kind='asset' AND m.key=a.key WHERE a.key='https://example.com/fail.png'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            failed_asset,
+            ("failed".to_string(), "failed".to_string())
+        );
+        let statuses: Vec<(String, String)> = db
+            .prepare("SELECT kind, key FROM capture_manifest ORDER BY kind, key")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        drop(db);
+        assert_eq!(statuses.len(), 7);
+
+        let after = schema_snapshot(&path);
+        assert_eq!(after.0, before.0);
+        assert_eq!(after.1, before.1);
+        drop(seen);
+        remove_db(&path);
     }
 }

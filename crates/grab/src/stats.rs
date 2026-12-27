@@ -141,3 +141,107 @@ impl Stats {
         self.failures.lock().unwrap().clone()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::MAX_RECORDED_FAILURES;
+
+    #[test]
+    fn test_record_page_counts_paths_once_per_key_and_links_separately() {
+        let stats = Stats::new();
+
+        stats.record_page("a.html", false);
+        stats.record_page("b.html", false);
+        stats.record_page("a.html", false);
+
+        let snapshot = stats.snapshot();
+        assert_eq!(snapshot.pages, 3);
+        assert_eq!(snapshot.page_paths, 2);
+        assert_eq!(snapshot.pages_linked, 0);
+
+        stats.record_page("a.html", true);
+        let snapshot = stats.snapshot();
+        assert_eq!(snapshot.pages, 4);
+        assert_eq!(snapshot.page_paths, 2);
+        assert_eq!(snapshot.pages_linked, 1);
+    }
+
+    #[test]
+    fn test_counter_families_are_independent() {
+        let stats = Stats::new();
+
+        stats.record_asset();
+        stats.record_asset();
+        stats.record_asset_skipped();
+        stats.record_page_error();
+        stats.record_asset_error();
+        stats.record_asset_error();
+        stats.record_asset_error();
+        stats.record_skipped();
+
+        let snapshot = stats.snapshot();
+        assert_eq!(snapshot.assets, 2);
+        assert_eq!(snapshot.asset_skipped, 1);
+        assert_eq!(snapshot.page_errors, 1);
+        assert_eq!(snapshot.asset_errors, 3);
+        assert_eq!(snapshot.skipped, 1);
+        assert_eq!(snapshot.pages, 0);
+    }
+
+    #[test]
+    fn test_snapshot_is_a_copy() {
+        let stats = Stats::new();
+        stats.record_page("a.html", false);
+
+        let snapshot = stats.snapshot();
+        stats.record_page("b.html", false);
+
+        assert_eq!(snapshot.pages, 1);
+        assert_eq!(stats.snapshot().pages, 2);
+    }
+
+    #[test]
+    fn test_recorded_failures_are_bounded_and_ordered() {
+        let stats = Stats::new();
+        for index in 0..(MAX_RECORDED_FAILURES + 25) {
+            stats.record_failure(Failure {
+                kind: ErrorKind::PageRender,
+                url: format!("https://example.com/{index}"),
+                referer: "https://example.com/".into(),
+                reason: "boom".into(),
+            });
+        }
+
+        let failures = stats.recorded_failures();
+        assert_eq!(failures.len(), MAX_RECORDED_FAILURES);
+        assert_eq!(failures[0].url, "https://example.com/0");
+    }
+
+    #[test]
+    fn test_recorded_failures_returns_a_copy() {
+        let stats = Stats::new();
+        stats.record_failure(Failure {
+            kind: ErrorKind::Timeout,
+            url: "u".into(),
+            referer: "r".into(),
+            reason: "x".into(),
+        });
+
+        let mut failures = stats.recorded_failures();
+        failures.clear();
+
+        assert_eq!(stats.recorded_failures().len(), 1);
+    }
+
+    #[test]
+    fn test_stats_count_browser_failures_and_rate_limit_waits_for_progress() {
+        let stats = Stats::new();
+        for _ in 0..3 {
+            stats.record_browser_failure();
+        }
+        stats.record_rate_limit_wait();
+        let snapshot = stats.snapshot();
+        assert_eq!((snapshot.browser_failures, snapshot.rate_limit_waits), (3, 1));
+    }
+}

@@ -181,6 +181,83 @@ mod tests {
         }
     }
 
+    fn covering(
+        rows: Vec<OmittedBodyRow>,
+        assessed: i64,
+        visited: i64,
+        truncated: i64,
+    ) -> OmittedBodies {
+        OmittedBodies {
+            rows,
+            pages_assessed: assessed,
+            pages_visited: visited,
+            pages_truncated: truncated,
+        }
+    }
+
+    #[test]
+    fn test_no_omission_is_complete() {
+        let summary = summarize(&covering(vec![], 1, 1, 0));
+        assert_eq!(summary.conclusion, RequiredResourcesConclusion::Complete);
+        assert_eq!(summary.omitted, 0);
+    }
+
+    #[test]
+    fn test_an_omission_nothing_references_does_not_count_against_the_mirror() {
+        let row = row("https://example.com/api", None);
+        let summary = summarize(&covering(vec![row.clone()], 1, 1, 0));
+        assert_eq!(summary.conclusion, RequiredResourcesConclusion::Complete);
+        assert_eq!((summary.omitted, summary.unreferenced), (1, 1));
+        assert_eq!(assess_omission(row).outcome, OmissionOutcome::Unreferenced);
+    }
+
+    #[test]
+    fn test_published_after_omission_is_recovered_not_complete() {
+        let summary = summarize(&covering(
+            vec![
+                row("https://example.com/a.css", Some("done")),
+                row("https://example.com/api", None),
+            ],
+            1,
+            1,
+            0,
+        ));
+        assert_eq!(summary.conclusion, RequiredResourcesConclusion::Recovered);
+        assert_eq!(
+            (summary.published, summary.missing, summary.unreferenced),
+            (1, 0, 1)
+        );
+    }
+
+    #[test]
+    fn test_any_referenced_omission_without_a_published_asset_is_incomplete() {
+        let mut rows = vec![row("https://example.com/a.css", Some("done"))];
+        for (index, status) in ["failed", "skipped", "seen"].into_iter().enumerate() {
+            rows.push(row(&format!("https://example.com/{index}.png"), Some(status)));
+        }
+        let summary = summarize(&covering(rows, 1, 1, 0));
+        assert_eq!(summary.conclusion, RequiredResourcesConclusion::Incomplete);
+        assert_eq!(summary.missing, 3);
+        assert_eq!(
+            summary.missing_samples,
+            vec![
+                "https://example.com/0.png",
+                "https://example.com/1.png",
+                "https://example.com/2.png",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_missing_samples_are_bounded() {
+        let rows = (0..(MAX_SAMPLES + 4))
+            .map(|index| row(&format!("https://example.com/{index}.png"), Some("failed")))
+            .collect();
+        let summary = summarize(&covering(rows, 1, 1, 0));
+        assert_eq!(summary.missing, MAX_SAMPLES as i64 + 4);
+        assert_eq!(summary.missing_samples.len(), MAX_SAMPLES);
+    }
+
     #[test]
     fn summarize_distinguishes_complete_recovered_and_incomplete() {
         let complete = summarize(&omitted(
@@ -223,7 +300,7 @@ mod tests {
     }
 
     #[test]
-    fn summary_line_reports_truncated_omission_lists() {
+    fn test_the_summary_line_reports_coverage_gaps() {
         let omitted = OmittedBodies {
             rows: vec![row("https://ex.com/a.css", Some("done"))],
             pages_assessed: 2,

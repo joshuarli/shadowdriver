@@ -90,7 +90,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn event_writer_emits_documented_jsonl_schema() {
+    fn test_cli_parses_the_events_and_control_paths() {
+        use crate::{ParseEnvironment, ParseResult, parse_config_from_with_env};
+        use std::path::PathBuf;
+
+        let parsed = parse_config_from_with_env(
+            [
+                "--events",
+                "/tmp/grab-events.jsonl",
+                "--control",
+                "/tmp/grab-control",
+                "https://example.com",
+            ],
+            ParseEnvironment {
+                grab_home: None,
+                home: Some(PathBuf::from("/tmp/grab-home")),
+            },
+        )
+        .unwrap();
+        let ParseResult::Run { browser, .. } = parsed else {
+            panic!("expected run");
+        };
+        assert_eq!(browser.events, Some(PathBuf::from("/tmp/grab-events.jsonl")));
+        assert_eq!(browser.control, Some(PathBuf::from("/tmp/grab-control")));
+    }
+
+    #[test]
+    fn test_event_writer_emits_the_documented_jsonl_schema() {
         let path = std::env::temp_dir().join(format!(
             "grab-events-{}-{}.jsonl",
             std::process::id(),
