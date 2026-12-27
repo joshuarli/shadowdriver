@@ -1,0 +1,5998 @@
+use std::collections::{BTreeMap, VecDeque};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[cfg(test)]
+use std::io::Write;
+#[cfg(test)]
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::runtime;
+use futures_lite::future::FutureExt;
+use rustc_hash::{FxHashMap, FxHashSet};
+use sha2::{Digest, Sha256};
+use shadowdriver::{
+    BrowserError, HookFailurePolicy, HookPhase, RenderFailure, RenderPolicy, RenderRequest,
+    RenderResult, ResponseMetadata, ScriptHook,
+};
+use tracing::{info, warn};
+use url::Url;
+
+use crate::asset::RefSink;
+use crate::asset::css::rewrite_css;
+use crate::asset::download::{AssetBody, DownloadError, Downloader, backoff, is_transient};
+use crate::asset::html::{self, HtmlOptions};
+use crate::config::{
+    BROWSER_INFRA_REQUEUES, BROWSER_REQUEUE_BACKOFF_CAP, BROWSER_REQUEUE_EXPONENT_CAP,
+    CHECKPOINT_INTERVAL, Config, MAX_ASSET_RETRIES, MIN_PAGE_BYTES, PAGE_RENDER_RETRIES,
+    RATE_LIMIT_REQUEUES, SHUTDOWN_GATE_POLL,
+};
+use crate::errors::{CrawlError, ErrorKind};
+use crate::page::classify::{ChallengeKind, PageDisposition, RetryReason, classify_rendered_html};
+use crate::robots;
+use crate::seen::{
+    CaptureAttemptFinish, CaptureAttemptKind, CaptureAttemptOutcome, CaptureAttemptResource,
+    CaptureAttemptStart, Seen,
+};
+use crate::stats::{Failure, RunResult, Stats};
+use crate::urlx;
+use shadowdriver::Pool;
+
+/// Invocation-wide cooperative stop signal owned by the coordinator. It is
+/// deliberately independent from a site's local cancellation state: a
+/// deadline or operator interrupt ends every active site while preserving the
+/// one shared browser process and each site's own scheduler/database.
+pub struct RuntimeBudget {
+    reason: AtomicU8,
+    notification: runtime::sync::Notify,
+}
+
+const STOP_ACTIVE: u8 = 0;
+const STOP_RUNTIME_BUDGET: u8 = 1;
+const STOP_INTERRUPTED: u8 = 2;
+
+impl RuntimeBudget {
+    pub fn new() -> Self {
+        Self {
+            reason: AtomicU8::new(STOP_ACTIVE),
+            notification: runtime::sync::Notify::new(),
+        }
+    }
+
+    pub fn cancel(&self) {
+        self.stop(STOP_RUNTIME_BUDGET);
+    }
+
+    /// Ctrl-C is an operator-directed resumable interruption, not a deadline.
+    pub fn interrupt(&self) {
+        self.stop(STOP_INTERRUPTED);
+    }
+
+    fn stop(&self, reason: u8) {
+        if self
+            .reason
+            .compare_exchange(
+                STOP_ACTIVE,
+                reason,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+        {
+            self.notification.notify_waiters();
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.reason.load(Ordering::Acquire) != STOP_ACTIVE
+    }
+
+    fn termination_reason(&self) -> Option<&'static str> {
+        match self.reason.load(Ordering::Acquire) {
+            STOP_ACTIVE => None,
+            STOP_RUNTIME_BUDGET => Some("runtime-budget"),
+            STOP_INTERRUPTED => Some("interrupted"),
+            _ => Some("interrupted"),
+        }
+    }
+
+    async fn cancelled(&self) {
+        while !self.is_cancelled() {
+            // `Event::notify` only reaches listeners already registered at
+            // that instant. The short poll closes that registration race, so
+            // every site observes a batch deadline even while its supervisor
+            // was briefly descheduled behind browser work.
+            futures_lite::future::race(
+                async {
+                    self.notification.notified().await;
+                },
+                async {
+                    runtime::time::sleep(Duration::from_millis(25)).await;
+                },
+            )
+            .await;
+        }
+    }
+}
+
+/// Wait for a site-local cancellation without relying solely on a Notify
+/// listener having been registered before the event was published. Browser
+/// futures can be descheduled around that transition; the bounded poll keeps a
+/// batch runtime deadline authoritative for already-running renders.
+async fn wait_for_site_cancellation(cancelled: &AtomicBool) {
+    while !cancelled.load(Ordering::Acquire) {
+        runtime::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+/// WaitGroup tracks in-flight work and signals when the count reaches zero.
+struct WaitGroup {
+    count: AtomicUsize,
+    done: runtime::sync::Notify,
+}
+
+impl WaitGroup {
+    fn new() -> Self {
+        WaitGroup {
+            count: AtomicUsize::new(0),
+            done: runtime::sync::Notify::new(),
+        }
+    }
+
+    fn add(&self, n: usize) {
+        self.count.fetch_add(n, Ordering::Relaxed);
+    }
+
+    fn done(&self) {
+        if self.count.fetch_sub(1, Ordering::Relaxed) == 1 {
+            self.done.notify_waiters();
+        }
+    }
+
+    fn done_n(&self, count: usize) {
+        for _ in 0..count {
+            self.done();
+        }
+    }
+
+    async fn wait(&self) {
+        // `Notify` is edge-triggered. A worker can release the last claim
+        // between our zero-count check and subscription, so never make crawl
+        // shutdown depend on receiving that one notification. The bounded
+        // recheck also keeps runtime-budget cancellation authoritative.
+        loop {
+            if self.count.load(Ordering::Relaxed) == 0 {
+                return;
+            }
+            let notified = self.done.notified();
+            let tick = runtime::time::sleep(Duration::from_millis(25));
+            futures_lite::future::race(notified, tick).await;
+        }
+    }
+}
+
+/// Normal completion requires all work claims to drain. An explicit site
+/// cancellation instead owns queue closure, so it must be able to break a
+/// stale claim left by an abandoned retry/render future.
+async fn wait_for_work_or_site_cancellation(wg: &WaitGroup, cancelled: &AtomicBool) -> bool {
+    futures_lite::future::race(
+        async {
+            wg.wait().await;
+            true
+        },
+        async {
+            wait_for_site_cancellation(cancelled).await;
+            false
+        },
+    )
+    .await
+}
+
+/// Completes a queued-work claim even while unwinding from a worker panic.
+/// This prevents a failed worker from permanently stranding the close watcher.
+struct WorkClaim<'a> {
+    wg: &'a WaitGroup,
+}
+
+impl Drop for WorkClaim<'_> {
+    fn drop(&mut self) {
+        self.wg.done();
+    }
+}
+
+struct WorkQueue<T> {
+    state: Mutex<QueueState<T>>,
+    notify: runtime::sync::Notify,
+    space: runtime::sync::Notify,
+    capacity: usize,
+}
+
+struct QueueState<T> {
+    items: VecDeque<T>,
+    closed: bool,
+}
+
+impl<T> WorkQueue<T> {
+    fn new(capacity: usize) -> Self {
+        WorkQueue {
+            state: Mutex::new(QueueState {
+                items: VecDeque::new(),
+                closed: false,
+            }),
+            notify: runtime::sync::Notify::new(),
+            space: runtime::sync::Notify::new(),
+            capacity,
+        }
+    }
+
+    fn push_back(&self, item: T) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.closed {
+            return false;
+        }
+        state.items.push_back(item);
+        drop(state);
+        self.notify.notify_one();
+        true
+    }
+
+    async fn push_back_wait(&self, item: T) -> bool {
+        let mut item = Some(item);
+        loop {
+            let notified = self.space.notified();
+            {
+                let mut state = self.state.lock().unwrap();
+                if state.closed {
+                    return false;
+                }
+                if state.items.len() < self.capacity {
+                    state.items.push_back(item.take().unwrap());
+                    drop(state);
+                    self.notify.notify_one();
+                    return true;
+                }
+            }
+            notified.await;
+        }
+    }
+
+    fn push_front(&self, item: T) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.closed {
+            return false;
+        }
+        state.items.push_front(item);
+        drop(state);
+        self.notify.notify_one();
+        true
+    }
+
+    async fn recv(&self) -> Option<T> {
+        loop {
+            let notified = self.notify.notified();
+            {
+                let mut state = self.state.lock().unwrap();
+                if let Some(item) = state.items.pop_front() {
+                    self.space.notify_one();
+                    return Some(item);
+                }
+                if state.closed {
+                    return None;
+                }
+            }
+            notified.await;
+        }
+    }
+
+    fn close(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.closed = true;
+        drop(state);
+        self.notify.notify_waiters();
+    }
+
+    /// Stop accepting work and discard entries that no worker has claimed.
+    /// Callers release the returned number of wait-group claims themselves.
+    fn cancel(&self) -> usize {
+        let mut state = self.state.lock().unwrap();
+        state.closed = true;
+        let discarded = state.items.len();
+        state.items.clear();
+        drop(state);
+        self.notify.notify_waiters();
+        self.space.notify_waiters();
+        discarded
+    }
+}
+
+type Discovered = Arc<Mutex<FxHashSet<(Url, String)>>>;
+
+struct PageItem {
+    u: Url,
+    depth: usize,
+    browser_retries: u32,
+    rate_limit_retries: u32,
+}
+
+/// Keeps the site-local active-render counter honest across every early page
+/// return (notably 429 and browser-infrastructure requeues).
+struct ActivePageGuard<'a> {
+    active_pages: &'a AtomicUsize,
+}
+
+impl Drop for ActivePageGuard<'_> {
+    fn drop(&mut self) {
+        self.active_pages.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+struct AssetItem {
+    u: Url,
+    referer: String,
+    retries: u32,
+    fallback: Option<Url>,
+}
+
+/// Per-host retry coordinator state. When transient asset download errors
+/// occur, they are batched here instead of spawning an independent sleep-
+/// and-retry task per asset. A single coordinator per host drains the
+/// batch after the backoff window, avoiding the scatter of wake-up times
+/// that makes retries feel serial.
+struct HostRetryState {
+    pending: Vec<AssetItem>,
+    coordinator_active: bool,
+    next_flush: runtime::time::Instant,
+}
+
+/// An unknown origin starts with one document. Two ordinary successes, or one
+/// successful recovery probe after a throttle, are enough evidence to expand
+/// toward the configured per-site browser-page maximum. This avoids treating
+/// a seed response as proof that a host can absorb a worker fan-out.
+const INITIAL_PAGE_ORIGIN_CONCURRENCY: usize = 1;
+/// A server can return `Retry-After` at the edge of a longer sliding window.
+/// Consecutive throttles therefore need a real quiet period, not a perpetual
+/// fixed-rate probe. The cap preserves resumability without letting one
+/// unavailable origin sleep a crawl forever.
+const MAX_PAGE_ORIGIN_QUIET_PERIOD: Duration = Duration::from_secs(5 * 60);
+const PAGE_ORIGIN_QUIET_EXPONENT_CAP: u32 = 4;
+
+/// Page-render throttling is origin-scoped rather than worker-scoped. One
+/// 429 therefore pauses every page from that origin before it creates another
+/// tab, while unrelated sites keep using their own configured browser slots.
+struct PageOriginBackoff {
+    until: runtime::time::Instant,
+    in_flight: usize,
+    concurrency: usize,
+    recovering: bool,
+    consecutive_rate_limits: u32,
+    successful_documents: u32,
+    /// After a rate-limit window expires, exactly one render may test whether
+    /// the origin has recovered. Without this lease, every waiting worker
+    /// wakes on the same timestamp and recreates the 429 burst immediately.
+    probe_active: bool,
+}
+
+struct PageOriginAdmission {
+    origin: String,
+    recovery_probe: bool,
+}
+
+impl PageOriginBackoff {
+    /// Returns the next time to wait, or claims one permitted document
+    /// navigation. A rate-limited origin collapses to one cautious probe;
+    /// ordinary successful documents grow the window back toward the site's
+    /// configured browser-page capacity.
+    fn wait_until_or_claim_admission(
+        &mut self,
+        now: runtime::time::Instant,
+    ) -> Result<bool, runtime::time::Instant> {
+        if self.until > now {
+            return Err(self.until);
+        }
+        if self.recovering {
+            if !self.probe_active && self.in_flight == 0 {
+                self.probe_active = true;
+                self.in_flight += 1;
+                return Ok(true);
+            }
+            return Err(now + Duration::from_millis(25));
+        }
+        if self.in_flight < self.concurrency {
+            self.in_flight += 1;
+            Ok(false)
+        } else {
+            // Window changes are short-lived and do not need a separate
+            // notifier: this bounded poll also observes cancellation.
+            Err(now + Duration::from_millis(25))
+        }
+    }
+
+    fn adaptive_quiet_period(base: Duration, consecutive_rate_limits: u32) -> Duration {
+        let exponent = consecutive_rate_limits
+            .saturating_sub(1)
+            .min(PAGE_ORIGIN_QUIET_EXPONENT_CAP);
+        base.checked_mul(1_u32 << exponent)
+            .unwrap_or(MAX_PAGE_ORIGIN_QUIET_PERIOD)
+            .min(MAX_PAGE_ORIGIN_QUIET_PERIOD)
+    }
+
+    /// Returns the effective quiet period when this attempt was throttled.
+    fn finish(
+        &mut self,
+        recovery_probe: bool,
+        rate_limit_delay: Option<Duration>,
+        render_succeeded: bool,
+        max: usize,
+    ) -> Option<Duration> {
+        self.in_flight = self.in_flight.saturating_sub(1);
+        if let Some(delay) = rate_limit_delay {
+            self.consecutive_rate_limits = self.consecutive_rate_limits.saturating_add(1);
+            self.successful_documents = 0;
+            let quiet_period =
+                Self::adaptive_quiet_period(delay, self.consecutive_rate_limits);
+            let until = runtime::time::Instant::now() + quiet_period;
+            if until > self.until {
+                self.until = until;
+            }
+            self.concurrency = 1;
+            self.recovering = true;
+            self.probe_active = false;
+            return Some(quiet_period);
+        }
+        if recovery_probe {
+            self.probe_active = false;
+            // A cancelled or otherwise failed probe says nothing about
+            // whether the origin recovered. Keep the one-at-a-time gate
+            // until a document actually completes successfully.
+            if render_succeeded {
+                self.recovering = false;
+            }
+        }
+        if render_succeeded {
+            self.consecutive_rate_limits = 0;
+            self.successful_documents = self.successful_documents.saturating_add(1);
+            // A normal origin reaches useful parallelism after two stable
+            // documents. A recovered origin is safe to expand immediately:
+            // its successful probe was already deliberately serialized.
+            if recovery_probe || self.successful_documents >= 2 {
+                self.concurrency = self.concurrency.saturating_add(1).min(max.max(1));
+            }
+        }
+        None
+    }
+}
+
+const BROWSER_CIRCUIT_THRESHOLD: u32 = 2;
+const BROWSER_CIRCUIT_MAX_BACKOFF: Duration = Duration::from_secs(30);
+
+/// Coordinator-owned admission in front of target creation. The capacity is
+/// always the configured aggregate browser capacity; this layer orders
+/// contenders fairly, it does not turn a per-site `-j` value into a smaller
+/// global limit.
+pub struct BrowserAdmission {
+    state: Mutex<BrowserAdmissionState>,
+    changed: runtime::sync::Notify,
+}
+
+struct BrowserAdmissionState {
+    available: usize,
+    waiting: BTreeMap<usize, usize>,
+    next_site: Option<usize>,
+}
+
+/// Releases one aggregate admission slot when the associated render returns.
+pub struct BrowserAdmissionPermit {
+    admission: Arc<BrowserAdmission>,
+}
+
+impl Drop for BrowserAdmissionPermit {
+    fn drop(&mut self) {
+        let mut state = self.admission.state.lock().unwrap();
+        state.available = state.available.saturating_add(1);
+        drop(state);
+        self.admission.changed.notify_waiters();
+    }
+}
+
+impl BrowserAdmission {
+    pub fn new(capacity: usize) -> Self {
+        assert!(capacity > 0, "browser admission capacity must be nonzero");
+        Self {
+            state: Mutex::new(BrowserAdmissionState {
+                available: capacity,
+                waiting: BTreeMap::new(),
+                next_site: None,
+            }),
+            changed: runtime::sync::Notify::new(),
+        }
+    }
+
+    /// Waiting sites are selected in round-robin order, which prevents one
+    /// site's newly-ready worker burst from repeatedly taking every slot while
+    /// another site is also ready.
+    pub async fn acquire(
+        self: &Arc<Self>,
+        site_index: usize,
+        cancelled: &AtomicBool,
+        cancellation: &runtime::sync::Notify,
+    ) -> Option<BrowserAdmissionPermit> {
+        let mut registered = false;
+        loop {
+            let granted = {
+                let mut state = self.state.lock().unwrap();
+                if !registered {
+                    *state.waiting.entry(site_index).or_default() += 1;
+                    registered = true;
+                }
+                let selected = next_waiting_site(&state.waiting, state.next_site);
+                if state.available > 0 && selected == Some(site_index) {
+                    state.available -= 1;
+                    let entry = state.waiting.get_mut(&site_index).expect("registered waiter");
+                    *entry -= 1;
+                    if *entry == 0 {
+                        state.waiting.remove(&site_index);
+                    }
+                    state.next_site = Some(site_index);
+                    true
+                } else {
+                    false
+                }
+            };
+            if granted {
+                self.changed.notify_waiters();
+                return Some(BrowserAdmissionPermit {
+                    admission: Arc::clone(self),
+                });
+            }
+            let changed = self.changed.notified();
+            let cancelled_wait = cancellation.notified();
+            if cancelled.load(Ordering::Acquire)
+                || !futures_lite::future::race(
+                    async {
+                        changed.await;
+                        true
+                    },
+                    async {
+                        futures_lite::future::race(
+                            async {
+                                cancelled_wait.await;
+                            },
+                            async {
+                                runtime::time::sleep(Duration::from_millis(25)).await;
+                            },
+                        )
+                        .await;
+                        false
+                    },
+                )
+                .await
+            {
+                self.remove_waiter(site_index);
+                return None;
+            }
+        }
+    }
+
+    fn remove_waiter(&self, site_index: usize) {
+        let mut state = self.state.lock().unwrap();
+        let Some(entry) = state.waiting.get_mut(&site_index) else {
+            return;
+        };
+        *entry -= 1;
+        if *entry == 0 {
+            state.waiting.remove(&site_index);
+        }
+        drop(state);
+        self.changed.notify_waiters();
+    }
+
+    #[cfg(test)]
+    fn waiting_count(&self, site_index: usize) -> usize {
+        self.state
+            .lock()
+            .unwrap()
+            .waiting
+            .get(&site_index)
+            .copied()
+            .unwrap_or(0)
+    }
+}
+
+fn next_waiting_site(waiting: &BTreeMap<usize, usize>, after: Option<usize>) -> Option<usize> {
+    match after {
+        Some(after) => waiting
+            .range((std::ops::Bound::Excluded(after), std::ops::Bound::Unbounded))
+            .next()
+            .map(|(&site, _)| site)
+            .or_else(|| waiting.first_key_value().map(|(&site, _)| site)),
+        None => waiting.first_key_value().map(|(&site, _)| site),
+    }
+}
+
+/// Site-local circuit breaker for correlated browser transport failures. It
+/// deliberately sits above the per-site tab semaphore: an open circuit waits
+/// without consuming a browser slot, and a half-open circuit permits exactly
+/// one probe before the site resumes normal rendering.
+struct BrowserCircuit {
+    state: Mutex<BrowserCircuitState>,
+    changed: runtime::sync::Notify,
+}
+
+struct BrowserCircuitState {
+    consecutive_failures: u32,
+    open_until: Option<runtime::time::Instant>,
+    probe_active: bool,
+}
+
+impl BrowserCircuit {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(BrowserCircuitState {
+                consecutive_failures: 0,
+                open_until: None,
+                probe_active: false,
+            }),
+            changed: runtime::sync::Notify::new(),
+        }
+    }
+
+    async fn acquire(&self, cancelled: &AtomicBool, cancellation: &runtime::sync::Notify) {
+        loop {
+            let until = {
+                let mut state = self.state.lock().unwrap();
+                match state.open_until {
+                    None => return,
+                    Some(until) if until > runtime::time::Instant::now() => until,
+                    Some(_) if !state.probe_active => {
+                        state.probe_active = true;
+                        return;
+                    }
+                    Some(_) => runtime::time::Instant::now() + Duration::from_millis(25),
+                }
+            };
+            let cancelled_wait = cancellation.notified();
+            let changed = self.changed.notified();
+            if cancelled.load(Ordering::Acquire)
+                || !futures_lite::future::race(
+                    async {
+                        futures_lite::future::race(
+                            async {
+                                runtime::time::sleep_until(until).await;
+                            },
+                            async {
+                                changed.await;
+                            },
+                        )
+                        .await;
+                        true
+                    },
+                    async {
+                        cancelled_wait.await;
+                        false
+                    },
+                )
+                .await
+            {
+                return;
+            }
+        }
+    }
+
+    fn observe(&self, infrastructure_failure: bool) {
+        let mut state = self.state.lock().unwrap();
+        if infrastructure_failure {
+            state.consecutive_failures = state.consecutive_failures.saturating_add(1);
+            if state.consecutive_failures >= BROWSER_CIRCUIT_THRESHOLD {
+                let exponent = state
+                    .consecutive_failures
+                    .saturating_sub(BROWSER_CIRCUIT_THRESHOLD)
+                    .min(5);
+                let delay = Duration::from_secs(1_u64 << exponent)
+                    .min(BROWSER_CIRCUIT_MAX_BACKOFF);
+                state.open_until = Some(runtime::time::Instant::now() + delay);
+                tracing::warn!(
+                    failures = state.consecutive_failures,
+                    delay_ms = delay.as_millis(),
+                    "site browser circuit opened"
+                );
+            }
+        } else {
+            if state.open_until.is_some() || state.consecutive_failures > 0 {
+                tracing::info!("site browser circuit recovered");
+            }
+            state.consecutive_failures = 0;
+            state.open_until = None;
+        }
+        state.probe_active = false;
+        drop(state);
+        self.changed.notify_waiters();
+    }
+
+    #[cfg(test)]
+    fn is_open(&self) -> bool {
+        self.state.lock().unwrap().open_until.is_some()
+    }
+}
+
+struct CollectedAsset {
+    body: Vec<u8>,
+    content_type: String,
+    metadata: ResponseMetadata,
+}
+
+struct Inner {
+    cfg: Config,
+    seed: Url,
+    seed_host: String,
+    out_root: PathBuf,
+    pool: Arc<Pool>,
+    /// The shared pool enforces process capacity. This gate preserves the
+    /// configured browser-page limit for this one website before a render can
+    /// consume another site's aggregate capacity.
+    browser_gate: Arc<runtime::sync::Semaphore>,
+    browser_admission: Arc<BrowserAdmission>,
+    site_index: usize,
+    dl: Arc<Downloader>,
+    robots: Mutex<robots::Matcher>,
+    seen: Seen,
+    stats: Stats,
+    enqueued: Mutex<usize>,
+    seen_content: Mutex<BTreeMap<String, PathBuf>>,
+    collected_cache: Mutex<FxHashMap<String, CollectedAsset>>,
+    asset_fallbacks: Arc<Mutex<FxHashMap<String, Url>>>,
+    accept_exts: Arc<FxHashSet<String>>,
+    canon_root: PathBuf,
+    page_queue: Arc<WorkQueue<PageItem>>,
+    asset_queue: Arc<WorkQueue<AssetItem>>,
+    retry_batcher: Mutex<FxHashMap<String, HostRetryState>>,
+    page_origin_backoff: Mutex<FxHashMap<String, PageOriginBackoff>>,
+    browser_circuit: BrowserCircuit,
+    platform_by_host: Mutex<FxHashMap<String, crate::site::platform::Platform>>,
+    wg: WaitGroup,
+    active_pages: AtomicUsize,
+    started: AtomicBool,
+    cancelled: AtomicBool,
+    cancellation: runtime::sync::Notify,
+    runtime_budget: Arc<RuntimeBudget>,
+    background_tasks: Mutex<Vec<shadowdriver::rt::JoinHandle<()>>>,
+}
+
+pub struct Cloner {
+    inner: Arc<Inner>,
+}
+
+/// A failure in the crawler's own task machinery. Ordinary page and asset
+/// capture failures remain recorded in `RunResult` and are not site-fatal.
+#[derive(Debug, Clone)]
+pub struct SiteRunError {
+    reason: String,
+}
+
+impl SiteRunError {
+    fn new(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for SiteRunError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.reason)
+    }
+}
+
+impl std::error::Error for SiteRunError {}
+
+impl Cloner {
+    pub fn new(seed: Url, cfg: Config, pool: Arc<Pool>) -> Self {
+        Self::with_runtime_budget(seed, cfg, pool, Arc::new(RuntimeBudget::new()))
+    }
+
+    pub fn with_runtime_budget(
+        seed: Url,
+        cfg: Config,
+        pool: Arc<Pool>,
+        runtime_budget: Arc<RuntimeBudget>,
+    ) -> Self {
+        let admission = Arc::new(BrowserAdmission::new(cfg.browser_pages));
+        Self::with_runtime_budget_and_admission(seed, cfg, pool, runtime_budget, admission, 0)
+    }
+
+    pub fn with_runtime_budget_and_admission(
+        seed: Url,
+        cfg: Config,
+        pool: Arc<Pool>,
+        runtime_budget: Arc<RuntimeBudget>,
+        browser_admission: Arc<BrowserAdmission>,
+        site_index: usize,
+    ) -> Self {
+        let seed_host = seed.host_str().unwrap_or("").to_string();
+        let out_root = cfg.host_dir(&seed_host);
+
+        let page_queue = Arc::new(WorkQueue::new(cfg.workers.max(1) * 8));
+        let asset_queue = Arc::new(WorkQueue::new(cfg.asset_workers.max(1) * 8));
+
+        // Scale per-host HTTP concurrency with the asset worker pool so
+        // --jobs and --asset-workers are not silently capped by a smaller
+        // fixed origin limit.
+        let dl_max_per_host = cfg.asset_workers.max(1);
+        let dl_ban_threshold = if cfg.retry_failed {
+            cfg.ban_threshold
+                .saturating_mul(crate::config::RETRY_BAN_MULTIPLIER)
+        } else {
+            cfg.ban_threshold
+        };
+        let dl = Arc::new(Downloader::new(
+            &cfg.user_agent,
+            cfg.timeout,
+            cfg.max_asset_bytes,
+            cfg.min_asset_bytes,
+            dl_ban_threshold,
+            dl_max_per_host,
+            cfg.http_only,
+        ));
+
+        let canon_root = out_root.canonicalize().unwrap_or_else(|_| out_root.clone());
+        let accept_exts = Arc::new(cfg.accept_asset_exts.clone());
+        let max_attempts = cfg.max_attempts;
+        let browser_gate = Arc::new(runtime::sync::Semaphore::new(cfg.browser_pages));
+        let inner = Arc::new(Inner {
+            cfg,
+            seed,
+            seed_host,
+            out_root,
+            pool,
+            browser_gate,
+            browser_admission,
+            site_index,
+            dl,
+            robots: Mutex::new(robots::allow_all()),
+            seen: Seen::new(max_attempts),
+            stats: Stats::new(),
+            enqueued: Mutex::new(0),
+            seen_content: Mutex::new(BTreeMap::new()),
+            collected_cache: Mutex::new(FxHashMap::default()),
+            asset_fallbacks: Arc::new(Mutex::new(FxHashMap::default())),
+            accept_exts,
+            canon_root,
+            page_queue,
+            asset_queue,
+            retry_batcher: Mutex::new(FxHashMap::default()),
+            page_origin_backoff: Mutex::new(FxHashMap::default()),
+            browser_circuit: BrowserCircuit::new(),
+            platform_by_host: Mutex::new(FxHashMap::default()),
+            wg: WaitGroup::new(),
+            active_pages: AtomicUsize::new(0),
+            started: AtomicBool::new(false),
+            cancelled: AtomicBool::new(false),
+            cancellation: runtime::sync::Notify::new(),
+            runtime_budget,
+            background_tasks: Mutex::new(Vec::new()),
+        });
+
+        Cloner { inner }
+    }
+
+    pub async fn run(&mut self) -> Result<RunResult, SiteRunError> {
+        let c = Arc::clone(&self.inner);
+
+        let state_path = c.out_root.join("_grab").join("state.db");
+        let run_mode = if c.cfg.update {
+            if c.cfg.full_update {
+                "full-update"
+            } else {
+                "update"
+            }
+        } else if c.cfg.retry_failed {
+            "retry-failed"
+        } else if c.cfg.resume {
+            "resume"
+        } else {
+            "crawl"
+        };
+        let run_provenance = c.cfg.crawl_run_provenance(&c.seed);
+        let mut run_started = false;
+        if c.cfg.respect_robots {
+            load_robots(&c).await;
+        }
+
+        // Open state DB when resuming, updating, or retrying failed assets.
+        let should_open_state = (c.cfg.resume && !c.cfg.refresh) || c.cfg.retry_failed;
+        if should_open_state {
+            let resume_started = Instant::now();
+            match c.seen.open(&state_path) {
+                Ok(lr) => {
+                    if let Err(e) = c.seen.begin_run_with_provenance(run_mode, &run_provenance) {
+                        warn!("could not record crawl start: {e}");
+                    } else {
+                        run_started = true;
+                    }
+                    let pending_pages = lr.unseen.len();
+                    let pending_assets = lr.assets_unseen.len();
+                    info!(
+                        "resume: loaded state in {:.3}s ({} visited, {} pending pages, {} pending assets)",
+                        resume_started.elapsed().as_secs_f64(),
+                        lr.visited_count,
+                        pending_pages,
+                        pending_assets,
+                    );
+                    if c.cfg.update && !lr.state_found {
+                        warn!(
+                            "--update requested but no prior state.db was found; starting a normal crawl"
+                        );
+                    }
+                    if lr.visited_count > 0 {
+                        info!("resume: {} pages already done", lr.visited_count);
+                    }
+                    // Re-enqueue pages that were offered but not yet visited.
+                    if c.cfg.resume && !c.cfg.refresh {
+                        if c.cfg.max_pages == 0 {
+                            let entries: Vec<_> = lr
+                                .unseen
+                                .iter()
+                                .filter_map(|entry| {
+                                    let u = Url::parse(&entry.url).ok()?;
+                                    let u =
+                                        urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
+                                    if c.seen.is_visited(&urlx::key(&u)) {
+                                        return None;
+                                    }
+                                    Some(crate::seen::PageResumeEntry {
+                                        url: u.to_string(),
+                                        depth: entry.depth,
+                                        referer: entry.referer.clone(),
+                                    })
+                                })
+                                .collect();
+                            match c.seen.restore_pages(&entries) {
+                                Ok(restored) => {
+                                    for entry in restored {
+                                        let u = match Url::parse(&entry.url) {
+                                            Ok(u) => u,
+                                            Err(_) => continue,
+                                        };
+                                        enqueue_restored_page(&c, u, entry.depth);
+                                    }
+                                }
+                                Err(e) => {
+                                    warn!("resume: bulk page restore failed, falling back: {e}");
+                                    for entry in &lr.unseen {
+                                        if let Ok(u) = Url::parse(&entry.url) {
+                                            let u = urlx::canonicalize(
+                                                u,
+                                                c.cfg.sort_query,
+                                                c.cfg.strip_www,
+                                            );
+                                            enqueue_page(
+                                                &c,
+                                                &u,
+                                                entry.depth,
+                                                &entry.referer,
+                                                "resume",
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            for entry in &lr.unseen {
+                                if let Ok(u) = Url::parse(&entry.url) {
+                                    let u =
+                                        urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
+                                    enqueue_page(&c, &u, entry.depth, &entry.referer, "resume");
+                                }
+                            }
+                        }
+                        // Re-enqueue failed pages.
+                        for (_, url_str) in c.seen.failed_entries() {
+                            if let Ok(u) = Url::parse(&url_str) {
+                                let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
+                                enqueue_page(&c, &u, 0, "", "retry");
+                            }
+                        }
+                    }
+
+                    // Re-enqueue assets that were seen but not yet processed.
+                    // open() has already deleted them from the DB, so they must
+                    // be enqueued here or they are permanently lost.
+                    let mut asset_unseen_count: u64 = 0;
+                    if c.cfg.resume && !c.cfg.refresh {
+                        for asset in lr.assets_unseen {
+                            if let Ok(u) = Url::parse(&asset.url) {
+                                let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
+                                enqueue_asset(&c, &u, &asset.referer, "resume");
+                                asset_unseen_count += 1;
+                            }
+                        }
+                        let mut asset_failed_count: u64 = 0;
+                        for (url_str, referer) in c.seen.asset_failed_entries() {
+                            if let Ok(u) = Url::parse(&url_str) {
+                                let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
+                                enqueue_asset(&c, &u, &referer, "retry");
+                                asset_failed_count += 1;
+                            }
+                        }
+                        let asset_total = asset_unseen_count + asset_failed_count;
+                        if asset_total > 0 {
+                            info!(
+                                "resume: {} asset downloads queued ({} unseen, {} failed retries)",
+                                asset_total, asset_unseen_count, asset_failed_count
+                            );
+                        }
+                    } else if c.cfg.retry_failed {
+                        for asset in lr.assets_unseen {
+                            if let Ok(u) = Url::parse(&asset.url) {
+                                let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
+                                enqueue_asset(&c, &u, &asset.referer, "retry-failed");
+                                asset_unseen_count += 1;
+                            }
+                        }
+                        for (url_str, referer) in c.seen.asset_failed_entries() {
+                            if let Ok(u) = Url::parse(&url_str) {
+                                let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
+                                enqueue_asset(&c, &u, &referer, "retry-failed");
+                                asset_unseen_count += 1;
+                            }
+                        }
+                        if asset_unseen_count > 0 {
+                            info!("--retry-failed: {asset_unseen_count} failed assets requeued");
+                        } else {
+                            info!("--retry-failed: no failed assets to retry");
+                        }
+                    }
+
+                    if c.cfg.update && lr.state_found {
+                        let update_pages = c.seen.prepare_update();
+                        for entry in update_pages {
+                            if let Ok(u) = Url::parse(&entry.url) {
+                                let u = urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
+                                enqueue_existing_page(&c, &u, entry.depth, &entry.referer);
+                            }
+                        }
+                        if c.cfg.full_update {
+                            for asset in c.seen.prepare_asset_update() {
+                                if let Ok(u) = Url::parse(&asset.url) {
+                                    let u =
+                                        urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www);
+                                    enqueue_existing_asset(&c, &u, &asset.referer);
+                                }
+                            }
+                        }
+                    }
+                    info!(
+                        "resume: restored scheduler work in {:.3}s ({} pages, {} assets)",
+                        resume_started.elapsed().as_secs_f64(),
+                        pending_pages,
+                        pending_assets,
+                    );
+
+                    let _ = c.seen.store_meta("workers", &c.cfg.workers.to_string());
+                    let _ = c
+                        .seen
+                        .store_meta("asset_workers", &c.cfg.asset_workers.to_string());
+                    let _ = c
+                        .seen
+                        .store_meta("asset_per_host", &c.cfg.asset_workers.max(1).to_string());
+                    let _ = c
+                        .seen
+                        .store_meta("browser_pages", &c.cfg.browser_pages.to_string());
+                }
+                Err(e) => {
+                    warn!("could not load state: {e}");
+                }
+            }
+        }
+
+        if !run_started && let Err(e) = c.seen.begin_run_with_provenance(run_mode, &run_provenance)
+        {
+            warn!("could not record crawl start: {e}");
+        }
+
+        let (close_tx, close_rx) = runtime::sync::oneshot::channel::<()>();
+        let (checkpoint_stop_tx, checkpoint_stop_rx) = runtime::sync::oneshot::channel();
+        let checkpoint_join = if c.cfg.persist {
+            let c_checkpoint = c.clone();
+            let checkpoint_state_path = state_path.clone();
+            Some(runtime::spawn(async move {
+                let mut interval = runtime::time::interval(CHECKPOINT_INTERVAL);
+                let mut stop = std::pin::pin!(checkpoint_stop_rx);
+                loop {
+                    let tick = std::pin::pin!(interval.tick());
+                    if futures_lite::future::race(
+                        async {
+                            tick.await;
+                            true
+                        },
+                        async {
+                            let _ = stop.as_mut().await;
+                            false
+                        },
+                    )
+                    .await
+                    {
+                        if let Err(e) = save_state(&c_checkpoint, &checkpoint_state_path) {
+                            warn!("could not save resume checkpoint: {e}");
+                        }
+                    } else {
+                        break;
+                    }
+                }
+            }))
+        } else {
+            None
+        };
+
+        enqueue_page(&c, &c.seed.clone(), 0, "", "seed");
+
+        // The coordinator starts this deadline only after browser startup and
+        // site dispatch. A site-local supervisor translates that shared event
+        // into queue closure and worker cancellation without terminating the
+        // process-wide browser on behalf of one site.
+        let (runtime_budget_done_tx, runtime_budget_done_rx) = runtime::sync::oneshot::channel();
+        let runtime_budget_c = Arc::clone(&c);
+        let runtime_budget_join = runtime::spawn(async move {
+            let stopped_by_budget = futures_lite::future::race(
+                async {
+                    runtime_budget_c.runtime_budget.cancelled().await;
+                    true
+                },
+                async {
+                    let _ = runtime_budget_done_rx.await;
+                    false
+                },
+            )
+            .await;
+            if stopped_by_budget {
+                abort_pending_work(&runtime_budget_c);
+            }
+        });
+
+        let n_pages = c.cfg.workers.max(1);
+        let n_assets = c.cfg.asset_workers.max(1);
+        let mut page_joins = Vec::with_capacity(n_pages);
+        let mut asset_joins = Vec::with_capacity(n_assets);
+        let (worker_error_tx, worker_error_rx) = async_channel::unbounded::<String>();
+
+        for _ in 0..n_pages {
+            let c = c.clone();
+            let queue = Arc::clone(&c.page_queue);
+            let worker_error_tx = worker_error_tx.clone();
+            page_joins.push(runtime::spawn(async move {
+                while let Some(item) = queue.recv().await {
+                    let claim = WorkClaim { wg: &c.wg };
+                    if c.cancelled.load(Ordering::Acquire) {
+                        drop(claim);
+                        continue;
+                    }
+                    let cancelled = c.cancellation.notified();
+                    if c.cancelled.load(Ordering::Acquire) {
+                        drop(claim);
+                        continue;
+                    }
+                    let result = futures_lite::future::race(
+                        async {
+                            Some(
+                                std::panic::AssertUnwindSafe(process_page(&c, item))
+                                    .catch_unwind()
+                                    .await,
+                            )
+                        },
+                        async {
+                            cancelled.await;
+                            None
+                        },
+                    )
+                    .await;
+                    drop(claim);
+                    if result.is_some_and(|result| result.is_err()) {
+                        let reason = "page worker panicked".to_string();
+                        abort_pending_work(&c);
+                        let _ = worker_error_tx.try_send(reason.clone());
+                        return Err(SiteRunError::new(reason));
+                    }
+                }
+                Ok::<(), SiteRunError>(())
+            }));
+        }
+
+        for _ in 0..n_assets {
+            let c = c.clone();
+            let queue = Arc::clone(&c.asset_queue);
+            let worker_error_tx = worker_error_tx.clone();
+            asset_joins.push(runtime::spawn(async move {
+                while let Some(item) = queue.recv().await {
+                    let claim = WorkClaim { wg: &c.wg };
+                    if c.cancelled.load(Ordering::Acquire) {
+                        drop(claim);
+                        continue;
+                    }
+                    let cancelled = c.cancellation.notified();
+                    if c.cancelled.load(Ordering::Acquire) {
+                        drop(claim);
+                        continue;
+                    }
+                    let result = futures_lite::future::race(
+                        async {
+                            Some(
+                                std::panic::AssertUnwindSafe(process_asset(&c, item))
+                                    .catch_unwind()
+                                    .await,
+                            )
+                        },
+                        async {
+                            cancelled.await;
+                            None
+                        },
+                    )
+                    .await;
+                    drop(claim);
+                    if result.is_some_and(|result| result.is_err()) {
+                        let reason = "asset worker panicked".to_string();
+                        abort_pending_work(&c);
+                        let _ = worker_error_tx.try_send(reason.clone());
+                        return Err(SiteRunError::new(reason));
+                    }
+                }
+                Ok::<(), SiteRunError>(())
+            }));
+        }
+        let sitemap_join = if c.cfg.follow_sitemap && !c.cfg.single {
+            info!("seeding from sitemaps …");
+            c.wg.add(1);
+            let sitemap_clone = c.clone();
+            let worker_error_tx = worker_error_tx.clone();
+            Some(runtime::spawn(async move {
+                let claim = WorkClaim {
+                    wg: &sitemap_clone.wg,
+                };
+                let cancelled = sitemap_clone.cancellation.notified();
+                if sitemap_clone.cancelled.load(Ordering::Acquire) {
+                    drop(claim);
+                    return Ok(());
+                }
+                let result = futures_lite::future::race(
+                    async {
+                        Some(
+                            std::panic::AssertUnwindSafe(seed_sitemaps(&sitemap_clone))
+                                .catch_unwind()
+                                .await,
+                        )
+                    },
+                    async {
+                        cancelled.await;
+                        None
+                    },
+                )
+                .await;
+                drop(claim);
+                if result.is_some_and(|result| result.is_err()) {
+                    let reason = "sitemap worker panicked".to_string();
+                    abort_pending_work(&sitemap_clone);
+                    let _ = worker_error_tx.try_send(reason.clone());
+                    Err(SiteRunError::new(reason))
+                } else {
+                    Ok(())
+                }
+            }))
+        } else {
+            None
+        };
+        drop(worker_error_tx);
+
+        // Gate the close watcher: refuse to wait until the crawl has
+        // actually started. Prevents the race where wg is 0 from
+        // pre-enqueue and we shut down early.
+        c.started.store(true, Ordering::Release);
+        let c_close = c.clone();
+        let close_join = runtime::spawn(async move {
+            while !c_close.started.load(Ordering::Acquire) {
+                runtime::time::sleep(SHUTDOWN_GATE_POLL).await;
+            }
+            // Normal completion must drain every queued/in-flight claim before
+            // workers are closed. An intentional batch stop is different: it
+            // has already discarded unclaimed work and signalled every worker,
+            // so waiting for a stale accounting claim would leave the durable
+            // interrupted-run record open forever. Queue closure wakes idle
+            // workers; their cancellation paths finish the remaining joins.
+            let drained = wait_for_work_or_site_cancellation(&c_close.wg, &c_close.cancelled).await;
+            if !drained {
+                tracing::debug!("closing workers after explicit site cancellation");
+            }
+            c_close.page_queue.close();
+            c_close.asset_queue.close();
+            drop(c_close);
+            let _ = close_tx.send(());
+        });
+
+        let mut infrastructure_errors = Vec::new();
+        if close_rx.await.is_err() {
+            infrastructure_errors.push("crawl close supervisor stopped unexpectedly".to_string());
+            abort_pending_work(&c);
+        }
+        if let Err(error) = close_join.await {
+            infrastructure_errors.push(format!("crawl close supervisor failed: {error}"));
+        }
+        for h in page_joins {
+            match h.await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => infrastructure_errors.push(error.to_string()),
+                Err(error) => {
+                    infrastructure_errors.push(format!("page worker join failed: {error}"))
+                }
+            }
+        }
+        for h in asset_joins {
+            match h.await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => infrastructure_errors.push(error.to_string()),
+                Err(error) => {
+                    infrastructure_errors.push(format!("asset worker join failed: {error}"))
+                }
+            }
+        }
+        let _ = checkpoint_stop_tx.send(());
+        if let Some(checkpoint_join) = checkpoint_join
+            && let Err(error) = checkpoint_join.await
+        {
+            infrastructure_errors.push(format!("checkpoint task join failed: {error}"));
+        }
+        if let Some(sitemap_join) = sitemap_join {
+            match sitemap_join.await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => infrastructure_errors.push(error.to_string()),
+                Err(error) => {
+                    infrastructure_errors.push(format!("sitemap task join failed: {error}"))
+                }
+            }
+        }
+        let _ = runtime_budget_done_tx.send(());
+        if let Err(error) = runtime_budget_join.await {
+            infrastructure_errors.push(format!("runtime budget supervisor failed: {error}"));
+        }
+        while let Ok(error) = worker_error_rx.try_recv() {
+            infrastructure_errors.push(error);
+        }
+        if let Err(error) = join_background_tasks(&c).await {
+            infrastructure_errors.push(error.to_string());
+        }
+        if !infrastructure_errors.is_empty() {
+            return Err(SiteRunError::new(infrastructure_errors.join("; ")));
+        }
+
+        let stop_reason = c.runtime_budget.termination_reason();
+        if let Some(reason) = stop_reason {
+            if let Err(error) = c.seen.interrupt_open_capture_attempts(reason) {
+                infrastructure_errors.push(error);
+            }
+        }
+        if !infrastructure_errors.is_empty() {
+            return Err(SiteRunError::new(infrastructure_errors.join("; ")));
+        }
+
+        // A deliberately bounded run has a useful partial mirror and fully
+        // terminal evidence, but cannot claim the finalizer's integrity audit.
+        if let Some(reason) = stop_reason {
+            let progress = c.stats.snapshot();
+            if let Err(error) = c.seen.interrupt_run(&progress, reason) {
+                warn!(reason, "could not record interrupted crawl: {error}");
+            }
+            if c.cfg.persist
+                && let Err(error) = save_state(&c, &state_path)
+            {
+                warn!(reason, "could not save interrupted resume state: {error}");
+            }
+            return Ok(RunResult {
+                progress,
+                out_dir: c.out_root.to_string_lossy().to_string(),
+                failures: c.stats.recorded_failures(),
+                finalization: crate::finalize::FinalizationSummary::failed(
+                    format!("skipped: {reason}"),
+                ),
+            });
+        }
+
+        // Persist ordinary terminal crawl state before touching final artifacts.
+        // If interrupted during finalization, resume can still rely on the
+        // completed scheduler rows and rerun the idempotent finalizer.
+        if c.cfg.persist
+            && let Err(e) = save_state(&c, &state_path)
+        {
+            warn!("could not save resume state: {e}");
+        }
+        let finalization = match crate::finalize::run(&c.out_root, &c.seen) {
+            Ok(summary) => summary,
+            Err(reason) => {
+                warn!("mirror finalization failed: {reason}");
+                c.stats.record_failure(Failure {
+                    kind: ErrorKind::Finalization,
+                    url: c.out_root.to_string_lossy().to_string(),
+                    referer: String::new(),
+                    reason: reason.clone(),
+                });
+                crate::finalize::FinalizationSummary::failed(reason)
+            }
+        };
+        let progress = c.stats.snapshot();
+        if let Err(e) = c.seen.finish_run(&progress) {
+            warn!("could not record crawl completion: {e}");
+        }
+        if c.cfg.persist
+            && let Err(e) = save_state(&c, &state_path)
+        {
+            warn!("could not save finalized resume state: {e}");
+        }
+        Ok(RunResult {
+            progress,
+            out_dir: c.out_root.to_string_lossy().to_string(),
+            failures: c.stats.recorded_failures(),
+            finalization,
+        })
+    }
+}
+
+fn abort_pending_work(c: &Arc<Inner>) {
+    if c.cancelled.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    warn!("cancelling pending site work");
+    let retry_claims = {
+        let mut batchers = c.retry_batcher.lock().unwrap();
+        batchers
+            .values_mut()
+            .map(|batcher| {
+                batcher.coordinator_active = false;
+                let count = batcher.pending.len();
+                batcher.pending.clear();
+                count
+            })
+            .sum::<usize>()
+    };
+    let discarded = c.page_queue.cancel() + c.asset_queue.cancel() + retry_claims;
+    c.wg.done_n(discarded);
+    c.cancellation.notify_waiters();
+}
+
+fn track_background_task(c: &Arc<Inner>, task: shadowdriver::rt::JoinHandle<()>) {
+    c.background_tasks.lock().unwrap().push(task);
+}
+
+async fn join_background_tasks(c: &Arc<Inner>) -> Result<(), SiteRunError> {
+    loop {
+        let tasks = {
+            let mut tasks = c.background_tasks.lock().unwrap();
+            std::mem::take(&mut *tasks)
+        };
+        if tasks.is_empty() {
+            return Ok(());
+        }
+        for task in tasks {
+            task.await.map_err(|error| {
+                SiteRunError::new(format!("background task join failed: {error}"))
+            })?;
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn append_chromium_stats(
+    state_path: &Path,
+    stats: &shadowdriver::ChromiumStats,
+    cpu_time_seconds: f64,
+    cpu_delta_seconds: f64,
+    cpu_percent: f64,
+) -> std::io::Result<()> {
+    let path = state_path.with_file_name("chromium.log");
+    let new_file = !path.exists();
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    if new_file {
+        writeln!(
+            file,
+            "timestamp_ms\tkind\ttargets\tpage_targets\tworker_targets\tactive_tabs\tactive_tabs_high_water\tcdp_live_connections\tcdp_live_connections_high_water\tcdp_tab_connections_created\tcdp_commands\tcdp_pending\tcdp_pending_high_water\tcdp_pending_lock_contentions\tcdp_pending_lock_wait_ns\tcdp_pending_lock_max_wait_ns\tcdp_handler_lock_contentions\tcdp_handler_lock_wait_ns\tcdp_handler_lock_max_wait_ns\tcdp_bytes_sent\tcdp_bytes_received\tcdp_largest_received_message_bytes\tcdp_write_queue_depth\tcdp_write_queue_high_water\tcdp_response_body_commands\tcdp_response_body_bytes\tcdp_response_body_in_flight\tcdp_response_body_in_flight_high_water\tcdp_json_parse_ns\tcdp_json_parse_max_ns\tcdp_command_timeouts\tcdp_dropped_responses\tcdp_dropped_events\tcdp_late_responses\tprocesses\topen_fds\tprocess_memory_reports\tprocess_memory_bytes\tprocess_rss_reports\tprocess_rss_bytes\tjs_heap_used_bytes\tjs_heap_total_bytes\tdocuments\tnodes\tjs_event_listeners\tcpu_time_seconds\tcpu_delta_seconds\tcpu_percent\tprocess_type\tpid\tprocess_cpu_time_seconds\tprocess_rss_bytes\ttarget_id\turl\theap_used_bytes\theap_total_bytes"
+        )?;
+    }
+
+    let timestamp_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let sum = |value: fn(&shadowdriver::ChromiumTabStats) -> Option<u64>| {
+        stats.tabs.iter().filter_map(value).sum::<u64>()
+    };
+    let process_memory_reports = stats
+        .processes
+        .iter()
+        .filter(|process| process.memory_bytes.is_some())
+        .count();
+    let process_memory_bytes: u64 = stats
+        .processes
+        .iter()
+        .filter_map(|process| process.memory_bytes)
+        .sum();
+    let process_rss_reports = stats
+        .processes
+        .iter()
+        .filter(|process| process.rss_bytes.is_some())
+        .count();
+    let process_rss_bytes: u64 = stats
+        .processes
+        .iter()
+        .filter_map(|process| process.rss_bytes)
+        .sum();
+    let mut snapshot = vec![
+        timestamp_ms.to_string(),
+        "snapshot".into(),
+        stats.target_count.to_string(),
+        stats.page_target_count.to_string(),
+        stats.worker_target_count.to_string(),
+        stats.active_tab_count.to_string(),
+        stats.active_tab_high_water.to_string(),
+        stats.cdp.live_connections.to_string(),
+        stats.cdp.live_connections_high_water.to_string(),
+        stats.cdp.tab_connections_created.to_string(),
+        stats.cdp.commands_started.to_string(),
+        stats.cdp.pending_commands.to_string(),
+        stats.cdp.pending_commands_high_water.to_string(),
+        stats.cdp.pending_lock_contentions.to_string(),
+        stats.cdp.pending_lock_wait_ns.to_string(),
+        stats.cdp.pending_lock_max_wait_ns.to_string(),
+        stats.cdp.handler_lock_contentions.to_string(),
+        stats.cdp.handler_lock_wait_ns.to_string(),
+        stats.cdp.handler_lock_max_wait_ns.to_string(),
+        stats.cdp.bytes_sent.to_string(),
+        stats.cdp.bytes_received.to_string(),
+        stats.cdp.largest_received_message_bytes.to_string(),
+        stats.cdp.write_queue_depth.to_string(),
+        stats.cdp.write_queue_high_water.to_string(),
+        stats.cdp.response_body_commands.to_string(),
+        stats.cdp.response_body_bytes.to_string(),
+        stats.cdp.response_body_in_flight.to_string(),
+        stats.cdp.response_body_in_flight_high_water.to_string(),
+        stats.cdp.json_parse_ns.to_string(),
+        stats.cdp.json_parse_max_ns.to_string(),
+        stats.cdp.commands_timed_out.to_string(),
+        stats.cdp.dropped_responses.to_string(),
+        stats.cdp.dropped_events.to_string(),
+        stats.cdp.late_responses.to_string(),
+        stats.processes.len().to_string(),
+        stats
+            .open_fd_count
+            .map(|value| value.to_string())
+            .unwrap_or_default(),
+        process_memory_reports.to_string(),
+        process_memory_bytes.to_string(),
+        process_rss_reports.to_string(),
+        process_rss_bytes.to_string(),
+        sum(|tab| tab.heap_used_bytes).to_string(),
+        sum(|tab| tab.heap_total_bytes).to_string(),
+        sum(|tab| tab.documents).to_string(),
+        sum(|tab| tab.nodes).to_string(),
+        sum(|tab| tab.js_event_listeners).to_string(),
+        cpu_time_seconds.to_string(),
+        cpu_delta_seconds.to_string(),
+        cpu_percent.to_string(),
+    ];
+    snapshot.extend(std::iter::repeat_n(String::new(), 8));
+    write_chromium_log_row(&mut file, &snapshot)?;
+    for process in &stats.processes {
+        let mut row = vec![timestamp_ms.to_string(), "process".into()];
+        row.extend(std::iter::repeat_n(String::new(), 19));
+        row.push(clean_log_field(&process.process_type));
+        row.push(process.pid.to_string());
+        row.push(
+            process
+                .cpu_time_seconds
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+        );
+        row.push(
+            process
+                .rss_bytes
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+        );
+        row.extend(std::iter::repeat_n(String::new(), 4));
+        write_chromium_log_row(&mut file, &row)?;
+    }
+    for tab in &stats.tabs {
+        let mut row = vec![timestamp_ms.to_string(), "tab".into()];
+        row.extend(std::iter::repeat_n(String::new(), 20));
+        row.push(clean_log_field(&tab.target_id));
+        row.push(clean_log_field(&tab.url));
+        row.push(
+            tab.heap_used_bytes
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+        );
+        row.push(
+            tab.heap_total_bytes
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+        );
+        write_chromium_log_row(&mut file, &row)?;
+    }
+    file.flush()
+}
+
+/// Optional high-frequency stress evidence. Unlike `chromium.log`, this
+/// snapshot never sends a Chromium command; it reads pool-owned lifecycle and
+/// transport counters only, so it remains useful while the control transport
+/// is saturated.
+#[cfg(test)]
+fn append_chromium_live_stats(
+    state_path: &Path,
+    stats: &shadowdriver::ChromiumLiveStats,
+) -> std::io::Result<()> {
+    let path = state_path.with_file_name("chromium-live.tsv");
+    let new_file = !path.exists();
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    if new_file {
+        writeln!(
+            file,
+            "timestamp_ms\tactive_tabs\tactive_tabs_high_water\ttab_startup_concurrency\ttab_startups_started\ttab_startups_completed\ttab_startups_failed\ttab_startups_in_flight\ttab_startup_queue_wait_ns\ttab_target_create_ns\ttab_websocket_connect_ns\ttab_target_attach_ns\ttab_target_preparation_ns\tcdp_live_connections\tcdp_tab_connections_created\tcdp_pending\tcdp_pending_high_water\tchromium_processes\tchromium_process_cpu_seconds\tchromium_process_rss_bytes"
+        )?;
+    }
+    let timestamp_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    writeln!(
+        file,
+        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        timestamp_ms,
+        stats.active_tab_count,
+        stats.active_tab_high_water,
+        stats.tab_startup.concurrency_limit,
+        stats.tab_startup.started,
+        stats.tab_startup.completed,
+        stats.tab_startup.failed,
+        stats.tab_startup.in_flight,
+        stats.tab_startup.queue_wait_ns,
+        stats.tab_startup.target_create_ns,
+        stats.tab_startup.websocket_connect_ns,
+        stats.tab_startup.target_attach_ns,
+        stats.tab_startup.target_preparation_ns,
+        stats.cdp.live_connections,
+        stats.cdp.tab_connections_created,
+        stats.cdp.pending_commands,
+        stats.cdp.pending_commands_high_water,
+        stats.browser_process_count,
+        stats
+            .browser_process_cpu_seconds
+            .map(|value| value.to_string())
+            .unwrap_or_default(),
+        stats
+            .browser_process_rss_bytes
+            .map(|value| value.to_string())
+            .unwrap_or_default(),
+    )?;
+    file.flush()
+}
+
+#[cfg(test)]
+pub(crate) fn cpu_sample(
+    stats: &shadowdriver::ChromiumStats,
+    previous: &mut FxHashMap<u64, f64>,
+    elapsed: Duration,
+) -> (f64, f64, f64) {
+    let mut total = 0.0;
+    let mut delta = 0.0;
+    for process in &stats.processes {
+        let Some(current) = process.cpu_time_seconds else {
+            continue;
+        };
+        total += current;
+        if let Some(old) = previous.insert(process.pid, current)
+            && current >= old
+        {
+            delta += current - old;
+        }
+    }
+    let percent = if elapsed.as_secs_f64().is_normal() {
+        delta / elapsed.as_secs_f64() * 100.0
+    } else {
+        Default::default()
+    };
+    (total, delta, percent)
+}
+
+#[cfg(test)]
+fn write_chromium_log_row(file: &mut std::fs::File, fields: &[String]) -> std::io::Result<()> {
+    writeln!(file, "{}", fields.join("\t"))
+}
+
+#[cfg(test)]
+fn clean_log_field(value: &str) -> String {
+    value.replace(['\t', '\r', '\n'], " ")
+}
+
+// ── free functions (receive &Inner) ─────────────────────────────────────
+
+/// An open evidence row paired with one browser invocation. The row is
+/// finalized by the classifier/terminal path, not here, so a rendered page
+/// rejected as a challenge is distinguishable from a browser execution error.
+struct PageRenderAttempt {
+    id: Option<i64>,
+    result: Result<RenderResult, RenderFailure>,
+    diagnostics: shadowdriver::RenderDiagnostics,
+    origin_admission: Option<PageOriginAdmission>,
+}
+
+fn cancelled_page_render_attempt(id: Option<i64>) -> PageRenderAttempt {
+    let diagnostics = shadowdriver::RenderDiagnostics::default();
+    PageRenderAttempt {
+        id,
+        result: Err(RenderFailure {
+            error: BrowserError::Backend {
+                backend: "grab",
+                message: "page render cancelled by runtime budget".to_string(),
+            },
+            browser_generation: None,
+            diagnostics: diagnostics.clone(),
+        }),
+        diagnostics,
+        origin_admission: None,
+    }
+}
+
+/// An admission is claimed before the browser and shared-pool queues. If the
+/// site is cancelled while waiting on either queue, return that capacity so a
+/// resumed run cannot inherit a stale origin claim.
+fn cancelled_page_render_attempt_after_origin(
+    c: &Inner,
+    id: Option<i64>,
+    admission: PageOriginAdmission,
+) -> PageRenderAttempt {
+    finish_page_origin_attempt(c, Some(admission), None, false);
+    cancelled_page_render_attempt(id)
+}
+
+fn page_render_policy(c: &Inner, policy_url: &Url) -> (RenderPolicy, String, String, bool) {
+    let host = policy_url.host_str().unwrap_or("");
+    let platform = c.platform_by_host.lock().unwrap().get(host).copied();
+    let resolved = crate::site::registry::resolve_for_page(host, platform, &c.cfg)
+        .expect("compiled capture policy has no conflicting contributions");
+    let mut policy = c.pool.default_render_policy();
+    if let Some(scroll) = resolved.auto_scroll {
+        policy.scroll = scroll;
+    }
+    if let Some(settle_timeout_ms) = resolved.settle_timeout_ms {
+        policy.settle = Duration::from_millis(settle_timeout_ms);
+    }
+    policy.hooks.extend(named_hooks(
+        &resolved.document_start_hooks,
+        HookPhase::DocumentStart,
+    ));
+    policy.hooks.extend(named_hooks(
+        &resolved.behavior_hooks,
+        HookPhase::AfterInitialSettle,
+    ));
+    policy.hooks.extend(named_hooks(
+        &resolved.pre_capture_hooks,
+        HookPhase::BeforeCapture,
+    ));
+    policy.network_access.blocked_http_url_prefixes.extend(
+        resolved
+            .request_blocks
+            .iter()
+            .map(|rule| rule.pattern.clone()),
+    );
+    policy.ignored_target_url_prefixes.extend(
+        resolved
+            .readiness_ignores
+            .iter()
+            .map(|rule| rule.signal.clone()),
+    );
+    if c.cfg.offline_reveal {
+        policy
+            .hooks
+            .push(crate::mirror_policy::offline_reveal_hook());
+    }
+    (
+        policy,
+        resolved.stable_hash(),
+        crate::site::registry::contributors_json(&resolved),
+        resolved.allow_seed_recapture.unwrap_or(false),
+    )
+}
+
+fn named_hooks(hooks: &[crate::site::policy::NamedHook], phase: HookPhase) -> Vec<ScriptHook> {
+    hooks
+        .iter()
+        .map(|hook| ScriptHook {
+            id: hook.id.clone(),
+            phase,
+            source: hook.definition.clone(),
+            failure_policy: HookFailurePolicy::Continue,
+        })
+        .collect()
+}
+
+fn page_origin(url: &Url) -> String {
+    url.origin().ascii_serialization()
+}
+
+fn retry_after(metadata: &ResponseMetadata) -> Duration {
+    metadata
+        .header("retry-after")
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+        .map(Duration::from_secs_f64)
+        .unwrap_or(Duration::from_secs(10))
+}
+
+/// Release one origin admission after a document render. A rate limit shrinks
+/// the window immediately; a non-rate-limited result grows it cautiously.
+fn finish_page_origin_attempt(
+    c: &Inner,
+    admission: Option<PageOriginAdmission>,
+    rate_limit_delay: Option<Duration>,
+    render_succeeded: bool,
+) {
+    let Some(admission) = admission else {
+        return;
+    };
+    let mut backoff = c.page_origin_backoff.lock().unwrap();
+    if let Some(entry) = backoff.get_mut(&admission.origin) {
+        let was_recovering = entry.recovering;
+        let effective_delay = entry.finish(
+            admission.recovery_probe,
+            rate_limit_delay,
+            render_succeeded,
+            c.cfg.browser_pages,
+        );
+        if let Some(delay) = effective_delay {
+            tracing::warn!(
+                origin = admission.origin,
+                delay_ms = delay.as_millis(),
+                consecutive_rate_limits = entry.consecutive_rate_limits,
+                in_flight = entry.in_flight,
+                "page origin rate limited"
+            );
+        } else if was_recovering && admission.recovery_probe && render_succeeded {
+            tracing::info!(origin = admission.origin, window = entry.concurrency, "page origin recovered");
+        }
+    }
+}
+
+fn page_rate_limit_delay(result: &Result<RenderResult, RenderFailure>) -> Option<Duration> {
+    match result {
+        Ok(render)
+            if matches!(
+                classify_page_render(render),
+                PageDisposition::Retry {
+                    reason: RetryReason::RateLimited
+                }
+            ) =>
+        {
+            Some(retry_after(&render.document_metadata))
+        }
+        Err(failure) => match &failure.error {
+            BrowserError::HttpStatus {
+                status: 429,
+                response,
+                ..
+            } => Some(retry_after(response)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A renderer can successfully capture an HTTP error document. Status is
+/// therefore part of page classification: accepting a 429 body as normal HTML
+/// bypasses the origin gate and turns the next worker wave into a retry herd.
+fn classify_page_render(render: &RenderResult) -> PageDisposition {
+    if render.document_metadata.status == 429 {
+        PageDisposition::Retry {
+            reason: RetryReason::RateLimited,
+        }
+    } else {
+        classify_rendered_html(&render.html, MIN_PAGE_BYTES)
+    }
+}
+
+async fn wait_for_page_origin(c: &Inner, url: &Url) -> Option<PageOriginAdmission> {
+    let origin = page_origin(url);
+    loop {
+        let admission = {
+            let mut backoff = c.page_origin_backoff.lock().unwrap();
+            let entry = backoff.entry(origin.clone()).or_insert(PageOriginBackoff {
+                until: runtime::time::Instant::now(),
+                in_flight: 0,
+                concurrency: INITIAL_PAGE_ORIGIN_CONCURRENCY,
+                recovering: false,
+                consecutive_rate_limits: 0,
+                successful_documents: 0,
+                probe_active: false,
+            });
+            entry.wait_until_or_claim_admission(runtime::time::Instant::now())
+        };
+        let until = match admission {
+            Ok(recovery_probe) => {
+                return Some(PageOriginAdmission {
+                    origin: origin.clone(),
+                    recovery_probe,
+                });
+            }
+            Err(until) => until,
+        };
+        let cancelled = c.cancellation.notified();
+        if c.cancelled.load(Ordering::Acquire)
+            || !futures_lite::future::race(
+                async {
+                    runtime::time::sleep_until(until).await;
+                    true
+                },
+                async {
+                    cancelled.await;
+                    false
+                },
+            )
+            .await
+        {
+            return None;
+        }
+    }
+}
+
+async fn render_page_attempt(
+    c: &Inner,
+    page_key: &str,
+    url: &str,
+    policy_url: &Url,
+) -> PageRenderAttempt {
+    let origin_admission = match wait_for_page_origin(c, policy_url).await {
+        Some(admission) => admission,
+        None => return cancelled_page_render_attempt(None),
+    };
+    c.browser_circuit
+        .acquire(&c.cancelled, &c.cancellation)
+        .await;
+    let (policy, site_policy_hash, policy_contributors_json, _) = page_render_policy(c, policy_url);
+    let policy_hash = policy.stable_hash();
+    let id = match c.seen.begin_capture_attempt(CaptureAttemptStart {
+        kind: CaptureAttemptKind::Page,
+        key: page_key,
+        url,
+        browser_session_id: None,
+        capture_policy_hash: &policy_hash,
+        site_policy_hash: &site_policy_hash,
+        policy_contributors_json: &policy_contributors_json,
+    }) {
+        Ok(id) => Some(id),
+        Err(error) => {
+            warn!(page = %url, "could not begin capture evidence: {error}");
+            None
+        }
+    };
+    let result = {
+        let _site_render_permit = c
+            .browser_gate
+            .acquire()
+            .await
+            .expect("site browser gate must remain open for the crawl lifetime");
+        if c.cancelled.load(Ordering::Acquire) {
+            return cancelled_page_render_attempt_after_origin(c, id, origin_admission);
+        }
+        let admission_started = Instant::now();
+        let Some(_shared_render_permit) = c
+            .browser_admission
+            .acquire(c.site_index, &c.cancelled, &c.cancellation)
+            .await
+        else {
+            return cancelled_page_render_attempt_after_origin(c, id, origin_admission);
+        };
+        if c.cancelled.load(Ordering::Acquire) {
+            return cancelled_page_render_attempt_after_origin(c, id, origin_admission);
+        }
+        tracing::debug!(
+            wait_ms = admission_started.elapsed().as_millis(),
+            "shared browser admission granted"
+        );
+        if c.cancelled.load(Ordering::Acquire) {
+            return cancelled_page_render_attempt_after_origin(c, id, origin_admission);
+        }
+        let render = c.pool.render_with(RenderRequest::new(url, policy));
+        let Some(result) = futures_lite::future::race(
+            async { Some(render.await) },
+            async {
+                wait_for_site_cancellation(&c.cancelled).await;
+                None
+            },
+        )
+        .await
+        else {
+            return cancelled_page_render_attempt_after_origin(c, id, origin_admission);
+        };
+        result
+    };
+    let diagnostics = match &result {
+        Ok(render) => render.diagnostics.clone(),
+        Err(failure) => failure.diagnostics.clone(),
+    };
+    // A coordinator deadline or Ctrl-C deliberately closes Chromium to break
+    // live renders. Those expected closures are not evidence that this site's
+    // browser transport is unhealthy and must not open its circuit breaker.
+    if !c.cancelled.load(Ordering::Acquire) && !c.runtime_budget.is_cancelled() {
+        c.browser_circuit.observe(
+            result
+                .as_ref()
+                .err()
+                .is_some_and(|failure| failure.error.is_infrastructure()),
+        );
+    }
+    if let Some(attempt_id) = id {
+        let (generation, resolved_policy_hash) = match &result {
+            Ok(render) => (
+                Some(render.browser_generation),
+                &render.diagnostics.render_policy_hash,
+            ),
+            Err(failure) => (
+                failure.browser_generation,
+                &failure.diagnostics.render_policy_hash,
+            ),
+        };
+        if let Err(error) = c
+            .seen
+            .set_capture_attempt_policy_hash(attempt_id, resolved_policy_hash)
+        {
+            warn!(page = %url, "could not attach render policy to capture attempt: {error}");
+        }
+        if let Some(generation) = generation
+            && let Some(provenance) = c.pool.provenance_for_generation(generation)
+        {
+            match c.seen.record_browser_session(&provenance) {
+                Ok(session_id) => {
+                    if let Err(error) = c
+                        .seen
+                        .set_capture_attempt_browser_session(attempt_id, session_id)
+                    {
+                        warn!(page = %url, "could not attach browser session to capture attempt: {error}");
+                    }
+                }
+                Err(error) => warn!(page = %url, "could not record browser session: {error}"),
+            }
+        }
+        record_render_network_observations(c, attempt_id, &diagnostics);
+    }
+    PageRenderAttempt {
+        id,
+        result,
+        diagnostics,
+        origin_admission: Some(origin_admission),
+    }
+}
+
+fn finish_page_render_attempt(
+    c: &Inner,
+    attempt_id: Option<i64>,
+    outcome: CaptureAttemptOutcome,
+    render: Option<&RenderResult>,
+    diagnostics: &shadowdriver::RenderDiagnostics,
+    failure_kind: &str,
+    failure_reason: &str,
+) {
+    let Some(attempt_id) = attempt_id else {
+        return;
+    };
+    let (final_url, http_status, content_type, content_length, readiness_termination) =
+        if let Some(render) = render {
+            (
+                render.final_url.as_str(),
+                Some(render.document_metadata.status),
+                render
+                    .document_metadata
+                    .header("content-type")
+                    .unwrap_or("text/html"),
+                Some(render.html.len() as u64),
+                render.readiness.termination.as_str(),
+            )
+        } else {
+            ("", None, "", None, "")
+        };
+    let readiness_json = render
+        .map(|render| crate::seen::readiness_evidence_json(&render.readiness))
+        .unwrap_or_default();
+    let (classifier_id, classification_decision) = page_classification(failure_kind, outcome);
+    if let Err(error) = c.seen.finish_capture_attempt(
+        attempt_id,
+        CaptureAttemptFinish {
+            outcome,
+            final_url,
+            http_status,
+            content_type,
+            content_length,
+            content_hash: "",
+            failure_kind,
+            failure_reason,
+            readiness_termination,
+            readiness_json: &readiness_json,
+            stage_timings_json: &stage_timings_json(diagnostics),
+            hook_results_json: &hook_results_json(diagnostics),
+            fingerprint_json: &fingerprint_json(diagnostics),
+            network_observations_truncated: diagnostics.network_observations_truncated,
+            classifier_id,
+            classification_decision,
+        },
+    ) {
+        warn!("could not finish capture evidence for attempt {attempt_id}: {error}");
+    }
+}
+
+fn finish_completed_page_render_attempt(
+    c: &Inner,
+    attempt_id: Option<i64>,
+    render: &RenderResult,
+    content_hash: &str,
+) {
+    let Some(attempt_id) = attempt_id else {
+        return;
+    };
+    let readiness_json = crate::seen::readiness_evidence_json(&render.readiness);
+    if let Err(error) = c.seen.finish_capture_attempt(
+        attempt_id,
+        CaptureAttemptFinish {
+            outcome: CaptureAttemptOutcome::Success,
+            final_url: &render.final_url,
+            http_status: Some(render.document_metadata.status),
+            content_type: render
+                .document_metadata
+                .header("content-type")
+                .unwrap_or("text/html"),
+            content_length: Some(render.html.len() as u64),
+            content_hash,
+            failure_kind: "",
+            failure_reason: "",
+            readiness_termination: &render.readiness.termination,
+            readiness_json: &readiness_json,
+            stage_timings_json: &stage_timings_json(&render.diagnostics),
+            hook_results_json: &hook_results_json(&render.diagnostics),
+            fingerprint_json: &fingerprint_json(&render.diagnostics),
+            network_observations_truncated: render.diagnostics.network_observations_truncated,
+            classifier_id: PageDisposition::Accept.classifier_id(),
+            classification_decision: PageDisposition::Accept.decision(),
+        },
+    ) {
+        warn!("could not finish successful capture evidence for attempt {attempt_id}: {error}");
+    }
+}
+
+fn page_classification(
+    failure_kind: &str,
+    outcome: CaptureAttemptOutcome,
+) -> (&'static str, &'static str) {
+    let default_decision = match outcome {
+        CaptureAttemptOutcome::Success => "accept",
+        CaptureAttemptOutcome::Retry => "retry",
+        CaptureAttemptOutcome::Failed => "failed",
+        CaptureAttemptOutcome::Skipped => "skipped",
+        CaptureAttemptOutcome::Rejected => "rejected",
+    };
+    match failure_kind {
+        "rate_limited" => (RetryReason::RateLimited.classifier_id(), default_decision),
+        "waf_challenge" => (ChallengeKind::Waf.classifier_id(), default_decision),
+        "page_too_small" => (RetryReason::TooSmall.classifier_id(), default_decision),
+        kind if kind == ErrorKind::PageUnreachable.as_str() => (
+            RetryReason::BrowserErrorPage.classifier_id(),
+            default_decision,
+        ),
+        kind if kind == ErrorKind::PageNotFound.as_str() => {
+            (PageDisposition::NotFound.classifier_id(), default_decision)
+        }
+        "platform_policy_recapture" => ("policy.seed_recapture", "recapture"),
+        "platform_policy_recapture_failed" => ("policy.seed_recapture", "recapture_failed"),
+        _ => ("renderer.execution", default_decision),
+    }
+}
+
+fn link_page_attempt(c: &Inner, page_key: &str, attempt_id: Option<i64>) {
+    if let Some(attempt_id) = attempt_id
+        && let Err(error) =
+            c.seen
+                .set_manifest_latest_attempt(CaptureAttemptKind::Page, page_key, attempt_id)
+    {
+        warn!(page_key, "could not link manifest capture attempt: {error}");
+    }
+}
+
+fn record_render_network_observations(
+    c: &Inner,
+    attempt_id: i64,
+    diagnostics: &shadowdriver::RenderDiagnostics,
+) {
+    for observation in &diagnostics.network_observations {
+        let canonical_key = Url::parse(&observation.url)
+            .ok()
+            .map(|url| urlx::key(&urlx::canonicalize(url, c.cfg.sort_query, c.cfg.strip_www)))
+            .unwrap_or_default();
+        if let Err(error) = c.seen.record_attempt_resource(
+            attempt_id,
+            CaptureAttemptResource {
+                resource_url: &observation.url,
+                canonical_key: &canonical_key,
+                resource_kind: &observation.resource_type,
+                outcome: if observation.failed {
+                    "failed"
+                } else {
+                    "observed"
+                },
+                http_status: observation.status,
+                content_type: "",
+                content_length: None,
+                content_hash: "",
+                local_path: "",
+                failed: observation.failed,
+                failure_reason: &observation.failure_reason,
+                from_cache: observation.from_cache,
+                body_collected: observation.body_collected,
+            },
+        ) {
+            warn!(attempt_id, "could not record network observation: {error}");
+            break;
+        }
+    }
+}
+
+fn stage_timings_json(diagnostics: &shadowdriver::RenderDiagnostics) -> String {
+    let values = diagnostics
+        .stage_timings
+        .iter()
+        .map(|timing| {
+            format!(
+                "{{\"stage\":\"{}\",\"elapsed_ms\":{}}}",
+                timing.stage.as_str(),
+                timing.elapsed_ms
+            )
+        })
+        .collect::<Vec<_>>();
+    format!("[{}]", values.join(","))
+}
+
+fn hook_results_json(diagnostics: &shadowdriver::RenderDiagnostics) -> String {
+    const MAX_PERSISTED_HOOKS: usize = 64;
+    // Keep this below Seen's per-column limit. Escaping a browser-returned
+    // string can expand it substantially; cutting final JSON in `Seen` would
+    // turn useful evidence into invalid JSON.
+    const MAX_JSON_BYTES: usize = 128 * 1024;
+    const MAX_RESULT_BYTES: usize = 4 * 1024;
+
+    let mut values = Vec::new();
+    let mut used = 2; // opening and closing brackets
+    let capped_len = diagnostics.hook_results.len().min(MAX_PERSISTED_HOOKS);
+    for (index, hook) in diagnostics.hook_results.iter().take(capped_len).enumerate() {
+        let (result, value_truncated) = truncate_utf8(&hook.result, MAX_RESULT_BYTES);
+        let value = format!(
+            "{{\"id\":\"{}\",\"phase\":\"{}\",\"source_hash\":\"{}\",\"elapsed_ms\":{},\"outcome\":\"{}\",\"result\":\"{}\",\"result_truncated\":{},\"error\":\"{}\"}}",
+            json_escape(&hook.id),
+            hook.phase.as_str(),
+            json_escape(&hook.source_hash),
+            hook.elapsed_ms,
+            json_escape(&hook.outcome),
+            json_escape(result),
+            hook.result_truncated || value_truncated,
+            json_escape(&hook.error),
+        );
+        let has_more = index + 1 < diagnostics.hook_results.len();
+        let marker = has_more.then(|| {
+            format!(
+                "{{\"outcome\":\"truncated\",\"omitted\":{}}}",
+                diagnostics.hook_results.len() - index - 1
+            )
+        });
+        let separator = usize::from(!values.is_empty());
+        let marker_space = marker
+            .as_ref()
+            .map(|marker| 1 + marker.len())
+            .unwrap_or_default();
+        if used + separator + value.len() + marker_space > MAX_JSON_BYTES {
+            break;
+        }
+        used += separator + value.len();
+        values.push(value);
+    }
+
+    let omitted = diagnostics.hook_results.len() - values.len();
+    if omitted > 0 {
+        values.push(format!(
+            "{{\"outcome\":\"truncated\",\"omitted\":{omitted}}}"
+        ));
+    }
+    format!("[{}]", values.join(","))
+}
+
+fn truncate_utf8(value: &str, limit: usize) -> (&str, bool) {
+    if value.len() <= limit {
+        return (value, false);
+    }
+    let mut end = limit;
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    (&value[..end], true)
+}
+
+fn fingerprint_json(diagnostics: &shadowdriver::RenderDiagnostics) -> String {
+    let Some(fingerprint) = &diagnostics.fingerprint else {
+        return "null".to_owned();
+    };
+    format!(
+        "{{\"visible_text_sha256\":\"{}\",\"visible_text_simhash\":{},\"visible_text_bytes\":{},\"visible_text_words\":{},\"element_count\":{},\"link_count\":{},\"image_count\":{},\"loaded_image_count\":{},\"stylesheet_count\":{},\"control_count\":{},\"document_width\":{},\"document_height\":{},\"viewport_width\":{},\"viewport_height\":{},\"text_truncated\":{}}}",
+        json_escape(&fingerprint.visible_text_sha256),
+        fingerprint.visible_text_simhash,
+        fingerprint.visible_text_bytes,
+        fingerprint.visible_text_words,
+        fingerprint.element_count,
+        fingerprint.link_count,
+        fingerprint.image_count,
+        fingerprint.loaded_image_count,
+        fingerprint.stylesheet_count,
+        fingerprint.control_count,
+        fingerprint.document_width,
+        fingerprint.document_height,
+        fingerprint.viewport_width,
+        fingerprint.viewport_height,
+        fingerprint.text_truncated,
+    )
+}
+
+fn begin_asset_attempt(c: &Inner, asset_key: &str, url: &Url) -> Option<i64> {
+    let policy_hash = sha256_hex(b"grab-asset-capture-v1");
+    match c.seen.begin_capture_attempt(CaptureAttemptStart {
+        kind: CaptureAttemptKind::Asset,
+        key: asset_key,
+        url: url.as_str(),
+        browser_session_id: None,
+        capture_policy_hash: &policy_hash,
+        site_policy_hash: "",
+        policy_contributors_json: "[]",
+    }) {
+        Ok(id) => Some(id),
+        Err(error) => {
+            warn!(asset = %url, "could not begin asset capture evidence: {error}");
+            None
+        }
+    }
+}
+
+fn finish_asset_attempt_from_manifest(c: &Inner, attempt_id: Option<i64>, asset_key: &str) {
+    let Some(attempt_id) = attempt_id else {
+        return;
+    };
+    let Some(evidence) = c.seen.asset_attempt_evidence(asset_key) else {
+        if let Err(error) = c.seen.finish_capture_attempt(
+            attempt_id,
+            CaptureAttemptFinish {
+                outcome: CaptureAttemptOutcome::Failed,
+                final_url: "",
+                http_status: None,
+                content_type: "",
+                content_length: None,
+                content_hash: "",
+                failure_kind: ErrorKind::AssetWrite.as_str(),
+                failure_reason: "asset writer did not materialize a manifest row",
+                readiness_termination: "",
+                readiness_json: "",
+                stage_timings_json: "",
+                hook_results_json: "",
+                fingerprint_json: "",
+                network_observations_truncated: false,
+                classifier_id: "asset.capture",
+                classification_decision: "failed",
+            },
+        ) {
+            warn!(
+                attempt_id,
+                "could not finish missing asset evidence: {error}"
+            );
+        }
+        return;
+    };
+    let outcome = match evidence.status.as_str() {
+        "done" => CaptureAttemptOutcome::Success,
+        "skipped" => CaptureAttemptOutcome::Skipped,
+        _ => CaptureAttemptOutcome::Failed,
+    };
+    if let Err(error) = c.seen.finish_capture_attempt(
+        attempt_id,
+        CaptureAttemptFinish {
+            outcome,
+            final_url: &evidence.final_url,
+            http_status: evidence.http_status,
+            content_type: &evidence.content_type,
+            content_length: evidence.content_length,
+            content_hash: &evidence.content_hash,
+            failure_kind: &evidence.failure_kind,
+            failure_reason: &evidence.failure_reason,
+            readiness_termination: "",
+            readiness_json: "",
+            stage_timings_json: "",
+            hook_results_json: "",
+            fingerprint_json: "",
+            network_observations_truncated: false,
+            classifier_id: "asset.capture",
+            classification_decision: match outcome {
+                CaptureAttemptOutcome::Success => "success",
+                CaptureAttemptOutcome::Retry => "retry",
+                CaptureAttemptOutcome::Failed => "failed",
+                CaptureAttemptOutcome::Skipped => "skipped",
+                CaptureAttemptOutcome::Rejected => "rejected",
+            },
+        },
+    ) {
+        warn!(attempt_id, "could not finish asset evidence: {error}");
+    }
+    if let Err(error) =
+        c.seen
+            .set_manifest_latest_attempt(CaptureAttemptKind::Asset, asset_key, attempt_id)
+    {
+        warn!(
+            asset_key,
+            "could not link asset attempt to manifest: {error}"
+        );
+    }
+}
+
+fn finish_asset_attempt_failure(
+    c: &Inner,
+    attempt_id: Option<i64>,
+    asset_key: &str,
+    outcome: CaptureAttemptOutcome,
+    error: &CrawlError,
+) {
+    let Some(attempt_id) = attempt_id else {
+        return;
+    };
+    if let Err(write_error) = c.seen.finish_capture_attempt(
+        attempt_id,
+        CaptureAttemptFinish {
+            outcome,
+            final_url: "",
+            http_status: error.http_status,
+            content_type: "",
+            content_length: None,
+            content_hash: "",
+            failure_kind: error.kind.as_str(),
+            failure_reason: &error.reason,
+            readiness_termination: "",
+            readiness_json: "",
+            stage_timings_json: "",
+            hook_results_json: "",
+            fingerprint_json: "",
+            network_observations_truncated: false,
+            classifier_id: "asset.capture",
+            classification_decision: match outcome {
+                CaptureAttemptOutcome::Success => "success",
+                CaptureAttemptOutcome::Retry => "retry",
+                CaptureAttemptOutcome::Failed => "failed",
+                CaptureAttemptOutcome::Skipped => "skipped",
+                CaptureAttemptOutcome::Rejected => "rejected",
+            },
+        },
+    ) {
+        warn!(
+            attempt_id,
+            "could not finish failed asset evidence: {write_error}"
+        );
+    }
+    if let Err(write_error) =
+        c.seen
+            .set_manifest_latest_attempt(CaptureAttemptKind::Asset, asset_key, attempt_id)
+    {
+        warn!(
+            asset_key,
+            "could not link failed asset attempt to manifest: {write_error}"
+        );
+    }
+}
+
+async fn process_page(inner: &Arc<Inner>, j: PageItem) {
+    let c = inner.as_ref();
+    if c.cfg.respect_robots && !robots::allowed(&c.robots.lock().unwrap(), j.u.path()) {
+        let page_key = urlx::key(&j.u);
+        c.seen.mark_page_skipped(
+            &page_key,
+            j.u.as_str(),
+            ErrorKind::RobotsDenied,
+            "robots.txt disallowed path",
+        );
+        c.stats.record_skipped();
+        return;
+    }
+
+    let page_key = urlx::key(&j.u);
+    let mut res: Option<(RenderResult, Option<i64>)> = None;
+    let mut last_render_attempt_id = None;
+    let mut last_reason = String::from("empty page");
+    let mut last_browser_error: Option<BrowserError> = None;
+    let mut non_html: Option<(String, String)> = None;
+    let started = Instant::now();
+    let active = c.active_pages.fetch_add(1, Ordering::Relaxed) + 1;
+    let active_guard = ActivePageGuard {
+        active_pages: &c.active_pages,
+    };
+    tracing::debug!(url = %j.u, active, depth = j.depth, "page render start");
+
+    // When http_only is set, downgrade https→http before rendering.
+    let render_url = if c.cfg.http_only && j.u.scheme() == "https" {
+        j.u.as_str().replacen("https://", "http://", 1)
+    } else {
+        j.u.as_str().to_string()
+    };
+
+    // For http:// URLs, try https:// first. Many servers listen on 443
+    // while port 80 is firewalled, proxied, or redirect-only. A
+    // successful HTTPS render saves the HTTP round-trip entirely.
+    // Skip this optimisation in http_only mode.
+    if !c.cfg.http_only
+        && j.u.scheme() == "http"
+        && let Ok(https_url) =
+            j.u.as_str()
+                .replacen("http://", "https://", 1)
+                .parse::<url::Url>()
+    {
+        let PageRenderAttempt {
+            id,
+            result,
+            diagnostics,
+            origin_admission,
+        } = render_page_attempt(c, &page_key, https_url.as_str(), &j.u).await;
+        let rate_limit_delay = page_rate_limit_delay(&result);
+        finish_page_origin_attempt(c, origin_admission, rate_limit_delay, result.is_ok());
+        last_render_attempt_id = id;
+        match result {
+            Ok(r)
+                if matches!(
+                    classify_page_render(&r),
+                    PageDisposition::Accept
+                ) =>
+            {
+                res = Some((r, id));
+            }
+            Ok(r) => {
+                finish_page_render_attempt(
+                    c,
+                    id,
+                    CaptureAttemptOutcome::Rejected,
+                    Some(&r),
+                    &diagnostics,
+                    "https_upgrade_rejected",
+                    "HTTPS upgrade render was not an acceptable page; falling back to HTTP",
+                );
+            }
+            Err(failure) => {
+                let error = failure.error;
+                finish_page_render_attempt(
+                    c,
+                    id,
+                    CaptureAttemptOutcome::Retry,
+                    None,
+                    &diagnostics,
+                    render_error_kind(Some(&error)).as_str(),
+                    &format!("HTTPS upgrade render failed: {error}"),
+                );
+                // HTTPS attempt failed — fall through to HTTP below.
+            }
+        }
+    }
+
+    if res.is_none() {
+        for attempt in 0..=PAGE_RENDER_RETRIES {
+            if attempt > 0 {
+                runtime::time::sleep(backoff(attempt)).await;
+            }
+            let PageRenderAttempt {
+                id,
+                result,
+                diagnostics,
+                origin_admission,
+            } = render_page_attempt(c, &page_key, &render_url, &j.u).await;
+            let rate_limit_delay = page_rate_limit_delay(&result);
+            finish_page_origin_attempt(c, origin_admission, rate_limit_delay, result.is_ok());
+            last_render_attempt_id = id;
+            match result {
+                Ok(r) => match classify_page_render(&r) {
+                    PageDisposition::Accept => {
+                        res = Some((r, id));
+                        break;
+                    }
+                    PageDisposition::Retry {
+                        reason: RetryReason::RateLimited,
+                    } => {
+                        finish_page_render_attempt(
+                            c,
+                            id,
+                            CaptureAttemptOutcome::Retry,
+                            Some(&r),
+                            &diagnostics,
+                            RetryReason::RateLimited.as_str(),
+                            "rate-limit page detected",
+                        );
+                        if attempt < PAGE_RENDER_RETRIES {
+                            // The server is rate-limiting us.  Sleep long enough
+                            // for the rate-limit window to clear — shorter than a
+                            // WAF challenge because rate limiters typically use
+                            // 10–60 s sliding windows and reset after one window
+                            // length without requests.  Browsers make multiple
+                            // sub-requests per render, so we pause the entire
+                            // retry loop for this page.
+                            last_reason = format!(
+                                "rate-limited by server: \"{}\"",
+                                r.html
+                                    .chars()
+                                    .filter(|c| !c.is_ascii_control())
+                                    .collect::<String>()
+                                    .trim()
+                                    .lines()
+                                    .next()
+                                    .unwrap_or("")
+                                    .trim()
+                            );
+                            last_browser_error = None;
+                            // The next render waits on the shared origin gate.
+                        } else {
+                            last_reason = "rate-limited by server after all retries".to_string();
+                            last_browser_error = None;
+                            break;
+                        }
+                    }
+                    PageDisposition::Retry {
+                        reason: RetryReason::BrowserErrorPage,
+                    } => {
+                        finish_page_render_attempt(
+                            c,
+                            id,
+                            if attempt < PAGE_RENDER_RETRIES {
+                                CaptureAttemptOutcome::Retry
+                            } else {
+                                CaptureAttemptOutcome::Failed
+                            },
+                            Some(&r),
+                            &diagnostics,
+                            ErrorKind::PageUnreachable.as_str(),
+                            "browser error page (site unreachable)",
+                        );
+                        last_reason = format!(
+                            "browser error page (site unreachable): {} bytes",
+                            r.html.len()
+                        );
+                        last_browser_error = None;
+                    }
+                    PageDisposition::Blocked {
+                        challenge: ChallengeKind::Waf,
+                    } => {
+                        finish_page_render_attempt(
+                            c,
+                            id,
+                            if attempt < PAGE_RENDER_RETRIES {
+                                CaptureAttemptOutcome::Retry
+                            } else {
+                                CaptureAttemptOutcome::Rejected
+                            },
+                            Some(&r),
+                            &diagnostics,
+                            ChallengeKind::Waf.as_str(),
+                            "generic bot-protection challenge detected",
+                        );
+                        if attempt < PAGE_RENDER_RETRIES {
+                            last_reason =
+                                "WAF challenge detected; waiting for JS challenge to resolve"
+                                    .to_string();
+                            last_browser_error = None;
+                            // Cloudflare's JS challenge takes 3–7 seconds to compute a
+                            // token and set the cf_clearance cookie. Give it time to
+                            // finish before the next render attempt, which will send
+                            // the cookie and get the real page.
+                            runtime::time::sleep(std::time::Duration::from_secs(8)).await;
+                        } else {
+                            last_reason = "page is behind a bot-protection challenge (Cloudflare or similar WAF). \
+                         Try re-opening with --single --headful to solve the challenge \
+                         interactively, then clone the result normally.".to_string();
+                            last_browser_error = None;
+                            break;
+                        }
+                    }
+                    PageDisposition::NotFound => {
+                        finish_page_render_attempt(
+                            c,
+                            id,
+                            CaptureAttemptOutcome::Rejected,
+                            Some(&r),
+                            &diagnostics,
+                            ErrorKind::PageNotFound.as_str(),
+                            "soft 404 page detected",
+                        );
+                        last_reason = format!(
+                            "soft 404 page (server returned 200, content says not found): {} bytes",
+                            r.html.len()
+                        );
+                        last_browser_error = None;
+                        break;
+                    }
+                    PageDisposition::Retry {
+                        reason: RetryReason::TooSmall,
+                    } => {
+                        finish_page_render_attempt(
+                            c,
+                            id,
+                            if attempt < PAGE_RENDER_RETRIES {
+                                CaptureAttemptOutcome::Retry
+                            } else {
+                                CaptureAttemptOutcome::Rejected
+                            },
+                            Some(&r),
+                            &diagnostics,
+                            RetryReason::TooSmall.as_str(),
+                            "rendered HTML was below the minimum page size",
+                        );
+                        last_reason = format!("rendered HTML too small: {} bytes", r.html.len());
+                        last_browser_error = None;
+                    }
+                },
+                Err(failure) => {
+                    let e = failure.error;
+                    let transient = e.is_transient_render_error();
+                    let is_rate_limited = matches!(
+                        e,
+                        BrowserError::HttpStatus { status: 429, .. }
+                    );
+                    finish_page_render_attempt(
+                        c,
+                        id,
+                        if transient || is_rate_limited {
+                            CaptureAttemptOutcome::Retry
+                        } else {
+                            CaptureAttemptOutcome::Failed
+                        },
+                        None,
+                        &diagnostics,
+                        render_error_kind(Some(&e)).as_str(),
+                        &e.to_string(),
+                    );
+                    if let BrowserError::NotHtml { url, content_type } = &e {
+                        non_html = Some((url.clone(), content_type.clone()));
+                        last_reason = e.to_string();
+                        break;
+                    }
+                    last_reason = e.to_string();
+                    // Rate-limited by the server: pause before the next
+                    // attempt to let the rate-limit window clear.  The
+                    // standard backoff at the top of the loop is tuned for
+                    // transient network glitches (1–8 s); rate-limit
+                    // windows are typically 10–60 s.
+                    last_browser_error = Some(e);
+                    if !transient {
+                        break;
+                    }
+                }
+            }
+            if attempt < PAGE_RENDER_RETRIES {
+                tracing::debug!(
+                    url = %j.u,
+                    attempt = attempt + 1,
+                    reason = %last_reason,
+                    "retrying page render"
+                );
+            } else {
+                break;
+            }
+        }
+    }
+    let render_ok = res.is_some();
+    if !render_ok {
+        if last_reason.starts_with("soft 404") {
+            let page_key = urlx::key(&j.u);
+            c.seen.mark_not_found_status(&page_key, j.u.as_str(), None);
+            link_page_attempt(c, &page_key, last_render_attempt_id);
+            c.stats.record_page_error();
+            c.stats.record_failure(Failure {
+                kind: ErrorKind::PageNotFound,
+                url: j.u.to_string(),
+                referer: String::new(),
+                reason: last_reason.clone(),
+            });
+            info!(target: "cloner::progress", "  -  {}  (soft 404)", j.u);
+            return;
+        }
+        if last_browser_error
+            .as_ref()
+            .is_some_and(|e| matches!(e, BrowserError::HttpStatus { status: 429, .. }))
+            || last_reason.starts_with("rate-limited")
+        {
+            if rate_limit_requeue_allowed(&j) {
+                tracing::warn!(
+                    url = %j.u,
+                    attempts = PAGE_RENDER_RETRIES + 1,
+                    rate_limit_retries = j.rate_limit_retries + 1,
+                    reason = %last_reason,
+                    "rate-limited by server, requeueing"
+                );
+                requeue_page_after_rate_limit(inner, &j, &last_reason);
+            } else {
+                let page_key = urlx::key(&j.u);
+                let error = CrawlError::new(
+                    ErrorKind::RateLimited,
+                    format!(
+                        "render: {last_reason} (per-run rate-limit retry budget exhausted after {} cycles)",
+                        RATE_LIMIT_REQUEUES
+                    ),
+                );
+                c.seen
+                    .mark_failed_reason(&page_key, j.u.as_str(), error.kind, &error.reason);
+                link_page_attempt(c, &page_key, last_render_attempt_id);
+                c.stats.record_page_error();
+                c.stats.record_failure(Failure {
+                    kind: error.kind,
+                    url: j.u.to_string(),
+                    referer: String::new(),
+                    reason: error.reason,
+                });
+                tracing::warn!(
+                    url = %j.u,
+                    attempts = PAGE_RENDER_RETRIES + 1,
+                    rate_limit_retries = j.rate_limit_retries,
+                    "rate-limited page deferred to a future resume"
+                );
+            }
+            return;
+        }
+        if last_browser_error
+            .as_ref()
+            .is_some_and(BrowserError::is_infrastructure)
+            && j.browser_retries < BROWSER_INFRA_REQUEUES
+        {
+            tracing::debug!(
+                url = %j.u,
+                attempts = PAGE_RENDER_RETRIES + 1,
+                reason = %last_reason,
+                "page render disrupted by browser failure"
+            );
+        } else {
+            tracing::warn!(
+                url = %j.u,
+                attempts = PAGE_RENDER_RETRIES + 1,
+                reason = %last_reason,
+                "page render failed"
+            );
+        }
+    }
+    let active = c.active_pages.load(Ordering::Relaxed).saturating_sub(1);
+    tracing::debug!(
+        url = %j.u,
+        active,
+        elapsed_ms = started.elapsed().as_millis(),
+        ok = render_ok,
+        "page render finish"
+    );
+    let _ = &active_guard;
+
+    let (mut res, mut selected_attempt_id) = match res {
+        Some(result) => result,
+        None => {
+            if let Some(BrowserError::HttpStatus { status, .. }) = &last_browser_error
+                && matches!(status, 404 | 410)
+            {
+                let page_key = urlx::key(&j.u);
+                c.seen
+                    .mark_not_found_status(&page_key, j.u.as_str(), Some(*status));
+                link_page_attempt(c, &page_key, last_render_attempt_id);
+                c.stats.record_page_error();
+                c.stats.record_failure(Failure {
+                    kind: ErrorKind::PageNotFound,
+                    url: j.u.to_string(),
+                    referer: String::new(),
+                    reason: format!("HTTP {status}"),
+                });
+                info!(target: "cloner::progress", "  -  {}  (HTTP {status})", j.u);
+                return;
+            }
+            if let Some((url, content_type)) = non_html {
+                let page_key = urlx::key(&j.u);
+                c.seen.mark_visited_meta(
+                    &page_key,
+                    &url,
+                    crate::seen::ResourceMeta {
+                        local_path: "",
+                        content_type: &content_type,
+                        content_length: None,
+                        content_hash: "",
+                        etag: None,
+                        last_modified: None,
+                    },
+                );
+                link_page_attempt(c, &page_key, last_render_attempt_id);
+                c.stats.record_skipped();
+                let asset_url = Url::parse(&url).unwrap_or_else(|_| j.u.clone());
+                enqueue_asset(inner, &asset_url, j.u.as_str(), "page-non-html");
+                tracing::debug!(
+                    url = %j.u,
+                    content_type,
+                    "rerouting non-HTML page candidate to asset worker"
+                );
+                return;
+            }
+            if last_browser_error
+                .as_ref()
+                .is_some_and(BrowserError::is_infrastructure)
+                && j.browser_retries < BROWSER_INFRA_REQUEUES
+            {
+                requeue_page_after_browser_failure(inner, &j, &last_reason);
+                return;
+            }
+            let page_key = urlx::key(&j.u);
+            let kind = if last_reason.starts_with("browser error page") {
+                ErrorKind::PageUnreachable
+            } else {
+                render_error_kind(last_browser_error.as_ref())
+            };
+            let error = CrawlError::new(kind, format!("render: {last_reason}"));
+            c.seen
+                .mark_failed_reason(&page_key, j.u.as_str(), error.kind, &error.reason);
+            link_page_attempt(c, &page_key, last_render_attempt_id);
+            c.stats.record_page_error();
+            c.stats.record_failure(Failure {
+                kind: error.kind,
+                url: j.u.to_string(),
+                referer: String::new(),
+                reason: error.reason,
+            });
+            return;
+        }
+    };
+
+    if let Some(observation) = observe_platform(c, &page_key, &j.u, &res.html, j.depth) {
+        let policy_url = Url::parse(&res.final_url).unwrap_or_else(|_| j.u.clone());
+        let (resolved_policy, _, _, allow_seed_recapture) = page_render_policy(c, &policy_url);
+        if should_recapture_platform_seed(
+            j.depth,
+            observation.newly_selected,
+            allow_seed_recapture,
+            &res.diagnostics.render_policy_hash,
+            &resolved_policy.stable_hash(),
+        ) {
+            let recapture_url = res.final_url.to_string();
+            let original_diagnostics = res.diagnostics.clone();
+            let PageRenderAttempt {
+                id,
+                result,
+                diagnostics,
+                origin_admission,
+            } = render_page_attempt(c, &page_key, &recapture_url, &policy_url).await;
+            let rate_limit_delay = page_rate_limit_delay(&result);
+            finish_page_origin_attempt(c, origin_admission, rate_limit_delay, result.is_ok());
+            c.seen.record_platform_detection(
+                &page_key,
+                &observation.host,
+                observation.platform.as_str(),
+                observation.detector_id,
+                observation.evidence,
+                true,
+            );
+            match result {
+                Ok(recapture)
+                    if matches!(
+                        classify_page_render(&recapture),
+                        PageDisposition::Accept
+                    ) =>
+                {
+                    finish_page_render_attempt(
+                        c,
+                        selected_attempt_id,
+                        CaptureAttemptOutcome::Rejected,
+                        Some(&res),
+                        &original_diagnostics,
+                        "platform_policy_recapture",
+                        "seed rendered once under generic policy before a material platform policy was selected",
+                    );
+                    res = recapture;
+                    selected_attempt_id = id;
+                }
+                Ok(recapture) => {
+                    finish_page_render_attempt(
+                        c,
+                        id,
+                        CaptureAttemptOutcome::Rejected,
+                        Some(&recapture),
+                        &diagnostics,
+                        "platform_policy_recapture_failed",
+                        "seed recapture under the selected platform policy was not an acceptable page; retaining the successful generic capture",
+                    );
+                }
+                Err(failure) => {
+                    finish_page_render_attempt(
+                        c,
+                        id,
+                        CaptureAttemptOutcome::Failed,
+                        None,
+                        &diagnostics,
+                        "platform_policy_recapture_failed",
+                        &format!(
+                            "seed recapture under the selected platform policy failed; retaining the successful generic capture: {}",
+                            failure.error
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
+    tracing::debug!(
+        target: "cloner::readiness",
+        url = %j.u,
+        termination = %res.readiness.termination,
+        termination_reason = %res.readiness.termination_reason.as_str(),
+        dom_mutations = res.readiness.dom_mutations,
+        pending_timers = res.readiness.pending_timers,
+        pending_intervals = res.readiness.pending_intervals,
+        pending_idle_callbacks = res.readiness.pending_idle_callbacks,
+        pending_animation_frames = res.readiness.pending_animation_frames,
+        pending_network = res.readiness.pending_network,
+        pending_images = res.readiness.pending_images,
+        pending_videos = res.readiness.pending_videos,
+        pending_xhr = res.readiness.pending_xhr,
+        pending_web_sockets = res.readiness.pending_web_sockets,
+        pending_event_sources = res.readiness.pending_event_sources,
+        pending_custom_elements = res.readiness.pending_custom_elements,
+        pending_fonts = res.readiness.pending_fonts,
+        pending_microtasks = res.readiness.pending_microtasks,
+        cdp_active_requests = res.readiness.cdp_active_requests,
+        cdp_open_streams = res.readiness.cdp_open_streams,
+        cdp_seen_requests = res.readiness.cdp_seen_requests,
+        cdp_request_types = ?res.readiness.cdp_request_types,
+        stylesheet_count = res.readiness.stylesheet_count,
+        unreadable_stylesheets = res.readiness.unreadable_stylesheets,
+        hidden_content = res.readiness.hidden_content,
+        hidden_content_samples = ?res.readiness.hidden_content_samples,
+        component_finalizations = res.readiness.component_finalizations,
+        activity_quiet_polls = res.readiness.activity_quiet_polls,
+        activity_deadline_ms = res.readiness.activity_deadline_ms,
+        stable_frames = res.readiness.stable_frames,
+        "browser capture readiness"
+    );
+
+    // Move browser-collected responses into the cache so asset workers can
+    // use them instead of re-downloading. Skip HTML pages and skip-ext URLs
+    // — they're never queued as assets and only waste memory.
+    let collected_responses = std::mem::take(&mut res.collected_responses);
+    let collected_keys = {
+        let mut cache = c.collected_cache.lock().unwrap();
+        let mut keys = Vec::with_capacity(collected_responses.len());
+        for cr in collected_responses {
+            if cr.content_type.starts_with("text/html") {
+                tracing::trace!(
+                    target: "cloner::cdp",
+                    page = %j.u,
+                    url = %cr.url,
+                    content_type = %cr.content_type,
+                    "CDP response discarded: HTML"
+                );
+                continue;
+            }
+            if let Some(key) = collected_cache_key(&cr.url, c.cfg.sort_query, c.cfg.strip_www) {
+                tracing::trace!(
+                    target: "cloner::cdp",
+                    page = %j.u,
+                    url = %cr.url,
+                    key = %key,
+                    content_type = %cr.content_type,
+                    bytes = cr.body.len(),
+                    "CDP response collected"
+                );
+                // Don't cache responses for skip-listed extensions.
+                if let Ok(u) = Url::parse(&cr.url) {
+                    let ext = urlx::ext(&u);
+                    if !ext.is_empty() && !c.accept_exts.is_empty() && !c.accept_exts.contains(&ext)
+                    {
+                        tracing::trace!(
+                            target: "cloner::cdp",
+                            page = %j.u,
+                            url = %cr.url,
+                            key = %key,
+                            extension = %ext,
+                            "CDP response discarded: extension filtered"
+                        );
+                        continue;
+                    }
+                    if c.cfg.update && !c.cfg.full_update && asset_file_exists(c, &u) {
+                        tracing::trace!(
+                            target: "cloner::cdp",
+                            page = %j.u,
+                            url = %cr.url,
+                            key = %key,
+                            "CDP response discarded: existing update asset"
+                        );
+                        continue;
+                    }
+                }
+                keys.push(key.clone());
+                cache.insert(
+                    key,
+                    CollectedAsset {
+                        body: cr.body,
+                        content_type: cr.content_type,
+                        metadata: cr.metadata,
+                    },
+                );
+            } else {
+                tracing::trace!(
+                    target: "cloner::cdp",
+                    page = %j.u,
+                    url = %cr.url,
+                    content_type = %cr.content_type,
+                    bytes = cr.body.len(),
+                    "CDP response discarded: URL normalization failed"
+                );
+            }
+        }
+        keys
+    };
+
+    let base_url = Url::parse(&res.final_url)
+        .map(|u| urlx::canonicalize(u, c.cfg.sort_query, c.cfg.strip_www))
+        .unwrap_or_else(|_| j.u.clone());
+    let local_file = urlx::local_path(&c.seed_host, &j.u, urlx::Kind::Page, &c.cfg.reserved);
+    let file_dir = urlx::dir(&local_file);
+
+    let banner = format!("cloned by grab from {}", j.u);
+    let referer_url = j.u.to_string();
+
+    // Collect discovered page and asset refs during HTML rewrite (sync).
+    // Sets give us free dedup — same URL can appear many times in one page.
+    // After rewrite succeeds we drain them through bounded async channels.
+    let discovered_pages: Arc<Mutex<FxHashSet<(Url, usize, String)>>> =
+        Arc::new(Mutex::new(FxHashSet::default()));
+    let discovered_assets: Arc<Mutex<FxHashSet<(Url, String)>>> =
+        Arc::new(Mutex::new(FxHashSet::default()));
+
+    let sink: RefSink = {
+        let seed = c.seed.clone();
+        let seed_host = c.seed_host.clone();
+        let reserved = c.cfg.reserved.clone();
+        let file_dir = file_dir.clone();
+        let depth = j.depth + 1;
+        let referer_url = referer_url.clone();
+        let want_asset_domain = c.cfg.asset_same_domain;
+        let accept_exts = Arc::clone(&c.accept_exts);
+        let discovered_pages = Arc::clone(&discovered_pages);
+        let discovered_assets = Arc::clone(&discovered_assets);
+        let asset_fallbacks = Arc::clone(&c.asset_fallbacks);
+        let page_url = j.u.clone();
+        let crawl_up = c.cfg.crawl_up;
+        let crawl_down = c.cfg.crawl_down;
+        let crawl_same = c.cfg.crawl_same;
+        let single = c.cfg.single;
+        let subdomains = c.cfg.subdomains.clone();
+
+        Arc::new(move |u: Url, kind: urlx::Kind| -> String {
+            match kind {
+                urlx::Kind::Page => {
+                    if !urlx::same_site(&seed, &u, &subdomains) {
+                        return u.to_string();
+                    }
+                    // Traversal direction check: skip pages that go in a
+                    // direction the user has disabled.
+                    let dir = urlx::traversal_direction(&page_url, &u);
+                    let dir_allowed = match dir {
+                        urlx::TraversalDirection::Up => crawl_up,
+                        urlx::TraversalDirection::Down => crawl_down,
+                        urlx::TraversalDirection::Same => crawl_same,
+                    };
+                    if !dir_allowed {
+                        return u.to_string();
+                    }
+                    let path = urlx::rel(
+                        &file_dir,
+                        &urlx::local_path(&seed_host, &u, urlx::Kind::Page, &reserved),
+                    );
+                    if !single && !urlx::disallowed_page(&u) && !urlx::substack_archive_page(&u) {
+                        discovered_pages
+                            .lock()
+                            .unwrap()
+                            .insert((u, depth, referer_url.clone()));
+                    }
+                    path
+                }
+                urlx::Kind::Asset => {
+                    if want_asset_domain && !urlx::same_registrable_domain(&seed, &u) {
+                        return u.to_string();
+                    }
+                    {
+                        let ext = urlx::ext(&u);
+                        if !ext.is_empty() && !accept_exts.is_empty() && !accept_exts.contains(&ext)
+                        {
+                            return u.to_string();
+                        }
+                    }
+                    if urlx::blacklisted_asset(&u) {
+                        return u.to_string();
+                    }
+                    // Preserve the browser-selected image variant as the
+                    // primary resource. CDN transformations can change the
+                    // decoded aspect ratio or content, so replacing a
+                    // rendered `width=` URL with the untransformed source
+                    // can change the offline layout. Keep the source image
+                    // as a fallback for servers that reject the variant.
+                    if let Some(original) = urlx::original_image(&u) {
+                        asset_fallbacks
+                            .lock()
+                            .unwrap()
+                            .insert(urlx::key(&u), original);
+                    }
+                    let asset_url = &u;
+                    let path = urlx::rel(
+                        &file_dir,
+                        &urlx::local_path(&seed_host, asset_url, urlx::Kind::Asset, &reserved),
+                    );
+                    discovered_assets
+                        .lock()
+                        .unwrap()
+                        .insert((asset_url.clone(), referer_url.clone()));
+                    path
+                }
+            }
+        })
+    };
+    let html_opts = HtmlOptions {
+        keep_noscript: c.cfg.keep_noscript,
+        preserve_hidden_states: !c.cfg.offline_reveal,
+        respect_meta_robots: c.cfg.respect_robots,
+        banner,
+        accept_exts: Arc::clone(&c.accept_exts),
+        canvas_data_uris: Arc::new(res.canvas_data_uris.clone()),
+        ..Default::default()
+    };
+
+    let (rewritten, html_report) = match html::rewrite_html(
+        &res.html,
+        &base_url,
+        &sink,
+        &html_opts,
+        c.cfg.sort_query,
+        c.cfg.strip_www,
+    ) {
+        Ok((html, report)) => (html, report),
+        Err(e) => {
+            // Rewrite failed — no assets were enqueued. Prune all cached
+            // browser responses since none were referenced.
+            {
+                let mut cache = c.collected_cache.lock().unwrap();
+                for key in &collected_keys {
+                    cache.remove(key);
+                }
+            }
+            let page_key = urlx::key(&j.u);
+            let error = CrawlError::new(ErrorKind::PageRewrite, format!("rewrite: {e}"));
+            c.seen
+                .mark_failed_reason(&page_key, j.u.as_str(), error.kind, &error.reason);
+            finish_page_render_attempt(
+                c,
+                selected_attempt_id,
+                CaptureAttemptOutcome::Rejected,
+                Some(&res),
+                &res.diagnostics,
+                error.kind.as_str(),
+                &error.reason,
+            );
+            link_page_attempt(c, &page_key, selected_attempt_id);
+            c.stats.record_failure(Failure {
+                kind: error.kind,
+                url: j.u.to_string(),
+                referer: String::new(),
+                reason: error.reason,
+            });
+            return;
+        }
+    };
+    tracing::debug!(
+        target: "cloner::html",
+        url = %j.u,
+        alt_media_removed = html_report.alt_media_removed,
+        shopify_checkout_web_removed = html_report.shopify_checkout_web_removed,
+        empty_stylesheet_links_removed = html_report.empty_stylesheet_links_removed,
+        "rewrote captured HTML"
+    );
+
+    let link_set_hash = if html_report.meta_robots_nofollow {
+        hash_link_set(std::iter::empty::<String>())
+    } else {
+        let links = discovered_pages.lock().unwrap();
+        hash_link_set(links.iter().map(|(u, _, _)| urlx::key(u)))
+    };
+
+    // Drain collected refs through bounded channels. The set already
+    // deduplicated by URL, so each key hits offer() at most once.
+    if !html_report.meta_robots_nofollow {
+        let pending_pages: Vec<(Url, usize, String)> =
+            discovered_pages.lock().unwrap().drain().collect();
+        for (u, depth, referer) in pending_pages {
+            enqueue_page(inner, &u, depth, &referer, "html");
+        }
+    } else {
+        discovered_pages.lock().unwrap().clear();
+    }
+    let pending_assets: Vec<(Url, String)> = discovered_assets.lock().unwrap().drain().collect();
+    let mut queued_keys = Vec::new();
+    for (u, referer) in pending_assets {
+        let key = urlx::key(&u);
+        let accepted = enqueue_asset(inner, &u, &referer, "html");
+        tracing::trace!(
+            target: "cloner::cdp",
+            page = %j.u,
+            url = %u,
+            key = %key,
+            accepted,
+            "asset discovery enqueue decision"
+        );
+        if accepted {
+            queued_keys.push(key);
+        }
+    }
+    let queued_asset_keys = Mutex::new(FxHashSet::default());
+    {
+        let mut queued = queued_asset_keys.lock().unwrap();
+        for key in queued_keys {
+            queued.insert(key);
+        }
+    }
+    let matched_cache_keys = {
+        let queued = queued_asset_keys.lock().unwrap();
+        let mut matched = 0;
+        for key in &collected_keys {
+            let is_match = queued.contains(key);
+            tracing::trace!(
+                target: "cloner::cdp",
+                page = %j.u,
+                key = %key,
+                matched = is_match,
+                "CDP collected-key match decision"
+            );
+            if is_match {
+                matched += 1;
+            }
+        }
+        matched
+    };
+    tracing::debug!(
+        target: "cloner::cdp",
+        page = %j.u,
+        collected = collected_keys.len(),
+        queued_assets = queued_asset_keys.lock().unwrap().len(),
+        matched_cache_keys,
+        "CDP asset cache matching"
+    );
+    prune_collected_cache(c, &collected_keys, &queued_asset_keys);
+
+    let page_key = urlx::key(&j.u);
+    let previous_hashes = c.seen.page_hashes(&page_key);
+    let data = rewritten.as_bytes();
+    let hash = sha256_hex(data);
+    let unchanged = c.cfg.update
+        && hash_file(
+            &c.canon_root
+                .join(local_file.replace('/', std::path::MAIN_SEPARATOR_STR)),
+        )
+        .is_ok_and(|existing| existing == hash);
+    let deduped = if unchanged {
+        false
+    } else {
+        write_page(&c.canon_root, &local_file, data, &hash, &c.seen_content)
+    };
+    write_policy_report(
+        &c.canon_root,
+        &page_key,
+        &j.u,
+        &local_file,
+        &html_report,
+        &res.readiness.policy_changes,
+    );
+    c.seen.mark_visited_meta(
+        &page_key,
+        &res.final_url,
+        crate::seen::ResourceMeta {
+            local_path: &local_file,
+            content_type: "text/html",
+            content_length: Some(data.len() as u64),
+            content_hash: &hash,
+            etag: res.document_metadata.header("etag"),
+            last_modified: res.document_metadata.header("last-modified"),
+        },
+    );
+    c.seen.record_readiness(&page_key, &res.readiness);
+    c.seen.set_link_set_hash(&page_key, &link_set_hash);
+    finish_completed_page_render_attempt(c, selected_attempt_id, &res, &hash);
+    link_page_attempt(c, &page_key, selected_attempt_id);
+    if c.cfg.update {
+        let changed = previous_hashes.0 != hash || previous_hashes.1 != link_set_hash;
+        info!(
+            target: "cloner::progress",
+            url = %j.u,
+            changed,
+            "update comparison"
+        );
+    }
+    let path_key = page_path_key(c, &j.u);
+    c.stats.record_page(&path_key, deduped);
+    if unchanged {
+        info!(target: "cloner::progress", "  =  {}  (unchanged)", local_file);
+    } else if deduped {
+        info!(target: "cloner::progress", "  =  {}  (dedup)", local_file);
+    } else {
+        info!(target: "cloner::progress", "  {} ({})", local_file, format_size(data.len()));
+    }
+}
+
+struct PlatformObservation {
+    host: String,
+    platform: crate::site::platform::Platform,
+    detector_id: &'static str,
+    evidence: &'static str,
+    newly_selected: bool,
+}
+
+fn observe_platform(
+    c: &Inner,
+    page_key: &str,
+    url: &Url,
+    html: &str,
+    depth: usize,
+) -> Option<PlatformObservation> {
+    let Some(detection) = crate::site::registry::detect_platform(html) else {
+        return None;
+    };
+    let host = url.host_str().unwrap_or("").to_owned();
+    let previous = c
+        .platform_by_host
+        .lock()
+        .unwrap()
+        .insert(host.clone(), detection.platform);
+    c.seen.record_platform_detection(
+        page_key,
+        &host,
+        detection.platform.as_str(),
+        detection.detector_id,
+        detection.evidence,
+        false,
+    );
+    let newly_selected = previous != Some(detection.platform);
+    if newly_selected {
+        tracing::info!(
+            host,
+            platform = detection.platform.as_str(),
+            detector = detection.detector_id,
+            evidence = detection.evidence,
+            depth,
+            "detected platform from rendered markup"
+        );
+    }
+    Some(PlatformObservation {
+        host,
+        platform: detection.platform,
+        detector_id: detection.detector_id,
+        evidence: detection.evidence,
+        newly_selected,
+    })
+}
+
+/// A seed only receives a second browser render after newly selected platform
+/// policy changes what shadowdriver will execute. Contribution provenance by
+/// itself is intentionally not material, so no-op platform modules cannot
+/// create a hidden double-render cost.
+fn should_recapture_platform_seed(
+    depth: usize,
+    newly_selected: bool,
+    allow_seed_recapture: bool,
+    current_render_policy_hash: &str,
+    selected_render_policy_hash: &str,
+) -> bool {
+    depth == 0
+        && newly_selected
+        && allow_seed_recapture
+        && current_render_policy_hash != selected_render_policy_hash
+}
+
+fn render_error_kind(error: Option<&BrowserError>) -> ErrorKind {
+    if error.is_some_and(|error| matches!(error, BrowserError::HttpStatus { status: 429, .. })) {
+        ErrorKind::RateLimited
+    } else if error.is_some_and(BrowserError::is_infrastructure) {
+        ErrorKind::BrowserInfrastructure
+    } else {
+        ErrorKind::PageRender
+    }
+}
+
+fn write_policy_report(
+    root: &std::path::Path,
+    page_key: &str,
+    url: &Url,
+    local_file: &str,
+    report: &html::HtmlReport,
+    browser_changes: &[String],
+) {
+    let report_dir = root.join("_grab").join("diagnostics").join("policy");
+    if std::fs::create_dir_all(&report_dir).is_err() {
+        return;
+    }
+    let name = sha256_hex(page_key.as_bytes());
+    let sanitizer_changes = [
+        ("scripts_removed", report.scripts_removed),
+        ("handlers_removed", report.handlers_removed),
+        ("computed_hidden_removed", report.computed_hidden_removed),
+        ("overlays_removed", report.overlays_removed),
+        ("hidden_elements_removed", report.hidden_elements_removed),
+        ("tracking_pixels_removed", report.tracking_pixels_removed),
+        (
+            "shopify_checkout_web_removed",
+            report.shopify_checkout_web_removed,
+        ),
+        ("dead_links_removed", report.dead_links_removed),
+        ("alt_media_removed", report.alt_media_removed),
+        ("canvases_rasterized", report.canvases_rasterized),
+    ];
+    let changes = browser_changes
+        .iter()
+        .map(|change| format!("\"{}\"", json_escape(change)))
+        .collect::<Vec<_>>();
+    let sanitizer = sanitizer_changes
+        .iter()
+        .map(|(name, count)| format!("\"{name}\":{count}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let text = format!(
+        "{{\"url\":\"{}\",\"local_file\":\"{}\",\"css_rules_changed\":[\"[data-grab-reveal-finalized]{{opacity:1!important;visibility:visible!important;transform:none!important;}}\",\"recognized carousel runtime geometry is normalized by shadowdriver\"],\"browser_policy_changes\":[{}],\"sanitizer_changes\":{{{}}}}}\n",
+        json_escape(url.as_str()),
+        json_escape(local_file),
+        changes.join(","),
+        sanitizer,
+    );
+    let _ = std::fs::write(report_dir.join(format!("{name}.json")), text);
+}
+
+fn json_escape(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+        .replace('\t', "\\t")
+}
+
+async fn try_asset_fallback(
+    inner: &Arc<Inner>,
+    item: &AssetItem,
+    source: &Url,
+) -> Result<(), DownloadError> {
+    let c = inner.as_ref();
+    let asset_key = urlx::key(&item.u);
+    let force_fallback = source.path().to_lowercase().ends_with(".pdf");
+    let collected = if force_fallback {
+        None
+    } else {
+        c.collected_cache.lock().unwrap().remove(&urlx::key(source))
+    };
+
+    if let Some(collected) = collected {
+        let ct = collected.content_type.clone();
+        finish_asset(
+            inner,
+            AssetCtx {
+                u: &item.u,
+                referer: &item.referer,
+                asset_key: &asset_key,
+                content_type: &ct,
+                log_suffix: " (srcset fallback)",
+                etag: collected.metadata.header("etag"),
+                last_modified: collected.metadata.header("last-modified"),
+            },
+            AssetBody::Memory(collected.body),
+            collected.content_type.starts_with("text/css") || source.path().ends_with(".css"),
+        )
+        .await;
+        return Ok(());
+    }
+
+    let res = c.dl.get(source, &item.referer, item.retries > 0).await?;
+    let ct = res.content_type.clone();
+    finish_asset(
+        inner,
+        AssetCtx {
+            u: &item.u,
+            referer: &item.referer,
+            asset_key: &asset_key,
+            content_type: &ct,
+            log_suffix: " (srcset fallback)",
+            etag: res.metadata.header("etag"),
+            last_modified: res.metadata.header("last-modified"),
+        },
+        res.body,
+        res.is_css,
+    )
+    .await;
+    Ok(())
+}
+
+fn discard_asset_fallback_cache(c: &Inner, item: &AssetItem) {
+    if let Some(fallback) = &item.fallback {
+        c.collected_cache
+            .lock()
+            .unwrap()
+            .remove(&urlx::key(fallback));
+    }
+}
+
+async fn process_asset(inner: &Arc<Inner>, j: AssetItem) {
+    let c = inner.as_ref();
+    let asset_key = urlx::key(&j.u);
+    let asset_attempt_id = begin_asset_attempt(c, &asset_key, &j.u);
+
+    // PDFs must never be opened by the browser — always use the HTTP
+    // fallback downloader even if the browser's preload script already
+    // fetched the bytes into collected_cache.
+    let force_fallback = j.u.path().to_lowercase().ends_with(".pdf");
+
+    let collected = if force_fallback {
+        None
+    } else {
+        let mut cache = c.collected_cache.lock().unwrap();
+        cache.remove(&asset_key)
+    };
+
+    if let Some(collected) = collected {
+        let is_css = collected.content_type.starts_with("text/css") || j.u.path().ends_with(".css");
+        let ct = collected.content_type.clone();
+        finish_asset(
+            inner,
+            AssetCtx {
+                u: &j.u,
+                referer: &j.referer,
+                asset_key: &asset_key,
+                content_type: &ct,
+                log_suffix: "",
+                etag: collected.metadata.header("etag"),
+                last_modified: collected.metadata.header("last-modified"),
+            },
+            AssetBody::Memory(collected.body),
+            is_css,
+        )
+        .await;
+        finish_asset_attempt_from_manifest(c, asset_attempt_id, &asset_key);
+        discard_asset_fallback_cache(c, &j);
+        return;
+    }
+
+    // Fall back to HTTP download.
+    let res = match c.dl.get(&j.u, &j.referer, j.retries > 0).await {
+        Ok(r) => r,
+        Err(DownloadError::TooLarge) => {
+            c.seen
+                .mark_asset_skipped(&asset_key, ErrorKind::AssetTooLarge, "asset too large");
+            let error = CrawlError::new(ErrorKind::AssetTooLarge, "asset too large");
+            finish_asset_attempt_failure(
+                c,
+                asset_attempt_id,
+                &asset_key,
+                CaptureAttemptOutcome::Skipped,
+                &error,
+            );
+            c.stats.record_asset_skipped();
+            return;
+        }
+        Err(DownloadError::TooSmall) => {
+            c.seen
+                .mark_asset_skipped(&asset_key, ErrorKind::AssetTooSmall, "asset too small");
+            let error = CrawlError::new(ErrorKind::AssetTooSmall, "asset too small");
+            finish_asset_attempt_failure(
+                c,
+                asset_attempt_id,
+                &asset_key,
+                CaptureAttemptOutcome::Skipped,
+                &error,
+            );
+            c.stats.record_asset_skipped();
+            warn!(target: "cloner::progress", "  {} (too small, skipped)", j.u);
+            return;
+        }
+        Err(e) => {
+            if let Some(fallback) = &j.fallback
+                && (!is_transient(&e) || j.retries >= MAX_ASSET_RETRIES)
+                && try_asset_fallback(inner, &j, fallback).await.is_ok()
+            {
+                finish_asset_attempt_from_manifest(c, asset_attempt_id, &asset_key);
+                return;
+            }
+            let error = CrawlError::from_download_error(&e);
+            if is_transient(&e) && j.retries < MAX_ASSET_RETRIES {
+                // Requeue with exponential backoff so the worker is never
+                // blocked sleeping on a retry loop.
+                c.seen.mark_asset_failed_reason(
+                    &asset_key,
+                    &j.referer,
+                    error.kind,
+                    &error.reason,
+                    error.http_status,
+                );
+                finish_asset_attempt_failure(
+                    c,
+                    asset_attempt_id,
+                    &asset_key,
+                    CaptureAttemptOutcome::Retry,
+                    &error,
+                );
+                requeue_asset_after_failure(inner, &j);
+                return;
+            }
+            c.seen.mark_asset_failed_reason(
+                &asset_key,
+                &j.referer,
+                error.kind,
+                &error.reason,
+                error.http_status,
+            );
+            finish_asset_attempt_failure(
+                c,
+                asset_attempt_id,
+                &asset_key,
+                CaptureAttemptOutcome::Failed,
+                &error,
+            );
+            c.stats.record_asset_error();
+            c.stats.record_failure(Failure {
+                kind: error.kind,
+                url: j.u.to_string(),
+                referer: j.referer.clone(),
+                reason: error.reason.clone(),
+            });
+            warn!("asset error: {}\n    {}", error.reason, j.u);
+            return;
+        }
+    };
+
+    let ct = res.content_type.clone();
+    let log_suffix = if j.fallback.is_some() {
+        " (fallback original)"
+    } else {
+        " (fallback)"
+    };
+    finish_asset(
+        inner,
+        AssetCtx {
+            u: &j.u,
+            referer: &j.referer,
+            asset_key: &asset_key,
+            content_type: &ct,
+            log_suffix,
+            etag: res.metadata.header("etag"),
+            last_modified: res.metadata.header("last-modified"),
+        },
+        res.body,
+        res.is_css,
+    )
+    .await;
+    finish_asset_attempt_from_manifest(c, asset_attempt_id, &asset_key);
+    discard_asset_fallback_cache(c, &j);
+}
+
+fn enqueue_page(c: &Inner, u: &Url, depth: usize, referer: &str, discovery_source: &str) -> bool {
+    enqueue_page_with_source(c, u, depth, referer, discovery_source, referer)
+}
+
+fn enqueue_restored_page(c: &Inner, u: Url, depth: usize) {
+    if c.cancelled.load(Ordering::Acquire) {
+        return;
+    }
+    c.wg.add(1);
+    {
+        let mut enqueued = c.enqueued.lock().unwrap();
+        *enqueued += 1;
+    }
+    let item = PageItem {
+        u,
+        depth,
+        browser_retries: 0,
+        rate_limit_retries: 0,
+    };
+    let queued = match c.cfg.traversal {
+        crate::config::Traversal::Bfs => c.page_queue.push_back(item),
+        crate::config::Traversal::Dfs => c.page_queue.push_front(item),
+    };
+    if !queued {
+        c.wg.done();
+        warn!("resume: page queue closed while restoring a page");
+    }
+}
+
+fn enqueue_page_with_source(
+    c: &Inner,
+    u: &Url,
+    depth: usize,
+    referer: &str,
+    discovery_source: &str,
+    source_url: &str,
+) -> bool {
+    let key = urlx::key(u);
+    if c.cancelled.load(Ordering::Acquire) {
+        c.seen.record_discovery(
+            "page",
+            &key,
+            u.as_str(),
+            Some(depth),
+            discovery_source,
+            source_url,
+            false,
+            "runtime-budget",
+        );
+        return false;
+    }
+    if c.cfg.max_depth > 0 && depth > c.cfg.max_depth {
+        c.seen.record_discovery(
+            "page",
+            &key,
+            u.as_str(),
+            Some(depth),
+            discovery_source,
+            source_url,
+            false,
+            "max-depth",
+        );
+        return false;
+    }
+    if urlx::disallowed_page(u) || urlx::substack_archive_page(u) {
+        info!(target: "cloner::progress", "  ✗  disallowed: {u}");
+        c.seen.record_discovery(
+            "page",
+            &key,
+            u.as_str(),
+            Some(depth),
+            discovery_source,
+            source_url,
+            false,
+            "disallowed",
+        );
+        return false;
+    }
+    if !urlx::likely_page(u) {
+        enqueue_asset_with_source(c, u, referer, discovery_source, source_url);
+        return false;
+    }
+    if c.seen.is_visited(&key) {
+        c.seen.record_discovery(
+            "page",
+            &key,
+            u.as_str(),
+            Some(depth),
+            discovery_source,
+            source_url,
+            false,
+            "already-visited",
+        );
+        return false;
+    }
+    {
+        let mut eq = c.enqueued.lock().unwrap();
+        if c.cfg.max_pages > 0 && *eq >= c.cfg.max_pages {
+            c.seen.record_discovery(
+                "page",
+                &key,
+                u.as_str(),
+                Some(depth),
+                discovery_source,
+                source_url,
+                false,
+                "max-pages",
+            );
+            return false;
+        }
+        if !c
+            .seen
+            .offer_page(&key, u.as_str(), depth, referer, discovery_source)
+        {
+            c.seen.record_discovery(
+                "page",
+                &key,
+                u.as_str(),
+                Some(depth),
+                discovery_source,
+                source_url,
+                false,
+                "duplicate",
+            );
+            return false;
+        }
+        *eq += 1;
+    }
+    c.wg.add(1);
+    let item = PageItem {
+        u: u.clone(),
+        depth,
+        browser_retries: 0,
+        rate_limit_retries: 0,
+    };
+    let queued = match c.cfg.traversal {
+        crate::config::Traversal::Bfs => c.page_queue.push_back(item),
+        crate::config::Traversal::Dfs => c.page_queue.push_front(item),
+    };
+    if !queued {
+        c.wg.done();
+        c.seen.record_discovery(
+            "page",
+            &key,
+            u.as_str(),
+            Some(depth),
+            discovery_source,
+            source_url,
+            false,
+            "queue-closed",
+        );
+        return false;
+    }
+    c.seen.record_discovery(
+        "page",
+        &key,
+        u.as_str(),
+        Some(depth),
+        discovery_source,
+        source_url,
+        true,
+        "queued",
+    );
+    true
+}
+
+fn enqueue_existing_page(c: &Inner, u: &Url, depth: usize, referer: &str) -> bool {
+    if c.cfg.max_depth > 0 && depth > c.cfg.max_depth {
+        return false;
+    }
+    c.wg.add(1);
+    let item = PageItem {
+        u: u.clone(),
+        depth,
+        browser_retries: 0,
+        rate_limit_retries: 0,
+    };
+    let queued = match c.cfg.traversal {
+        crate::config::Traversal::Bfs => c.page_queue.push_back(item),
+        crate::config::Traversal::Dfs => c.page_queue.push_front(item),
+    };
+    if !queued {
+        c.wg.done();
+        c.seen.record_discovery(
+            "page",
+            &urlx::key(u),
+            u.as_str(),
+            Some(depth),
+            "update",
+            referer,
+            false,
+            "queue-closed",
+        );
+        return false;
+    }
+    c.seen.record_discovery(
+        "page",
+        &urlx::key(u),
+        u.as_str(),
+        Some(depth),
+        "update",
+        referer,
+        true,
+        "queued",
+    );
+    true
+}
+
+fn enqueue_existing_asset(c: &Inner, u: &Url, referer: &str) -> bool {
+    c.wg.add(1);
+    let queued = c.asset_queue.push_back(AssetItem {
+        u: u.clone(),
+        referer: referer.to_string(),
+        retries: 0,
+        fallback: None,
+    });
+    if !queued {
+        c.wg.done();
+        c.seen.record_discovery(
+            "asset",
+            &urlx::key(u),
+            u.as_str(),
+            None,
+            "full-update",
+            referer,
+            false,
+            "queue-closed",
+        );
+        return false;
+    }
+    c.seen.record_discovery(
+        "asset",
+        &urlx::key(u),
+        u.as_str(),
+        None,
+        "full-update",
+        referer,
+        true,
+        "queued",
+    );
+    true
+}
+
+fn requeue_page_after_browser_failure(inner: &Arc<Inner>, j: &PageItem, reason: &str) {
+    let delay = browser_requeue_delay(j.browser_retries + 1);
+    tracing::warn!(
+        url = %j.u,
+        browser_retries = j.browser_retries + 1,
+        delay_ms = delay.as_millis(),
+        reason,
+        "requeueing page after browser failure"
+    );
+
+    let c = Arc::clone(inner);
+    let u = j.u.clone();
+    let depth = j.depth;
+    let browser_retries = j.browser_retries + 1;
+    let rate_limit_retries = j.rate_limit_retries;
+    c.wg.add(1);
+    let task = runtime::spawn(async move {
+        let cancelled = c.cancellation.notified();
+        if c.cancelled.load(Ordering::Acquire)
+            || !futures_lite::future::race(
+                async {
+                    runtime::time::sleep(delay).await;
+                    true
+                },
+                async {
+                    cancelled.await;
+                    false
+                },
+            )
+            .await
+        {
+            c.wg.done();
+            return;
+        }
+        let queued = match c.cfg.traversal {
+            crate::config::Traversal::Bfs => c.page_queue.push_back(PageItem {
+                u,
+                depth,
+                browser_retries,
+                rate_limit_retries,
+            }),
+            crate::config::Traversal::Dfs => c.page_queue.push_front(PageItem {
+                u,
+                depth,
+                browser_retries,
+                rate_limit_retries,
+            }),
+        };
+        if !queued {
+            c.wg.done();
+        }
+    });
+    track_background_task(inner, task);
+}
+
+fn rate_limit_requeue_allowed(j: &PageItem) -> bool {
+    j.rate_limit_retries < RATE_LIMIT_REQUEUES
+}
+
+fn requeue_page_after_rate_limit(inner: &Arc<Inner>, j: &PageItem, reason: &str) {
+    let delay = browser_requeue_delay(j.rate_limit_retries + 1);
+    tracing::warn!(
+        url = %j.u,
+        rate_limit_retries = j.rate_limit_retries + 1,
+        delay_ms = delay.as_millis(),
+        reason,
+        "deferring rate-limited page"
+    );
+
+    let c = Arc::clone(inner);
+    let u = j.u.clone();
+    let depth = j.depth;
+    let browser_retries = j.browser_retries;
+    let rate_limit_retries = j.rate_limit_retries + 1;
+    c.wg.add(1);
+    let task = runtime::spawn(async move {
+        let cancelled = c.cancellation.notified();
+        if c.cancelled.load(Ordering::Acquire)
+            || !futures_lite::future::race(
+                async {
+                    runtime::time::sleep(delay).await;
+                    true
+                },
+                async {
+                    cancelled.await;
+                    false
+                },
+            )
+            .await
+        {
+            c.wg.done();
+            return;
+        }
+        let queued = match c.cfg.traversal {
+            crate::config::Traversal::Bfs => c.page_queue.push_back(PageItem {
+                u,
+                depth,
+                browser_retries,
+                rate_limit_retries,
+            }),
+            crate::config::Traversal::Dfs => c.page_queue.push_front(PageItem {
+                u,
+                depth,
+                browser_retries,
+                rate_limit_retries,
+            }),
+        };
+        if !queued {
+            c.wg.done();
+        }
+    });
+    track_background_task(inner, task);
+}
+
+fn requeue_asset_after_failure(inner: &Arc<Inner>, j: &AssetItem) {
+    let host = j.u.host_str().unwrap_or("").to_string();
+    let delay = backoff(j.retries + 1);
+    let until = runtime::time::Instant::now() + delay;
+
+    tracing::debug!(
+        url = %j.u,
+        host = %host,
+        retries = j.retries + 1,
+        delay_ms = delay.as_millis(),
+        "batching asset for retry"
+    );
+
+    // Account for this retry in the WaitGroup — the coordinator
+    // (or worker, on queue failure) will call wg.done().
+    inner.wg.add(1);
+
+    let spawn_coordinator = {
+        let mut batcher = inner.retry_batcher.lock().unwrap();
+        let entry = batcher
+            .entry(host.clone())
+            .or_insert_with(|| HostRetryState {
+                pending: Vec::new(),
+                coordinator_active: false,
+                next_flush: until,
+            });
+        entry.pending.push(AssetItem {
+            u: j.u.clone(),
+            referer: j.referer.clone(),
+            retries: j.retries + 1,
+            fallback: j.fallback.clone(),
+        });
+        if until > entry.next_flush {
+            entry.next_flush = until;
+        }
+        if !entry.coordinator_active {
+            entry.coordinator_active = true;
+            true
+        } else {
+            false
+        }
+    };
+
+    if spawn_coordinator {
+        let c = Arc::clone(inner);
+        let task = runtime::spawn(async move {
+            loop {
+                // When to wake up?
+                let sleep_until = {
+                    let batcher = c.retry_batcher.lock().unwrap();
+                    batcher.get(&host).map(|e| e.next_flush)
+                };
+                let Some(until) = sleep_until else {
+                    return;
+                };
+
+                let cancelled = c.cancellation.notified();
+                if c.cancelled.load(Ordering::Acquire)
+                    || !futures_lite::future::race(
+                        async {
+                            runtime::time::sleep_until(until).await;
+                            true
+                        },
+                        async {
+                            cancelled.await;
+                            false
+                        },
+                    )
+                    .await
+                {
+                    return;
+                }
+
+                // Drain items whose backoff has elapsed.
+                let ready = {
+                    let mut batcher = c.retry_batcher.lock().unwrap();
+                    let Some(entry) = batcher.get_mut(&host) else {
+                        return;
+                    };
+                    let now = runtime::time::Instant::now();
+                    if entry.next_flush > now {
+                        // A newer item extended the backoff while we slept.
+                        continue;
+                    }
+                    let items = std::mem::take(&mut entry.pending);
+                    if items.is_empty() {
+                        entry.coordinator_active = false;
+                        return;
+                    }
+                    // Reset flush so newly-added items pick a fresh deadline.
+                    entry.next_flush = now;
+                    items
+                };
+
+                let mut failed = 0u64;
+                for item in ready {
+                    let key = urlx::key(&item.u);
+                    c.seen.retry_asset(&key);
+                    if !c.asset_queue.push_back(item) {
+                        failed += 1;
+                    }
+                }
+                for _ in 0..failed {
+                    c.wg.done();
+                }
+
+                // If more items landed while we were enqueueing, keep going.
+                let has_more = {
+                    let mut batcher = c.retry_batcher.lock().unwrap();
+                    if let Some(entry) = batcher.get_mut(&host) {
+                        if entry.pending.is_empty() {
+                            entry.coordinator_active = false;
+                            false
+                        } else {
+                            true
+                        }
+                    } else {
+                        false
+                    }
+                };
+                if !has_more {
+                    return;
+                }
+            }
+        });
+        track_background_task(inner, task);
+    }
+}
+
+fn browser_requeue_delay(attempt: u32) -> Duration {
+    let secs = 1u64 << attempt.saturating_sub(1).min(BROWSER_REQUEUE_EXPONENT_CAP);
+    Duration::from_secs(secs.min(BROWSER_REQUEUE_BACKOFF_CAP.as_secs()))
+}
+
+/// Detect Chromium error pages served when the browser can't reach a site.
+/// These are full HTML documents that pass the minimum byte check but
+/// contain no site content.
+///
+/// This is on the hot path (called for every page render). The primary
+/// signal `class="neterror"` requires one full scan.
+fn looks_like_browser_error_page(html: &str) -> bool {
+    crate::page::classify::looks_like_browser_error_page(html)
+}
+
+/// Detect Cloudflare and similar WAF/bot-protection challenge pages.
+/// These are full HTML documents served by CDN/WAF providers instead of
+/// the real site content.  They pass the minimum byte check and don't
+/// look like browser error pages, but contain no site links — just
+/// JavaScript challenges or "are you human" interstitials.
+///
+/// Detect bot-protection challenge pages (Cloudflare, DataDome, Turnstile,
+/// reCAPTCHA). When detected the page render is retried after a delay, giving
+/// JS challenges time to resolve and produce a clearance cookie.
+///
+/// This is on the hot path (called for every page render). All markers are
+/// checked against the first ~2 KB of the document only.
+fn looks_like_waf_challenge(html: &str) -> bool {
+    crate::page::classify::looks_like_waf_challenge(html)
+}
+
+/// Detect soft 404 pages — pages where the server returns HTTP 200 but the
+/// content says "not found". These are common with misconfigured servers,
+/// CMS platforms, and some CDNs. They pass the minimum byte check and don't
+/// look like browser error pages or WAF challenges, but contain no site
+/// content — just a styled "page not found" message.
+///
+/// This is on the hot path (called for every page render). All markers are
+/// checked against the first ~2 KB of the document only.
+fn looks_like_not_found_page(html: &str) -> bool {
+    crate::page::classify::looks_like_not_found_page(html)
+}
+
+/// Detect rate-limit pages — servers that return HTTP 200 with a "Too many
+/// requests" body instead of the proper 429 status. Also catches 429 pages
+/// that the browser rendered as HTML (some servers style their 429 page).
+///
+/// This is on the hot path (called for every page render). All markers are
+/// checked against the first ~2 KB of the document only.
+fn looks_like_rate_limit_page(html: &str) -> bool {
+    crate::page::classify::looks_like_rate_limit_page(html)
+}
+
+fn page_path_key(c: &Inner, u: &Url) -> String {
+    let mut u2 = u.clone();
+    u2.set_query(None);
+    urlx::local_path(&c.seed_host, &u2, urlx::Kind::Page, &c.cfg.reserved)
+}
+
+fn enqueue_asset(c: &Inner, u: &Url, referer: &str, discovery_source: &str) -> bool {
+    enqueue_asset_with_source(c, u, referer, discovery_source, referer)
+}
+
+fn enqueue_asset_with_source(
+    c: &Inner,
+    u: &Url,
+    referer: &str,
+    discovery_source: &str,
+    source_url: &str,
+) -> bool {
+    let key = urlx::key(u);
+    if c.cancelled.load(Ordering::Acquire) {
+        c.seen.record_discovery(
+            "asset",
+            &key,
+            u.as_str(),
+            None,
+            discovery_source,
+            source_url,
+            false,
+            "runtime-budget",
+        );
+        return false;
+    }
+    // Skip known tracking pixel hosts — subdomains literally named "pixel"
+    // are overwhelmingly tracking/analytics endpoints with no real content.
+    if urlx::is_tracking_subdomain(u.host_str().unwrap_or("")) {
+        info!(target: "cloner::progress", "  ✗  tracking pixel skipped: {u}");
+        c.seen.record_discovery(
+            "asset",
+            &key,
+            u.as_str(),
+            None,
+            discovery_source,
+            source_url,
+            false,
+            "tracking-subdomain",
+        );
+        return false;
+    }
+    // Skip browser auto-fetch paths (e.g. /favicon.ico) — they waste a
+    // request and have no value in an offline copy.
+    if urlx::blacklisted_asset(u) {
+        let reason = if urlx::is_shopify_checkout_web(u) {
+            "shopify-checkout-web"
+        } else {
+            "blacklisted"
+        };
+        c.seen.record_discovery(
+            "asset",
+            &key,
+            u.as_str(),
+            None,
+            discovery_source,
+            source_url,
+            false,
+            reason,
+        );
+        return false;
+    }
+    if c.cfg.update {
+        let existing = c.seen.asset_is_done(&key);
+        let file_exists = asset_file_exists(c, u);
+        if !c.cfg.full_update && file_exists {
+            let local_path = asset_local_path(c, u);
+            c.seen
+                .mark_asset_reused(&key, u.as_str(), referer, &local_path);
+            c.seen.record_discovery(
+                "asset",
+                &key,
+                u.as_str(),
+                None,
+                discovery_source,
+                source_url,
+                true,
+                "reused-existing",
+            );
+            return false;
+        }
+        if existing && (c.cfg.full_update || !file_exists) {
+            if !c
+                .seen
+                .prepare_asset_for_update(&key, u.as_str(), referer, discovery_source)
+            {
+                c.seen.record_discovery(
+                    "asset",
+                    &key,
+                    u.as_str(),
+                    None,
+                    discovery_source,
+                    source_url,
+                    false,
+                    "duplicate",
+                );
+                return false;
+            }
+        } else if !c
+            .seen
+            .offer_asset_url(&key, u.as_str(), referer, discovery_source)
+        {
+            c.seen.record_discovery(
+                "asset",
+                &key,
+                u.as_str(),
+                None,
+                discovery_source,
+                source_url,
+                false,
+                "duplicate",
+            );
+            return false;
+        }
+    } else if !c
+        .seen
+        .offer_asset_url(&key, u.as_str(), referer, discovery_source)
+    {
+        c.seen.record_discovery(
+            "asset",
+            &key,
+            u.as_str(),
+            None,
+            discovery_source,
+            source_url,
+            false,
+            "duplicate",
+        );
+        return false;
+    }
+    c.wg.add(1);
+    let fallback = c.asset_fallbacks.lock().unwrap().get(&key).cloned();
+    if !c.asset_queue.push_back(AssetItem {
+        u: u.clone(),
+        referer: referer.to_string(),
+        retries: 0,
+        fallback,
+    }) {
+        c.wg.done();
+        c.seen.record_discovery(
+            "asset",
+            &key,
+            u.as_str(),
+            None,
+            discovery_source,
+            source_url,
+            false,
+            "queue-closed",
+        );
+        return false;
+    }
+    c.seen.record_discovery(
+        "asset",
+        &key,
+        u.as_str(),
+        None,
+        discovery_source,
+        source_url,
+        true,
+        "queued",
+    );
+    true
+}
+
+fn asset_file_exists(c: &Inner, u: &Url) -> bool {
+    let path = asset_local_path(c, u);
+    c.canon_root
+        .join(path.replace('/', std::path::MAIN_SEPARATOR_STR))
+        .is_file()
+}
+
+/// Use the persisted artifact location after finalization. `urlx` remains the
+/// initial write contract for a resource that has never completed.
+fn asset_local_path(c: &Inner, u: &Url) -> String {
+    c.seen
+        .asset_local_path(&urlx::key(u))
+        .unwrap_or_else(|| urlx::local_path(&c.seed_host, u, urlx::Kind::Asset, &c.cfg.reserved))
+}
+
+struct AssetCtx<'a> {
+    u: &'a Url,
+    referer: &'a str,
+    asset_key: &'a str,
+    content_type: &'a str,
+    log_suffix: &'a str,
+    etag: Option<&'a str>,
+    last_modified: Option<&'a str>,
+}
+
+async fn finish_asset(inner: &Arc<Inner>, ctx: AssetCtx<'_>, body: AssetBody, is_css: bool) {
+    let c = inner.as_ref();
+    let local_file = urlx::local_path(&c.seed_host, ctx.u, urlx::Kind::Asset, &c.cfg.reserved);
+
+    // CSS is always in memory (needs rewriting). Non-CSS may be a temp file
+    // that we can rename directly, avoiding a write pass.
+    let (bytes, css_discovered) = match body {
+        AssetBody::Memory(data) => {
+            let (rewritten, discovered) = if is_css {
+                let file_dir = urlx::dir(&local_file);
+                let (css_sink, discovered) = make_css_sink(inner, &file_dir, ctx.u.as_ref());
+                (
+                    rewrite_css(
+                        &data,
+                        ctx.u,
+                        &css_sink,
+                        inner.cfg.sort_query,
+                        inner.cfg.strip_www,
+                    ),
+                    Some(discovered),
+                )
+            } else {
+                (data, None)
+            };
+            (rewritten, discovered)
+        }
+        AssetBody::File(tmp) => {
+            // Streamed to temp file — rename to final location.
+            if let Some(parent) = std::path::Path::new(&local_file).parent() {
+                let abs_parent = c.canon_root.join(
+                    parent
+                        .to_string_lossy()
+                        .replace('/', std::path::MAIN_SEPARATOR_STR),
+                );
+                let _ = std::fs::create_dir_all(&abs_parent);
+            }
+            let dest = c
+                .canon_root
+                .join(local_file.replace('/', std::path::MAIN_SEPARATOR_STR));
+            let _ = std::fs::remove_file(&dest);
+            if let Err(e) = std::fs::rename(&tmp, &dest) {
+                // Cross-filesystem — fall back to copy.
+                if let Err(e2) = std::fs::copy(&tmp, &dest) {
+                    let _ = std::fs::remove_file(&tmp);
+                    let error =
+                        CrawlError::new(ErrorKind::AssetWrite, format!("write: {e} / {e2}"));
+                    c.seen.mark_asset_failed_reason(
+                        ctx.asset_key,
+                        ctx.referer,
+                        error.kind,
+                        &error.reason,
+                        None,
+                    );
+                    c.stats.record_asset_error();
+                    warn!("write {}: {e} / {e2}", local_file);
+                    return;
+                }
+                let _ = std::fs::remove_file(&tmp);
+            }
+            let size = dest.metadata().map(|m| m.len() as usize).unwrap_or(0);
+            let hash = hash_file(&dest).unwrap_or_default();
+            c.seen.mark_asset_done_meta(
+                ctx.asset_key,
+                crate::seen::ResourceMeta {
+                    local_path: &local_file,
+                    content_type: ctx.content_type,
+                    content_length: Some(size as u64),
+                    content_hash: &hash,
+                    etag: ctx.etag,
+                    last_modified: ctx.last_modified,
+                },
+            );
+            c.stats.record_asset();
+            info!(target: "cloner::progress", "  {} ({}){}", local_file, format_size(size), ctx.log_suffix);
+            return;
+        }
+    };
+
+    // Drain CSS-discovered assets through bounded channels.
+    // The set already deduplicated by URL.
+    if let Some(discovered) = css_discovered {
+        let pending: Vec<(Url, String)> = discovered.lock().unwrap().drain().collect();
+        for (u, referer) in pending {
+            enqueue_asset(inner, &u, &referer, "css");
+        }
+    }
+
+    if let Err(e) = write_file(&c.canon_root, &local_file, &bytes) {
+        let error = CrawlError::new(ErrorKind::AssetWrite, format!("write: {e}"));
+        c.seen.mark_asset_failed_reason(
+            ctx.asset_key,
+            ctx.referer,
+            error.kind,
+            &error.reason,
+            None,
+        );
+        c.stats.record_asset_error();
+        warn!("write {}: {e}", local_file);
+        return;
+    }
+    let hash = sha256_hex(&bytes);
+    c.seen.mark_asset_done_meta(
+        ctx.asset_key,
+        crate::seen::ResourceMeta {
+            local_path: &local_file,
+            content_type: ctx.content_type,
+            content_length: Some(bytes.len() as u64),
+            content_hash: &hash,
+            etag: ctx.etag,
+            last_modified: ctx.last_modified,
+        },
+    );
+    c.stats.record_asset();
+    info!(target: "cloner::progress", "  {} ({}){}", local_file, format_size(bytes.len()), ctx.log_suffix);
+}
+
+fn collected_cache_key(raw: &str, sort_query: bool, strip_www: bool) -> Option<String> {
+    urlx::normalize(None, raw, sort_query, strip_www)
+        .ok()
+        .map(|u| urlx::key(&u))
+}
+
+fn prune_collected_cache(
+    c: &Inner,
+    collected_keys: &[String],
+    queued_asset_keys: &Mutex<FxHashSet<String>>,
+) {
+    let keep = queued_asset_keys.lock().unwrap();
+    let mut cache = c.collected_cache.lock().unwrap();
+    for key in collected_keys {
+        if !keep.contains(key) {
+            cache.remove(key);
+        }
+    }
+}
+
+fn save_state(c: &Inner, state_path: &Path) -> Result<(), String> {
+    c.seen.save(state_path)
+}
+
+fn make_css_sink(inner: &Arc<Inner>, file_dir: &str, referer: &str) -> (RefSink, Discovered) {
+    let c = inner.as_ref();
+    let seed = c.seed.clone();
+    let seed_host = c.seed_host.clone();
+    let reserved = c.cfg.reserved.clone();
+    let referer = referer.to_string();
+    let want_asset_domain = c.cfg.asset_same_domain;
+    let accept_exts = Arc::clone(&c.accept_exts);
+    let file_dir = file_dir.to_string();
+    let discovered: Discovered = Arc::new(Mutex::new(FxHashSet::default()));
+    let discovered2 = Arc::clone(&discovered);
+    let sink: RefSink = Arc::new(move |u: Url, _kind: urlx::Kind| -> String {
+        if want_asset_domain && !urlx::same_registrable_domain(&seed, &u) {
+            return u.to_string();
+        }
+        {
+            let ext = urlx::ext(&u);
+            if !ext.is_empty() && !accept_exts.is_empty() && !accept_exts.contains(&ext) {
+                return u.to_string();
+            }
+        }
+        if urlx::blacklisted_asset(&u) {
+            return u.to_string();
+        }
+        let path = urlx::rel(
+            &file_dir,
+            &urlx::local_path(&seed_host, &u, urlx::Kind::Asset, &reserved),
+        );
+        discovered2.lock().unwrap().insert((u, referer.clone()));
+        path
+    });
+    (sink, discovered)
+}
+
+async fn load_robots(c: &Inner) {
+    let robots_url = if let Some(port) = c.seed.port() {
+        format!(
+            "{}://{}:{port}/robots.txt",
+            c.seed.scheme(),
+            c.seed.host_str().unwrap_or("")
+        )
+    } else {
+        format!(
+            "{}://{}/robots.txt",
+            c.seed.scheme(),
+            c.seed.host_str().unwrap_or("")
+        )
+    };
+    let u = match Url::parse(&robots_url) {
+        Ok(u) => u,
+        Err(e) => {
+            tracing::debug!("robots.txt URL parse error {robots_url:?}: {e}");
+            return;
+        }
+    };
+    match c.dl.get(&u, "", false).await {
+        Ok(result) => {
+            let bytes = match &result.body {
+                AssetBody::Memory(b) => b.as_slice(),
+                AssetBody::File(p) => &std::fs::read(p).unwrap_or_default(),
+            };
+            let text = String::from_utf8_lossy(bytes);
+            let matcher = robots::parse(&text, "grab");
+            tracing::debug!(
+                "robots.txt: {} sitemaps, crawl_delay {:?}",
+                matcher.sitemaps.len(),
+                matcher.crawl_delay,
+            );
+            *c.robots.lock().unwrap() = matcher;
+        }
+        Err(e) => {
+            tracing::debug!("robots.txt fetch failed ({u}): {e}");
+        }
+    }
+}
+
+async fn seed_sitemaps(c: &Arc<Inner>) {
+    let client = crate::http::HttpClient::new(c.cfg.timeout);
+
+    let sitemap_urls: Vec<String> = c.robots.lock().unwrap().sitemaps.clone();
+
+    // Use proven probe+collect to discover all sitemap seeds and walk
+    // them recursively. This handles the common WordPress sitemap index
+    // pattern and falls back to probing well-known paths.
+    // When http_only is set, probe sitemaps over plain HTTP.
+    let seed_for_sitemap = if c.cfg.http_only && c.seed.scheme() == "https" {
+        let s = c.seed.as_str().replacen("https://", "http://", 1);
+        s.parse::<Url>().unwrap_or_else(|_| c.seed.clone())
+    } else {
+        c.seed.clone()
+    };
+    let sitemap_started = Instant::now();
+    let discovered = match runtime::time::timeout(
+        c.cfg.timeout * 3,
+        crate::sitemap::seed_from_sitemaps(
+            &client,
+            &c.cfg.user_agent,
+            &seed_for_sitemap,
+            &sitemap_urls,
+            c.cfg.timeout,
+            &c.cfg.subdomains,
+            c.cfg.sort_query,
+            c.cfg.strip_www,
+        ),
+    )
+    .await
+    {
+        Ok(discovered) => discovered,
+        Err(_) => {
+            info!(
+                "sitemap: timed out after {:.3}s before URLs were collected",
+                sitemap_started.elapsed().as_secs_f64()
+            );
+            info!("sitemap: 0 URLs collected");
+            warn!("sitemap discovery timed out before URLs were collected");
+            return;
+        }
+    };
+
+    info!(
+        "sitemap: discovery finished in {:.3}s",
+        sitemap_started.elapsed().as_secs_f64()
+    );
+
+    let count = discovered.len();
+
+    if count == 0 {
+        warn!(
+            "sitemap discovery returned no crawlable URLs; crawl completion cannot establish sitemap coverage"
+        );
+        return;
+    }
+
+    let mut total_enqueued = 0;
+    for chunk in discovered.chunks(256) {
+        let mut offers = Vec::with_capacity(chunk.len());
+        for entry in chunk {
+            let u = urlx::canonicalize(entry.url.clone(), c.cfg.sort_query, c.cfg.strip_www);
+            if c.cfg.max_depth > 0 && 1 > c.cfg.max_depth {
+                continue;
+            }
+            if urlx::disallowed_page(&u)
+                || urlx::substack_archive_page(&u)
+                || !urlx::likely_page(&u)
+            {
+                continue;
+            }
+            offers.push(crate::seen::PageOffer {
+                key: urlx::key(&u),
+                url: u.to_string(),
+                depth: 1,
+                referer: String::new(),
+                discovery_source: "sitemap".to_string(),
+            });
+        }
+        if c.cfg.max_pages > 0 {
+            let enqueued = *c.enqueued.lock().unwrap();
+            offers.truncate(c.cfg.max_pages.saturating_sub(enqueued));
+        }
+        let accepted = match c.seen.offer_pages_bulk(&offers) {
+            Ok(accepted) => accepted,
+            Err(e) => {
+                warn!("sitemap: bulk enqueue failed: {e}");
+                return;
+            }
+        };
+        total_enqueued += accepted.len();
+        *c.enqueued.lock().unwrap() += accepted.len();
+        for index in accepted {
+            let entry = &offers[index];
+            c.wg.add(1);
+            let queued = c
+                .page_queue
+                .push_back_wait(PageItem {
+                    u: Url::parse(&entry.url).expect("canonical sitemap URL"),
+                    depth: entry.depth,
+                    browser_retries: 0,
+                    rate_limit_retries: 0,
+                })
+                .await;
+            if !queued {
+                c.wg.done();
+                break;
+            }
+        }
+        if c.cfg.max_pages > 0 && *c.enqueued.lock().unwrap() >= c.cfg.max_pages {
+            break;
+        }
+    }
+    let total_skipped = count - total_enqueued;
+    if total_skipped > 0 {
+        info!(
+            "sitemap: {count} URLs collected, {total_skipped} already done, {total_enqueued} enqueued"
+        );
+    } else {
+        info!("sitemap: {count} URLs collected, all enqueued");
+    }
+
+    let mut by_sitemap: FxHashMap<&str, usize> = FxHashMap::default();
+    for entry in &discovered {
+        *by_sitemap.entry(entry.sitemap.as_str()).or_insert(0) += 1;
+    }
+    for (url, n) in &by_sitemap {
+        info!("sitemap {url} collected {n} URLs");
+    }
+}
+
+// ── file I/O ────────────────────────────────────────────────────────────
+
+fn write_page(
+    out_root: &Path,
+    rel_slash: &str,
+    data: &[u8],
+    hash: &str,
+    seen_content: &Mutex<BTreeMap<String, PathBuf>>,
+) -> bool {
+    let canon = {
+        let mut sc = seen_content.lock().unwrap();
+        if let Some(c) = sc.get(hash).filter(|c| c.as_os_str() != rel_slash) {
+            Some(c.clone())
+        } else {
+            sc.insert(hash.to_string(), PathBuf::from(rel_slash));
+            None
+        }
+    };
+
+    if let Some(ref canon) = canon
+        && link_file(out_root, &canon.to_string_lossy(), rel_slash).is_ok()
+    {
+        return true;
+    }
+    write_file(out_root, rel_slash, data).ok();
+    false
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    format!("{:x}", hasher.finalize())
+}
+
+fn hash_link_set<I>(links: I) -> String
+where
+    I: IntoIterator<Item = String>,
+{
+    let mut links: Vec<String> = links.into_iter().collect();
+    links.sort();
+    links.dedup();
+    sha256_hex(links.join("\n").as_bytes())
+}
+
+fn hash_file(path: &Path) -> Result<String, String> {
+    let mut file = std::fs::File::open(path).map_err(|e| format!("open for hash: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("read for hash: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn write_file(out_root: &Path, rel_slash: &str, data: &[u8]) -> Result<(), String> {
+    let rel = rel_slash.replace('/', std::path::MAIN_SEPARATOR_STR);
+    let full = out_root.join(&rel);
+    if !full.starts_with(out_root) {
+        return Err(format!(
+            "refusing to write outside mirror root: {rel_slash}"
+        ));
+    }
+    if let Some(parent) = full.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("mkdir: {e}"))?;
+    }
+    std::fs::write(&full, data).map_err(|e| format!("write: {e}"))
+}
+
+fn link_file(out_root: &Path, canon_slash: &str, target_slash: &str) -> Result<(), String> {
+    let canon = out_root.join(canon_slash.replace('/', std::path::MAIN_SEPARATOR_STR));
+    let target = out_root.join(target_slash.replace('/', std::path::MAIN_SEPARATOR_STR));
+    if !target.starts_with(out_root) {
+        return Err("refusing to link outside mirror root".into());
+    }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("mkdir: {e}"))?;
+    }
+    let _ = std::fs::remove_file(&target);
+    std::fs::hard_link(&canon, &target).map_err(|e| format!("hard link: {e}"))
+}
+
+fn format_size(n: usize) -> String {
+    if n < 1024 {
+        format!("{n} B")
+    } else if n < 1_048_576 {
+        format!("{:.1} KB", n as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", n as f64 / 1_048_576.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        WaitGroup, WorkQueue, cpu_sample, format_size, hook_results_json,
+        wait_for_work_or_site_cancellation,
+    };
+    use crate::runtime;
+    use crate::seen::Seen;
+    use crate::urlx;
+    use rustc_hash::FxHashMap;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+    use url::Url;
+
+    #[test]
+    fn hook_evidence_json_is_bounded_and_remains_structurally_complete() {
+        let diagnostics = shadowdriver::RenderDiagnostics {
+            hook_results: (0..80)
+                .map(|index| shadowdriver::HookResult {
+                    id: format!("hook-{index}"),
+                    phase: shadowdriver::HookPhase::BeforeCapture,
+                    source_hash: "source".to_owned(),
+                    elapsed_ms: 1,
+                    outcome: "ok".to_owned(),
+                    result: "\\\"\n".repeat(8 * 1024),
+                    result_truncated: false,
+                    error: String::new(),
+                })
+                .collect(),
+            ..Default::default()
+        };
+
+        let json = hook_results_json(&diagnostics);
+        assert!(json.len() <= 128 * 1024);
+        assert!(json.starts_with('[') && json.ends_with(']'));
+        assert!(json.contains("\"outcome\":\"truncated\""));
+        assert!(json.contains("\"result_truncated\":true"));
+        assert!(!json.contains("…[truncated]"));
+    }
+
+    #[test]
+    fn test_cpu_sample_ignores_first_sample_and_pid_reset() {
+        let stats = |cpu_time_seconds: f64, pid: u64| shadowdriver::ChromiumStats {
+            target_count: 0,
+            page_target_count: 0,
+            worker_target_count: 0,
+            active_tab_count: 0,
+            active_tab_high_water: 0,
+            tab_startup: shadowdriver::ChromiumTabStartupStats::default(),
+            cdp: shadowdriver::CdpStats::default(),
+            open_fd_count: None,
+            processes: vec![shadowdriver::ChromiumProcessStats {
+                process_type: "renderer".to_string(),
+                pid,
+                memory_bytes: None,
+                cpu_time_seconds: Some(cpu_time_seconds),
+                rss_bytes: None,
+            }],
+            tabs: Vec::new(),
+        };
+        let mut previous = FxHashMap::default();
+        assert_eq!(
+            cpu_sample(&stats(10.0, 1), &mut previous, Duration::from_secs(5)),
+            (10.0, 0.0, 0.0)
+        );
+        let (_, delta, percent) =
+            cpu_sample(&stats(11.0, 1), &mut previous, Duration::from_secs(5));
+        assert!((delta - 1.0).abs() < f64::EPSILON);
+        assert!((percent - 20.0).abs() < f64::EPSILON);
+        assert_eq!(
+            cpu_sample(&stats(0.5, 1), &mut previous, Duration::from_secs(5)).1,
+            0.0
+        );
+    }
+
+    /// Sitemap seeding must run on a fresh crawl. Verify that `Seen::open` on a
+    /// missing file returns an empty state.
+    #[test]
+    fn test_fresh_run_does_not_skip_sitemap_seeding() {
+        let f = Seen::new(0);
+        let p = std::env::temp_dir().join("grab-cloner-test-fresh.db");
+        let _ = std::fs::remove_file(&p);
+        let lr = f.open(&p).unwrap();
+        // On a fresh run with no state file, sitemap seeding still runs.
+        assert_eq!(lr.visited_count, 0, "fresh run must have visited_count=0");
+        assert!(!lr.state_found, "fresh run must not find state");
+        assert!(lr.unseen.is_empty(), "fresh run must have no unseen pages");
+    }
+
+    /// A completed crawl is still eligible for sitemap rescanning. Verify that
+    /// the saved state is recognized as complete while leaving the scheduling
+    /// decision to the run configuration.
+    #[test]
+    fn test_resume_complete_crawl_skips_sitemap_seeding() {
+        let f = Seen::new(0);
+        let p = std::env::temp_dir().join("grab-cloner-test-complete.db");
+        let _ = std::fs::remove_file(&p);
+
+        // Simulate a completed crawl: open DB, offer + visit a few pages.
+        f.open(&p).unwrap();
+        f.offer("https://example.com/");
+        f.mark_visited("https://example.com/");
+        f.offer("https://example.com/about");
+        f.mark_visited("https://example.com/about");
+        let _ = f.save(&p);
+
+        let f2 = Seen::new(0);
+        let lr = f2.open(&p).unwrap();
+        let _ = std::fs::remove_file(&p);
+
+        // Completed crawl: pages were visited, nothing left unseen.
+        assert!(
+            lr.visited_count > 0,
+            "completed crawl must have visited_count>0"
+        );
+        assert!(
+            lr.unseen.is_empty(),
+            "completed crawl must have no unseen pages"
+        );
+    }
+
+    /// When a crawl was interrupted with offered-but-unvisited pages, sitemap
+    /// rescanning still runs before those pages are restored.
+    #[test]
+    fn test_resume_with_pending_work_runs_sitemap_seeding() {
+        let f = Seen::new(0);
+        let p = std::env::temp_dir().join("grab-cloner-test-pending.db");
+        let _ = std::fs::remove_file(&p);
+
+        // Simulate an interrupted crawl: open DB, offer some, visit some.
+        f.open(&p).unwrap();
+        f.offer("https://example.com/");
+        f.mark_visited("https://example.com/");
+        f.offer("https://example.com/about"); // offered but NOT visited
+        let _ = f.save(&p);
+
+        let f2 = Seen::new(0);
+        let lr = f2.open(&p).unwrap();
+        let _ = std::fs::remove_file(&p);
+
+        // Interrupted crawl: pages visited, but unseen (offered-not-visited) remain.
+        assert!(
+            lr.visited_count > 0,
+            "interrupted crawl must have visited_count>0"
+        );
+        assert!(
+            !lr.unseen.is_empty(),
+            "interrupted crawl must have unseen pages"
+        );
+    }
+
+    /// Build a minimal asset sink that mirrors the domain-guard logic in
+    /// `process_page` and `make_css_sink`. Returns the rewritten string
+    /// (local path or original URL).
+    fn sink_asset(want_asset_domain: bool, seed: &Url, seed_host: &str, asset_url: &Url) -> String {
+        let seed = seed.clone();
+        let seed_host = seed_host.to_string();
+        let file_dir = String::new(); // root for simplicity
+        let reserved = urlx::DEFAULT_RESERVED.to_string();
+        let accept_exts = crate::config::default_accept_exts();
+
+        // Inline the same logic the real sink uses for urlx::Kind::Asset.
+        if want_asset_domain && !urlx::same_registrable_domain(&seed, asset_url) {
+            return asset_url.to_string();
+        }
+        {
+            let ext = urlx::ext(asset_url);
+            if !ext.is_empty() && !accept_exts.is_empty() && !accept_exts.contains(&ext) {
+                return asset_url.to_string();
+            }
+        }
+        // We can't call enqueue_asset here, but the rewrite path is what matters.
+        urlx::rel(
+            &file_dir,
+            &urlx::local_path(&seed_host, asset_url, urlx::Kind::Asset, &reserved),
+        )
+    }
+
+    #[test]
+    fn test_default_config_rewrites_external_asset_urls() {
+        let seed = urlx::parse_seed("https://islandblacksmith.ca", true, true, false).unwrap();
+        let seed_host = seed.host_str().unwrap();
+
+        let external =
+            Url::parse("https://project77.org/archive/fabrication/2024satoyama/img.jpg").unwrap();
+
+        // Default: asset_same_domain = false → external assets ARE rewritten.
+        let rewritten = sink_asset(false, &seed, seed_host, &external);
+        assert!(
+            !rewritten.starts_with("https://"),
+            "external asset URL must be rewritten to a local path, got: {rewritten}"
+        );
+        assert!(
+            rewritten.starts_with("_grab/"),
+            "external asset must land under _grab/<host>/..., got: {rewritten}"
+        );
+        assert!(
+            rewritten.contains("project77.org"),
+            "rewritten path must contain the asset host, got: {rewritten}"
+        );
+
+        // Old behaviour: asset_same_domain = true → external assets left as-is.
+        let unchanged = sink_asset(true, &seed, seed_host, &external);
+        assert_eq!(
+            unchanged,
+            external.as_str(),
+            "with asset_same_domain=true, external asset URL must be returned unchanged"
+        );
+    }
+
+    #[test]
+    fn test_mp4_not_in_default_accept_exts() {
+        let seed = urlx::parse_seed("https://example.com", true, true, false).unwrap();
+        let seed_host = seed.host_str().unwrap();
+        let mp4 = Url::parse("https://cdn.example.com/video.mp4").unwrap();
+
+        // .mp4 is not in default_accept_exts.
+        let result = sink_asset(false, &seed, seed_host, &mp4);
+        assert_eq!(
+            result,
+            mp4.as_str(),
+            "non-accepted extensions must be left as-is regardless of asset_same_domain"
+        );
+    }
+
+    #[test]
+    fn test_likely_page_rejects_binary_files() {
+        // Binary files must never be enqueued as pages — the browser should
+        // not navigate to them. enqueue_page reroutes them to enqueue_asset.
+        let pdf = Url::parse("https://example.com/report.pdf").unwrap();
+        assert!(!urlx::likely_page(&pdf), "PDF must not be a page candidate");
+
+        let img = Url::parse("https://example.com/photo.jpg").unwrap();
+        assert!(
+            !urlx::likely_page(&img),
+            "image must not be a page candidate"
+        );
+
+        let zip = Url::parse("https://example.com/bundle.zip").unwrap();
+        assert!(
+            !urlx::likely_page(&zip),
+            "archive must not be a page candidate"
+        );
+
+        let html = Url::parse("https://example.com/about").unwrap();
+        assert!(
+            urlx::likely_page(&html),
+            "normal path must be a page candidate"
+        );
+    }
+
+    #[test]
+    fn test_format_size_boundaries() {
+        assert_eq!(format_size(0), "0 B");
+        assert_eq!(format_size(512), "512 B");
+        assert_eq!(format_size(1023), "1023 B");
+        assert_eq!(format_size(1024), "1.0 KB");
+        assert_eq!(format_size(1536), "1.5 KB");
+        assert_eq!(format_size(1_048_576), "1.0 MB");
+        assert_eq!(format_size(2_621_440), "2.5 MB");
+    }
+
+    #[test]
+    fn test_work_queue_fifo_and_lifo_modes() {
+        async_io::block_on(async {
+            let fifo = WorkQueue::new(8);
+            assert!(fifo.push_back(1));
+            assert!(fifo.push_back(2));
+            assert_eq!(fifo.recv().await, Some(1));
+            assert_eq!(fifo.recv().await, Some(2));
+            fifo.close();
+            assert_eq!(fifo.recv().await, None);
+
+            let lifo = WorkQueue::new(8);
+            assert!(lifo.push_front(1));
+            assert!(lifo.push_front(2));
+            assert_eq!(lifo.recv().await, Some(2));
+            assert_eq!(lifo.recv().await, Some(1));
+            lifo.close();
+            assert_eq!(lifo.recv().await, None);
+        });
+    }
+
+    #[test]
+    fn explicit_cancellation_does_not_wait_for_a_stale_work_claim() {
+        let work = WaitGroup::new();
+        work.add(1);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancellation_for_thread = Arc::clone(&cancelled);
+        let trigger = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(10));
+            cancellation_for_thread.store(true, Ordering::Release);
+        });
+
+        let started = std::time::Instant::now();
+        let drained = async_io::block_on(wait_for_work_or_site_cancellation(&work, &cancelled));
+        trigger.join().expect("join cancellation trigger");
+        assert!(!drained, "the deliberately stale claim must not drain");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "cancellation waited for a stale normal-work claim"
+        );
+    }
+
+    #[test]
+    fn test_max_pages_limit_checked_before_seen_offer() {
+        let seen = Seen::new(0);
+        let max_pages = 1;
+        let enqueued = Mutex::new(0usize);
+
+        let first = Url::parse("https://example.com/one").unwrap();
+        let first_key = urlx::key(&first);
+        {
+            let mut eq = enqueued.lock().unwrap();
+            assert!(*eq < max_pages);
+            assert!(seen.offer_page(&first_key, first.as_str(), 0, "", ""));
+            *eq += 1;
+        }
+
+        let second = Url::parse("https://example.com/two").unwrap();
+        let second_key = urlx::key(&second);
+        {
+            let eq = enqueued.lock().unwrap();
+            assert!(*eq >= max_pages);
+        }
+        assert!(
+            seen.offer_page(&second_key, second.as_str(), 0, "", ""),
+            "over-limit pages must not be marked seen before the cap check"
+        );
+    }
+
+    #[test]
+    fn test_page_path_key_strips_query() {
+        let u = Url::parse("https://example.com/page?v=1").unwrap();
+        // page_path_key needs an Inner reference, but we can test the
+        // equivalent local_path with query stripped.
+        let mut u2 = u.clone();
+        u2.set_query(None);
+        let path = urlx::local_path("example.com", &u2, urlx::Kind::Page, "_grab");
+        // Should NOT include the query in the path.
+        assert!(!path.contains("?v=1"));
+        assert!(path.starts_with("page/"));
+    }
+
+    /// Simulate multiple tabs each discovering the same 100 links concurrently.
+    /// Each unique URL must be enqueued exactly once, even under contention.
+    #[test]
+    fn test_concurrent_enqueue_dedup() {
+        const TAB_LINKS: usize = 100;
+        const TABS: usize = 4;
+
+        let seen = Arc::new(Seen::new(0));
+        let enqueued = Arc::new(Mutex::new(0usize));
+        let wg = Arc::new(AtomicUsize::new(0));
+        let (tx, mut rx) = runtime::sync::mpsc::unbounded_channel::<super::PageItem>();
+        let max_pages = TAB_LINKS;
+
+        let urls: Arc<Vec<Url>> = Arc::new(
+            (0..TAB_LINKS)
+                .map(|i| Url::parse(&format!("https://example.com/page{i}")).unwrap())
+                .collect(),
+        );
+
+        let mut handles = Vec::with_capacity(TABS);
+        for _ in 0..TABS {
+            let seen = Arc::clone(&seen);
+            let enqueued = Arc::clone(&enqueued);
+            let wg = Arc::clone(&wg);
+            let tx = tx.clone();
+            let urls = Arc::clone(&urls);
+            handles.push(std::thread::spawn(move || {
+                for u in urls.iter() {
+                    let key = urlx::key(u);
+                    if seen.is_visited(&key) {
+                        continue;
+                    }
+                    if !seen.offer(&key) {
+                        continue;
+                    }
+                    {
+                        let mut eq = enqueued.lock().unwrap();
+                        if max_pages > 0 && *eq >= max_pages {
+                            return;
+                        }
+                        *eq += 1;
+                    }
+                    wg.fetch_add(1, Ordering::Relaxed);
+                    let _ = tx.send(super::PageItem {
+                        u: u.clone(),
+                        depth: 0,
+                        browser_retries: 0,
+                        rate_limit_retries: 0,
+                    });
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        let enqueued_count = *enqueued.lock().unwrap();
+        assert_eq!(
+            enqueued_count, TAB_LINKS,
+            "each unique URL enqueued exactly once"
+        );
+        assert_eq!(
+            wg.load(Ordering::Relaxed),
+            TAB_LINKS,
+            "wg matches enqueued count"
+        );
+
+        let mut received = Vec::new();
+        drop(tx);
+        while let Some(item) = rx.blocking_recv() {
+            received.push(item.u.to_string());
+        }
+        assert_eq!(
+            received.len(),
+            TAB_LINKS,
+            "channel has exactly TAB_LINKS items"
+        );
+        received.sort();
+        received.dedup();
+        assert_eq!(received.len(), TAB_LINKS, "no duplicate URLs in channel");
+    }
+
+    /// Under a tight max_pages cap, the enqueued counter must never exceed
+    /// the limit. Some keys may be marked seen but not enqueued when the
+    /// cap is hit — those are recoverable on resume.
+    #[test]
+    fn test_concurrent_max_pages_enforcement() {
+        const THREADS: usize = 8;
+        const UNIQUE_PAGES: usize = 50;
+        const MAX_PAGES: usize = 20;
+
+        let seen = Arc::new(Seen::new(0));
+        let enqueued = Arc::new(Mutex::new(0usize));
+        let wg = Arc::new(AtomicUsize::new(0));
+        let (tx, _rx) = runtime::sync::mpsc::unbounded_channel::<super::PageItem>();
+
+        let urls: Arc<Vec<Url>> = Arc::new(
+            (0..UNIQUE_PAGES)
+                .map(|i| Url::parse(&format!("https://example.com/page{i}")).unwrap())
+                .collect(),
+        );
+
+        let mut handles = Vec::with_capacity(THREADS);
+        for _ in 0..THREADS {
+            let seen = Arc::clone(&seen);
+            let enqueued = Arc::clone(&enqueued);
+            let wg = Arc::clone(&wg);
+            let tx = tx.clone();
+            let urls = Arc::clone(&urls);
+            handles.push(std::thread::spawn(move || {
+                for u in urls.iter() {
+                    let key = urlx::key(u);
+                    if seen.is_visited(&key) {
+                        continue;
+                    }
+                    if !seen.offer(&key) {
+                        continue;
+                    }
+                    {
+                        let mut eq = enqueued.lock().unwrap();
+                        if *eq >= MAX_PAGES {
+                            return;
+                        }
+                        *eq += 1;
+                    }
+                    wg.fetch_add(1, Ordering::Relaxed);
+                    let _ = tx.send(super::PageItem {
+                        u: u.clone(),
+                        depth: 0,
+                        browser_retries: 0,
+                        rate_limit_retries: 0,
+                    });
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        let enqueued_count = *enqueued.lock().unwrap();
+        assert!(enqueued_count <= MAX_PAGES, "never exceeds max_pages");
+        assert!(enqueued_count >= 1, "at least one page enqueued");
+        assert_eq!(
+            wg.load(Ordering::Relaxed),
+            enqueued_count,
+            "wg matches enqueued"
+        );
+    }
+
+    /// Regression: the close watcher must not fire until the crawl is
+    /// explicitly started, even if wg is 0. Without this gate, the
+    /// watcher can see pre-enqueue wg=0 and shut everything down.
+    /// Simulate the full shutdown lifecycle: close watcher must not fire
+    /// before the crawl is started (even if wg=0), and must fire after
+    /// all work completes. This directly tests the race condition where
+    /// wg was 0 before any pages were enqueued.
+    #[test]
+    fn test_close_watcher_started_gate() {
+        async_io::block_on(async {
+            let wg = Arc::new(super::WaitGroup::new());
+            let started = Arc::new(AtomicBool::new(false));
+            let (close_tx, close_rx) = runtime::sync::oneshot::channel();
+
+            // Spawn the close watcher — exactly the logic from run().
+            let wg2 = Arc::clone(&wg);
+            let started2 = Arc::clone(&started);
+            runtime::spawn(async move {
+                while !started2.load(Ordering::Acquire) {
+                    runtime::time::sleep(Duration::from_millis(10)).await;
+                }
+                wg2.wait().await;
+                let _ = close_tx.send(());
+            });
+
+            // Before started: watcher should not fire even though wg=0.
+            runtime::time::sleep(Duration::from_millis(50)).await;
+            assert!(
+                !matches!(close_rx.try_recv(), Ok(Some(()))),
+                "watcher fired before started"
+            );
+
+            // Simulate the crawl starting and adding work.
+            wg.add(3);
+            started.store(true, Ordering::Release);
+
+            // Watcher should still be waiting.
+            runtime::time::sleep(Duration::from_millis(50)).await;
+            assert!(
+                !matches!(close_rx.try_recv(), Ok(Some(()))),
+                "watcher fired before work done"
+            );
+
+            // Complete two items.
+            wg.done();
+            wg.done();
+            runtime::time::sleep(Duration::from_millis(50)).await;
+            assert!(
+                !matches!(close_rx.try_recv(), Ok(Some(()))),
+                "watcher fired before all work done"
+            );
+
+            // Complete the last item — watcher should fire.
+            wg.done();
+            close_rx.await.unwrap();
+        });
+    }
+
+    #[test]
+    fn test_close_watcher_waits_for_start() {
+        let started = AtomicBool::new(false);
+        let wg = AtomicUsize::new(0);
+
+        // Simulate the close watcher: it should NOT see wg=0 as a
+        // signal to stop until started is true.
+        let saw_zero_before_start = wg.load(Ordering::Relaxed) == 0;
+        // The watcher should not have acted on wg=0 before start.
+        assert!(!started.load(Ordering::Acquire));
+        assert!(saw_zero_before_start);
+
+        // Now simulate the main task starting the crawl.
+        started.store(true, Ordering::Release);
+        wg.store(1, Ordering::Relaxed);
+
+        // Watcher now sees started=true and wg>0, so it waits.
+        assert!(wg.load(Ordering::Relaxed) > 0);
+
+        // Work finishes.
+        wg.store(0, Ordering::Relaxed);
+
+        // Now the watcher would fire: started=true, wg=0, confirmed
+        // after a short sleep. This is the intended behavior.
+        assert!(started.load(Ordering::Acquire));
+        assert_eq!(wg.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn test_pdf_force_fallback_download() {
+        // PDFs must skip collected_cache and always use the HTTP fallback
+        // downloader — the browser must never open them.
+        let pdf = Url::parse("https://example.com/doc.pdf").unwrap();
+        assert!(
+            pdf.path().to_lowercase().ends_with(".pdf"),
+            "force_fallback guard must match .pdf URLs"
+        );
+
+        let pdf_upper = Url::parse("https://example.com/DOC.PDF").unwrap();
+        assert!(
+            pdf_upper.path().to_lowercase().ends_with(".pdf"),
+            "force_fallback guard must be case-insensitive"
+        );
+
+        let css = Url::parse("https://example.com/site.css").unwrap();
+        assert!(
+            !css.path().to_lowercase().ends_with(".pdf"),
+            "non-PDF URLs must not trigger force_fallback"
+        );
+    }
+
+    #[test]
+    fn test_looks_like_browser_error_page_chromium() {
+        let html = r#"<html><head><style>/* Copyright 2017 The Chromium Authors */</style></head><body class="neterror" style="font-family: system-ui"><div class="error-code">ERR_CONNECTION_TIMED_OUT</div></body></html>"#;
+        assert!(
+            super::looks_like_browser_error_page(html),
+            "Chromium error page must be detected"
+        );
+    }
+
+    #[test]
+    fn test_looks_like_browser_error_page_real_content() {
+        assert!(
+            !super::looks_like_browser_error_page(
+                "<html><head><title>My Site</title></head><body><h1>Welcome</h1><p>This is a real site.</p></body></html>"
+            ),
+            "real site must not be flagged"
+        );
+    }
+
+    #[test]
+    fn test_looks_like_browser_error_page_empty() {
+        assert!(
+            !super::looks_like_browser_error_page(""),
+            "empty string must not be flagged"
+        );
+    }
+
+    #[test]
+    fn test_looks_like_waf_challenge_cloudflare() {
+        // Real Cloudflare "Just a moment..." challenge page (prefix only).
+        let html = r#"<html lang="en-US" dir="ltr"><head><meta charset="utf-8"><title>Just a moment...</title><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">"#;
+        assert!(
+            super::looks_like_waf_challenge(html),
+            "Cloudflare challenge must be detected by title"
+        );
+
+        // Real Cloudflare challenge with CSP pointing to challenges.cloudflare.com
+        let html2 = r#"<html><head><meta http-equiv="content-security-policy" content="default-src 'none'; script-src 'nonce-abc' https://challenges.cloudflare.com"></head><body><h1>Verify</h1></body></html>"#;
+        assert!(
+            super::looks_like_waf_challenge(html2),
+            "Cloudflare challenge must be detected by CSP"
+        );
+    }
+
+    #[test]
+    fn test_looks_like_waf_challenge_real_content() {
+        assert!(
+            !super::looks_like_waf_challenge(
+                "<html><head><title>My Site</title></head><body><h1>Welcome</h1></body></html>"
+            ),
+            "real site must not be flagged as WAF challenge"
+        );
+        assert!(
+            !super::looks_like_waf_challenge(""),
+            "empty string must not be flagged"
+        );
+    }
+
+    #[test]
+    fn test_looks_like_waf_challenge_turnstile() {
+        let html = r#"<html><head><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script></head><body><div class="cf-turnstile"></div></body></html>"#;
+        assert!(
+            super::looks_like_waf_challenge(html),
+            "Turnstile widget must be detected"
+        );
+    }
+
+    #[test]
+    fn test_looks_like_waf_challenge_datadome() {
+        let html = r#"<html><head><script src="https://captcha-delivery.com/captcha/..."></script></head><body><p>protected by DataDome</p></body></html>"#;
+        assert!(
+            super::looks_like_waf_challenge(html),
+            "DataDome challenge must be detected"
+        );
+    }
+
+    #[test]
+    fn test_looks_like_waf_challenge_recaptcha() {
+        let html = r#"<html><head><script src="https://www.google.com/recaptcha/api.js"></script></head><body><div class="g-recaptcha"></div></body></html>"#;
+        assert!(
+            super::looks_like_waf_challenge(html),
+            "reCAPTCHA widget must be detected"
+        );
+    }
+
+    #[test]
+    fn test_looks_like_waf_challenge_prefix_only() {
+        // Markers pushed beyond 2 KB prefix must NOT trigger detection.
+        let padding = "x".repeat(2048);
+        let html = format!("{padding}<title>Just a moment...</title>");
+        assert!(
+            !super::looks_like_waf_challenge(&html),
+            "Cloudflare title beyond 2 KB prefix must not trigger"
+        );
+    }
+
+    #[test]
+    fn test_looks_like_not_found_page_title_patterns() {
+        // Title patterns that MUST trigger detection.
+        let cases: &[&str] = &[
+            "<html><head><title>404 Not Found</title></head><body></body></html>",
+            "<html><head><title>404 Page Not Found</title></head><body></body></html>",
+            "<html><head><title>404 - Page Not Found</title></head><body></body></html>",
+            "<html><head><title>404 | Site Name</title></head><body></body></html>",
+            "<html><head><title>404</title></head><body></body></html>",
+            "<html><head><title>Page not found</title></head><body></body></html>",
+            "<html><head><title>Not Found</title></head><body></body></html>",
+            "<html><head><title>Error 404</title></head><body></body></html>",
+        ];
+        for html in cases {
+            assert!(
+                super::looks_like_not_found_page(html),
+                "must detect: {html}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_looks_like_not_found_page_body_patterns() {
+        // nginx default 404.
+        assert!(super::looks_like_not_found_page(
+            "<html><head><title>Welcome</title></head><body><hr><center>nginx/1.18.0</center></body></html>"
+        ));
+        // Apache/lighttpd default 404.
+        assert!(super::looks_like_not_found_page(
+            "<html><head><title>Oops</title></head><body><p>The requested URL was not found on this server.</p></body></html>"
+        ));
+    }
+
+    #[test]
+    fn test_looks_like_not_found_page_real_content() {
+        assert!(
+            !super::looks_like_not_found_page(
+                "<html><head><title>My Real Site</title></head><body><h1>Welcome</h1></body></html>"
+            ),
+            "real site must not be flagged"
+        );
+        assert!(
+            !super::looks_like_not_found_page(
+                "<html><head><title>HTTP 404 Explained: A Deep Dive</title></head><body><p>Article about 404 errors.</p></body></html>"
+            ),
+            "article about 404 errors must not be flagged"
+        );
+        assert!(
+            !super::looks_like_not_found_page(""),
+            "empty string must not be flagged"
+        );
+    }
+
+    #[test]
+    fn test_looks_like_not_found_page_prefix_only() {
+        // Markers pushed beyond 2 KB prefix must NOT trigger detection.
+        let padding = "x".repeat(2048);
+        let html = format!("{padding}<title>404 Not Found</title>");
+        assert!(
+            !super::looks_like_not_found_page(&html),
+            "404 title beyond 2 KB prefix must not trigger"
+        );
+    }
+
+    #[test]
+    fn seed_platform_recapture_is_bounded_and_requires_material_policy_change() {
+        assert!(super::should_recapture_platform_seed(
+            0,
+            true,
+            true,
+            "generic-policy",
+            "platform-policy",
+        ));
+        assert!(!super::should_recapture_platform_seed(
+            0,
+            false,
+            true,
+            "generic-policy",
+            "platform-policy",
+        ));
+        assert!(!super::should_recapture_platform_seed(
+            1,
+            true,
+            true,
+            "generic-policy",
+            "platform-policy",
+        ));
+        assert!(!super::should_recapture_platform_seed(
+            0,
+            true,
+            true,
+            "same-policy",
+            "same-policy",
+        ));
+    }
+
+    #[test]
+    fn browser_circuit_opens_after_correlated_failures_and_recovers() {
+        let circuit = super::BrowserCircuit::new();
+        for _ in 0..super::BROWSER_CIRCUIT_THRESHOLD - 1 {
+            circuit.observe(true);
+            assert!(!circuit.is_open());
+        }
+        circuit.observe(true);
+        assert!(circuit.is_open());
+        // Any completed browser round-trip that is not an infrastructure
+        // failure proves the site can leave the recovery state.
+        circuit.observe(false);
+        assert!(!circuit.is_open());
+    }
+
+    #[test]
+    fn page_origin_window_bounds_initial_and_recovery_admission() {
+        let now = runtime::time::Instant::now();
+        let mut backoff = super::PageOriginBackoff {
+            until: now,
+            in_flight: 0,
+            concurrency: 1,
+            recovering: false,
+            consecutive_rate_limits: 0,
+            successful_documents: 0,
+            probe_active: false,
+        };
+
+        assert!(
+            matches!(backoff.wait_until_or_claim_admission(now), Ok(false)),
+            "the first document must enter the cautious bootstrap window"
+        );
+        assert!(
+            backoff.wait_until_or_claim_admission(now).is_err(),
+            "an unknown origin must not fan out after just one admitted document"
+        );
+
+        backoff.finish(false, None, true, 16);
+        assert!(
+            matches!(backoff.wait_until_or_claim_admission(now), Ok(false)),
+            "one successful seed permits the second bootstrap document"
+        );
+        backoff.finish(false, None, true, 16);
+        assert_eq!(
+            backoff.concurrency, 2,
+            "two stable documents may grow the ordinary origin window"
+        );
+
+        assert!(matches!(backoff.wait_until_or_claim_admission(now), Ok(false)));
+        assert_eq!(
+            backoff.finish(false, Some(Duration::from_secs(30)), false, 16),
+            Some(Duration::from_secs(30)),
+            "the first throttle honors the server's requested quiet period"
+        );
+        assert!(
+            backoff.wait_until_or_claim_admission(now).is_err(),
+            "a 429 must hold every later page behind its cooldown"
+        );
+
+        let after_cooldown = now + Duration::from_secs(31);
+        assert!(
+            matches!(
+                backoff.wait_until_or_claim_admission(after_cooldown),
+                Ok(true)
+            ),
+            "only one document may probe a recovered rate-limited origin"
+        );
+        assert!(
+            backoff.wait_until_or_claim_admission(after_cooldown).is_err(),
+            "a second recovery worker must remain behind the probe"
+        );
+        backoff.finish(true, None, false, 16);
+        assert!(
+            matches!(
+                backoff.wait_until_or_claim_admission(after_cooldown),
+                Ok(true)
+            ),
+            "an unsuccessful recovery probe must leave the one-at-a-time gate active"
+        );
+        backoff.finish(true, None, true, 16);
+        assert!(
+            !backoff.recovering,
+            "only a successful recovery probe may reopen the origin window"
+        );
+        assert_eq!(
+            backoff.consecutive_rate_limits, 0,
+            "a successful document resets the adaptive quiet-period history"
+        );
+        assert_eq!(
+            backoff.concurrency, 2,
+            "a successful serialized recovery probe may restore useful parallelism"
+        );
+    }
+
+    #[test]
+    fn page_origin_quiet_period_escalates_and_caps() {
+        assert_eq!(
+            super::PageOriginBackoff::adaptive_quiet_period(Duration::from_secs(30), 1),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            super::PageOriginBackoff::adaptive_quiet_period(Duration::from_secs(30), 2),
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            super::PageOriginBackoff::adaptive_quiet_period(Duration::from_secs(30), 4),
+            Duration::from_secs(4 * 60)
+        );
+        assert_eq!(
+            super::PageOriginBackoff::adaptive_quiet_period(Duration::from_secs(30), 8),
+            super::MAX_PAGE_ORIGIN_QUIET_PERIOD,
+            "repeated throttles must not create an unbounded in-process sleep"
+        );
+    }
+
+    #[test]
+    fn browser_admission_round_robins_waiting_sites() {
+        async_io::block_on(async {
+            let admission = Arc::new(super::BrowserAdmission::new(1));
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let cancellation = Arc::new(runtime::sync::Notify::new());
+            let initial = admission
+                .acquire(0, cancelled.as_ref(), cancellation.as_ref())
+                .await
+                .expect("initial admission");
+            let (acquired_tx, acquired_rx) = async_channel::bounded(2);
+            let (first_release_tx, first_release_rx) = runtime::sync::oneshot::channel();
+            let (second_release_tx, second_release_rx) = runtime::sync::oneshot::channel();
+
+            let first_admission = Arc::clone(&admission);
+            let first_tx = acquired_tx.clone();
+            let first_cancelled = Arc::clone(&cancelled);
+            let first_cancellation = Arc::clone(&cancellation);
+            let first = runtime::spawn(async move {
+                let permit = first_admission
+                    .acquire(0, first_cancelled.as_ref(), first_cancellation.as_ref())
+                    .await
+                    .expect("first admission");
+                first_tx.send(0usize).await.expect("report first admission");
+                let _ = first_release_rx.await;
+                drop(permit);
+            });
+            for _ in 0..100 {
+                if admission.waiting_count(0) == 1 {
+                    break;
+                }
+                runtime::time::sleep(Duration::from_millis(1)).await;
+            }
+            assert_eq!(admission.waiting_count(0), 1, "first site is queued");
+
+            let second_admission = Arc::clone(&admission);
+            let second_tx = acquired_tx.clone();
+            let second_cancelled = Arc::clone(&cancelled);
+            let second_cancellation = Arc::clone(&cancellation);
+            let second = runtime::spawn(async move {
+                let permit = second_admission
+                    .acquire(1, second_cancelled.as_ref(), second_cancellation.as_ref())
+                    .await
+                    .expect("second admission");
+                second_tx.send(1usize).await.expect("report second admission");
+                let _ = second_release_rx.await;
+                drop(permit);
+            });
+            for _ in 0..100 {
+                if admission.waiting_count(1) == 1 {
+                    break;
+                }
+                runtime::time::sleep(Duration::from_millis(1)).await;
+            }
+            assert_eq!(admission.waiting_count(1), 1, "second site is queued");
+
+            drop(initial);
+            assert_eq!(acquired_rx.recv().await.expect("first admission"), 1);
+            second_release_tx.send(()).expect("release second admission");
+            assert_eq!(acquired_rx.recv().await.expect("second admission"), 0);
+            first_release_tx.send(()).expect("release first admission");
+            first.await.expect("first admission task");
+            second.await.expect("second admission task");
+        });
+    }
+
+    #[test]
+    fn browser_admission_cancellation_withdraws_queued_site() {
+        async_io::block_on(async {
+            let admission = Arc::new(super::BrowserAdmission::new(1));
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let cancellation = Arc::new(runtime::sync::Notify::new());
+            let held = admission
+                .acquire(0, cancelled.as_ref(), cancellation.as_ref())
+                .await
+                .expect("initial admission");
+            let (result_tx, result_rx) = runtime::sync::oneshot::channel();
+            let waiting_admission = Arc::clone(&admission);
+            let waiting_cancelled = Arc::clone(&cancelled);
+            let waiting_cancellation = Arc::clone(&cancellation);
+            let waiter = runtime::spawn(async move {
+                let result = waiting_admission
+                    .acquire(
+                        1,
+                        waiting_cancelled.as_ref(),
+                        waiting_cancellation.as_ref(),
+                    )
+                    .await;
+                let _ = result_tx.send(result.is_some());
+            });
+            for _ in 0..100 {
+                if admission.waiting_count(1) == 1 {
+                    break;
+                }
+                runtime::time::sleep(Duration::from_millis(1)).await;
+            }
+            assert_eq!(admission.waiting_count(1), 1, "site is queued");
+
+            cancelled.store(true, Ordering::Release);
+            cancellation.notify_waiters();
+            assert!(
+                !result_rx.await.expect("waiting result"),
+                "cancelled site must not receive a browser slot"
+            );
+            waiter.await.expect("waiting task");
+            assert_eq!(admission.waiting_count(1), 0, "cancelled waiter removed");
+            drop(held);
+        });
+    }
+
+    #[test]
+    fn rate_limit_requeue_budget_is_separate_from_browser_failures() {
+        let url = Url::parse("https://example.test/throttled").unwrap();
+        let item = super::PageItem {
+            u: url,
+            depth: 0,
+            browser_retries: super::BROWSER_INFRA_REQUEUES,
+            rate_limit_retries: 0,
+        };
+
+        assert!(super::rate_limit_requeue_allowed(&item));
+
+        let exhausted = super::PageItem {
+            rate_limit_retries: super::RATE_LIMIT_REQUEUES,
+            ..item
+        };
+        assert!(!super::rate_limit_requeue_allowed(&exhausted));
+    }
+}

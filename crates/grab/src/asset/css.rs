@@ -1,0 +1,184 @@
+use regex_lite::Regex;
+use std::sync::LazyLock;
+
+use crate::asset::RefSink;
+use crate::urlx;
+
+static URL_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"url\(\s*("[^"]*"|'[^']*'|[^)'"]*)\s*\)"#).unwrap());
+
+static IMPORT_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"@import\s+("[^"]*"|'[^']*')"#).unwrap());
+
+/// RewriteCSS rewrites url() and @import references in CSS, replacing each
+/// external reference with its local filesystem path via the sink callback.
+pub fn rewrite_css(
+    css: &[u8],
+    base: &url::Url,
+    sink: &RefSink,
+    sort_query: bool,
+    strip_www: bool,
+) -> Vec<u8> {
+    let input = String::from_utf8_lossy(css);
+    map_references(&input, |reference| {
+        if is_local(reference) {
+            return None;
+        }
+        resolve_ref(base, reference, sink, sort_query, strip_www)
+    })
+    .into_bytes()
+}
+
+/// Traverse the same CSS URL forms that the capture rewrite understands.
+/// Finalization uses this to collect and rewrite already-local references, so
+/// CSS URL knowledge does not fork into a third implementation.
+pub(crate) fn map_references<F>(input: &str, mut map: F) -> String
+where
+    F: FnMut(&str) -> Option<String>,
+{
+    let imports = IMPORT_RE
+        .replace_all(input, |caps: &regex_lite::Captures| {
+            let quoted = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+            let reference = unquote(quoted);
+            map(reference)
+                .map(|replacement| format!("@import \"{}\"", escape_css_string(&replacement)))
+                .unwrap_or_else(|| caps.get(0).unwrap().as_str().to_string())
+        })
+        .to_string();
+
+    URL_RE
+        .replace_all(&imports, |caps: &regex_lite::Captures| {
+            let quoted = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+            let reference = unquote(quoted);
+            map(reference)
+                .map(|replacement| format!("url(\"{}\")", escape_css_string(&replacement)))
+                .unwrap_or_else(|| caps.get(0).unwrap().as_str().to_string())
+        })
+        .to_string()
+}
+
+fn resolve_ref(
+    base: &url::Url,
+    raw: &str,
+    sink: &RefSink,
+    sort_query: bool,
+    strip_www: bool,
+) -> Option<String> {
+    let u = urlx::normalize(Some(base), raw, sort_query, strip_www).ok()?;
+    Some((sink)(u, urlx::Kind::Asset))
+}
+
+fn is_local(s: &str) -> bool {
+    s.is_empty() || s.starts_with('#') || s.starts_with("data:")
+}
+
+fn unquote(s: &str) -> &str {
+    let s = s.trim();
+    if s.len() >= 2 {
+        let first = s.as_bytes()[0];
+        let last = s.as_bytes()[s.len() - 1];
+        if (first == b'"' && last == b'"') || (first == b'\'' && last == b'\'') {
+            return &s[1..s.len() - 1];
+        }
+    }
+    s
+}
+
+fn escape_css_string(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn test_sink() -> RefSink {
+        Arc::new(|u: url::Url, _kind| -> String {
+            if u.path().ends_with(".css") {
+                "_grab/ex.com/css/site.css".into()
+            } else if u.path().ends_with(".png") {
+                "_grab/ex.com/img/logo.png".into()
+            } else if u.path().ends_with(".woff2") {
+                "_grab/ex.com/fonts/f.woff2".into()
+            } else {
+                format!("_grab/ex.com/{}", u.path().trim_matches('/'))
+            }
+        })
+    }
+
+    #[test]
+    fn test_rewrite_url() {
+        let base = url::Url::parse("https://example.com/css/site.css").unwrap();
+        let css = b"body { background: url(../img/logo.png); }";
+        let out = rewrite_css(css, &base, &test_sink(), true, true);
+        let s = String::from_utf8_lossy(&out);
+        assert!(s.contains("_grab/ex.com/img/logo.png"));
+    }
+
+    #[test]
+    fn test_rewrite_url_quoted() {
+        let base = url::Url::parse("https://example.com/css/site.css").unwrap();
+        let css = b"body { background: url(\"../img/logo.png\"); }";
+        let out = rewrite_css(css, &base, &test_sink(), true, true);
+        let s = String::from_utf8_lossy(&out);
+        assert!(s.contains("_grab/ex.com/img/logo.png"));
+    }
+
+    #[test]
+    fn test_rewrite_import() {
+        let base = url::Url::parse("https://example.com/css/site.css").unwrap();
+        let css = b"@import \"other.css\";";
+        let out = rewrite_css(css, &base, &test_sink(), true, true);
+        let s = String::from_utf8_lossy(&out);
+        assert!(s.contains("_grab/ex.com/css/site.css"));
+    }
+
+    #[test]
+    fn test_skip_data_url() {
+        let base = url::Url::parse("https://example.com/css/site.css").unwrap();
+        let css = b"body { background: url(data:image/png;base64,ABC); }";
+        let out = rewrite_css(css, &base, &test_sink(), true, true);
+        let s = String::from_utf8_lossy(&out);
+        assert!(s.contains("data:image/png;base64,ABC"));
+    }
+
+    #[test]
+    fn test_skip_fragment() {
+        let base = url::Url::parse("https://example.com/css/site.css").unwrap();
+        let css = b"body { background: url(#gradient); }";
+        let out = rewrite_css(css, &base, &test_sink(), true, true);
+        let s = String::from_utf8_lossy(&out);
+        assert!(s.contains("#gradient"));
+    }
+
+    #[test]
+    fn test_font_face() {
+        let base = url::Url::parse("https://example.com/css/fonts.css").unwrap();
+        let css = b"@font-face { src: url(../fonts/f.woff2) format('woff2'); }";
+        let out = rewrite_css(css, &base, &test_sink(), true, true);
+        let s = String::from_utf8_lossy(&out);
+        assert!(s.contains("_grab/ex.com/fonts/f.woff2"));
+    }
+
+    #[test]
+    fn map_references_covers_import_and_url_without_changing_descriptors() {
+        let mut seen = Vec::new();
+        let out = map_references(
+            "@import 'nested.css'; .x { background: url(../img/a.jpg?x=1#part) }",
+            |reference| {
+                seen.push(reference.to_string());
+                if reference.ends_with("a.jpg?x=1#part") {
+                    Some("../img/a.webp?x=1#part".into())
+                } else {
+                    None
+                }
+            },
+        );
+        assert_eq!(seen, ["nested.css", "../img/a.jpg?x=1#part"]);
+        assert!(out.contains("@import 'nested.css'"));
+        assert!(out.contains("a.webp?x=1#part"));
+    }
+}
