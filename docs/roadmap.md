@@ -284,7 +284,15 @@ Do not introduce a login framework without failed examples. No automatic mid-cra
 
 Approved 2026-12-26. No Python remains in this repository: the `tools/` scripts, the
 `grab` application and the `py/` SDK. The browser core stays Rust, and the embedded
-browser programs stay TypeScript. PY1 is done; PY2 is next.
+browser programs stay TypeScript. PY1 is done. PY3a and PY3b are in progress on
+branch `port/grab`.
+
+**Blocked: merging `port/grab`.** The crate mirror lacks six crates it needs:
+cssparser 0.36.0, idna_adapter 1.1.0, idna_mapping 1.1.0, lol_html 3.0.0, selectors
+0.37.0 and webpx 0.4.0. The owner unblocks it by running
+`stuff publish cargo --lockfile Cargo.lock` in a checkout of that branch, which
+changes a shared registry. Until then `cargo --locked` cannot build the branch from
+inside the checkout.
 
 ### Slices
 
