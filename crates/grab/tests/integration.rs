@@ -1194,7 +1194,7 @@ fn chromium_local_resume_does_not_fetch_www_or_change_the_mirror() {
     server.stop();
 }
 
-/// The batch path must use one invocation and a caller-selected `GRAB_ROOT`,
+/// The batch path must use one invocation and a caller-selected `GRAB_HOME`,
 /// while retaining independent output/state surfaces for every virtual host.
 #[test]
 #[ignore = "requires Chromium"]

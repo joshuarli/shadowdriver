@@ -1136,6 +1136,13 @@ mod tests {
         );
     }
 
+    fn replayed_fingerprint(root: &Path) -> PageFingerprint {
+        async_io::block_on(verify(root, None)).unwrap().pages[0]
+            .replay
+            .clone()
+            .unwrap()
+    }
+
     const KEY: &str = "https://source.example.test/";
     const ORIGIN: &str = "http://127.0.0.1:9";
 
@@ -2254,11 +2261,12 @@ mod tests {
     fn test_verify_records_and_finishes_a_run_without_chromium() {
         let root = fixture_root("records-pass");
         let _ = fs::remove_dir_all(&root);
-        seed_replay_fixture(
-            &root,
-            "<!doctype html><html><head><title>Replay</title></head><body><main><h1>Offline replay fixture</h1><p>This page has enough stable local text for Chromium to serialize an offline replay without consulting any live origin.</p></main></body></html>",
-            &fingerprint(0),
-        );
+        let html = "<!doctype html><html><head><title>Replay</title></head><body><main><h1>Offline replay fixture</h1><p>This page has enough stable local text for Chromium to serialize an offline replay without consulting any live origin.</p></main></body></html>";
+        let source_root = root.join("source");
+        seed_replay_fixture(&source_root, html, &fingerprint(0));
+        let source = replayed_fingerprint(&source_root);
+        let root = root.join("mirror");
+        seed_replay_fixture(&root, html, &source);
         let report = async_io::block_on(verify(&root, None)).unwrap();
         assert_eq!(
             (report.pages_checked, report.pages_passed, report.pages_failed),
@@ -2399,15 +2407,26 @@ mod tests {
         let root = fixture_root("layout-rules");
         let _ = fs::remove_dir_all(&root);
         let html = "<!doctype html><html><head><link rel=\"stylesheet\" href=\"/layout.css\"></head><body><main><h1>Replay layout fixture</h1><div class=\"column\"><p>This page has enough stable local text for the visible-text comparison to be meaningful, and its look comes from one stylesheet. Nothing on it is interactive and nothing leaves the mirror.</p></div></main></body></html>";
+        let source_root = root.join("source");
+        seed_replay_fixture(&source_root, html, &fingerprint(0));
+        fs::write(
+            source_root.join("layout.css"),
+            ".column { height: 3000px; background: #eee; } h1 { font-size: 48px; }",
+        )
+        .unwrap();
+        let source = replayed_fingerprint(&source_root);
+        assert!(source.document_height > 3000);
         let lost_root = root.join("lost-rules");
-        seed_replay_fixture(&lost_root, html, &fingerprint(0));
+        seed_replay_fixture(&lost_root, html, &source);
         fs::write(lost_root.join("layout.css"), "/* every rule was lost */").unwrap();
         let absent_root = root.join("absent-stylesheet");
-        seed_replay_fixture(&absent_root, html, &fingerprint(0));
+        seed_replay_fixture(&absent_root, html, &source);
         let lost = async_io::block_on(verify(&lost_root, None)).unwrap();
         let lost_page = &lost.pages[0];
         assert_eq!(lost_page.text_exact, Some(true));
-        assert!(lost_page.replay.is_some());
+        assert!(
+            lost_page.replay.as_ref().unwrap().document_height < source.document_height / 2
+        );
         assert_eq!(lost_page.failure_kind, None);
         assert!(lost_page.local_resource_failures.is_empty());
         let absent = async_io::block_on(verify(&absent_root, None)).unwrap();

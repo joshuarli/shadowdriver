@@ -288,7 +288,7 @@ pub fn native_chromium_binary(flag: Option<&Path>) -> PathBuf {
 }
 
 /// Resolve the persistent Chromium cache independently from mirror output.
-/// Changing `--out` or `GRAB_ROOT` must not unexpectedly select a new browser
+/// Changing `--out` or `GRAB_HOME` must not unexpectedly select a new browser
 /// profile. This preserves the pre-batch location under the user's cache.
 pub fn resolve_browser_cache_root(home: Option<PathBuf>, current_dir: PathBuf) -> PathBuf {
     home.unwrap_or(current_dir).join(".cache").join("grab")

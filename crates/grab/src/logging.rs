@@ -442,6 +442,7 @@ pub fn init_process(cfg: &Config, quiet: bool) {
         .compact()
         .with_ansi(true)
         .with_timer(MonotonicTimer::new())
+        .with_writer(io::stderr)
         .with_filter(filter);
     let _ = Registry::default().with(layer).try_init();
 }

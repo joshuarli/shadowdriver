@@ -208,7 +208,8 @@ fn test_run_dispatch_builds_a_plan_and_runs_the_coordinator() {
     let root = temp_dir("run-dispatch");
     let home = root.join("home");
     let output = Command::new(env!("CARGO_BIN_EXE_grab"))
-        .args(["-j", "2", "-q", "--single", "http://127.0.0.1:9/"])
+        .args(["-j", "2", "-q", "--no-ublock", "--single", "http://127.0.0.1:9/"])
+        .env("HOME", &home)
         .env("GRAB_HOME", &home)
         .env_remove("RUST_LOG")
         .output()

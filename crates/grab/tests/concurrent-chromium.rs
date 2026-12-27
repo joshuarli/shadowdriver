@@ -7,8 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use shadowdriver::{
-    ChromiumStartupEnvironment, ChromiumStartupOptions, DEFAULT_CHROMIUM_BINARY,
-    chromium_startup_environment,
+    ChromiumStartupEnvironment, ChromiumStartupOptions, chromium_startup_environment,
 };
 
 use server::{DocumentBarrier, HttpRequest, HttpResponse, LocalHttpServer};
@@ -53,7 +52,9 @@ struct SharedBrowser {
 impl SharedBrowser {
     fn launch(profile_root: PathBuf) -> Self {
         let mut options = ChromiumStartupOptions::new(profile_root);
-        options.binary = PathBuf::from(DEFAULT_CHROMIUM_BINARY);
+        options.binary = std::env::var_os("SHADOWDRIVER_CHROMIUM_BINARY")
+            .map(PathBuf::from)
+            .expect("set SHADOWDRIVER_CHROMIUM_BINARY to run Chromium tests");
         options.http_only = true;
         options.ublock = false;
         let environment = async_io::block_on(chromium_startup_environment(options))
@@ -231,8 +232,9 @@ fn one_grab_process_crawls_multiple_websites_with_one_shared_browser() {
     let out = temp_dir.path().join("output");
     let port = server.port();
     let mut command = Command::new(env!("CARGO_BIN_EXE_grab"));
-    command.args([
+    command.env("HOME", temp_dir.path()).args([
         "-j2",
+        "--no-ublock",
         "--http-only",
         "--no-sitemap",
         "--out",
@@ -246,6 +248,7 @@ fn one_grab_process_crawls_multiple_websites_with_one_shared_browser() {
         "multi-site grab failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     for host in ["a.localhost", "b.localhost"] {
         let root = out.join(host);
         assert!(root.join("index.html").is_file(), "missing {host} index");
@@ -276,7 +279,7 @@ fn one_grab_process_crawls_multiple_websites_with_one_shared_browser() {
 
 #[test]
 #[ignore = "requires Chromium"]
-fn multi_site_default_root_uses_grab_root() {
+fn multi_site_default_root_uses_grab_home() {
     let temp_dir = TempDir::new();
     let site = temp_dir.path().join("site");
     fs::create_dir(&site).expect("create root fixture directory");
@@ -289,16 +292,18 @@ fn multi_site_default_root_uses_grab_root() {
     )
     .expect("write default-root fixture");
     let mut server = LocalHttpServer::bind(site, temp_dir.path().join("root-server.log"));
-    let root = temp_dir.path().join("grab-root");
+    let home = temp_dir.path().join("grab-home");
+    let root = home.join(".grab");
     let port = server.port();
     let mut command = Command::new(env!("CARGO_BIN_EXE_grab"));
-    command.env("GRAB_ROOT", &root).args([
+    command.env("HOME", temp_dir.path()).env("GRAB_HOME", &home).args([
+        "--no-ublock",
         "--single",
         "--http-only",
         &format!("http://a.localhost:{port}/"),
         &format!("http://b.localhost:{port}/"),
     ]);
-    let output = output_with_timeout(&mut command, TEST_TIMEOUT, "GRAB_ROOT multi-site crawl");
+    let output = output_with_timeout(&mut command, TEST_TIMEOUT, "GRAB_HOME multi-site crawl");
     assert!(
         output.status.success(),
         "{}",
@@ -341,6 +346,7 @@ fn multi_site_scale_smoke_completes_without_premature_browser_shutdown() {
     let port = server.port();
     let mut args = vec![
         "-j2".to_owned(),
+        "--no-ublock".to_owned(),
         "--http-only".to_owned(),
         "--no-sitemap".to_owned(),
         "--out".to_owned(),
@@ -348,6 +354,7 @@ fn multi_site_scale_smoke_completes_without_premature_browser_shutdown() {
     ];
     args.extend(hosts.iter().map(|host| format!("http://{host}:{port}/")));
     let mut child = Command::new(env!("CARGO_BIN_EXE_grab"))
+        .env("HOME", temp_dir.path())
         .args(&args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
