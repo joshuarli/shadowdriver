@@ -1,3 +1,5 @@
+#[allow(dead_code)]
+#[path = "support/cli_expected.rs"]
 mod cli_expected;
 
 use std::process::Command;

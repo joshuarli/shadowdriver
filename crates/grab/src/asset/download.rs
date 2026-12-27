@@ -488,6 +488,30 @@ impl Downloader {
         }
     }
 
+    pub fn clear_collected(&self) {
+        self.collected_cache.lock().unwrap().clear();
+    }
+
+    pub fn remove_collected(&self, key: &str) {
+        self.collected_cache.lock().unwrap().remove(key);
+    }
+
+    pub fn contains_collected(&self, key: &str) -> bool {
+        self.collected_cache.lock().unwrap().contains_key(key)
+    }
+
+    pub fn collected_keys(&self) -> Vec<String> {
+        self.collected_cache.lock().unwrap().keys().cloned().collect()
+    }
+
+    pub fn collected_len(&self) -> usize {
+        self.collected_cache.lock().unwrap().len()
+    }
+
+    pub fn collected_is_empty(&self) -> bool {
+        self.collected_cache.lock().unwrap().is_empty()
+    }
+
     async fn head_request(
         &self,
         client: &HttpClient,

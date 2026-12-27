@@ -6,20 +6,16 @@
 //! finalization reuses the full set of rules for its integrity report.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use lol_html::html_content::Element;
 use lol_html::{RewriteStrSettings, element, rewrite_str};
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
-use url::Url;
 
 use crate::asset::{css, html};
 use crate::seen::CapturedResource;
-
-const MAX_RESOURCE_FAMILIES: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Violation {
@@ -43,34 +39,6 @@ pub(crate) struct CheckReport {
     pub files_checked: usize,
     pub inventory: ReferenceInventory,
     pub visual_only: bool,
-    pub resource_report: ResourceReport,
-}
-
-/// Browser-observed resources grouped by a stable origin/path prefix.
-///
-/// This is diagnostic evidence rather than an integrity failure: a resource
-/// may be intentionally fetched and later stripped from the offline mirror.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ResourceReport {
-    pub available: bool,
-    pub observations: usize,
-    pub attempts: usize,
-    pub total_families: usize,
-    pub families: Vec<ResourceFamily>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ResourceFamily {
-    pub prefix: String,
-    pub distinct_urls: usize,
-    pub css_urls: usize,
-    pub js_urls: usize,
-    pub observations: usize,
-    pub css_observations: usize,
-    pub js_observations: usize,
-    pub attempts: usize,
-    pub cache_hits: usize,
-    pub bodies_collected: usize,
 }
 
 impl CheckReport {
@@ -117,9 +85,7 @@ pub(crate) fn check(root: &Path) -> Result<CheckReport, String> {
 /// findings. The default `grab check` mode is local-only so ordinary external
 /// links do not make a mirror fail its locality audit. `visual_only` keeps
 /// only references that can affect rendered appearance or visible embedded
-/// media. When crawl evidence is present, the report also includes repeated
-/// browser-observed resource URL families; these diagnostics never affect the
-/// exit status.
+/// media.
 pub(crate) fn check_with_options(
     root: &Path,
     include_remote_links: bool,
@@ -161,7 +127,6 @@ pub(crate) fn check_with_options(
         files_checked: files.len(),
         inventory,
         visual_only,
-        resource_report: load_resource_report(root)?,
     })
 }
 
@@ -226,219 +191,6 @@ pub(crate) fn print_check(report: &CheckReport, verbose: bool) {
         report.external_navigation_links(),
         plural(report.external_navigation_links()),
     );
-}
-
-fn print_resource_report(report: &ResourceReport) {
-    if !report.available {
-        println!("Resources: browser observations unavailable (_grab/state.db missing)");
-        return;
-    }
-    println!(
-        "Resources: {} observations across {} capture attempts, {} high-fanout famil{}{}",
-        report.observations,
-        report.attempts,
-        report.families.len(),
-        if report.families.len() == 1 {
-            "y"
-        } else {
-            "ies"
-        },
-        if report.total_families > report.families.len() {
-            format!(
-                " (showing top {} of {})",
-                report.families.len(),
-                report.total_families
-            )
-        } else {
-            String::new()
-        },
-    );
-    if report.families.is_empty() {
-        println!("Resources: no repeated URL families found");
-        return;
-    }
-    for family in &report.families {
-        println!("resource family       {}", family.prefix);
-        println!("observed URLs         {}", family.distinct_urls);
-        println!(
-            "URL types             {} CSS, {} JS",
-            family.css_urls, family.js_urls
-        );
-        println!("observations          {}", family.observations);
-        println!(
-            "type observations     {} CSS, {} JS",
-            family.css_observations, family.js_observations
-        );
-        println!("capture attempts      {}", family.attempts);
-        println!("cache hits            {}", family.cache_hits);
-        println!("bodies collected      {}", family.bodies_collected);
-        println!();
-    }
-}
-
-#[derive(Default)]
-struct ResourceFamilyAccumulator {
-    urls: BTreeSet<String>,
-    css_urls: BTreeSet<String>,
-    js_urls: BTreeSet<String>,
-    attempts: BTreeSet<i64>,
-    observations: usize,
-    css_observations: usize,
-    js_observations: usize,
-    cache_hits: usize,
-    bodies_collected: usize,
-}
-
-fn load_resource_report(root: &Path) -> Result<ResourceReport, String> {
-    let path = root.join("_grab").join("state.db");
-    if !path.is_file() {
-        return Ok(ResourceReport {
-            available: false,
-            observations: 0,
-            attempts: 0,
-            total_families: 0,
-            families: Vec::new(),
-        });
-    }
-    let connection = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|error| format!("open resource evidence {}: {error}", path.display()))?;
-    let has_resource_table: Option<i64> = connection
-        .query_row(
-            "SELECT 1 FROM sqlite_master
-             WHERE type='table' AND name='capture_attempt_resources'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|error| format!("inspect resource evidence {}: {error}", path.display()))?;
-    if has_resource_table.is_none() {
-        return Ok(ResourceReport {
-            available: false,
-            observations: 0,
-            attempts: 0,
-            total_families: 0,
-            families: Vec::new(),
-        });
-    }
-    let mut statement = connection
-        .prepare(
-            "SELECT capture_attempt_id,resource_url,from_cache,body_collected
-             FROM capture_attempt_resources
-             WHERE resource_url <> ''
-               AND resource_kind <> ''
-               AND resource_kind NOT IN ('Document','Fetch','XHR','Ping')",
-        )
-        .map_err(|error| format!("read resource evidence {}: {error}", path.display()))?;
-    let mut rows = statement
-        .query([])
-        .map_err(|error| format!("query resource evidence {}: {error}", path.display()))?;
-    let mut families = BTreeMap::<String, ResourceFamilyAccumulator>::new();
-    let mut observations = 0;
-    let mut attempts = BTreeSet::new();
-    while let Some(row) = rows
-        .next()
-        .map_err(|error| format!("iterate resource evidence {}: {error}", path.display()))?
-    {
-        let attempt_id: i64 = row
-            .get(0)
-            .map_err(|error| format!("read resource attempt id: {error}"))?;
-        let resource_url: String = row
-            .get(1)
-            .map_err(|error| format!("read resource URL: {error}"))?;
-        let Some(prefix) = resource_family_prefix(&resource_url) else {
-            continue;
-        };
-        let from_cache: i64 = row
-            .get(2)
-            .map_err(|error| format!("read resource cache flag: {error}"))?;
-        let body_collected: i64 = row
-            .get(3)
-            .map_err(|error| format!("read resource body flag: {error}"))?;
-        let family = families.entry(prefix).or_default();
-        let extension = resource_extension(&resource_url);
-        family.urls.insert(resource_url.clone());
-        match extension {
-            Some("css") => {
-                family.css_urls.insert(resource_url);
-                family.css_observations += 1;
-            }
-            Some("js") => {
-                family.js_urls.insert(resource_url);
-                family.js_observations += 1;
-            }
-            _ => {}
-        }
-        family.attempts.insert(attempt_id);
-        family.observations += 1;
-        family.cache_hits += usize::from(from_cache != 0);
-        family.bodies_collected += usize::from(body_collected != 0);
-        observations += 1;
-        attempts.insert(attempt_id);
-    }
-    let families = families
-        .into_iter()
-        .filter_map(|(prefix, family)| {
-            // A one-off URL is not a useful override candidate. Keep families
-            // that repeat across URLs or capture attempts (a single tracker
-            // URL can still be high-fanout).
-            (family.urls.len() >= 2 || family.attempts.len() >= 2).then_some(ResourceFamily {
-                prefix,
-                distinct_urls: family.urls.len(),
-                css_urls: family.css_urls.len(),
-                js_urls: family.js_urls.len(),
-                observations: family.observations,
-                css_observations: family.css_observations,
-                js_observations: family.js_observations,
-                attempts: family.attempts.len(),
-                cache_hits: family.cache_hits,
-                bodies_collected: family.bodies_collected,
-            })
-        })
-        .collect::<Vec<_>>();
-    let mut families = families;
-    families.sort_by(|left, right| {
-        right
-            .observations
-            .cmp(&left.observations)
-            .then_with(|| right.distinct_urls.cmp(&left.distinct_urls))
-            .then_with(|| left.prefix.cmp(&right.prefix))
-    });
-    let total_families = families.len();
-    families.truncate(MAX_RESOURCE_FAMILIES);
-    Ok(ResourceReport {
-        available: true,
-        observations,
-        attempts: attempts.len(),
-        total_families,
-        families,
-    })
-}
-
-fn resource_family_prefix(raw: &str) -> Option<String> {
-    // Keep the origin and the first three path segments so build-specific
-    // filenames (for example Shopify's hashed checkout bundles) collapse
-    // into one actionable family without hard-coding a vendor name.
-    let url = Url::parse(raw).ok()?;
-    let host = url.host_str()?;
-    let segments = url.path_segments()?.filter(|segment| !segment.is_empty());
-    let prefix_segments = segments.take(3).collect::<Vec<_>>();
-    let mut prefix = format!("{}://{}", url.scheme(), host);
-    if !prefix_segments.is_empty() {
-        prefix.push('/');
-        prefix.push_str(&prefix_segments.join("/"));
-    }
-    Some(prefix)
-}
-
-fn resource_extension(raw: &str) -> Option<&'static str> {
-    let path = Url::parse(raw).ok()?.path().to_ascii_lowercase();
-    if path.ends_with(".css") {
-        Some("css")
-    } else if path.ends_with(".js") {
-        Some("js")
-    } else {
-        None
-    }
 }
 
 fn deduplicate_inventory(inventory: ReferenceInventory) -> ReferenceInventory {
@@ -1268,66 +1020,5 @@ mod tests {
         assert!(!is_html_resource(&stylesheet));
         assert!(is_textual_resource(&stylesheet));
         assert!(!is_textual_resource(&image));
-    }
-
-    #[test]
-    fn resource_report_groups_repeated_browser_observations() {
-        let root = temporary_root("resources");
-        let grab = root.join("_grab");
-        fs::create_dir_all(&grab).unwrap();
-        let db = Connection::open(grab.join("state.db")).unwrap();
-        db.execute_batch(
-            "CREATE TABLE capture_attempt_resources(
-                capture_attempt_id INTEGER NOT NULL,
-                resource_url TEXT NOT NULL,
-                resource_kind TEXT NOT NULL,
-                from_cache INTEGER NOT NULL DEFAULT 0,
-                body_collected INTEGER NOT NULL DEFAULT 0
-            );
-            INSERT INTO capture_attempt_resources
-                (capture_attempt_id,resource_url,resource_kind,from_cache,body_collected)
-            VALUES
-                (1,'https://shop.example/cdn/shopifycloud/checkout-web/assets/c1/app.js','Other',1,0),
-                (1,'https://shop.example/cdn/shopifycloud/checkout-web/assets/c1/app.css','Other',1,1),
-                (2,'https://shop.example/cdn/shopifycloud/checkout-web/assets/c1/app.js','Other',1,0),
-                (2,'https://shop.example/cdn/shopifycloud/checkout-web/assets/c1/app.css','Other',0,1),
-                (2,'https://shop.example/cdn/shopifycloud/checkout-web/page','Document',0,0),
-                (2,'https://other.example/one-off.js','Other',0,1);",
-        )
-        .unwrap();
-        drop(db);
-
-        let report = load_resource_report(&root).unwrap();
-        assert!(report.available);
-        assert_eq!(report.observations, 5);
-        assert_eq!(report.attempts, 2);
-        assert_eq!(report.total_families, 1);
-        assert_eq!(report.families.len(), 1);
-        assert_eq!(
-            report.families[0],
-            ResourceFamily {
-                prefix: "https://shop.example/cdn/shopifycloud/checkout-web".to_owned(),
-                distinct_urls: 2,
-                css_urls: 1,
-                js_urls: 1,
-                observations: 4,
-                css_observations: 2,
-                js_observations: 2,
-                attempts: 2,
-                cache_hits: 3,
-                bodies_collected: 2,
-            }
-        );
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn resource_report_marks_missing_state_database() {
-        let root = temporary_root("resources-missing");
-        let report = load_resource_report(&root).unwrap();
-        assert!(!report.available);
-        assert_eq!(report.total_families, 0);
-        assert!(report.families.is_empty());
-        let _ = fs::remove_dir_all(&root);
     }
 }
