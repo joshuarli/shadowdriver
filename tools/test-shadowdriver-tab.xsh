@@ -411,12 +411,22 @@ proc exercise(control_url: Str, origin: Str, other: Str, driver_path: Path) -> R
   check(limited_status == 429 and json.encode(limited_headers)? == json.encode({"x-remaining": "0"})?,
     f"limited response: {json.encode(limited_reply)?}")?
 
+  let posts = "async () => { for (const q of ['b', 'c']) await (await fetch('/probe?' + q, {method: 'POST', body: 'sent=' + q})).text(); return (await fetch('/probe?d')).text() }"
+  let _ = driver_call(driver, {op: "evaluate", function: posts})?
+  let sent = driver_call(driver, {op: "response", path: "/probe", request_body: true})?
+  check(json.get(sent, ["value", "request_body"])? == "sent=b", f"request body: {json.encode(sent)?}")?
+  let unasked = driver_call(driver, {op: "response", path: "/probe"})?
+  check(!("request_body" in json.get(unasked, ["value"])?.require(Map[Any])?), f"request body was not asked for: {json.encode(unasked)?}")?
+  let bodiless = driver_call(driver, {op: "response", path: "/probe", request_body: true})?
+  check(json.get(bodiless, ["value", "request_body"])? == null, f"absent request body: {json.encode(bodiless)?}")?
+
   let checks: List[Check] = [
     Check(command: {op: "response", path: "/probe", timeout_ms: 200}, error: "timed out"),
     Check(command: {op: "evaluate", path: "/other", function: "r => r", timeout_ms: 200}, error: "timed out"),
     Check(command: {op: "evaluate", function: "() => { throw new Error('page failure') }"}, error: "page failure"),
     Check(command: {op: "evaluate", function: "() => 'x'.repeat(41 * 1024 * 1024)"}, error: "result too large"),
     Check(command: {op: "evaluate"}, error: "expected a string"),
+    Check(command: {op: "response", path: "/probe", request_body: "yes"}, error: "expected a boolean"),
     Check(command: {op: "other"}, error: "unknown op"),
     Check(command: {op: "navigate", url: other + "/"}, error: "unexpected origin"),
     Check(command: {op: "show", url: other + "/"}, error: "unexpected origin"),

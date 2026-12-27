@@ -118,7 +118,7 @@ exits 1, each with a message on stderr.
 | --- | --- |
 | `{"op":"navigate","url":U,"paths":[...],"headers":[...]}` | Opens `U` and returns the final URL. Requests and responses are recorded when their path ends with one of `paths`. A request is held only when it carries every named header. |
 | `{"op":"evaluate","function":F,"path":P}` | Waits for a held request for `P`, then calls the trusted JavaScript function `F` with it as `{url, headers}`. Without `path`, calls `F` with `null`. Returns its awaited JSON result. |
-| `{"op":"response","path":P,"headers":[...]}` | Waits for the next response for `P` and returns its `url`, `status`, `body` and the named headers it carries. |
+| `{"op":"response","path":P,"headers":[...]}` | Waits for the next response for `P` and returns its `url`, `status`, `body` and the named headers it carries. With `"request_body":true` it also returns the text body of the request, or `null`; that body can hold secrets. |
 | `{"op":"show","url":U}` | Opens `U` in a visible tab in front of the user, for something only a person can do, such as a sign-in or a bot check. The driver does not attach to that tab. It shares the profile, so the hidden tab sees the result. |
 | `{"op":"hide"}` | Closes the tab that `show` opened. Closing stdin does the same. |
 

@@ -29,11 +29,12 @@ closes the tab. So does ending this process with a signal such as Ctrl-C.
 
   {"op":"navigate","url":U,"paths":[...],"headers":[...]}
   {"op":"evaluate","function":F,"path":P}
-  {"op":"response","path":P,"headers":[...]}
+  {"op":"response","path":P,"headers":[...],"request_body":true}
   {"op":"show","url":U}   open U in a visible tab, for a person to act in
   {"op":"hide"}           close that tab; ending the session closes it too
 
-Every command accepts "timeout_ms" (default 30000).
+"request_body" (default false) also returns the text body of the request, or null.
+That body can hold secrets. Every command accepts "timeout_ms" (default 30000).
 
 Example:
   shadowdriver-tab http://127.0.0.1:9222 https://example.com
@@ -57,6 +58,7 @@ struct Response {
     url: String,
     status: Value,
     headers: Object,
+    request_body: Option<String>,
 }
 
 #[derive(Default)]
@@ -64,6 +66,8 @@ struct Observed {
     paths: Vec<String>,
     names: Vec<String>,
     requests: Vec<(String, Object)>,
+    /// Request ids and the bodies sent with them.
+    sent: VecDeque<(String, String)>,
     responses: VecDeque<Response>,
     /// Request ids and whether they succeeded. Chromium can report the end of
     /// loading before the response itself.
@@ -84,6 +88,12 @@ impl Observed {
         let request = object(event, "request")?;
         let url = string(request, "url")?;
         let path = self.path(prefix, url)?;
+        if let (Some(id), Some(body)) = (string(event, "requestId"), string(request, "postData")) {
+            if self.sent.len() == RESPONSE_LIMIT {
+                self.sent.pop_front();
+            }
+            self.sent.push_back((id.to_owned(), body.to_owned()));
+        }
         let headers = object(request, "headers")?;
         let mut selected = Object::new();
         for name in &self.names {
@@ -105,8 +115,11 @@ impl Observed {
         if self.responses.len() == RESPONSE_LIMIT {
             self.responses.pop_front();
         }
+        let id = string(event, "requestId")?;
+        let sent = self.sent.iter().position(|(sent, _)| sent == id);
         self.responses.push_back(Response {
-            id: string(event, "requestId")?.to_owned(),
+            request_body: sent.and_then(|index| self.sent.remove(index)).map(|(_, body)| body),
+            id: id.to_owned(),
             path,
             url: url.to_owned(),
             status: response.get("status")?.clone(),
@@ -219,6 +232,11 @@ impl Driver<'_> {
     async fn response(&self, command: &Object) -> Result<Value> {
         let path = required(command, "path")?;
         let names = strings(command, "headers")?;
+        let with_request_body = match command.get("request_body") {
+            None => false,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => return Err("expected a boolean: request_body".into()),
+        };
         let (response, succeeded) = self.wait(|observed| observed.take_response(path)).await?;
         if !succeeded {
             return Err("response interrupted".into());
@@ -237,6 +255,9 @@ impl Driver<'_> {
         result.insert("status".into(), response.status);
         result.insert("headers".into(), Value::Object(headers));
         result.insert("body".into(), Value::String(body));
+        if with_request_body {
+            result.insert("request_body".into(), response.request_body.map_or(Value::Null, Value::String));
+        }
         Ok(Value::Object(result))
     }
 

@@ -1,5 +1,24 @@
 Prefix: SHD
-Next: 60
+Next: 61
+
+### SHD-59 · P2 · make setup fails on a new machine because bctl is private
+
+- **Area:** Setup
+- **Where:** tools/setup.xsh `install_bctl`; tools/bctl-release.json
+- **Problem:** The bctl repository is private, so its release downloads answer 404 without a login. `make setup` stops with `setup: HTTP status 404 Not Found`. The Python version failed the same way. With the archive served locally the installer works, and then `bctl image pull` fails on its own download from the same release. Observed 2026-12-26.
+- **Recommendation:** Decide in bctl whether releases are public or its downloads take a credential. Setup and `bctl image pull` need the same answer.
+- **Fix with:** `do`
+- **Effort:** S
+
+### SHD-60 · P2 · native Chromium with uBlock fails to start on every second run of a managed profile
+
+- **Area:** Chromium startup
+- **Where:** src/chromium.rs `set_developer_mode_pref`, `require_extension_target`
+- **Problem:** With Google Chrome for Testing 161.0.8219.4, `grab` on native Chromium with its default uBlock Origin works on a new managed profile and then fails on each later run with `no active chrome-extension target appeared`. The Python and Rust versions both do it. We write `extensions.ui.developer_mode` to `Preferences`; Chromium moves it to `Secure Preferences` with a MAC and ignores the unsigned value from the second run on, so the unpacked extension stays off. Deleting only `Default/Secure Preferences` before a launch makes that launch work, which confirms the cause. The default bctl backend and `--no-ublock` are not affected.
+- **Recommendation:** Load the extension without the preference, for example with CDP `Extensions.loadUnpacked`, or reset the protected preference only in profiles that Shadowdriver created. Do not delete `Secure Preferences` in a profile the caller supplied, because that resets its extensions and protected settings. Test two launches on one profile.
+- **Acceptance:** A test launches native Chromium with the default uBlock Origin twice on one managed profile and both launches find the extension target; a caller-supplied profile keeps its settings.
+- **Fix with:** root-cause
+- **Effort:** S
 
 ### SHD-45 · P3 · every SDK-owned bctl session leaves a profile record because bctl cannot remove profiles
 
@@ -38,11 +57,3 @@ Next: 60
 - **Fix with:** none
 - **Effort:** S
 
-### SHD-59 · P2 · make setup fails on a new machine because bctl is private
-
-- **Area:** Setup
-- **Where:** tools/setup.xsh `install_bctl`; tools/bctl-release.json
-- **Problem:** The bctl repository is private, so its release downloads answer 404 without a login. `make setup` stops with `setup: HTTP status 404 Not Found`. The Python version failed the same way. With the archive served locally the installer works, and then `bctl image pull` fails on its own download from the same release. Observed 2026-12-26.
-- **Recommendation:** Decide in bctl whether releases are public or its downloads take a credential. Setup and `bctl image pull` need the same answer.
-- **Fix with:** `do`
-- **Effort:** S
