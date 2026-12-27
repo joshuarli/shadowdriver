@@ -21,6 +21,16 @@ struct DispatchFuture<F> {
     dispatch: tracing::Dispatch,
 }
 
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_string()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "task panicked".to_string()
+    }
+}
+
 impl<F: Future> Future for DispatchFuture<F> {
     type Output = F::Output;
 
@@ -28,8 +38,17 @@ impl<F: Future> Future for DispatchFuture<F> {
         // The wrapper never moves `future` after pinning; `Dispatch` is only
         // read while the inner future is polled.
         let this = unsafe { self.as_mut().get_unchecked_mut() };
-        tracing::dispatcher::with_default(&this.dispatch, || unsafe {
-            Pin::new_unchecked(&mut this.future).poll(cx)
+        tracing::dispatcher::with_default(&this.dispatch, || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+                Pin::new_unchecked(&mut this.future).poll(cx)
+            }));
+            match result {
+                Ok(poll) => poll,
+                Err(payload) => {
+                    tracing::error!("background task failed: {}", panic_message(&*payload));
+                    std::panic::resume_unwind(payload);
+                }
+            }
         })
     }
 }
@@ -133,16 +152,6 @@ pub mod task {
         Cancelled,
     }
 
-    fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
-        if let Some(message) = payload.downcast_ref::<&str>() {
-            (*message).to_string()
-        } else if let Some(message) = payload.downcast_ref::<String>() {
-            message.clone()
-        } else {
-            "task panicked".to_string()
-        }
-    }
-
     pub struct JoinSet<T> {
         results: async_channel::Receiver<JoinOutcome<T>>,
         sender: async_channel::Sender<JoinOutcome<T>>,
@@ -203,7 +212,7 @@ pub mod task {
                 let outcome = match outcome {
                     Ok(outcome) => outcome,
                     Err(payload) => JoinOutcome::Failed(JoinError {
-                        message: panic_message(payload),
+                        message: super::panic_message(&*payload),
                     }),
                 };
                 active.fetch_sub(1, Ordering::AcqRel);
@@ -488,6 +497,28 @@ mod tests {
         });
         assert_eq!(finished, 2);
         assert_eq!(errors, 1);
+    }
+
+    #[test]
+    fn test_spawn_logs_failure_without_raising_into_the_spawner() {
+        let capture = crate::runtime::capture::capture();
+        let task = capture.with_events(|| {
+            spawn(async {
+                panic!("detached failure");
+            })
+        });
+        let joined = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            async_io::block_on(task)
+        }));
+        assert!(joined.is_err());
+        assert!(
+            capture
+                .messages()
+                .iter()
+                .any(|message| message.contains("detached failure")),
+            "missing failure log in {:?}",
+            capture.messages()
+        );
     }
 
     #[test]
