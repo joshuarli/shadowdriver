@@ -135,9 +135,19 @@ proc start_server(dir: Path, role: Str, target_file: Path) -> Result[Server, Err
   Ok(Server(base: base, handle: handle, stop: stop))
 }
 
+pure handle_gone(error: Error) -> Bool {
+  "process handle" in error.message and "is no longer live" in error.message
+}
+
 proc stop_server(server: Server) -> Result[Unit, Error] {
   let _ = server.stop.write("")
-  let done = process.wait_timeout([server.handle], 5s)?
+  let done = match process.wait_timeout([server.handle], 5s) {
+    Ok(value) => value
+    Err(e) => {
+      if handle_gone(e) { return Ok(()) }
+      return Err(e)
+    }
+  }
   if done == null {
     let _ = server.handle.cancel(signal: "KILL", kill_after: 0s)
     return Err(failure("tab server did not stop"))
@@ -314,12 +324,47 @@ proc start_chrome(dir: Path, chrome_bin: Path) -> Result[Chrome, Error] {
 
 proc stop_chrome(chrome: Chrome) -> Result[Unit, Error] {
   let _ = process.kill(chrome.handle.pid, signal: "TERM")
-  let done = process.wait_timeout([chrome.handle], 10s)?
+  let done = match process.wait_timeout([chrome.handle], 10s) {
+    Ok(value) => value
+    Err(e) => {
+      if handle_gone(e) { return Ok(()) }
+      return Err(e)
+    }
+  }
   if done == null {
     let _ = chrome.handle.cancel(signal: "KILL", kill_after: 0s)
     return Err(failure("Chromium did not exit after SIGTERM"))
   }
   Ok(())
+}
+
+proc cleanup_running(chrome: Chrome?, origin: Server?, other: Server?) -> List[Str] {
+  var problems: List[Str] = []
+  if let active = chrome {
+    match stop_chrome(active) {
+      Ok(_) => {}
+      Err(e) => problems += [f"Chromium: {e.message}"]
+    }
+  }
+  if let active = origin {
+    match stop_server(active) {
+      Ok(_) => {}
+      Err(e) => problems += [f"origin server: {e.message}"]
+    }
+  }
+  if let active = other {
+    match stop_server(active) {
+      Ok(_) => {}
+      Err(e) => problems += [f"other server: {e.message}"]
+    }
+  }
+  problems
+}
+
+proc report_problems(problems: List[Str]) {
+  for problem in problems {
+    eprint f"shadowdriver-tab test: cleanup failed: {problem}"
+  }
 }
 
 proc exercise(control_url: Str, origin: Str, other: Str, driver_path: Path) -> Result[Unit, Error] {
@@ -432,42 +477,64 @@ proc exercise(control_url: Str, origin: Str, other: Str, driver_path: Path) -> R
   Ok(())
 }
 
-proc run_test(dir: Path) -> Result[Unit, Error] {
+type Running = {chrome: Chrome?, origin: Server?, other: Server?, cleaned: Bool}
+
+proc run_test(dir: Path, driver: Path, chrome_bin: Path) -> Result[Unit, Error] {
   let target_file = dir / "redirect-target"
+  var running = Running(chrome: null, origin: null, other: null, cleaned: false)
+  defer {
+    if !running.cleaned {
+      report_problems(cleanup_running(running.chrome, running.origin, running.other))
+    }
+  }
   let origin = start_server(dir, "origin", target_file)?
+  running.origin = origin
   let other = start_server(dir, "other", target_file)?
-  let chrome_value = env.get("SHADOWDRIVER_CHROMIUM_BINARY") ?? ""
-  check(chrome_value != "", "SHADOWDRIVER_CHROMIUM_BINARY is required")?
-  let chrome_bin = resolve_executable(chrome_value)?
+  running.other = other
   let chrome = start_chrome(dir, chrome_bin)?
-  let driver = resolve_driver()?
+  running.chrome = chrome
   let outcome = try {
     target_file.write_atomic(other.base + "\n")?
     usage(driver, chrome.control, origin.base)?
     exercise(chrome.control, origin.base, other.base, driver)?
     ()
   }
-  let chrome_closed = stop_chrome(chrome)
-  let origin_closed = stop_server(origin)
-  let other_closed = stop_server(other)
+  let problems = cleanup_running(chrome, origin, other)
+  running.cleaned = true
   match outcome {
-    Err(e) => Err(e)
+    Err(e) => {
+      report_problems(problems)
+      Err(e)
+    }
     Ok(_) => {
-      chrome_closed?
-      origin_closed?
-      other_closed?
-      Ok(())
+      if problems.is_empty() {
+        Ok(())
+      } else {
+        report_problems(problems)
+        Err(failure("cleanup failed: " + problems.join(separator: "; ")))
+      }
     }
   }
 }
 
 proc run_all() -> Result[Unit, Error] {
+  let chrome_value = env.get("SHADOWDRIVER_CHROMIUM_BINARY") ?? ""
+  check(chrome_value != "", "SHADOWDRIVER_CHROMIUM_BINARY is required")?
+  let chrome_bin = resolve_executable(chrome_value)?
+  let driver = resolve_driver()?
   let root = fs.tempdir()?
   let dir = root.host_path()?
+  var root_cleaned = false
+  defer {
+    if !root_cleaned {
+      let _ = root.close()
+    }
+  }
   let outcome = try {
-    run_test(dir)?
+    run_test(dir, driver, chrome_bin)?
     ()
   }
+  root_cleaned = true
   let closed = root.close()
   match outcome {
     Err(e) => Err(e)
@@ -483,6 +550,25 @@ if !args.is_empty() and args[0] == "serve" {
       exit 1
     }
   }
+}
+
+let signal_root = fs.tempdir()?
+let signal_marker = fp"{signal_root.host_path()?}/signal"
+defer {
+  let caught = signal_marker.read_text() ?? ""
+  let _ = signal_root.close()
+  if caught != "" {
+    let _ = try { io.flush_stdout() }
+    let _ = try { io.flush_stderr() }
+    let _ = try { process.set_signal_action(caught, "default") }
+    let _ = try { unix.exec(process.command_argv("/bin/kill", ["kill", "-s", caught, f"{process.current_pid()?}"])) }
+  }
+}
+on SIGINT [fs, process, io, error] {
+  signal_marker.write("INT")?
+}
+on SIGTERM [fs, process, io, error] {
+  signal_marker.write("TERM")?
 }
 
 match run_all() {

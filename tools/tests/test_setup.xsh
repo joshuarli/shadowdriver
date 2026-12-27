@@ -130,7 +130,7 @@ proc setup_case(ctx: TestContext) -> Result[Case, Error] {
   let err_log = root / "server.err"
   let server = spawn process.command_argv(
     ctx.xsh_bin,
-    [ctx.xsh_bin.display(), fixture.display(), assets.display(), port_file.display(), stop.display()],
+    [ctx.xsh_bin.display(), fixture.display(), assets.display(), port_file.display(), stop.display(), (root / "hold").display()],
     stdin: p"/dev/null",
     stdout: out_log,
     stderr: err_log,
@@ -231,6 +231,70 @@ proc expect_error(result: Result[Unit, Error], fragment: Str) -> Result[Unit, Er
   }
 }
 
+proc cache_entries(c: Case) -> Result[List[Str], Error] {
+  var names: List[Str] = []
+  for entry in fs.children(c.cache)? {
+    names += [entry.name]
+  }
+  Ok(names)
+}
+
+pure same_names(before: List[Str], after: List[Str]) -> Bool {
+  if before.len() != after.len() { return false }
+  for name in before {
+    if name not in after { return false }
+  }
+  for name in after {
+    if name not in before { return false }
+  }
+  true
+}
+
+proc interrupt_install(c: Case, pin: setup.Pin, signal_name: Str, ctx: TestContext) -> Result[Unit, Error] {
+  let hold = c.root / "hold"
+  hold.write("")?
+  let held = fp"{hold.display()}.held"
+  let error_log = c.root / f"interrupt-{signal_name}.err"
+  let helper = ctx.core_dir / "fixtures/setup_install.xsh"
+  let before = cache_entries(c)?
+  let first = (c.cache / "current").readlink()?
+  let manifest_sha = pin.targets.get(TRIPLE)?.manifest_sha256
+  let child = spawn process.command_argv(
+    ctx.xsh_bin,
+    [ctx.xsh_bin.display(), helper.display(), TRIPLE, pin.release, pin.commit, manifest_sha, c.cache.display(), c.bin.display(), c.base],
+    env: bytes_env(c.env),
+    env_clear: true,
+    stdin: p"/dev/null",
+    stdout: p"/dev/null",
+    stderr: error_log,
+  )?
+  let outcome = try {
+    var holding = false
+    for _ in range(200) {
+      if held.exists()? { holding = true; break }
+      time.sleep(50ms)
+    }
+    let detail = if error_log.exists()? { error_log.read_text()? } else { "" }
+    test.ok(holding, f"fixture server did not withhold the download for {signal_name}: {detail}")?
+    process.kill(child.pid, signal_name)?
+    let done = process.wait_timeout([child], 10s)?
+    guard let finished = done else {
+      return Err(failure(f"interrupted setup did not exit for {signal_name}"))
+    }
+    let status = finished.status
+    test.ok(status.signaled(), f"setup did not end by {signal_name}")?
+    test.eq(status.signal_number() ?? -1, if signal_name == "INT" { 2 } else { 15 }, f"signal for {signal_name}")?
+    test.eq((c.cache / "current").readlink()?.display(), first.display(), f"current changed after {signal_name}")?
+    let after = cache_entries(c)?
+    let before_text = before.join(separator: ", ")
+    let after_text = after.join(separator: ", ")
+    test.ok(same_names(before, after), f"stage directory remained after {signal_name}: before={before_text} after={after_text}")?
+    ()
+  }
+  let _ = child.cancel(signal: "KILL", kill_after: 0s)
+  outcome
+}
+
 test success_idempotence_and_home_override { |ctx|
   let c = setup_case(ctx)?
   let outcome = try {
@@ -321,4 +385,20 @@ test doctor_failure_does_not_switch { |ctx|
   }
   close_case(c)?
   outcome?
+}
+
+test interruption_cleans_stage_and_preserves_current { |ctx|
+  for signal_name in ["INT", "TERM"] {
+    let c = setup_case(ctx)?
+    let outcome = try {
+      let pin_a = assets_for(c, COMMIT_A)?
+      install(c, pin_a)?
+      let pin_b = assets_for(c, COMMIT_B)?
+      interrupt_install(c, pin_b, signal_name, ctx)?
+      ()
+    }
+    close_case(c)?
+    outcome?
+  }
+  Ok(())
 }
