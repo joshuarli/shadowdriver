@@ -24,6 +24,8 @@ use url::Url;
 use crate::config::{DEFAULT_USER_AGENT, TAB_START_JITTER};
 use crate::seen::{Seen, VerificationFailureKind, VerificationPageStatus};
 
+pub(crate) const REPLAY_CHECKS: &str = "no external HTTP(S) request, no failed mirror-local stylesheet or image, no gross visible-text loss";
+pub(crate) const REPLAY_NOT_CHECKED: &str = "fonts, scripts, media, layout, visual fidelity, text equality, required-resource completeness";
 const MAX_ISSUE_SAMPLES: usize = 20;
 const VERIFIER_VERSION: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
 
