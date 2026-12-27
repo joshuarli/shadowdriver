@@ -25,6 +25,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_reveal_source_is_packaged_and_nonempty() {
+        let source = OFFLINE_REVEAL_SOURCE;
+        assert!(!source.trim().is_empty());
+        assert!(source.contains("data-grab-reveal-finalized"));
+        assert!(source.contains("data-grab-static-carousel"));
+    }
+
+    #[test]
     fn offline_reveal_hook_is_named_and_capture_bound() {
         let hook = offline_reveal_hook();
         assert_eq!(hook.id, "grab.offline-reveal-static-components");
