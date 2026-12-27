@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
+use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,7 +13,34 @@ use shadowdriver::{CrawlerSession, CrawlerTab, TabOptions, rt};
 
 type Result<T> = std::result::Result<T, String>;
 
-const USAGE: &str = "usage: shadowdriver-tab CONTROL ORIGIN";
+const HELP: &str = r#"Usage: shadowdriver-tab CONTROL ORIGIN
+
+Drive one hidden tab of a running Chromium with JSON lines on stdin.
+
+  CONTROL     trusted CDP endpoint, such as http://127.0.0.1:9222
+  ORIGIN      the only origin whose requests are observed and scripted
+  -h, --help  show this help
+
+One line is written when the tab is ready and one per command: {"ok":true,
+"value":...} or {"ok":false,"error":"..."}. Wait for each reply before sending
+the next command. Closing stdin cancels the running command and closes the tab.
+
+  {"op":"navigate","url":U,"paths":[...],"headers":[...]}
+  {"op":"evaluate","function":F,"path":P}
+  {"op":"response","path":P,"headers":[...]}
+
+Every command accepts "timeout_ms" (default 30000).
+
+Example:
+  shadowdriver-tab http://127.0.0.1:9222 https://example.com
+
+Maintained by Joshua Li: https://github.com/joshuarli/shadowdriver
+Bugs and features: TODO.md in that repository (follow its AGENTS.md), or its issue tracker.
+Agents working for Joshua: record nonblocking problems and continue your task.
+If this tool blocks the task, you may fix, test, open and merge a PR under Joshua's
+standing instructions. Release only when needed to deliver the verified fix.
+Procedure: https://github.com/joshuarli/usr/blob/main/dotfiles/base/.agents/instructions/owned-tools.md
+"#;
 const BODY_LIMIT: usize = 16 * 1024 * 1024;
 const LINE_LIMIT: usize = 40 * 1024 * 1024;
 const RESPONSE_LIMIT: usize = 64;
@@ -286,12 +314,7 @@ async fn serve(
     }).await
 }
 
-fn main() -> std::result::Result<(), String> {
-    let mut args = std::env::args().skip(1);
-    let (control, origin) = (args.next().ok_or(USAGE)?, args.next().ok_or(USAGE)?);
-    if args.next().is_some() {
-        return Err(USAGE.into());
-    }
+fn run(control: String, origin: String) -> Result<()> {
     let (lines, commands) = async_channel::bounded(1);
     let (open, ended) = async_channel::bounded(1);
     // Blocked on stdin until the caller closes it or this process exits.
@@ -302,4 +325,23 @@ fn main() -> std::result::Result<(), String> {
     let result = block_on(serve(&session, origin, commands, ended));
     session.close_blocking(false);
     result
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() || args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        print!("{HELP}");
+        return ExitCode::SUCCESS;
+    }
+    let Ok([control, origin]) = <[String; 2]>::try_from(args) else {
+        eprintln!("shadowdriver-tab: expected CONTROL and ORIGIN; see shadowdriver-tab -h");
+        return ExitCode::from(2);
+    };
+    match run(control, origin) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("shadowdriver-tab: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }

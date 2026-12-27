@@ -108,9 +108,11 @@ before sending the next command. Close stdin to cancel the running command and
 close the tab.
 
 ```sh
-cargo build --locked --bin shadowdriver-tab
-target/debug/shadowdriver-tab http://127.0.0.1:9222 https://example.com
+cargo install --locked --path . --bin shadowdriver-tab
+shadowdriver-tab http://127.0.0.1:9222 https://example.com
 ```
+
+Bad arguments exit 2 and a failed attach exits 1, each with a message on stderr.
 
 | Command | Effect |
 | --- | --- |

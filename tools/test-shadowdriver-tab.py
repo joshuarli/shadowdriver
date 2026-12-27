@@ -91,6 +91,18 @@ class Driver:
         assert self.process.stdout.read() == ""
 
 
+def usage() -> None:
+    for args, code, stdout, stderr in [
+        ([], 0, "Usage: shadowdriver-tab CONTROL ORIGIN", ""),
+        ([control, "--help"], 0, "Maintained by Joshua Li: https://github.com/joshuarli/shadowdriver", ""),
+        ([control], 2, "", "shadowdriver-tab -h"),
+        (["http://127.0.0.1:1", origin], 1, "", "attach failed"),
+    ]:
+        done = subprocess.run([DRIVER, *args], text=True, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+        assert done.returncode == code and stdout in done.stdout and stderr in done.stderr, (args, done)
+        assert bool(done.stdout) == (code == 0) and bool(done.stderr) == (code != 0), (args, done)
+
+
 def exercise() -> None:
     before = tabs()
     assert before
@@ -173,6 +185,7 @@ if __name__ == "__main__":
                     break
                 time.sleep(0.05)
             control = "http://127.0.0.1:" + port.read_text().splitlines()[0]
+            usage()
             exercise()
         finally:
             chrome.terminate()
