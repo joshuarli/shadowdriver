@@ -82,46 +82,45 @@ impl H2Pool {
 }
 
 struct PooledH1 {
+    origin: String,
     sender: http1::SendRequest<RequestBody>,
     last_used: Instant,
 }
 
-/// Connections that no request owns. An HTTP/1 connection carries one request
-/// at a time, so `take` removes it from the pool.
+/// Connections that no request owns, oldest first. An HTTP/1 connection carries
+/// one request at a time, so `take` removes it from the pool.
 #[derive(Default)]
 struct H1Pool {
-    connections: HashMap<String, Vec<PooledH1>>,
+    connections: Vec<PooledH1>,
 }
 
 impl H1Pool {
     fn take(&mut self, origin: &str) -> Option<http1::SendRequest<RequestBody>> {
         self.prune();
-        let connections = self.connections.get_mut(origin)?;
-        let ready = connections
+        let ready = self
+            .connections
             .iter()
-            .position(|connection| connection.sender.is_ready())?;
-        Some(connections.swap_remove(ready).sender)
+            .rposition(|connection| connection.origin == origin && connection.sender.is_ready())?;
+        Some(self.connections.remove(ready).sender)
     }
 
     fn insert(&mut self, origin: String, sender: http1::SendRequest<RequestBody>) {
         self.prune();
-        let connections = self.connections.entry(origin).or_default();
-        if connections.len() < H1_MAX_IDLE_CONNECTIONS {
-            connections.push(PooledH1 {
-                sender,
-                last_used: Instant::now(),
-            });
+        if self.connections.len() == H1_MAX_IDLE_CONNECTIONS {
+            self.connections.remove(0);
         }
+        self.connections.push(PooledH1 {
+            origin,
+            sender,
+            last_used: Instant::now(),
+        });
     }
 
     fn prune(&mut self) {
         let now = Instant::now();
-        self.connections.retain(|_, connections| {
-            connections.retain(|connection| {
-                !connection.sender.is_closed()
-                    && now.duration_since(connection.last_used) < H1_IDLE_TIMEOUT
-            });
-            !connections.is_empty()
+        self.connections.retain(|connection| {
+            !connection.sender.is_closed()
+                && now.duration_since(connection.last_used) < H1_IDLE_TIMEOUT
         });
     }
 }
@@ -715,8 +714,11 @@ mod tests {
             assert_eq!(&body[..], expected);
             let deadline = Instant::now() + Duration::from_secs(5);
             while path == "/first" && Instant::now() < deadline {
-                let idle = client.h1_connections.lock().unwrap().connections
-                    [&format!("http://127.0.0.1:{port}")]
+                let idle = client
+                    .h1_connections
+                    .lock()
+                    .unwrap()
+                    .connections
                     .iter()
                     .any(|connection| connection.sender.is_ready());
                 if idle {
@@ -1466,6 +1468,27 @@ mod tests {
             result.expect("request task").expect("request");
         }
         assert_eq!(server.hits("GET").len(), 16 * 25);
+    }
+
+    #[test]
+    fn idle_http1_connections_are_bounded_across_origins() {
+        let client = HttpClient::new(Duration::from_secs(20));
+        let servers: Vec<_> = (0..H1_MAX_IDLE_CONNECTIONS + 8)
+            .map(|_| {
+                let server = RawServer::start("127.0.0.1");
+                server.route("GET", "/a", RouteSpec::simple(200, &[], b"body"));
+                server
+            })
+            .collect();
+        for server in &servers {
+            let url = format!("{}/a", server.base());
+            async_io::block_on(async {
+                let response = client.request(request(Method::GET, &url)).await.unwrap();
+                response.into_body().collect().await.unwrap();
+            });
+            let idle = client.h1_connections.lock().unwrap().connections.len();
+            assert!(idle <= H1_MAX_IDLE_CONNECTIONS, "{idle} idle connections");
+        }
     }
 
     #[test]
