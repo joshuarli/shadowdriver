@@ -1197,8 +1197,18 @@ mod tests {
 
     #[test]
     fn test_ext() {
-        let u = url::Url::parse("https://example.com/file.pdf?v=2").unwrap();
-        assert_eq!(ext(&u), ".pdf");
+        let cases = [
+            ("https://example.com/file.pdf?v=2", ".pdf"),
+            ("https://example.com/a.PDF", ".PDF"),
+            ("https://example.com/file", ""),
+            ("https://example.com/a.b/file", ""),
+            ("https://example.com/a.b/file.", "."),
+            ("https://example.com/dir/", ""),
+        ];
+        for (url, expected) in cases {
+            let u = url::Url::parse(url).unwrap();
+            assert_eq!(ext(&u), expected, "ext({url})");
+        }
     }
 
     #[test]
@@ -1221,6 +1231,12 @@ mod tests {
         assert_eq!(
             original_image(&generic).unwrap().as_str(),
             "https://images.example.net/render/photo?quality=80"
+        );
+        let u = url::Url::parse("https://images.example.net/photo.jpg?w=1&width=2&v=3&width=4")
+            .unwrap();
+        assert_eq!(
+            original_image(&u).unwrap().as_str(),
+            "https://images.example.net/photo.jpg?w=1&v=3"
         );
         let unchanged =
             url::Url::parse("https://example.com/cdn/shop/files/photo.jpg?v=7").unwrap();
@@ -1541,9 +1557,15 @@ mod tests {
             // Clean no-match
             ("https://example.com/sword", false),
             ("https://example.com/product", false),
+            ("https://example.com/notadmin", false),
+            ("https://example.com/blogs", false),
+            ("https://example.com/collections/", false),
+            ("https://example.com/x/logo.png", false),
             ("https://example.com/collections/mens", false),
             ("https://example.com/shop/collections/mens", false),
             ("https://example.com/blogs/2024", false),
+            ("https://example.com/x/cart", true),
+            ("https://example.com/x/cart1", true),
             // web-pixels
             (
                 "https://example.com/web-pixels@6392291bw48edd0b4/sandbox/modern/products/pebble-lamp-vi",
@@ -1619,24 +1641,40 @@ mod tests {
 
     #[test]
     fn test_is_cdn_param_segment() {
-        assert!(is_cdn_param_segment("w_424"));
-        assert!(is_cdn_param_segment("w_1360"));
-        assert!(is_cdn_param_segment("h_96"));
-        assert!(is_cdn_param_segment("c_limit"));
-        assert!(is_cdn_param_segment("c_fill"));
-        assert!(is_cdn_param_segment("f_auto"));
-        assert!(is_cdn_param_segment("f_webp"));
-        assert!(is_cdn_param_segment("q_auto:good"));
-        assert!(is_cdn_param_segment("q_auto:best"));
-        assert!(is_cdn_param_segment("fl_progressive:steep"));
-        assert!(is_cdn_param_segment("$s_!PB_O!"));
-        assert!(is_cdn_param_segment("$s_!abc123!"));
-        // Not CDN params.
-        assert!(!is_cdn_param_segment("index.html"));
-        assert!(!is_cdn_param_segment("logo.png"));
-        assert!(!is_cdn_param_segment("p"));
-        assert!(!is_cdn_param_segment("some-article"));
-        assert!(!is_cdn_param_segment(""));
+        let cases = [
+            ("w_424", true),
+            ("w_1360", true),
+            ("h_96", true),
+            ("c_limit", true),
+            ("c_fill", true),
+            ("f_auto", true),
+            ("f_webp", true),
+            ("q_auto:good", true),
+            ("q_auto:best", true),
+            ("fl_progressive:steep", true),
+            ("$s_!PB_O!", true),
+            ("$s_!abc123!", true),
+            ("w_", true),
+            ("h_", true),
+            ("c_", false),
+            ("f_", false),
+            ("q_", false),
+            ("fl_", false),
+            ("index.html", false),
+            ("logo.png", false),
+            ("p", false),
+            ("some-article", false),
+            ("", false),
+            ("w_424,c_limit,f_webp", true),
+            ("w_424,index.html", false),
+        ];
+        for (segment, expected) in cases {
+            assert_eq!(
+                is_cdn_param_segment(segment),
+                expected,
+                "is_cdn_param_segment({segment:?})"
+            );
+        }
     }
 
     #[test]
@@ -1739,5 +1777,802 @@ mod tests {
         assert_eq!(key(&a), key(&b));
         assert!(key(&a).contains("page?q=1"));
         assert!(!key(&a).contains("/?"));
+    }
+
+    #[test]
+    fn test_parse_seed_forms() {
+        let u = parse_seed("example.com", true, true, false).unwrap();
+        assert_eq!(
+            (u.scheme(), u.host_str(), u.path()),
+            ("https", Some("example.com"), "/")
+        );
+        let u = parse_seed("https://example.com/docs", true, true, false).unwrap();
+        assert_eq!(u.path(), "/docs");
+        assert_eq!(
+            parse_seed("example.com", true, true, true).unwrap().scheme(),
+            "http"
+        );
+        assert_eq!(
+            parse_seed("https://example.com", true, true, true)
+                .unwrap()
+                .scheme(),
+            "https"
+        );
+        assert_eq!(
+            parse_seed("www.example.com", true, false, false)
+                .unwrap()
+                .host_str(),
+            Some("www.example.com")
+        );
+    }
+
+    #[test]
+    fn test_parse_seed_rejects_empty_and_hostless() {
+        for arg in ["", "   ", "ex ample.com", "https:example.com"] {
+            assert!(parse_seed(arg, true, true, false).is_err(), "{arg:?}");
+        }
+        let error = parse_seed("file:///etc/passwd", true, true, false).unwrap_err();
+        assert!(error.contains("no host"), "{error}");
+    }
+
+    #[test]
+    fn test_url_parse_rejects_relative_references() {
+        assert!(Url::parse("page.html").is_err());
+        assert!(Url::parse("//example.com/page").is_err());
+    }
+
+    #[test]
+    fn test_url_round_trips_canonical_forms() {
+        for text in [
+            "https://example.com/",
+            "https://example.com/docs",
+            "https://example.com:8443/x",
+            "http://example.com/x?y=1#z",
+            "https://sub.example.com/a/b/?c=1",
+        ] {
+            assert_eq!(Url::parse(text).unwrap().as_str(), text, "{text}");
+        }
+    }
+
+    #[test]
+    fn test_default_ports_are_dropped_for_scheme() {
+        assert_eq!(Url::parse("http://example.com:80/x").unwrap().port(), None);
+        assert_eq!(
+            Url::parse("https://example.com:443/x").unwrap().port(),
+            None
+        );
+        assert_eq!(
+            Url::parse("https://example.com:8443/x").unwrap().port(),
+            Some(8443)
+        );
+        assert_eq!(
+            Url::parse("http://example.com:443/x").unwrap().port(),
+            Some(443)
+        );
+    }
+
+    #[test]
+    fn test_http_urls_require_a_host() {
+        assert_eq!(Url::parse("https:///x").unwrap().as_str(), "https://x/");
+        let error = Url::parse("https://@/x").unwrap_err().to_string();
+        assert!(error.contains("empty host"), "{error}");
+        let error = Url::parse("https://:8080/x").unwrap_err().to_string();
+        assert!(error.contains("empty host"), "{error}");
+    }
+
+    #[test]
+    fn test_hosts_are_canonicalized() {
+        let cases = [
+            ("bücher.de", "xn--bcher-kva.de"),
+            ("münchen.de", "xn--mnchen-3ya.de"),
+            ("ex%61mple.com", "example.com"),
+            ("127.1", "127.0.0.1"),
+            ("2130706433", "127.0.0.1"),
+            ("ＡＢＣ.com", "abc.com"),
+        ];
+        for (host, expected) in cases {
+            let u = Url::parse(&format!("http://{host}/")).unwrap();
+            assert_eq!(u.host_str(), Some(expected), "{host}");
+        }
+    }
+
+    #[test]
+    fn test_hosts_with_unsafe_or_malformed_names_are_rejected() {
+        for host in [
+            "1.2.3.4.5",
+            "256.1.1.1",
+            "a%20b.com",
+            "%ff.com",
+            "xn--",
+            "a^b.com",
+            "a|b.com",
+        ] {
+            assert!(
+                Url::parse(&format!("http://{host}/")).is_err(),
+                "{host:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_idna_host_is_punycoded() {
+        let u = Url::parse("https://münchen.de/straße").unwrap();
+        assert_eq!(u.host_str(), Some("xn--mnchen-3ya.de"));
+        assert_eq!(u.path(), "/stra%C3%9Fe");
+    }
+
+    #[test]
+    fn test_a_numeric_host_is_in_scope_for_its_canonical_spelling() {
+        let seed = parse_seed("http://127.0.0.1/", true, true, false).unwrap();
+        assert!(same_site(
+            &seed,
+            &Url::parse("http://127.1/").unwrap(),
+            &Subdomains::All
+        ));
+    }
+
+    #[test]
+    fn test_input_whitespace_is_preprocessed() {
+        assert_eq!(
+            Url::parse("https://example.com/a\tb").unwrap().as_str(),
+            "https://example.com/ab"
+        );
+        assert_eq!(
+            Url::parse("https://example.com/a\nb").unwrap().as_str(),
+            "https://example.com/ab"
+        );
+        assert_eq!(
+            Url::parse("https://exa\tmple.com/x").unwrap().as_str(),
+            "https://example.com/x"
+        );
+        assert_eq!(
+            Url::parse(" \x00https://example.com/x\n").unwrap().as_str(),
+            "https://example.com/x"
+        );
+        assert_eq!(
+            Url::parse("https://example.com/a b").unwrap().as_str(),
+            "https://example.com/a%20b"
+        );
+    }
+
+    #[test]
+    fn test_path_dot_segments_are_resolved_at_parse_time() {
+        assert_eq!(
+            Url::parse("https://example.com/a/b/../c").unwrap().path(),
+            "/a/c"
+        );
+        assert_eq!(
+            Url::parse("https://example.com/a/./b").unwrap().path(),
+            "/a/b"
+        );
+        assert_eq!(
+            Url::parse("https://example.com/a/b/../").unwrap().path(),
+            "/a/"
+        );
+        assert_eq!(
+            Url::parse("https://example.com/../../x").unwrap().path(),
+            "/x"
+        );
+        assert_eq!(
+            Url::parse("https://example.com/a/%2e%2e/b")
+                .unwrap()
+                .path(),
+            "/b"
+        );
+    }
+
+    #[test]
+    fn test_dot_segment_ending_the_path_keeps_its_trailing_slash() {
+        assert_eq!(
+            Url::parse("https://example.com/a/b/..").unwrap().path(),
+            "/a/"
+        );
+        assert_eq!(
+            Url::parse("https://example.com/a/.").unwrap().path(),
+            "/a/"
+        );
+        assert_eq!(
+            Url::parse("https://example.com/a/..").unwrap().path(),
+            "/"
+        );
+        assert_eq!(
+            Url::parse("https://example.com/..").unwrap().path(),
+            "/"
+        );
+        assert_eq!(
+            Url::parse("https://example.com/a/%2e%2e")
+                .unwrap()
+                .path(),
+            "/"
+        );
+        assert_eq!(
+            Url::parse("https://example.com/a/.").unwrap().path(),
+            Url::parse("https://example.com/a/./").unwrap().path()
+        );
+    }
+
+    #[test]
+    fn test_path_bytes_are_percent_encoded() {
+        assert_eq!(
+            Url::parse("https://example.com/a b/c").unwrap().path(),
+            "/a%20b/c"
+        );
+        assert_eq!(
+            Url::parse("https://example.com/café").unwrap().path(),
+            "/caf%C3%A9"
+        );
+        assert_eq!(
+            Url::parse("https://example.com/image%2F1371349")
+                .unwrap()
+                .path(),
+            "/image%2F1371349"
+        );
+    }
+
+    #[test]
+    fn test_a_backslash_is_a_separator_before_the_query_only() {
+        let base = parse_seed("https://example.com/a/b/c.html", true, true, false).unwrap();
+        assert_eq!(
+            normalize(Some(&base), "https://example.com/dir\\sub?x=1", true, true)
+                .unwrap()
+                .as_str(),
+            "https://example.com/dir/sub?x=1"
+        );
+        assert_eq!(
+            normalize(Some(&base), "https://example.com/p.html?q=a\\b", true, true)
+                .unwrap()
+                .as_str(),
+            "https://example.com/p.html?q=a%5Cb"
+        );
+    }
+
+    #[test]
+    fn test_a_special_scheme_without_slashes_is_relative_to_the_base() {
+        let base = parse_seed("https://example.com/a/b/c.html", true, true, false).unwrap();
+        assert_eq!(
+            normalize(Some(&base), "https:/about", true, true)
+                .unwrap()
+                .as_str(),
+            "https://example.com/about"
+        );
+        assert_eq!(
+            normalize(Some(&base), "https:a/b", true, true)
+                .unwrap()
+                .as_str(),
+            "https://example.com/a/b/a/b"
+        );
+        assert_eq!(
+            normalize(Some(&base), "https:?q=1", true, true)
+                .unwrap()
+                .as_str(),
+            "https://example.com/a/b/c.html?q=1"
+        );
+        assert_eq!(
+            normalize(Some(&base), "http://other.com/x", true, true)
+                .unwrap()
+                .as_str(),
+            "http://other.com/x"
+        );
+        assert_eq!(
+            normalize(Some(&base), "https://other.com/x", true, true)
+                .unwrap()
+                .as_str(),
+            "https://other.com/x"
+        );
+    }
+
+    #[test]
+    fn test_canonical_form() {
+        let u = parse_seed("HTTPS://Example.COM/Path", true, true, false).unwrap();
+        assert_eq!(
+            (u.scheme(), u.host_str(), u.path()),
+            ("https", Some("example.com"), "/Path")
+        );
+        let u = parse_seed("https://example.com/page#section", true, true, false).unwrap();
+        assert!(u.fragment().is_none());
+        let u = parse_seed("https://example.com:443/foo", true, true, false).unwrap();
+        assert_eq!(u.port(), None);
+        let u = parse_seed("https://example.com//a//b/./c/../", true, true, false).unwrap();
+        assert_eq!(u.path(), "/a/b/");
+        assert_eq!(
+            parse_seed("https://example.com/docs/", true, true, false)
+                .unwrap()
+                .path(),
+            "/docs/"
+        );
+        assert_eq!(
+            parse_seed("https://example.com/docs", true, true, false)
+                .unwrap()
+                .path(),
+            "/docs"
+        );
+        assert_eq!(
+            parse_seed("https://example.com/p?", true, true, false)
+                .unwrap()
+                .query(),
+            None
+        );
+        assert_eq!(
+            parse_seed("https://example.com/p?a=1", true, true, false)
+                .unwrap()
+                .query(),
+            Some("a=1")
+        );
+    }
+
+    #[test]
+    fn test_query_parameters_are_sorted_when_enabled() {
+        let sorted_u = parse_seed("https://example.com/p?b=2&a=1", true, true, false).unwrap();
+        assert_eq!(sorted_u.query(), Some("a=1&b=2"));
+        let unsorted = parse_seed("https://example.com/p?b=2&a=1", false, true, false).unwrap();
+        assert_eq!(unsorted.query(), Some("b=2&a=1"));
+        let u = parse_seed("https://example.com/p?b=2&a=1&b=1", true, true, false).unwrap();
+        assert_eq!(u.query(), Some("a=1&b=2&b=1"));
+        let u = parse_seed("https://example.com/p?b&a=1", true, true, false).unwrap();
+        assert_eq!(u.query(), Some("a=1&b"));
+    }
+
+    #[test]
+    fn test_query_is_percent_encoded_but_keeps_sub_delimiters() {
+        let u = parse_seed("https://example.com/p?q=a b&r=x/y?z", true, true, false).unwrap();
+        assert_eq!(u.query(), Some("q=a%20b&r=x/y?z"));
+    }
+
+    #[test]
+    fn test_normalize_relative_reference() {
+        let base = parse_seed("https://example.com/docs/", true, true, false).unwrap();
+        assert_eq!(
+            normalize(Some(&base), "page.html", true, true)
+                .unwrap()
+                .as_str(),
+            "https://example.com/docs/page.html"
+        );
+        assert_eq!(
+            normalize(Some(&base), "../x", true, true)
+                .unwrap()
+                .as_str(),
+            "https://example.com/x"
+        );
+        assert_eq!(
+            normalize(Some(&base), "/root", true, true)
+                .unwrap()
+                .as_str(),
+            "https://example.com/root"
+        );
+        assert_eq!(
+            normalize(Some(&base), "//other.com/p", true, true)
+                .unwrap()
+                .as_str(),
+            "https://other.com/p"
+        );
+        assert_eq!(
+            normalize(Some(&base), "?q=2", true, true)
+                .unwrap()
+                .as_str(),
+            "https://example.com/docs/?q=2"
+        );
+    }
+
+    #[test]
+    fn test_normalize_absolute_reference() {
+        let base = parse_seed("https://example.com", true, true, false).unwrap();
+        let u = normalize(Some(&base), "HTTPS://EXAMPLE.COM/Path", true, true).unwrap();
+        assert_eq!(
+            (u.scheme(), u.host_str(), u.path()),
+            ("https", Some("example.com"), "/Path")
+        );
+        let u = normalize(
+            Some(&base),
+            "https://other.com/page#section",
+            true,
+            true,
+        )
+        .unwrap();
+        assert!(u.fragment().is_none());
+    }
+
+    #[test]
+    fn test_normalize_without_base_rejects_relative() {
+        assert!(normalize(None, "/page", true, true).is_err());
+    }
+
+    #[test]
+    fn test_normalize_rejects_uncrawlable_references() {
+        let base = parse_seed("https://example.com", true, true, false).unwrap();
+        for reference in [
+            "   ",
+            "#top",
+            "javascript:void(0)",
+            "java\tscript:alert(1)",
+            "ftp://example.com/x",
+            "ws://example.com/x",
+            "file:///etc/passwd",
+        ] {
+            assert!(
+                normalize(Some(&base), reference, true, true).is_err(),
+                "{reference:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_safe_raw_query_preserves_escapes_and_encodes_stray_bytes() {
+        assert_eq!(safe_raw_query("q=%2f%2F"), "q=%2f%2F");
+        assert_eq!(safe_raw_query("a%zz"), "a%25zz");
+        assert_eq!(safe_raw_query("100%"), "100%25");
+        assert_eq!(safe_raw_query("q=hello world"), "q=hello%20world");
+        assert_eq!(safe_raw_query(""), "");
+    }
+
+    #[test]
+    fn test_same_site() {
+        let seed = parse_seed("https://example.com", true, true, false).unwrap();
+        let same = parse_seed("https://example.com/foo", true, true, false).unwrap();
+        let sub = parse_seed("https://sub.example.com", true, true, false).unwrap();
+        let other = parse_seed("https://other.com", true, true, false).unwrap();
+        assert!(same_site(&seed, &same, &Subdomains::None));
+        assert!(same_site(&seed, &same, &Subdomains::All));
+        assert!(same_site(&seed, &sub, &Subdomains::All));
+        assert!(!same_site(&seed, &sub, &Subdomains::None));
+        assert!(!same_site(&seed, &other, &Subdomains::None));
+        assert!(!same_site(&seed, &other, &Subdomains::All));
+    }
+
+    #[test]
+    fn test_same_registrable_domain_is_exact_host_match() {
+        let seed = parse_seed("https://example.com", true, true, false).unwrap();
+        let same = parse_seed("https://example.com/x", true, true, false).unwrap();
+        let sub = parse_seed("https://cdn.example.com/x", true, true, false).unwrap();
+        assert!(same_registrable_domain(&seed, &same));
+        assert!(!same_registrable_domain(&seed, &sub));
+    }
+
+    #[test]
+    fn test_in_scope_applies_prefix_and_excludes() {
+        let seed = parse_seed("https://example.com", true, true, false).unwrap();
+        let cfg = ScopeConfig {
+            subdomains: Subdomains::All,
+            scope_prefix: "/docs".to_owned(),
+            exclude_paths: vec!["/private".to_owned()],
+        };
+        assert!(in_scope(
+            &seed,
+            &Url::parse("https://example.com/docs/a").unwrap(),
+            &cfg
+        ));
+        assert!(!in_scope(
+            &seed,
+            &Url::parse("https://example.com/blog").unwrap(),
+            &cfg
+        ));
+        assert!(!in_scope(
+            &seed,
+            &Url::parse("https://example.com/docs/private/x").unwrap(),
+            &cfg
+        ));
+        assert!(!in_scope(
+            &seed,
+            &Url::parse("https://other.com/docs/a").unwrap(),
+            &cfg
+        ));
+        let empty_exclude = ScopeConfig {
+            subdomains: Subdomains::None,
+            scope_prefix: String::new(),
+            exclude_paths: vec![String::new()],
+        };
+        assert!(in_scope(
+            &seed,
+            &Url::parse("https://example.com/docs/a").unwrap(),
+            &empty_exclude
+        ));
+    }
+
+    #[test]
+    fn test_traversal_direction() {
+        let at = |path: &str| Url::parse(&format!("https://example.com{path}")).unwrap();
+        assert_eq!(
+            traversal_direction(&at("/a/b/"), &at("/a/b/c")),
+            TraversalDirection::Down
+        );
+        assert_eq!(
+            traversal_direction(&at("/a/b/"), &at("/a/b/c/d")),
+            TraversalDirection::Down
+        );
+        assert_eq!(
+            traversal_direction(&at("/a/b/"), &at("/a/b")),
+            TraversalDirection::Same
+        );
+        assert_eq!(
+            traversal_direction(&at("/a/b"), &at("/a/b")),
+            TraversalDirection::Same
+        );
+        assert_eq!(
+            traversal_direction(&at("/a/b/"), &at("/a")),
+            TraversalDirection::Up
+        );
+        assert_eq!(
+            traversal_direction(&at("/a/b/"), &at("/x")),
+            TraversalDirection::Up
+        );
+        assert_eq!(
+            traversal_direction(&at("/"), &at("/x")),
+            TraversalDirection::Down
+        );
+        assert_eq!(
+            traversal_direction(&at("/"), &at("/")),
+            TraversalDirection::Same
+        );
+    }
+
+    #[test]
+    fn test_likely_page() {
+        let cases = [
+            ("https://example.com/page", true),
+            ("https://example.com/page.HTML", true),
+            ("https://example.com/doc.pdf", false),
+            ("https://example.com/doc.PDF", false),
+        ];
+        for (url, expected) in cases {
+            assert_eq!(likely_page(&Url::parse(url).unwrap()), expected, "{url}");
+        }
+    }
+
+    #[test]
+    fn test_binary_exts_contains_the_download_extensions() {
+        let exts = binary_exts();
+        for ext in [".pdf", ".zip", ".css", ".js", ".png", ".woff2"] {
+            assert!(exts.contains(ext), "{ext}");
+        }
+        assert!(!exts.contains(".html"));
+    }
+
+    #[test]
+    fn test_original_image_width_parameter_rules() {
+        let u = Url::parse(
+            "https://images.example.net/photo.jpg?max_width=2400&width=1200&width=2400",
+        )
+        .unwrap();
+        assert_eq!(
+            original_image(&u).unwrap().as_str(),
+            "https://images.example.net/photo.jpg?max_width=2400"
+        );
+        let u = Url::parse("https://shop.example/cdn/photo.jpg?amp;width=500&v=7").unwrap();
+        assert_eq!(
+            original_image(&u).unwrap().as_str(),
+            "https://shop.example/cdn/photo.jpg?amp&v=7"
+        );
+        assert!(
+            original_image(&Url::parse("https://images.example.net/photo.jpg?width").unwrap())
+                .is_none()
+        );
+        assert!(original_image(
+            &Url::parse("https://images.example.net/photo.jpg?width&a=1").unwrap()
+        )
+        .is_none());
+        let u =
+            Url::parse("https://images.example.net/photo.jpg?a=1&width&width=2&b=3").unwrap();
+        assert_eq!(
+            original_image(&u).unwrap().as_str(),
+            "https://images.example.net/photo.jpg?a=1&width&b=3"
+        );
+    }
+
+    #[test]
+    fn test_key() {
+        let a = Url::parse("https://example.com/page").unwrap();
+        let b = Url::parse("https://example.com/page/").unwrap();
+        assert_eq!(key(&a), key(&b));
+        assert_eq!(key(&a), "https://example.com/page");
+        assert_eq!(key(&Url::parse("https://example.com/").unwrap()), "https://example.com/");
+        let a = Url::parse("https://example.com/page/?q=1").unwrap();
+        let b = Url::parse("https://example.com/page?q=1").unwrap();
+        assert_eq!(key(&a), key(&b));
+        assert!(key(&a).contains("page?q=1"));
+        assert!(!key(&a).contains("/?"));
+        assert_eq!(
+            key(&Url::parse("https://example.com/?q=1").unwrap()),
+            "https://example.com/?q=1"
+        );
+        assert_eq!(
+            key(&Url::parse("https://example.com/a").unwrap()),
+            "https://example.com/a"
+        );
+    }
+
+    #[test]
+    fn test_local_path_pages() {
+        assert_eq!(
+            local_path(
+                "example.com",
+                &parse_seed("https://example.com/", true, true, false).unwrap(),
+                Kind::Page,
+                "_grab"
+            ),
+            "index.html"
+        );
+        assert_eq!(
+            local_path(
+                "example.com",
+                &Url::parse("https://example.com/about").unwrap(),
+                Kind::Page,
+                "_grab"
+            ),
+            "about/index.html"
+        );
+        assert_eq!(
+            local_path(
+                "example.com",
+                &Url::parse("https://example.com/docs/index.html").unwrap(),
+                Kind::Page,
+                "_grab"
+            ),
+            "docs/index.html"
+        );
+        assert_eq!(
+            local_path(
+                "example.com",
+                &Url::parse("https://example.com/docs/index.htm").unwrap(),
+                Kind::Page,
+                "_grab"
+            ),
+            "docs/index.html"
+        );
+        assert_eq!(
+            local_path(
+                "example.com",
+                &Url::parse("https://example.com/index.html").unwrap(),
+                Kind::Page,
+                "_grab"
+            ),
+            "index.html"
+        );
+        assert_eq!(
+            local_path(
+                "example.com",
+                &Url::parse("https://other.com/about").unwrap(),
+                Kind::Page,
+                "_grab"
+            ),
+            "other.com/about/index.html"
+        );
+        for url in [
+            "https://example.com/a/b/..",
+            "https://example.com/a/.",
+            "https://example.com/a/b/../",
+        ] {
+            assert_eq!(
+                local_path(
+                    "example.com",
+                    &Url::parse(url).unwrap(),
+                    Kind::Page,
+                    "_grab"
+                ),
+                "a/index.html",
+                "{url}"
+            );
+        }
+        let p = local_path(
+            "example.com",
+            &Url::parse("https://example.com/page?q=1").unwrap(),
+            Kind::Page,
+            "_grab",
+        );
+        assert!(p.starts_with("page/index__q-"));
+        assert!(p.ends_with(".html"));
+    }
+
+    #[test]
+    fn test_local_path_assets() {
+        assert_eq!(
+            local_path(
+                "example.com",
+                &Url::parse("https://example.com/css/site.css").unwrap(),
+                Kind::Asset,
+                "_grab"
+            ),
+            "_grab/example.com/css/site.css"
+        );
+        assert_eq!(
+            local_path(
+                "example.com",
+                &Url::parse("https://example.com/").unwrap(),
+                Kind::Asset,
+                "_grab"
+            ),
+            "_grab/example.com/index"
+        );
+        assert_eq!(
+            local_path(
+                "example.com",
+                &Url::parse("https://example.com/img/").unwrap(),
+                Kind::Asset,
+                "_grab"
+            ),
+            "_grab/example.com/img/index"
+        );
+        assert_eq!(
+            local_path(
+                "example.com",
+                &Url::parse("https://cdn.example.com/x.js").unwrap(),
+                Kind::Asset,
+                "_grab"
+            ),
+            "_grab/cdn.example.com/x.js"
+        );
+        let p = local_path(
+            "example.com",
+            &Url::parse("https://example.com/thing?v=1").unwrap(),
+            Kind::Asset,
+            "_grab",
+        );
+        assert!(p.starts_with("_grab/example.com/thing__q-"));
+        assert!(!p.rsplit('/').next().unwrap().split("__q-").next().unwrap().contains('.'));
+    }
+
+    #[test]
+    fn test_local_path_falls_back_to_default_reserved_and_ignores_host_case() {
+        let u = Url::parse("https://example.com/css/site.css").unwrap();
+        assert_eq!(
+            local_path("example.com", &u, Kind::Asset, ""),
+            format!("{DEFAULT_RESERVED}/example.com/css/site.css")
+        );
+        let page = Url::parse("https://example.com/about").unwrap();
+        assert_eq!(
+            local_path("Example.COM", &page, Kind::Page, "_grab"),
+            "about/index.html"
+        );
+    }
+
+    #[test]
+    fn test_truncate_name_keeps_the_result_within_name_max_for_long_extensions() {
+        let u = Url::parse(&format!("https://ex.com/p/{}.{}", "x".repeat(10), "y".repeat(300)))
+            .unwrap();
+        let full = local_path("ex.com", &u, Kind::Asset, "_grab");
+        let leaf = full.rsplit('/').next().unwrap();
+        assert!(leaf.len() <= 255, "{}", leaf.len());
+        let prefix = format!("{}__t-", "x".repeat(10));
+        assert!(leaf.starts_with(&prefix), "{leaf}");
+        let tag = &leaf[prefix.len()..];
+        assert_eq!(tag.len(), 8, "{leaf}");
+        assert!(
+            tag.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            "{leaf}"
+        );
+        assert!(!leaf.ends_with('y'));
+    }
+
+    #[test]
+    fn test_rel() {
+        assert_eq!(rel("about", "about/team/index.html"), "team/index.html");
+        assert_eq!(rel("docs/api", "index.html"), "../../index.html");
+        assert_eq!(rel("", "index.html"), "index.html");
+        assert_eq!(rel("a/b/c", "index.html"), "../../../index.html");
+        assert_eq!(rel("", "a/b/c"), "a/b/c");
+        assert_eq!(rel("a//b", "a/b/c.html"), "c.html");
+        assert_eq!(rel("/docs/", "/docs/api/index.html"), "api/index.html");
+        assert_eq!(rel("docs", "docs"), ".");
+        assert_eq!(rel("x", "a b/c.html"), "../a%20b/c.html");
+        assert_eq!(rel("a b", "a b/c.html"), "c.html");
+        assert_eq!(rel("x", "a\tb/c d.html"), "../a%09b/c%20d.html");
+        assert_eq!(rel("x", "café.html"), "../caf%C3%A9.html");
+    }
+
+    #[test]
+    fn test_dir() {
+        let cases = [("foo/bar/baz.html", "foo/bar"), ("index.html", "")];
+        for (file, expected) in cases {
+            assert_eq!(dir(file), expected, "{file}");
+        }
+    }
+
+    #[test]
+    fn test_mime_to_ext() {
+        assert_eq!(mime_to_ext("image/png"), Some(".png"));
+        assert_eq!(mime_to_ext("text/html; charset=utf-8"), Some(".html"));
+        assert_eq!(mime_to_ext("  application/json  "), Some(".json"));
+        assert_eq!(mime_to_ext("font/woff2"), Some(".woff2"));
+        assert_eq!(mime_to_ext("application/octet-stream"), None);
+        assert_eq!(mime_to_ext("IMAGE/PNG"), None);
     }
 }
