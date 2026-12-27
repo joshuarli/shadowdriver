@@ -399,7 +399,7 @@ pub mod signal {
             .map_err(|_| ())?;
         let action = SigAction::new(
             SigHandler::Handler(handle_signal),
-            SaFlags::empty(),
+            SaFlags::SA_RESTART,
             SigSet::empty(),
         );
         SIGNAL_FD.store(write_fd, Ordering::Release);

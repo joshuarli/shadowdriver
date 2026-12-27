@@ -1885,6 +1885,63 @@ fn chromium_ctrl_c_records_resumable_terminal_state() {
     server.stop();
 }
 
+/// Chromium runs in its own process group, so a signal that arrives before the
+/// crawl starts reaches only grab, which must close the browser it launched.
+#[test]
+#[ignore = "requires local Chromium"]
+fn chromium_ctrl_c_during_startup_closes_the_browser() {
+    let temp_dir = TempDir::new();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_grab"))
+        .env("HOME", temp_dir.path())
+        .args([
+            "--no-ublock",
+            "--single",
+            "--http-only",
+            "--no-sitemap",
+            "--out",
+            temp_dir.path().join("out").to_str().expect("path is UTF-8"),
+            "http://127.0.0.1:9/",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn crawl");
+    let marker = temp_dir
+        .path()
+        .join(".cache/grab/profile-chromium/profile/browser-pid");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let browser_pid = loop {
+        if let Ok(pid) = fs::read_to_string(&marker)
+            && !pid.trim().is_empty()
+        {
+            break pid.trim().to_owned();
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            panic!("Chromium never started");
+        }
+        thread::sleep(Duration::from_millis(5));
+    };
+    let signal_status = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .expect("send SIGINT");
+    assert!(signal_status.success());
+    let output = wait_for_output(child, Duration::from_secs(60), "interrupted startup");
+    assert_eq!(
+        output.status.code(),
+        Some(130),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let alive = Command::new("kill")
+        .args(["-0", &browser_pid])
+        .stderr(Stdio::null())
+        .status()
+        .expect("probe browser");
+    assert!(!alive.success(), "Chromium {browser_pid} outlived grab");
+}
+
 /// A broken site's incomplete documents exercise the browser-infrastructure
 /// recovery path without taking the healthy site down with the shared pool.
 #[test]

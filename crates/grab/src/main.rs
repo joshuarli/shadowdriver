@@ -759,8 +759,10 @@ async fn async_main() {
         }
     };
     if let Err(error) = coordinator::run(plan, flags, quiet).await {
-        eprintln!("grab: {error}");
-        std::process::exit(1);
+        if let coordinator::RunError::Failed(message) = &error {
+            eprintln!("grab: {message}");
+        }
+        std::process::exit(error.exit_code());
     }
 }
 

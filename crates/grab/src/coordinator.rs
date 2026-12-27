@@ -6,10 +6,9 @@
 
 use std::collections::BTreeMap;
 use std::future::Future;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use shadowdriver::{
@@ -232,7 +231,6 @@ fn bctl_rejection(
 }
 
 type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-type CancelFuture = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 
 #[cfg(test)]
 mod test_support {
@@ -260,13 +258,9 @@ mod test_support {
     }
 
     pub(crate) struct ClonerRequest {
-        pub(crate) site_index: usize,
-        pub(crate) seed: Url,
         pub(crate) cfg: Config,
         pub(crate) runtime_budget: Arc<RuntimeBudget>,
         pub(crate) events: Option<Arc<EventWriter>>,
-        pub(crate) interaction: Option<Arc<InteractionGate>>,
-        pub(crate) attached: bool,
     }
 
     pub(crate) trait FakeCloner: Send {
@@ -304,42 +298,6 @@ mod test_support {
         fn cancel(&self);
     }
 
-    pub(crate) struct CancelToken {
-        cancelled: AtomicBool,
-        notify: runtime::sync::Notify,
-    }
-
-    impl CancelToken {
-        pub(crate) fn new() -> Self {
-            Self {
-                cancelled: AtomicBool::new(false),
-                notify: runtime::sync::Notify::new(),
-            }
-        }
-
-        pub(crate) fn cancel(&self) {
-            self.cancelled.store(true, Ordering::Release);
-            self.notify.notify_waiters();
-        }
-
-        pub(crate) fn is_cancelled(&self) -> bool {
-            self.cancelled.load(Ordering::Acquire)
-        }
-
-        pub(crate) async fn cancelled(&self) {
-            loop {
-                if self.cancelled.load(Ordering::Acquire) {
-                    return;
-                }
-                let listener = self.notify.notified();
-                if self.cancelled.load(Ordering::Acquire) {
-                    return;
-                }
-                listener.await;
-            }
-        }
-    }
-
     pub(crate) struct Hooks {
         pub(crate) create_pool: Arc<
             dyn Fn(
@@ -361,7 +319,6 @@ mod test_support {
                 + Send
                 + Sync,
         >,
-        pub(crate) cancel: Option<Arc<CancelToken>>,
     }
 
     static TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -560,80 +517,47 @@ impl SiteRunner {
     }
 }
 
-#[cfg(not(test))]
 fn has_test_hooks() -> bool {
+    #[cfg(test)]
+    return test_support::hooks().is_some();
+    #[cfg(not(test))]
     false
 }
 
-#[cfg(test)]
-fn has_test_hooks() -> bool {
-    test_support::hooks().is_some()
-}
-
-#[cfg(not(test))]
 async fn make_pool(options: BrowserOptions) -> Result<PoolHandle, String> {
+    #[cfg(test)]
+    if let Some(hooks) = test_support::hooks() {
+        return (hooks.create_pool)(options).await.map(PoolHandle::Test);
+    }
     shadowdriver::Pool::new(options)
         .await
         .map(|pool| PoolHandle::Real(Arc::new(pool)))
         .map_err(|error| error.to_string())
 }
 
-#[cfg(test)]
-async fn make_pool(options: BrowserOptions) -> Result<PoolHandle, String> {
-    if let Some(hooks) = test_support::hooks() {
-        let pool = (hooks.create_pool)(options).await?;
-        Ok(PoolHandle::Test(pool))
-    } else {
-        shadowdriver::Pool::new(options)
-            .await
-            .map(|pool| PoolHandle::Real(Arc::new(pool)))
-            .map_err(|error| error.to_string())
-    }
-}
-
-#[cfg(not(test))]
 fn init_logging(cfg: &Config, quiet: bool) {
+    #[cfg(test)]
+    if let Some(hooks) = test_support::hooks() {
+        (hooks.init_process)(cfg, quiet);
+        return;
+    }
     logging::init_process(cfg, quiet);
 }
 
-#[cfg(test)]
-fn init_logging(cfg: &Config, quiet: bool) {
-    if let Some(hooks) = test_support::hooks() {
-        (hooks.init_process)(cfg, quiet);
-    } else {
-        logging::init_process(cfg, quiet);
-    }
-}
-
-#[cfg(not(test))]
 fn make_log() -> Result<LogHandle, String> {
+    #[cfg(test)]
+    if let Some(hooks) = test_support::hooks() {
+        return (hooks.create_log)().map(LogHandle::Test);
+    }
     logging::LogMultiplexer::new().map(LogHandle::Real)
 }
 
-#[cfg(test)]
-fn make_log() -> Result<LogHandle, String> {
-    if let Some(hooks) = test_support::hooks() {
-        Ok(LogHandle::Test((hooks.create_log)()?))
-    } else {
-        logging::LogMultiplexer::new().map(LogHandle::Real)
-    }
-}
-
-#[cfg(not(test))]
 fn make_telemetry(pool: &PoolHandle, destinations: Vec<TelemetryDestination>) -> TelemetryHandle {
     match pool {
         PoolHandle::Real(pool) => {
             TelemetryHandle::Real(ChromiumTelemetry::start(Arc::clone(pool), destinations))
         }
-    }
-}
-
-#[cfg(test)]
-fn make_telemetry(pool: &PoolHandle, destinations: Vec<TelemetryDestination>) -> TelemetryHandle {
-    match pool {
-        PoolHandle::Real(pool) => {
-            TelemetryHandle::Real(ChromiumTelemetry::start(Arc::clone(pool), destinations))
-        }
+        #[cfg(test)]
         PoolHandle::Test(pool) => {
             let hooks = test_support::hooks().expect("coordinator test hooks");
             TelemetryHandle::Test((hooks.create_telemetry)(Arc::clone(pool), destinations))
@@ -641,138 +565,215 @@ fn make_telemetry(pool: &PoolHandle, destinations: Vec<TelemetryDestination>) ->
     }
 }
 
-#[cfg(not(test))]
-fn install_shutdown(
-    callback: Arc<dyn Fn(i32) + Send + Sync>,
-) -> Result<ShutdownGuard, ()> {
-    runtime::signal::install_shutdown_with(move |signum| callback(signum))
-        .map(ShutdownGuard::Real)
-}
-
-#[cfg(test)]
-fn install_shutdown(
-    callback: Arc<dyn Fn(i32) + Send + Sync>,
-) -> Result<ShutdownGuard, ()> {
+fn install_shutdown(interruption: &Arc<Interruption>) -> Result<ShutdownGuard, ()> {
+    let interruption = Arc::clone(interruption);
+    let callback = move |signum| interruption.signal(signum);
+    #[cfg(test)]
     if let Some(hooks) = test_support::hooks() {
-        (hooks.install_shutdown)(callback).map(ShutdownGuard::Test)
-    } else {
-        runtime::signal::install_shutdown_with(move |signum| callback(signum))
-            .map(ShutdownGuard::Real)
+        return (hooks.install_shutdown)(Arc::new(callback)).map(ShutdownGuard::Test);
     }
+    runtime::signal::install_shutdown_with(callback).map(ShutdownGuard::Real)
 }
 
-#[cfg(not(test))]
-fn cancel_waiter() -> CancelFuture {
-    Box::pin(std::future::pending())
+#[derive(Default)]
+struct InterruptionState {
+    signum: Option<i32>,
+    crawling: Option<PoolHandle>,
 }
 
-#[cfg(test)]
-fn cancel_waiter() -> CancelFuture {
-    match test_support::hooks().and_then(|hooks| hooks.cancel.clone()) {
-        Some(token) => Box::pin(async move { token.cancelled().await }),
-        None => Box::pin(std::future::pending()),
-    }
-}
-
-async fn race_cancel<T, F: Future<Output = T>>(future: F) -> Result<T, ()> {
-    futures_lite::future::race(async { Some(future.await) }, async {
-        cancel_waiter().await;
-        None
-    })
-    .await
-    .ok_or(())
-}
-
-#[allow(clippy::too_many_arguments)]
-#[cfg(not(test))]
-fn create_site_runner(
-    pool: &PoolHandle,
-    seed: Url,
-    cfg: Config,
+/// The first shutdown signal, and what it must stop.
+///
+/// During startup a signal abandons the current step so the caller can close
+/// what it already owns. Once sites are crawling, it cancels them through the
+/// runtime budget and closes Chromium to break live navigations.
+struct Interruption {
+    state: Mutex<InterruptionState>,
+    received: runtime::sync::Notify,
     runtime_budget: Arc<RuntimeBudget>,
-    browser_admission: Arc<BrowserAdmission>,
-    site_index: usize,
-    auth_cookie_source: Option<Arc<BrowserCookieSource>>,
-    events: Option<Arc<EventWriter>>,
-    gate: Option<Arc<InteractionGate>>,
-    attached: bool,
-) -> SiteRunner {
-    match pool {
-        PoolHandle::Real(real_pool) => SiteRunner::Real(Cloner::with_context(
-            seed,
-            cfg,
-            Arc::clone(real_pool),
+}
+
+impl Interruption {
+    fn new(runtime_budget: Arc<RuntimeBudget>) -> Self {
+        Self {
+            state: Mutex::new(InterruptionState::default()),
+            received: runtime::sync::Notify::new(),
             runtime_budget,
-            browser_admission,
-            site_index,
-            auth_cookie_source,
-            events,
-            gate,
-            attached,
-        )),
+        }
+    }
+
+    fn signal(&self, signum: i32) {
+        let crawling = {
+            let mut state = self.state.lock().unwrap();
+            state.signum.get_or_insert(signum);
+            state.crawling.clone()
+        };
+        self.runtime_budget.interrupt();
+        self.received.notify_waiters();
+        if let Some(pool) = crawling {
+            pool.force_terminate();
+        }
+    }
+
+    fn signum(&self) -> Option<i32> {
+        self.state.lock().unwrap().signum
+    }
+
+    fn crawl_started(&self, pool: &PoolHandle) {
+        let signum = {
+            let mut state = self.state.lock().unwrap();
+            state.crawling = Some(pool.clone());
+            state.signum
+        };
+        if signum.is_some() {
+            pool.force_terminate();
+        }
+    }
+
+    /// Runs one startup step, or returns `None` once a signal has arrived.
+    async fn unless_interrupted<T>(&self, step: impl Future<Output = T>) -> Option<T> {
+        futures_lite::future::race(
+            async {
+                loop {
+                    let received = self.received.notified();
+                    if self.signum().is_some() {
+                        return None;
+                    }
+                    received.await;
+                }
+            },
+            async { Some(step.await) },
+        )
+        .await
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-#[cfg(test)]
-fn create_site_runner(
-    pool: &PoolHandle,
-    seed: Url,
-    cfg: Config,
-    runtime_budget: Arc<RuntimeBudget>,
-    browser_admission: Arc<BrowserAdmission>,
-    site_index: usize,
-    auth_cookie_source: Option<Arc<BrowserCookieSource>>,
-    events: Option<Arc<EventWriter>>,
-    gate: Option<Arc<InteractionGate>>,
-    attached: bool,
-) -> SiteRunner {
-    match pool {
-        PoolHandle::Real(real_pool) => SiteRunner::Real(Cloner::with_context(
-            seed,
-            cfg,
-            Arc::clone(real_pool),
-            runtime_budget,
-            browser_admission,
-            site_index,
-            auth_cookie_source,
-            events,
-            gate,
-            attached,
-        )),
-        PoolHandle::Test(fake_pool) => {
-            let request = test_support::ClonerRequest {
-                site_index,
-                seed,
-                cfg,
-                runtime_budget,
-                events,
-                interaction: gate,
-                attached,
-            };
-            SiteRunner::Test(fake_pool.make_cloner(request))
+#[derive(Debug)]
+pub enum RunError {
+    /// A shutdown signal ended the run after its cleanup finished.
+    Interrupted(i32),
+    Failed(String),
+}
+
+impl RunError {
+    pub const fn exit_code(&self) -> i32 {
+        match self {
+            Self::Interrupted(signum) => 128 + *signum,
+            Self::Failed(_) => 1,
         }
     }
 }
 
+impl From<String> for RunError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+impl From<&str> for RunError {
+    fn from(message: &str) -> Self {
+        Self::Failed(message.to_owned())
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn create_site_runner(
+    pool: &PoolHandle,
+    seed: Url,
+    cfg: Config,
+    runtime_budget: Arc<RuntimeBudget>,
+    browser_admission: Arc<BrowserAdmission>,
+    site_index: usize,
+    auth_cookie_source: Option<Arc<BrowserCookieSource>>,
+    events: Option<Arc<EventWriter>>,
+    gate: Option<Arc<InteractionGate>>,
+    attached: bool,
+) -> SiteRunner {
+    match pool {
+        PoolHandle::Real(real_pool) => SiteRunner::Real(Cloner::with_context(
+            seed,
+            cfg,
+            Arc::clone(real_pool),
+            runtime_budget,
+            browser_admission,
+            site_index,
+            auth_cookie_source,
+            events,
+            gate,
+            attached,
+        )),
+        #[cfg(test)]
+        PoolHandle::Test(fake_pool) => SiteRunner::Test(fake_pool.make_cloner(
+            test_support::ClonerRequest {
+                cfg,
+                runtime_budget,
+                events,
+            },
+        )),
+    }
+}
+
+/// Reads on its own thread, because a blocked read cannot be interrupted.
+async fn read_login_confirmation() -> bool {
+    let (sender, receiver) = runtime::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let read = std::io::stdin().lock().read_line(&mut line);
+        let _ = sender.send(read.is_ok_and(|bytes| bytes > 0));
+    });
+    receiver.await.unwrap_or(false)
+}
+
+/// Prepares the browser and opens each site's log. `log_mux` belongs to the
+/// caller, so it can be closed when this step fails or is abandoned.
+async fn prepare_sites(
+    pool: &PoolHandle,
+    plan: &BatchPlan,
+    interactive: bool,
+    log_mux: &mut Option<LogHandle>,
+) -> Result<(), String> {
+    if let Some(path) = plan.sites[0].cfg.cookies.as_deref() {
+        pool.set_cookies_file(path).await.map_err(|error| {
+            format!("failed to install cookies from {}: {error}", path.display())
+        })?;
+    }
+    if interactive {
+        for site in &plan.sites {
+            pool.open_interactive_tab(site.seed.as_str())
+                .await
+                .map_err(|error| {
+                    format!(
+                        "failed to open interactive tab for {}: {error}",
+                        site.display_label
+                    )
+                })?;
+            eprintln!(
+                "[{}] Log in or complete any browser challenge, then press Enter here to start crawling.",
+                site.display_label
+            );
+            if !read_login_confirmation().await {
+                return Err("interactive authentication cancelled (stdin closed)".to_owned());
+            }
+        }
+    }
+    let mux = log_mux.insert(make_log()?);
+    for site in &plan.sites {
+        mux.register_site(site.out_root.join("_grab").join("grab.log"))
+            .await?;
+    }
+    Ok(())
+}
+
 async fn unwind_startup(
     control: Option<Arc<ControlReader>>,
-    mut control_join: Option<shadowdriver::rt::JoinHandle<()>>,
-    telemetry: Option<TelemetryHandle>,
+    control_join: Option<shadowdriver::rt::JoinHandle<()>>,
     pool: &PoolHandle,
     log_mux: Option<LogHandle>,
 ) {
     if let Some(reader) = &control {
         reader.stop();
     }
-    if let Some(join) = control_join.take() {
+    if let Some(join) = control_join {
         let _ = join.await;
-    }
-    drop(control);
-    if let Some(telemetry) = telemetry
-        && let Err(error) = telemetry.shutdown().await
-    {
-        tracing::error!("coordinator startup cleanup failed owner=telemetry: {error}");
     }
     if let Err(error) = pool.terminate().await {
         tracing::error!("coordinator startup cleanup failed owner=browser pool: {error}");
@@ -784,7 +785,7 @@ async fn unwind_startup(
     }
 }
 
-pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<(), String> {
+pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<(), RunError> {
     let environment_binary = std::env::var_os("SHADOWDRIVER_CHROMIUM_BINARY")
         .is_some_and(|value| !value.is_empty());
     let renderer_limit = std::env::var_os("SHADOWDRIVER_RENDERER_PROCESS_LIMIT")
@@ -795,7 +796,7 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
         environment_binary,
         renderer_limit,
     ) {
-        return Err(error);
+        return Err(error.into());
     }
     let use_bctl = flags.control_url.is_none()
         && flags.binary.is_none()
@@ -842,7 +843,7 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
     }
     if let Err(error) = plan.preflight() {
         finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, &error);
-        return Err(error);
+        return Err(error.into());
     }
     init_logging(common_cfg, quiet);
 
@@ -960,18 +961,21 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
             startup_environment: chromium_startup,
         },
     };
+    let runtime_budget = Arc::new(RuntimeBudget::new());
+    let interruption = Arc::new(Interruption::new(Arc::clone(&runtime_budget)));
+    let Ok(mut shutdown_guard) = install_shutdown(&interruption) else {
+        let message = "failed to install shutdown signal handlers";
+        finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, message);
+        return Err(message.into());
+    };
     let pool = match make_pool(browser_opts).await {
         Ok(pool) => pool,
         Err(error) => {
             let message = format!("failed to start browser: {error}");
             finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, &message);
-            return Err(message);
+            return Err(message.into());
         }
     };
-
-    let runtime_budget = Arc::new(RuntimeBudget::new());
-    let interrupted = Arc::new(AtomicBool::new(false));
-    let received_signum = Arc::new(Mutex::new(None::<i32>));
 
     let auth_cookie_source = if flags.interactive || common_cfg.cookies.is_some() {
         match &pool {
@@ -1012,7 +1016,7 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
                 );
                 finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, &message);
                 let _ = pool.terminate().await;
-                return Err(message);
+                return Err(message.into());
             }
         };
         reader.start();
@@ -1025,134 +1029,30 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
         control = Some(reader);
     }
 
-    if let Some(path) = common_cfg.cookies.as_deref() {
-        match race_cancel(pool.set_cookies_file(path)).await {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                let message = format!("failed to install cookies from {}: {error}", path.display());
-                finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, &message);
-                unwind_startup(
-                    control.take(),
-                    control_join.take(),
-                    None,
-                    &pool,
-                    None,
-                )
-                .await;
-                return Err(message);
-            }
-            Err(()) => {
-                finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, "cancelled");
-                unwind_startup(
-                    control.take(),
-                    control_join.take(),
-                    None,
-                    &pool,
-                    None,
-                )
-                .await;
-                return Err("cancelled".to_owned());
-            }
-        }
-    }
-
-    if flags.interactive {
-        for site in &plan.sites {
-            match race_cancel(pool.open_interactive_tab(site.seed.as_str())).await {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => {
-                    let message = format!(
-                        "failed to open interactive tab for {}: {error}",
-                        site.display_label
-                    );
-                    finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, &message);
-                    unwind_startup(
-                        control.take(),
-                        control_join.take(),
-                        None,
-                        &pool,
-                        None,
-                    )
-                    .await;
-                    return Err(message);
-                }
-                Err(()) => {
-                    finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, "cancelled");
-                    unwind_startup(
-                        control.take(),
-                        control_join.take(),
-                        None,
-                        &pool,
-                        None,
-                    )
-                    .await;
-                    return Err("cancelled".to_owned());
-                }
-            }
-            eprintln!(
-                "[{}] Log in or complete any browser challenge, then press Enter here to start crawling.",
-                site.display_label
-            );
-            let _ = std::io::stderr().flush();
-            let mut line = String::new();
-            if std::io::stdin().lock().read_line(&mut line).is_err() || line.is_empty() {
-                let message = "interactive authentication cancelled (stdin closed)";
-                finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, message);
-                unwind_startup(
-                    control.take(),
-                    control_join.take(),
-                    None,
-                    &pool,
-                    None,
-                )
-                .await;
-                return Err(message.to_string());
-            }
-        }
-    }
-
-    // No site dispatch exists before browser/cookie startup succeeds, so the
-    // multiplexer cannot leak a background writer on an early startup error.
-    let mux = match make_log() {
-        Ok(mux) => mux,
-        Err(error) => {
-            let message = format!("{error}");
-            finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, &message);
-            unwind_startup(control.take(), control_join.take(), None, &pool, None).await;
-            return Err(error);
-        }
+    let mut log_mux = None;
+    let startup_error = match interruption
+        .unless_interrupted(prepare_sites(&pool, &plan, flags.interactive, &mut log_mux))
+        .await
+    {
+        Some(Ok(())) => None,
+        Some(Err(message)) => Some(RunError::Failed(message)),
+        None => interruption.signum().map(RunError::Interrupted),
     };
-    for site in &plan.sites {
-        let log_path = site.out_root.join("_grab").join("grab.log");
-        match race_cancel(mux.register_site(log_path)).await {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                let message = format!("{error}");
-                finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, &message);
-                unwind_startup(
-                    control.take(),
-                    control_join.take(),
-                    None,
-                    &pool,
-                    Some(mux),
-                )
-                .await;
-                return Err(error);
+    if let Some(error) = startup_error {
+        match &error {
+            RunError::Failed(message) => {
+                finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, message);
             }
-            Err(()) => {
-                finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, "cancelled");
-                unwind_startup(
-                    control.take(),
-                    control_join.take(),
-                    None,
-                    &pool,
-                    Some(mux),
-                )
-                .await;
-                return Err("cancelled".to_owned());
+            RunError::Interrupted(signum) => {
+                let detail = format!("signal {signum}");
+                finish_events(&mut events, &mut events_finished, OUTCOME_INTERRUPTED, &detail);
+                eprintln!("Batch interrupted before crawling started");
             }
         }
+        unwind_startup(control, control_join, &pool, log_mux).await;
+        return Err(error);
     }
+    let log_mux = log_mux.expect("prepare_sites opens the log multiplexer");
 
     // Chromium telemetry belongs to the shared browser process. It is the
     // only component that samples or writes Chromium resource evidence.
@@ -1168,41 +1068,7 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
             .collect(),
     );
 
-    // The handler is process-global; install it once before site tasks start
-    // so a process-global registration conflict is an actionable startup
-    // error instead of a silently ignored detached-task failure.
-    let interrupt_pool = pool.clone();
-    let interrupt_budget = Arc::clone(&runtime_budget);
-    let interrupted_by_signal = Arc::clone(&interrupted);
-    let signal_signum = Arc::clone(&received_signum);
-    let callback: Arc<dyn Fn(i32) + Send + Sync> = Arc::new(move |signum| {
-        {
-            let mut received = signal_signum.lock().unwrap();
-            if received.is_none() {
-                *received = Some(signum);
-            }
-        }
-        interrupted_by_signal.store(true, Ordering::Release);
-        interrupt_budget.interrupt();
-        interrupt_pool.force_terminate();
-    });
-    let mut shutdown_guard = match install_shutdown(callback) {
-        Ok(shutdown) => shutdown,
-        Err(()) => {
-            let message = "failed to install shutdown signal handlers";
-            finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, message);
-            unwind_startup(
-                control.take(),
-                control_join.take(),
-                Some(telemetry),
-                &pool,
-                Some(mux),
-            )
-            .await;
-            return Err(message.into());
-        }
-    };
-    let log_mux = mux;
+    interruption.crawl_started(&pool);
 
     struct SiteCompletion {
         input_index: usize,
@@ -1300,32 +1166,19 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
     let mut results = Vec::with_capacity(plan.sites.len());
     let mut task_failures = Vec::new();
     let mut remaining = plan.sites.len();
-    let mut cancelled_run = false;
     while remaining > 0 {
-        match race_cancel(completion_rx.recv()).await {
-            Ok(Ok(completion)) => {
-                remaining -= 1;
-                match completion.result {
-                    Ok(result) => results.push((completion.input_index, completion.label, result)),
-                    Err(error) => task_failures.push(format!("{}: {error}", completion.label)),
-                }
-            }
-            Ok(Err(_)) => break,
-            Err(()) => {
-                cancelled_run = true;
-                break;
-            }
+        let Ok(completion) = completion_rx.recv().await else {
+            break;
+        };
+        remaining -= 1;
+        match completion.result {
+            Ok(result) => results.push((completion.input_index, completion.label, result)),
+            Err(error) => task_failures.push(format!("{}: {error}", completion.label)),
         }
     }
-    if cancelled_run {
-        finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, "cancelled");
-        site_tasks.cancel_all();
-        site_tasks.aclose().await;
-    } else {
-        while let Some(joined) = site_tasks.join_next().await {
-            if let Err(error) = joined {
-                task_failures.push(format!("site task: {error}"));
-            }
+    while let Some(joined) = site_tasks.join_next().await {
+        if let Err(error) = joined {
+            task_failures.push(format!("site task: {error}"));
         }
     }
     shutdown_guard.cancel();
@@ -1370,14 +1223,10 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
         tracing::error!("coordinator cleanup failed owner=log multiplexer: {error}");
         task_failures.push(format!("log multiplexer: {error}"));
     }
-    if cancelled_run {
-        return Err("cancelled".to_owned());
-    }
 
     results.sort_by_key(|(index, _, _)| *index);
     let aggregate = print_results(&results);
-    if interrupted.load(Ordering::Acquire) {
-        let signum = received_signum.lock().unwrap().unwrap_or(2);
+    if let Some(signum) = interruption.signum() {
         finish_events(
             &mut events,
             &mut events_finished,
@@ -1417,7 +1266,7 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
                 results.len(),
                 task_failures.len(),
             );
-            return Err(error);
+            return Err(error.into());
         }
     };
     eprintln!(
@@ -1433,23 +1282,20 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
         aggregate.integrity_clean,
         aggregate.integrity_incomplete
     );
-    if interrupted.load(Ordering::Acquire) {
-        let signum = received_signum
-            .lock()
-            .unwrap()
-            .unwrap_or(runtime::signal::SIGINT);
+    if let Some(signum) = interruption.signum() {
         if signum == runtime::signal::SIGTERM {
             eprintln!("Batch terminated by SIGTERM after durable shutdown");
-            std::process::exit(143);
+        } else {
+            eprintln!("Batch interrupted by Ctrl-C after durable shutdown");
         }
-        eprintln!("Batch interrupted by Ctrl-C after durable shutdown");
-        std::process::exit(130);
+        return Err(RunError::Interrupted(signum));
     }
     if !task_failures.is_empty() {
         Err(format!(
             "site task failures:\n  {}",
             task_failures.join("\n  ")
-        ))
+        )
+        .into())
     } else {
         Ok(())
     }
@@ -1564,7 +1410,7 @@ mod tests {
     use super::*;
     use crate::finalize::FinalizationSummary;
     use crate::urlx;
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
     fn cfg() -> Config {
@@ -2106,7 +1952,6 @@ mod tests {
             install_shutdown: Arc::new(|_| {
                 Ok(Arc::new(EmptyShutdown) as Arc<dyn test_support::FakeShutdown>)
             }),
-            cancel: None,
         };
         let _scope = test_support::install(hooks);
         let flags = BrowserFlags {
@@ -2160,7 +2005,6 @@ mod tests {
             install_shutdown: Arc::new(|_| {
                 Ok(Arc::new(EmptyShutdown) as Arc<dyn test_support::FakeShutdown>)
             }),
-            cancel: None,
         };
         let _scope = test_support::install(hooks);
         let flags = BrowserFlags {
@@ -2214,9 +2058,11 @@ mod tests {
 
         fn make_cloner(
             &self,
-            _request: test_support::ClonerRequest,
+            request: test_support::ClonerRequest,
         ) -> Box<dyn test_support::FakeCloner> {
             Box::new(BlockedCloner {
+                budget: request.runtime_budget,
+                out_dir: request.cfg.out_dir,
                 started: Arc::clone(&self.started),
                 stopped: Arc::clone(&self.stopped),
             })
@@ -2224,6 +2070,8 @@ mod tests {
     }
 
     struct BlockedCloner {
+        budget: Arc<RuntimeBudget>,
+        out_dir: PathBuf,
         started: Arc<Event>,
         stopped: Arc<AtomicBool>,
     }
@@ -2232,10 +2080,13 @@ mod tests {
         fn run<'a>(&'a mut self) -> BoxFuture<'a, Result<RunResult, String>> {
             let started = Arc::clone(&self.started);
             let stopped = Arc::clone(&self.stopped);
+            let budget = Arc::clone(&self.budget);
+            let out_dir = self.out_dir.clone();
             Box::pin(async move {
                 let _flag = DropFlag(stopped);
                 started.set();
-                std::future::pending::<Result<RunResult, String>>().await
+                budget.cancelled().await;
+                Ok(run_result(&out_dir, 0, 0))
             })
         }
     }
@@ -2296,20 +2147,43 @@ mod tests {
         }
     }
 
+    type SignalCallback = Arc<dyn Fn(i32) + Send + Sync>;
+
+    #[derive(Clone, Default)]
+    struct SignalSource(Arc<Mutex<Option<SignalCallback>>>);
+
+    impl SignalSource {
+        fn installer(
+            &self,
+            guard: Arc<dyn test_support::FakeShutdown>,
+        ) -> Arc<
+            dyn Fn(SignalCallback) -> Result<Arc<dyn test_support::FakeShutdown>, ()> + Send + Sync,
+        > {
+            let source = self.clone();
+            Arc::new(move |callback| {
+                *source.0.lock().unwrap() = Some(callback);
+                Ok(Arc::clone(&guard))
+            })
+        }
+
+        fn send(&self, signum: i32) {
+            let callback = self.0.lock().unwrap().clone().expect("handler installed");
+            callback(signum);
+        }
+    }
+
     struct ShutdownState {
         cancelled: AtomicBool,
-        done: AtomicBool,
     }
 
     impl test_support::FakeShutdown for ShutdownState {
         fn cancel(&self) {
             self.cancelled.store(true, Ordering::Release);
-            self.done.store(true, Ordering::Release);
         }
     }
 
     #[test]
-    fn test_external_cancellation_closes_every_owned_resource_once() {
+    fn test_signal_during_a_crawl_closes_every_owned_resource_once() {
         let tmp = TempRoot::new("lifecycle-cancel");
         std::fs::create_dir_all(tmp.path()).unwrap();
         let started = Arc::new(Event::new());
@@ -2322,9 +2196,8 @@ mod tests {
         let telemetry_shutdowns = Arc::new(AtomicUsize::new(0));
         let shutdown_state = Arc::new(ShutdownState {
             cancelled: AtomicBool::new(false),
-            done: AtomicBool::new(false),
         });
-        let cancel_token = Arc::new(test_support::CancelToken::new());
+        let signal = SignalSource::default();
         let pool: Arc<dyn test_support::FakePool> = Arc::new(LifecyclePool {
             terminated: Arc::clone(&terminated),
             started: Arc::clone(&started),
@@ -2353,8 +2226,7 @@ mod tests {
             init_process: Arc::new(|_, _| {}),
             create_log: Arc::new(move || Ok(Arc::clone(&mux_hook))),
             create_telemetry: Arc::new(move |_, _| Arc::clone(&telemetry_hook)),
-            install_shutdown: Arc::new(move |_| Ok(Arc::clone(&shutdown_hook))),
-            cancel: Some(Arc::clone(&cancel_token)),
+            install_shutdown: signal.installer(shutdown_hook),
         };
         let _scope = test_support::install(hooks);
         let mut plan_cfg = cfg();
@@ -2369,15 +2241,15 @@ mod tests {
         let capture = runtime::capture::capture();
         let result = capture.with_events(|| {
             async_io::block_on(async {
-                let token = Arc::clone(&cancel_token);
+                let signal = signal.clone();
                 let driver_started = Arc::clone(&started);
                 let driver_close_entered = Arc::clone(&close_entered);
                 let driver_finish_close = Arc::clone(&finish_close);
                 let driver = async move {
                     driver_started.wait().await;
-                    token.cancel();
+                    signal.send(runtime::signal::SIGINT);
                     driver_close_entered.wait().await;
-                    token.cancel();
+                    signal.send(runtime::signal::SIGINT);
                     driver_finish_close.release();
                 };
                 let (result, ()) = futures_lite::future::zip(
@@ -2388,7 +2260,7 @@ mod tests {
                 result
             })
         });
-        assert!(result.is_err());
+        assert!(matches!(result, Err(RunError::Interrupted(runtime::signal::SIGINT))));
         assert!(stopped.load(Ordering::Acquire));
         assert_eq!(
             *closed.lock().unwrap(),
@@ -2421,7 +2293,7 @@ mod tests {
     }
 
     #[test]
-    fn test_cancellation_during_startup_unwinds_initialized_resources() {
+    fn test_signal_during_startup_unwinds_initialized_resources() {
         for stage in ["cookie installation", "log registration"] {
             let tmp = TempRoot::new("lifecycle-startup");
             std::fs::create_dir_all(tmp.path()).unwrap();
@@ -2432,9 +2304,8 @@ mod tests {
             let telemetry_shutdowns = Arc::new(AtomicUsize::new(0));
             let shutdown_state = Arc::new(ShutdownState {
                 cancelled: AtomicBool::new(false),
-                done: AtomicBool::new(false),
             });
-            let cancel_token = Arc::new(test_support::CancelToken::new());
+            let signal = SignalSource::default();
             let pool: Arc<dyn test_support::FakePool> = Arc::new(LifecyclePool {
                 terminated: Arc::clone(&terminated),
                 started: Arc::new(Event::new()),
@@ -2467,8 +2338,7 @@ mod tests {
                     Ok(Arc::clone(&mux_hook))
                 }),
                 create_telemetry: Arc::new(move |_, _| Arc::clone(&telemetry_hook)),
-                install_shutdown: Arc::new(move |_| Ok(Arc::clone(&shutdown_hook))),
-                cancel: Some(Arc::clone(&cancel_token)),
+                install_shutdown: signal.installer(shutdown_hook),
             };
             let _scope = test_support::install(hooks);
             let mut plan_cfg = cfg();
@@ -2485,11 +2355,11 @@ mod tests {
             let capture = runtime::capture::capture();
             let result = capture.with_events(|| {
                 async_io::block_on(async {
-                    let token = Arc::clone(&cancel_token);
+                    let signal = signal.clone();
                     let driver_setup = Arc::clone(&setup_entered);
                     let driver = async move {
                         driver_setup.wait().await;
-                        token.cancel();
+                        signal.send(runtime::signal::SIGINT);
                     };
                     let (result, ()) = futures_lite::future::zip(
                         run(plan, flags, true),
@@ -2499,13 +2369,12 @@ mod tests {
                     result
                 })
             });
-            assert!(result.is_err());
+            assert!(matches!(result, Err(RunError::Interrupted(runtime::signal::SIGINT))));
             assert_eq!(terminated.load(Ordering::Acquire), 1);
             let expected_mux = usize::from(stage == "log registration");
             assert_eq!(mux_creations.load(Ordering::Acquire), expected_mux);
             assert_eq!(mux_shutdowns.load(Ordering::Acquire), expected_mux);
             assert_eq!(telemetry_shutdowns.load(Ordering::Acquire), 0);
-            assert!(!shutdown_state.done.load(Ordering::Acquire));
             assert!(
                 capture
                     .messages()
@@ -2597,7 +2466,6 @@ mod tests {
                         })
                         .map_err(|_| ())
                 }),
-                cancel: None,
             };
             let _scope = test_support::install(hooks);
             let flags = BrowserFlags {
@@ -2605,8 +2473,8 @@ mod tests {
                 events: Some(events_path),
                 ..BrowserFlags::default()
             };
-            let _ = async_io::block_on(run(plan_for(&dir), flags, true));
-            return;
+            let error = async_io::block_on(run(plan_for(&dir), flags, true)).unwrap_err();
+            std::process::exit(error.exit_code());
         }
         let tmp = TempRoot::new("sigterm-child");
         std::fs::create_dir_all(tmp.path()).unwrap();
