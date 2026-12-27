@@ -16,6 +16,8 @@ This is the single plan for this repository: all current and future work, and th
 - L1 · Linux · `src/process.rs`, `src/rt.rs` · no prerequisite · `tools/linux-test.sh exec 'cargo test --locked -p shadowdriver --lib process::'`.
 - L2 · Linux · `src/chromium.rs`, `tests/fixtures/chromium_launch_args.json` · no prerequisite · `tools/linux-test.sh exec 'cargo test --locked --workspace chromium::tests'`.
 - CF1 · CloudFront · `grab/src/grab/page/`, `grab/src/grab/cloner.py`, capture evidence · no prerequisite · compare recorded headers and request IDs for denied and successful routes against interactive Chrome as described below.
+- PY1 · Python retirement · `tools/` · no prerequisite · see the campaign below.
+- PY2 · Python retirement · `grab/` read-only, this roadmap · no prerequisite · see the campaign below.
 - AUTH1 · Interactive authentication · `grab/` · no prerequisite · `cd grab && make build && make check && make integration`, then the manual checks below.
 
 ## Campaign: Linux as a first-class platform
@@ -276,6 +278,38 @@ AUTH1 verifies the implemented interactive login and authenticated asset fallbac
 ### Execution boundary and non-goals
 
 Do not introduce a login framework without failed examples. No automatic mid-crawl re-prompt, generic sessionStorage replication, browser-native asset fallback or credential propagation to unrelated CDNs is currently provided.
+
+## Campaign: Retire Python
+
+### Goal and state
+
+Approved 2026-12-26. No Python remains in this repository: the `tools/` scripts, the
+`grab` application and the `py/` SDK. The browser core stays Rust, and the embedded
+browser programs stay TypeScript. PY1 is next.
+
+### Slices
+
+- PY1 · `tools/`: port setup, its test, the sandbox helper, the fingerprint
+  comparison and the `shadowdriver-tab` test to XSH.
+- PY2 · Design for `grab`: list every behavior its commands, flags, state database
+  and mirror files promise, save a corpus of inputs and outputs from the Python
+  version, and settle the split below.
+- PY3 · Port `grab` in slices, the commands that read a mirror first (`status`,
+  `check`, `explain`, `diff`), then `verify`, then the crawl.
+- PY4 · Move the two outside users of the SDK, the qualification tests in bctl and
+  the workload client in Manganese, then delete `py/` and its CI. Each move needs
+  that repository's own plan to allow it.
+
+### Decisions
+
+- The starting split for `grab` is XSH for crawl policy, state and commands, with
+  small Rust programs for what XSH lacks: international host names, JPEG and PNG to
+  WebP, and HTML rewriting. XSH has HTTP, HTTP/2, TLS and SQLite. PY2 confirms or
+  changes this with evidence.
+- The Python version stays the reference until the port gives the same mirrors on the
+  corpus. Existing mirrors must resume.
+- Do not start new Python. The Linux campaign's Python SDK and Grab items (part of
+  its D3) are not worth finishing first; its Rust and Chromium items still are.
 
 ## Later campaign: Music catalog transport support (owner-triggered)
 
