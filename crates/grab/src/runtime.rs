@@ -430,7 +430,12 @@ pub mod signal {
 
 #[cfg(test)]
 pub(crate) mod capture {
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    /// tracing caches a callsite as disabled when no registered subscriber
+    /// wants it, and can miss a subscriber added at that moment. This one stays
+    /// registered so no callsite is ever cached as disabled.
+    static ALWAYS_INTERESTED: OnceLock<tracing::Dispatch> = OnceLock::new();
 
     pub struct Capture {
         events: Arc<Mutex<Vec<(String, String)>>>,
@@ -502,6 +507,11 @@ pub(crate) mod capture {
     }
 
     pub fn capture() -> Capture {
+        ALWAYS_INTERESTED.get_or_init(|| {
+            tracing::Dispatch::new(Collector {
+                events: Arc::default(),
+            })
+        });
         let events = Arc::new(Mutex::new(Vec::new()));
         let dispatch = tracing::Dispatch::new(Collector {
             events: Arc::clone(&events),
