@@ -404,13 +404,29 @@ fn connect_blocking(
     timeout: Duration,
     https: bool,
 ) -> Result<(Connected, bool), String> {
-    let address = (host, port)
+    let addresses = (host, port)
         .to_socket_addrs()
         .map_err(|error| error.to_string())?
-        .next()
-        .ok_or_else(|| "DNS returned no addresses".to_string())?;
-    let stream =
-        TcpStream::connect_timeout(&address, timeout).map_err(|error| error.to_string())?;
+        .collect::<Vec<_>>();
+    if addresses.is_empty() {
+        return Err("DNS returned no addresses".to_string());
+    }
+    let mut last_error = None;
+    let mut connected = None;
+    for address in addresses {
+        match TcpStream::connect_timeout(&address, timeout) {
+            Ok(stream) => {
+                connected = Some(stream);
+                break;
+            }
+            Err(error) => last_error = Some(error),
+        }
+    }
+    let stream = connected.ok_or_else(|| {
+        last_error
+            .map(|error| error.to_string())
+            .unwrap_or_else(|| "DNS returned no addresses".to_string())
+    })?;
     stream
         .set_read_timeout(Some(timeout))
         .map_err(|error| error.to_string())?;

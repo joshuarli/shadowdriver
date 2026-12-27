@@ -15,6 +15,8 @@ pub struct Stats {
     page_errors: AtomicI64,
     asset_errors: AtomicI64,
     skipped: AtomicI64,
+    browser_failures: AtomicI64,
+    rate_limit_waits: AtomicI64,
 
     seen_path: Mutex<FxHashSet<String>>,
     failures: Mutex<Vec<Failure>>,
@@ -40,6 +42,8 @@ pub struct Progress {
     pub page_errors: i64,
     pub asset_errors: i64,
     pub skipped: i64,
+    pub browser_failures: i64,
+    pub rate_limit_waits: i64,
 }
 
 /// Final outcome returned by Run.
@@ -49,6 +53,7 @@ pub struct RunResult {
     pub out_dir: String,
     pub failures: Vec<Failure>,
     pub finalization: crate::finalize::FinalizationSummary,
+    pub required_resources: Option<crate::required::RequiredResourcesSummary>,
 }
 
 impl Stats {
@@ -62,6 +67,8 @@ impl Stats {
             page_errors: AtomicI64::new(0),
             asset_errors: AtomicI64::new(0),
             skipped: AtomicI64::new(0),
+            browser_failures: AtomicI64::new(0),
+            rate_limit_waits: AtomicI64::new(0),
             seen_path: Mutex::new(FxHashSet::default()),
             failures: Mutex::new(vec![]),
         }
@@ -100,6 +107,14 @@ impl Stats {
         self.skipped.fetch_add(1, Ordering::Relaxed);
     }
 
+    pub fn record_browser_failure(&self) {
+        self.browser_failures.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_rate_limit_wait(&self) {
+        self.rate_limit_waits.fetch_add(1, Ordering::Relaxed);
+    }
+
     pub fn record_failure(&self, f: Failure) {
         let mut fails = self.failures.lock().unwrap();
         if fails.len() < MAX_RECORDED_FAILURES {
@@ -117,6 +132,8 @@ impl Stats {
             page_errors: self.page_errors.load(Ordering::Relaxed),
             asset_errors: self.asset_errors.load(Ordering::Relaxed),
             skipped: self.skipped.load(Ordering::Relaxed),
+            browser_failures: self.browser_failures.load(Ordering::Relaxed),
+            rate_limit_waits: self.rate_limit_waits.load(Ordering::Relaxed),
         }
     }
 

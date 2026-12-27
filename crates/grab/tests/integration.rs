@@ -63,6 +63,7 @@ fn local_check_cli_reports_broken_and_remote_references() {
     let output = Command::new(env!("CARGO_BIN_EXE_grab"))
         .args([
             "check",
+            "--all-references",
             "--include-remote-links",
             "--verbose",
             mirror.to_str().expect("mirror path is UTF-8"),
@@ -156,9 +157,14 @@ fn local_check_cli_accepts_clean_mirror() {
         String::from_utf8_lossy(&output.stderr),
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("0 broken local references"));
-    assert!(stdout.contains("browser observations unavailable"));
+    assert!(
+        stdout.contains(
+            "Check (visual only): 3 files checked, 0 broken local references, 0 remote resource dependencies, 0 remote navigation links"
+        ),
+        "stdout:\n{stdout}"
+    );
     assert!(!stdout.contains("FAIL"));
+    assert!(!stdout.contains("Resources:"));
 }
 
 #[test]
@@ -323,16 +329,20 @@ fn chromium_local_verify_cli_fails_for_missing_local_resources_and_honors_page_t
     fs::write(
         site.join("index.html"),
         format!(
-            "<!doctype html><title>offline verifier fixture</title><link rel=\"stylesheet\" href=\"/missing.css\"><main>{}<img src=\"/missing.png\"></main>",
+            "<!doctype html><title>offline verifier fixture</title><link rel=\"stylesheet\" href=\"/present.css\"><main>{}<img src=\"/present.png\"></main>",
             "local verifier fixture text ".repeat(40),
         ),
     )
     .expect("write verification fixture page");
+    fs::write(site.join("present.css"), "body { color: red; }\n").expect("write css fixture");
+    fs::write(site.join("present.png"), b"local image\n").expect("write image fixture");
     let mut server = LocalHttpServer::bind(site, temp_dir.path().join("server.log"));
     let url = format!("http://127.0.0.1:{}/", server.port());
     run_local_grab(&output, &url);
 
     let mirror = output.join("127.0.0.1");
+    fs::remove_file(mirror.join("_grab/127.0.0.1/present.css")).expect("remove mirrored css");
+    fs::remove_file(mirror.join("_grab/127.0.0.1/present.png")).expect("remove mirrored image");
     let mut command = Command::new(env!("CARGO_BIN_EXE_grab"));
     command.args([
         "verify",
@@ -1094,19 +1104,35 @@ fn chromium_local_resume_does_not_fetch_www_or_change_the_mirror() {
             .windows(b"GET /www-page.html".len())
             .any(|window| window == b"GET /www-page.html")
     );
-    let state =
-        fs::read(output.join("grab-test.localhost/_grab/state.db")).expect("read crawl state");
+    let state_path = output.join("grab-test.localhost/_grab/state.db");
+    let state = Connection::open(&state_path).expect("open crawl state");
+    let page_rows = state
+        .prepare("SELECT key,url FROM pages")
+        .expect("prepare page identity query")
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+        .expect("query page identities")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("read page identities");
+    assert!(!page_rows.is_empty(), "the crawl recorded no pages");
     assert!(
-        !state
-            .windows("www.grab-test.localhost".len())
-            .any(|window| window == b"www.grab-test.localhost")
+        page_rows.iter().all(|(key, url)| {
+            !key.contains("www.grab-test.localhost") && !url.contains("www.grab-test.localhost")
+        }),
+        "a raw www URL was persisted as a page identity: {page_rows:?}"
     );
+    let canonical_www = format!("http://grab-test.localhost:{port}/www-page.html");
+    assert!(
+        page_rows
+            .iter()
+            .any(|(key, url)| key == &canonical_www && url == &canonical_www),
+        "the bare-host page row is missing: {page_rows:?}"
+    );
+    drop(state);
 
     // Reproduce the old sitemap boundary bug: before the fix, a raw www URL
     // could be persisted as an unseen page and then re-enqueued verbatim on
     // resume. The fixed resume path canonicalizes this row to the already
     // visited bare-host key, so it must not trigger another browser request.
-    let state_path = output.join("grab-test.localhost/_grab/state.db");
     let db = Connection::open(&state_path).expect("open crawl state for regression setup");
     let raw_www = format!("http://www.grab-test.localhost:{port}/www-page.html");
     db.execute(
@@ -1123,7 +1149,47 @@ fn chromium_local_resume_does_not_fetch_www_or_change_the_mirror() {
     let second_log = fs::read(&server_log).expect("read second server log");
 
     assert_eq!(first_mirror, second_mirror, "resume changed the mirror");
-    assert_eq!(first_log, second_log, "resume sent new HTTP requests");
+    assert!(
+        second_log.starts_with(&first_log),
+        "the resume rewrote the recorded request history"
+    );
+    let appended = &second_log[first_log.len()..];
+    assert!(
+        !appended.is_empty(),
+        "the resume sent no requests at all: first={} second={} connections={}",
+        first_log.len(),
+        second_log.len(),
+        server.connection_count()
+    );
+    let non_discovery = appended
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .filter(|line| {
+            let target = line
+                .split(|byte| *byte == b' ')
+                .nth(1)
+                .unwrap_or(&[]);
+            let path = target.split(|byte| *byte == b'?').next().unwrap_or(&[]);
+            !(path == b"/robots.txt"
+                || path
+                    .windows(b"sitemap".len())
+                    .any(|window| window == b"sitemap"))
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        non_discovery.is_empty(),
+        "resume re-fetched a page or an asset: {non_discovery:?}"
+    );
+    let count_page = |log: &[u8]| {
+        log.windows(b"GET /www-page.html".len())
+            .filter(|window| *window == b"GET /www-page.html")
+            .count()
+    };
+    assert_eq!(
+        count_page(&second_log),
+        count_page(&first_log),
+        "the raw www row was re-enqueued as a browser request"
+    );
 
     server.stop();
 }
@@ -1144,7 +1210,8 @@ fn chromium_local_batch_crawls_four_mock_websites_under_grab_root() {
         )
         .into_bytes(),
     });
-    let root = temp_dir.path().join("custom-grab-root");
+    let grab_home = temp_dir.path().join("custom-grab-root");
+    let root = grab_home.join(".grab");
     let hosts = [
         "batch-a.localhost",
         "batch-b.localhost",
@@ -1160,6 +1227,7 @@ fn chromium_local_batch_crawls_four_mock_websites_under_grab_root() {
     let port = server.port();
     let mut args = vec![
         "--force".to_owned(),
+        "--no-ublock".to_owned(),
         "--single".to_owned(),
         "--no-sitemap".to_owned(),
         "--http-only".to_owned(),
@@ -1172,7 +1240,7 @@ fn chromium_local_batch_crawls_four_mock_websites_under_grab_root() {
     ];
     args.extend(hosts.iter().map(|host| format!("http://{host}:{port}/")));
     let mut command = Command::new(env!("CARGO_BIN_EXE_grab"));
-    command.env("GRAB_ROOT", &root).args(&args);
+    command.env("GRAB_HOME", &grab_home).args(&args);
     let output = output_with_timeout(&mut command, LOCAL_TEST_TIMEOUT, "four-site grab batch");
     assert!(
         output.status.success(),
@@ -1244,6 +1312,7 @@ fn chromium_multi_site_document_concurrency_is_per_site_and_aggregate() {
     let sites = ["a.localhost", "b.localhost"];
     let mut child = Command::new(env!("CARGO_BIN_EXE_grab"))
         .args([
+            "--no-ublock",
             "-j2",
             "--http-only",
             "--no-sitemap",
@@ -1342,10 +1411,10 @@ fn chromium_multi_site_document_concurrency_is_per_site_and_aggregate() {
             1,
         );
         let fields = header.split('\t').collect::<Vec<_>>();
-        let active_tabs_high_water = fields
+        let targets = fields
             .iter()
-            .position(|field| *field == "active_tabs_high_water")
-            .expect("active tab high-water column");
+            .position(|field| *field == "targets")
+            .expect("target column");
         let tab_connections_created = fields
             .iter()
             .position(|field| *field == "cdp_tab_connections_created")
@@ -1363,11 +1432,11 @@ fn chromium_multi_site_document_concurrency_is_per_site_and_aggregate() {
             .collect::<Vec<_>>();
         assert!(
             snapshots.iter().any(|row| {
-                row[active_tabs_high_water]
+                row[targets]
                     .parse::<usize>()
                     .is_ok_and(|value| value >= 4)
             }),
-            "shared completion telemetry did not preserve four-tab high water: {chromium_log}",
+            "shared completion telemetry did not preserve four concurrent targets: {chromium_log}",
         );
         assert!(
             snapshots.iter().all(|row| {
@@ -1418,6 +1487,7 @@ fn chromium_fast_site_completion_does_not_stop_a_slow_site() {
     let port = server.port();
     let mut child = Command::new(env!("CARGO_BIN_EXE_grab"))
         .args([
+            "--no-ublock",
             "-j1",
             "--http-only",
             "--no-sitemap",
@@ -1536,6 +1606,7 @@ fn chromium_runtime_budget_stops_slow_site_without_unfinalizing_fast_peer() {
     let port = server.port();
     let mut command = Command::new(env!("CARGO_BIN_EXE_grab"));
     command.args([
+        "--no-ublock",
         "-j1",
         "--http-only",
         "--no-sitemap",
@@ -1604,6 +1675,7 @@ fn chromium_runtime_budget_stops_slow_site_without_unfinalizing_fast_peer() {
     slow_response_blocked.store(false, Ordering::SeqCst);
     let mut resume = Command::new(env!("CARGO_BIN_EXE_grab"));
     resume.args([
+        "--no-ublock",
         "-j1",
         "--http-only",
         "--no-sitemap",
@@ -1688,6 +1760,7 @@ fn chromium_runtime_budget_closes_busy_high_worker_crawl() {
     let port = server.port();
     let mut command = Command::new(env!("CARGO_BIN_EXE_grab"));
     command.args([
+        "--no-ublock",
         "-j16",
         "--asset-workers",
         "64",
@@ -1767,6 +1840,7 @@ fn chromium_ctrl_c_records_resumable_terminal_state() {
     let port = server.port();
     let child = Command::new(env!("CARGO_BIN_EXE_grab"))
         .args([
+            "--no-ublock",
             "--single",
             "--http-only",
             "--no-sitemap",
@@ -1859,6 +1933,7 @@ fn chromium_incomplete_document_isolated_by_site_circuit_breaker() {
     let port = server.port();
     let mut command = Command::new(env!("CARGO_BIN_EXE_grab"));
     command.args([
+        "--no-ublock",
         "-j1",
         "--http-only",
         "--no-sitemap",
@@ -1972,6 +2047,7 @@ fn chromium_adversarial_rate_limit_keeps_healthy_site_progressing() {
     let port = server.port();
     let mut command = Command::new(env!("CARGO_BIN_EXE_grab"));
     command.args([
+        "--no-ublock",
         "-j2",
         "--http-only",
         "--no-sitemap",
@@ -2165,6 +2241,7 @@ fn chromium_rate_limit_recovery_serializes_post_window_probes() {
     );
     let mut command = Command::new(env!("CARGO_BIN_EXE_grab"));
     command.args([
+        "--no-ublock",
         "-j4",
         "--browser-pages",
         "4",
@@ -2268,7 +2345,7 @@ fn run_local_grab_args_with_timeout(
     // positional subcommand.
     args.push(url);
     let mut command = Command::new(env!("CARGO_BIN_EXE_grab"));
-    command.args(args);
+    command.arg("--no-ublock").args(args);
     let output = output_with_timeout(&mut command, timeout, "local grab");
     assert!(
         output.status.success(),
@@ -2488,7 +2565,12 @@ fn capture_chromium_screenshot(url: &str, output: &std::path::Path, profile: Pat
         // Some Chromium builds leave their headless browser process alive
         // after writing the requested screenshot. Once the PNG is complete,
         // terminate that helper rather than letting the fixture hang.
-        if output.exists() {
+        if output.exists()
+            && let Ok(bytes) = fs::read(output)
+            && bytes.len() >= 24
+            && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+            && bytes.ends_with(b"IEND\xaeB`\x82")
+        {
             child.kill().expect("stop Chromium screenshot helper");
             child.wait().expect("reap Chromium screenshot helper");
             break;

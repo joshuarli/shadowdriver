@@ -645,6 +645,9 @@ fn lol_html_pass(
     let preserve_hidden_states = opts.preserve_hidden_states;
     element_handlers.push(element!("*", move |el| {
         let mut r = rep_strip.take();
+        if el.tag_name() == "iframe" {
+            el.remove_attribute("srcdoc");
+        }
         for attr_name in EVENT_ATTRS {
             if el.has_attribute(attr_name) {
                 r.handlers_removed += 1;
@@ -759,6 +762,31 @@ fn rewrite_style_blocks(
 /// Applies a narrow transform to the CSS content of every `<style>` block.
 /// The finalizer uses this same post-pass rather than inventing a second HTML
 /// text-block parser.
+static STYLE_ATTRIBUTE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?i)(\sstyle=")([^"]*)(")"#).unwrap());
+
+pub(crate) fn anchor_custom_property_urls(html: &str, from_dir: &str) -> String {
+    let html = map_style_blocks(html, |inner| {
+        crate::asset::css::anchor_custom_property_urls(inner, from_dir)
+    });
+    STYLE_ATTRIBUTE_RE
+        .replace_all(&html, |caps: &regex_lite::Captures| {
+            let value = caps.get(2).unwrap().as_str().replace("&quot;", "\"");
+            let anchored = crate::asset::css::anchor_custom_property_urls(&value, from_dir);
+            if anchored == value {
+                caps.get(0).unwrap().as_str().to_string()
+            } else {
+                format!(
+                    "{}{}{}",
+                    caps.get(1).unwrap().as_str(),
+                    anchored.replace('"', "&quot;"),
+                    caps.get(3).unwrap().as_str()
+                )
+            }
+        })
+        .to_string()
+}
+
 pub(crate) fn map_style_blocks<F>(html: &str, mut map: F) -> String
 where
     F: FnMut(&str) -> String,
@@ -1162,6 +1190,29 @@ mod tests {
         )
         .unwrap();
         assert!(out.contains("docs/index.html"), "got: {out}");
+    }
+
+    #[test]
+    fn test_iframe_srcdoc_is_removed() {
+        let (out, _) = rewrite_html(
+            r#"<iframe srcdoc="<p>inline</p>" src="/frame"></iframe>"#,
+            &test_base(),
+            &test_sink(),
+            &HtmlOptions::default(),
+            true,
+            true,
+        )
+        .unwrap();
+        assert!(!out.contains("srcdoc"), "got: {out}");
+        assert!(out.contains("frame"), "got: {out}");
+    }
+
+    #[test]
+    fn custom_property_urls_anchor_style_blocks_and_attributes() {
+        let html = r#"<style>.x{--bg:url(../img/a.png)}</style><div style="--bg:url(&quot;../img/b.png&quot;)"></div>"#;
+        let out = anchor_custom_property_urls(html, "_grab/site/css");
+        assert!(out.contains("url(\"/_grab/site/img/a.png\")"), "{out}");
+        assert!(out.contains("url(&quot;/_grab/site/img/b.png&quot;)"), "{out}");
     }
 
     #[test]

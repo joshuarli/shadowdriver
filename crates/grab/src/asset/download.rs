@@ -10,6 +10,7 @@ use http_body_util::BodyExt;
 use hyper::Method;
 use hyper::Request;
 
+use crate::auth::BrowserCookieSource;
 use crate::config::{
     ASSET_BACKOFF_CAP, BACKOFF_EXPONENT_CAP, RATE_LIMIT_INITIAL_BACKOFF, RATE_LIMIT_MAX_BACKOFF,
 };
@@ -35,7 +36,7 @@ struct HostRateState {
 pub struct Downloader {
     client: HttpClient,
     user_agent: String,
-    max_bytes: u64,
+    pub(crate) max_bytes: u64,
     min_bytes: u64,
     timeout: Duration,
     host_rates: Mutex<FxHashMap<String, HostRateState>>,
@@ -51,6 +52,8 @@ pub struct Downloader {
     head_cache: Mutex<FxHashMap<String, HeadCacheEntry>>,
     /// Hosts whose negotiated HTTP protocol has already been logged.
     protocol_seen: Mutex<FxHashSet<String>>,
+    auth_cookies: Option<Arc<BrowserCookieSource>>,
+    auth_host: String,
 }
 
 /// Cached result of a HEAD request.
@@ -153,6 +156,7 @@ impl std::fmt::Display for DownloadError {
 impl std::error::Error for DownloadError {}
 
 impl Downloader {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         user_agent: &str,
         timeout: Duration,
@@ -161,6 +165,8 @@ impl Downloader {
         ban_threshold: u32,
         max_per_host: usize,
         http_only: bool,
+        auth_cookies: Option<Arc<BrowserCookieSource>>,
+        auth_host: &str,
     ) -> Self {
         let client = HttpClient::new(timeout);
 
@@ -178,7 +184,14 @@ impl Downloader {
             per_host_slots: Mutex::new(FxHashMap::default()),
             head_cache: Mutex::new(FxHashMap::default()),
             protocol_seen: Mutex::new(FxHashSet::default()),
+            auth_cookies,
+            auth_host: auth_host.to_string(),
         }
+    }
+
+    async fn cookie_header(&self, url: &url::Url) -> Option<String> {
+        let auth = self.auth_cookies.as_ref()?;
+        auth.header_for(url.as_str(), &self.auth_host).await
     }
 
     /// get fetches an asset with a single attempt (retries are handled
@@ -425,17 +438,19 @@ impl Downloader {
         client: &HttpClient,
         url: &url::Url,
     ) -> Result<hyper::Response<hyper::body::Incoming>, DownloadError> {
-        let req = Request::builder()
+        let mut builder = Request::builder()
             .method(Method::HEAD)
             .uri(url.as_str())
-            .header("User-Agent", &self.user_agent)
-            .body(RequestBody::new())
-            .map_err(|e| {
-                network_error(
-                    NetworkErrorKind::BuildRequest,
-                    format!("build HEAD request: {e}"),
-                )
-            })?;
+            .header("User-Agent", &self.user_agent);
+        if let Some(cookie) = self.cookie_header(url).await {
+            builder = builder.header("Cookie", cookie);
+        }
+        let req = builder.body(RequestBody::new()).map_err(|e| {
+            network_error(
+                NetworkErrorKind::BuildRequest,
+                format!("build HEAD request: {e}"),
+            )
+        })?;
 
         client.request(req).await.map_err(|e| {
             let kind = if e.is_connect() {
@@ -471,17 +486,19 @@ impl Downloader {
         referer: &str,
     ) -> Result<AssetResult, DownloadError> {
         let url_str = url.as_str();
-        let req = Request::builder()
+        let mut builder = Request::builder()
             .uri(url_str)
             .header("User-Agent", &self.user_agent)
-            .header("Referer", referer)
-            .body(RequestBody::new())
-            .map_err(|e| {
-                network_error(
-                    NetworkErrorKind::BuildRequest,
-                    format!("build request: {e}"),
-                )
-            })?;
+            .header("Referer", referer);
+        if let Some(cookie) = self.cookie_header(url).await {
+            builder = builder.header("Cookie", cookie);
+        }
+        let req = builder.body(RequestBody::new()).map_err(|e| {
+            network_error(
+                NetworkErrorKind::BuildRequest,
+                format!("build request: {e}"),
+            )
+        })?;
 
         let resp = self.client.request(req).await.map_err(|e| {
             let kind = if e.is_connect() {
@@ -580,22 +597,18 @@ impl Downloader {
             stream_to_file(resp, self.max_bytes).await?
         } else {
             let bytes = if self.max_bytes > 0 {
-                let limit = self.max_bytes as usize + 1;
+                let limit = self.max_bytes as usize;
                 let mut buf = Vec::with_capacity(limit.min(65536));
-                let mut total: usize = 0;
                 let mut stream = resp.into_body().into_data_stream();
 
                 use futures_lite::StreamExt;
                 while let Some(chunk) = stream.next().await {
                     let chunk =
                         chunk.map_err(|e| network_error(NetworkErrorKind::Read, e.to_string()))?;
-                    if total + chunk.len() > limit {
+                    if buf.len() + chunk.len() > limit {
                         return Err(DownloadError::TooLarge);
                     }
-                    total += chunk.len();
-                    if total <= self.max_bytes as usize {
-                        buf.extend_from_slice(&chunk);
-                    }
+                    buf.extend_from_slice(&chunk);
                 }
                 buf
             } else {

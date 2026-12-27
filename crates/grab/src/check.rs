@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use lol_html::html_content::Element;
 use lol_html::{RewriteStrSettings, element, rewrite_str};
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use url::Url;
 
 use crate::asset::{css, html};
@@ -42,6 +42,7 @@ pub(crate) struct ReferenceInventory {
 pub(crate) struct CheckReport {
     pub files_checked: usize,
     pub inventory: ReferenceInventory,
+    pub visual_only: bool,
     pub resource_report: ResourceReport,
 }
 
@@ -97,6 +98,7 @@ struct RawReference {
     class: &'static str,
     raw: String,
     navigation: bool,
+    visual: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -108,17 +110,20 @@ pub(crate) enum ResolvedReference {
 }
 
 pub(crate) fn check(root: &Path) -> Result<CheckReport, String> {
-    check_with_options(root, false)
+    check_with_options(root, false, true)
 }
 
 /// Audits a mirror, optionally treating remote resource and navigation URLs as
 /// findings. The default `grab check` mode is local-only so ordinary external
-/// links do not make a mirror fail its locality audit. When crawl evidence is
-/// present, the report also includes repeated browser-observed resource URL
-/// families; these diagnostics never affect the exit status.
+/// links do not make a mirror fail its locality audit. `visual_only` keeps
+/// only references that can affect rendered appearance or visible embedded
+/// media. When crawl evidence is present, the report also includes repeated
+/// browser-observed resource URL families; these diagnostics never affect the
+/// exit status.
 pub(crate) fn check_with_options(
     root: &Path,
     include_remote_links: bool,
+    visual_only: bool,
 ) -> Result<CheckReport, String> {
     if !root.is_dir() {
         return Err(format!(
@@ -146,6 +151,7 @@ pub(crate) fn check_with_options(
                 relative,
                 reference,
                 include_remote_links,
+                visual_only,
                 &mut inventory,
             );
         }
@@ -154,6 +160,7 @@ pub(crate) fn check_with_options(
     Ok(CheckReport {
         files_checked: files.len(),
         inventory,
+        visual_only,
         resource_report: load_resource_report(root)?,
     })
 }
@@ -186,6 +193,7 @@ pub(crate) fn inspect_resources(
                 &resource.local_path,
                 reference,
                 true,
+                false,
                 &mut inventory,
             );
         }
@@ -200,7 +208,12 @@ pub(crate) fn print_check(report: &CheckReport, verbose: bool) {
         print_violations(&report.inventory.external_navigation, true);
     }
     println!(
-        "Check: {} files checked, {} broken local reference{}, {} remote resource dependenc{}, {} remote navigation link{}",
+        "{}: {} files checked, {} broken local reference{}, {} remote resource dependenc{}, {} remote navigation link{}",
+        if report.visual_only {
+            "Check (visual only)"
+        } else {
+            "Check"
+        },
         report.files_checked,
         report.broken_local_references(),
         plural(report.broken_local_references()),
@@ -213,7 +226,6 @@ pub(crate) fn print_check(report: &CheckReport, verbose: bool) {
         report.external_navigation_links(),
         plural(report.external_navigation_links()),
     );
-    print_resource_report(&report.resource_report);
 }
 
 fn print_resource_report(report: &ResourceReport) {
@@ -288,7 +300,7 @@ fn load_resource_report(root: &Path) -> Result<ResourceReport, String> {
             families: Vec::new(),
         });
     }
-    let connection = Connection::open(&path)
+    let connection = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|error| format!("open resource evidence {}: {error}", path.display()))?;
     let has_resource_table: Option<i64> = connection
         .query_row(
@@ -561,8 +573,12 @@ fn record_reference(
     containing_file: &str,
     reference: RawReference,
     include_remote_links: bool,
+    visual_only: bool,
     inventory: &mut ReferenceInventory,
 ) {
+    if visual_only && !reference.visual {
+        return;
+    }
     match resolve_reference(containing_file, &reference.raw) {
         ResolvedReference::Ignored => {}
         ResolvedReference::Remote => {
@@ -636,6 +652,7 @@ fn collect_css_references(input: &str) -> Vec<RawReference> {
             class: "css-url",
             raw: raw.to_string(),
             navigation: false,
+            visual: true,
         });
         None
     });
@@ -647,35 +664,38 @@ fn collect_html_references(input: &str) -> Result<Vec<RawReference>, String> {
     let mut handlers = Vec::new();
     let navigation_refs = Rc::clone(&references);
     handlers.push(element!("a[href], area[href]", move |el| {
-        collect_attribute(el, "href", "navigation", true, &navigation_refs);
+        collect_attribute(el, "href", "navigation", true, false, &navigation_refs);
         Ok(())
     }));
     let href_refs = Rc::clone(&references);
     handlers.push(element!(
         "link[href], image[href], feImage[href], use[href]",
         move |el| {
-            collect_attribute(el, "href", "resource-href", false, &href_refs);
+            let visual = is_visual_href(el);
+            collect_attribute(el, "href", "resource-href", false, visual, &href_refs);
             Ok(())
         }
     ));
     let src_refs = Rc::clone(&references);
     handlers.push(element!("img[src], source[src], iframe[src], frame[src], video[src], audio[src], track[src], embed[src]", move |el| {
-        collect_attribute(el, "src", "resource-src", false, &src_refs);
+        let tag = el.tag_name();
+        let visual = matches!(tag.as_str(), "img" | "source" | "iframe" | "frame" | "video" | "embed");
+        collect_attribute(el, "src", "resource-src", false, visual, &src_refs);
         Ok(())
     }));
     let poster_refs = Rc::clone(&references);
     handlers.push(element!("video[poster]", move |el| {
-        collect_attribute(el, "poster", "video-poster", false, &poster_refs);
+        collect_attribute(el, "poster", "video-poster", false, true, &poster_refs);
         Ok(())
     }));
     let data_refs = Rc::clone(&references);
     handlers.push(element!("object[data]", move |el| {
-        collect_attribute(el, "data", "object-data", false, &data_refs);
+        collect_attribute(el, "data", "object-data", false, true, &data_refs);
         Ok(())
     }));
     let background_refs = Rc::clone(&references);
     handlers.push(element!("*[background]", move |el| {
-        collect_attribute(el, "background", "background", false, &background_refs);
+        collect_attribute(el, "background", "background", false, true, &background_refs);
         Ok(())
     }));
     let srcset_refs = Rc::clone(&references);
@@ -686,6 +706,7 @@ fn collect_html_references(input: &str) -> Result<Vec<RawReference>, String> {
                     class: "srcset",
                     raw: raw.to_string(),
                     navigation: false,
+                    visual: true,
                 });
                 None
             });
@@ -701,6 +722,7 @@ fn collect_html_references(input: &str) -> Result<Vec<RawReference>, String> {
                     class: "inline-style",
                     raw: raw.to_string(),
                     navigation: false,
+                    visual: true,
                 });
                 None
             });
@@ -720,6 +742,7 @@ fn collect_html_references(input: &str) -> Result<Vec<RawReference>, String> {
                 class: "style-block",
                 raw: raw.to_string(),
                 navigation: false,
+                visual: true,
             });
             None
         });
@@ -733,6 +756,7 @@ fn collect_attribute(
     attribute: &'static str,
     class: &'static str,
     navigation: bool,
+    visual: bool,
     references: &Rc<RefCell<Vec<RawReference>>>,
 ) {
     if let Some(value) = el.get_attribute(attribute) {
@@ -740,8 +764,37 @@ fn collect_attribute(
             class,
             raw: value,
             navigation,
+            visual,
         });
     }
+}
+
+fn is_visual_href(el: &Element) -> bool {
+    let tag = el.tag_name();
+    if tag != "link" {
+        return true;
+    }
+    let rel = el.get_attribute("rel").unwrap_or_default();
+    let relationships: Vec<String> = rel
+        .split_whitespace()
+        .map(|value| value.to_ascii_lowercase())
+        .collect();
+    if relationships.iter().any(|value| {
+        matches!(
+            value.as_str(),
+            "apple-touch-icon" | "icon" | "mask-icon" | "shortcut" | "stylesheet"
+        )
+    }) {
+        return true;
+    }
+    if relationships.iter().any(|value| value == "preload") {
+        let as_value = el.get_attribute("as").unwrap_or_default();
+        return matches!(
+            as_value.trim().to_ascii_lowercase().as_str(),
+            "font" | "image" | "style"
+        );
+    }
+    false
 }
 
 pub(crate) fn resolve_reference(containing_file: &str, raw: &str) -> ResolvedReference {
@@ -985,7 +1038,7 @@ mod tests {
         fs::create_dir_all(root.join("nested")).unwrap();
         fs::write(root.join("nested/index.html"), "<p>nested</p>").unwrap();
 
-        let report = check_with_options(&root, true).unwrap();
+        let report = check_with_options(&root, true, false).unwrap();
         assert_eq!(report.files_checked, 3);
         assert_eq!(report.broken_local_references(), 2);
         assert_eq!(report.remote_resource_dependencies(), 1);

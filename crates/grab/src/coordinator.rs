@@ -5,23 +5,76 @@
 //! boundary that shares the one Chromium pool without merging that state.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::io::{BufRead, IsTerminal, Write};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use shadowdriver::{
-    BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, ChromiumStartupOptions,
-    chromium_startup_environment,
+    BrowserBackend, BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions,
+    ChromiumStartupOptions, chromium_startup_environment,
 };
 use url::Url;
 
 use crate::BrowserFlags;
+use crate::auth::{BrowserCookieSource, CookiePool};
 use crate::chromium_telemetry::{ChromiumTelemetry, TelemetryDestination};
 use crate::cloner::{BrowserAdmission, Cloner, RuntimeBudget};
 use crate::config::{Config, TAB_START_JITTER};
+use crate::control::{ControlReader, InteractionGate};
+use crate::events::{EventWriter, OUTCOME_CANCELLED, OUTCOME_FAILED, OUTCOME_INTERRUPTED, OUTCOME_SUCCEEDED};
 use crate::logging;
 use crate::runtime;
 use crate::stats::{Progress, RunResult};
+
+fn is_helium_binary(binary: Option<&Path>) -> bool {
+    let Some(binary) = binary else {
+        return false;
+    };
+    binary
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("helium"))
+        || binary
+            .components()
+            .filter_map(|part| part.as_os_str().to_str())
+            .any(|part| part.eq_ignore_ascii_case("helium.app"))
+}
+
+pub(crate) fn preserve_native_extensions(flags: &BrowserFlags) -> bool {
+    flags.ublock
+        && (flags.preserve_native_extensions || is_helium_binary(flags.binary.as_deref()))
+}
+
+fn bctl_unsupported(
+    flags: &BrowserFlags,
+    http_only: bool,
+    renderer_limit: bool,
+) -> Vec<&'static str> {
+    let mut unsupported = Vec::new();
+    if renderer_limit {
+        unsupported.push("SHADOWDRIVER_RENDERER_PROCESS_LIMIT");
+    }
+    if flags.interactive {
+        unsupported.push("--interactive");
+    }
+    if !flags.extensions.is_empty() {
+        unsupported.push("--extension");
+    }
+    if flags.profile_root.is_some() {
+        unsupported.push("--profile-root");
+    }
+    if flags.preserve_native_extensions {
+        unsupported.push("--preserve-native-extensions");
+    }
+    if !flags.ublock {
+        unsupported.push("--no-ublock");
+    }
+    if http_only {
+        unsupported.push("--http-only");
+    }
+    unsupported
+}
 
 /// One preflighted site in input order.
 #[derive(Debug, Clone)]
@@ -158,8 +211,69 @@ fn checked_total(sites: usize, per_site: usize, name: &str) -> Result<usize, Str
 /// crawl path, including the one-site case, so lifecycle semantics cannot
 /// diverge between single and multi-site invocations.
 pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<(), String> {
-    plan.preflight()?;
+    let environment_binary = std::env::var_os("SHADOWDRIVER_CHROMIUM_BINARY")
+        .filter(|value| !value.is_empty());
+    let use_bctl = flags.control_url.is_none()
+        && flags.binary.is_none()
+        && environment_binary.is_none();
+    if use_bctl {
+        let unsupported = bctl_unsupported(
+            &flags,
+            plan.sites[0].cfg.http_only,
+            std::env::var_os("SHADOWDRIVER_RENDERER_PROCESS_LIMIT")
+                .is_some_and(|value| !value.is_empty()),
+        );
+        if !unsupported.is_empty() {
+            return Err(format!(
+                "bctl cannot use {}; set SHADOWDRIVER_CHROMIUM_BINARY or --binary to use native Chromium",
+                unsupported.join(", ")
+            ));
+        }
+    }
+    if flags.interactive && !std::io::stdin().is_terminal() {
+        return Err("--interactive requires a terminal on standard input".into());
+    }
     let common_cfg = &plan.sites[0].cfg;
+    let mut events = match flags.events.as_deref() {
+        Some(path) => Some(Arc::new(
+            EventWriter::open(path).map_err(|error| {
+                format!("could not open events file {}: {error}", path.display())
+            })?,
+        )),
+        None => None,
+    };
+    let mut events_finished = false;
+    let finish_events = |events: &mut Option<Arc<EventWriter>>, finished: &mut bool, outcome: &str, detail: &str| {
+        if *finished {
+            return;
+        }
+        *finished = true;
+        if let Some(writer) = events.as_ref() {
+            if let Err(error) = writer.finished(outcome, detail) {
+                tracing::warn!("could not write final event: {error}");
+            }
+            if let Err(error) = writer.close() {
+                tracing::warn!("could not close events file: {error}");
+            }
+        }
+    };
+    if let Some(writer) = events.as_ref() {
+        let urls: Vec<String> = plan.sites.iter().map(|site| site.seed.to_string()).collect();
+        writer.started(&urls, &common_cfg.out_dir).map_err(|error| {
+            format!(
+                "could not write events file {}: {error}",
+                flags
+                    .events
+                    .as_deref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default()
+            )
+        })?;
+    }
+    if let Err(error) = plan.preflight() {
+        finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, &error);
+        return Err(error);
+    }
     logging::init_process(common_cfg, quiet);
 
     tracing::info!(
@@ -195,23 +309,46 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
         std::env::var_os("HOME").map(PathBuf::from),
         std::env::current_dir().unwrap_or_default(),
     );
-    let chromium_startup = if flags.control_url.is_none() {
-        let mut options = ChromiumStartupOptions::new(cache_dir.join("profile-chromium"));
-        options.binary = crate::config::native_chromium_binary(flags.binary.as_deref());
+    let profile_root = flags
+        .profile_root
+        .clone()
+        .unwrap_or_else(|| cache_dir.join("profile-chromium"));
+    let keep_browser_extensions = preserve_native_extensions(&flags);
+    let chromium_startup = if flags.control_url.is_none() && !use_bctl {
+        let mut options = ChromiumStartupOptions::new(profile_root.clone());
+        if let Some(binary) = &flags.binary {
+            options.binary = binary.clone();
+        }
         options.headless = common_cfg.headless;
         options.http_only = common_cfg.http_only;
-        options.ublock = flags.ublock;
+        options.ublock = flags.ublock && !keep_browser_extensions;
+        options.keep_browser_extensions = keep_browser_extensions;
         options.extensions = flags.extensions.clone();
-        Some(
-            chromium_startup_environment(options)
-                .await
-                .map_err(|error| {
-                    format!("failed to resolve Chromium startup environment: {error}")
-                })?,
-        )
+        Some(chromium_startup_environment(options).await?)
     } else {
         None
     };
+    let backend_binary = if let Some(environment) = &chromium_startup {
+        environment.binary.clone()
+    } else if use_bctl {
+        PathBuf::new()
+    } else {
+        flags
+            .binary
+            .clone()
+            .unwrap_or_else(shadowdriver::default_chromium_binary)
+    };
+    let backend_profile = if let Some(environment) = &chromium_startup {
+        environment.profile_dir.clone()
+    } else if use_bctl {
+        PathBuf::new()
+    } else {
+        profile_root
+    };
+    let backend_extensions = chromium_startup
+        .as_ref()
+        .map(|environment| environment.extensions.clone())
+        .unwrap_or_default();
 
     let browser_opts = BrowserOptions {
         common: BrowserCommonOptions {
@@ -237,43 +374,140 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
             visual_stability_tolerance_bytes: 0,
         },
         backend: ChromiumBackendOptions {
-            backend: None,
-            binary: chromium_startup
-                .as_ref()
-                .map(|environment| environment.binary.clone())
-                .unwrap_or_else(|| {
-                    crate::config::native_chromium_binary(flags.binary.as_deref())
-                }),
-            profile_dir: chromium_startup
-                .as_ref()
-                .map(|environment| environment.profile_dir.clone())
-                .unwrap_or_else(|| cache_dir.join("profile-chromium")),
-            control_url: flags.control_url,
+            backend: Some(if use_bctl {
+                BrowserBackend::Bctl
+            } else {
+                BrowserBackend::Native
+            }),
+            binary: backend_binary,
+            profile_dir: backend_profile,
+            control_url: flags.control_url.clone(),
             fresh_browser: true,
             stealth: flags.stealth,
             debug_trace_dir: flags.debug_trace_dir,
             user_agent: common_cfg.user_agent.clone(),
-            extensions: chromium_startup
-                .as_ref()
-                .map(|environment| environment.extensions.clone())
-                .unwrap_or_default(),
+            extensions: backend_extensions,
             startup_environment: chromium_startup,
         },
     };
-    let pool = Arc::new(
-        shadowdriver::Pool::new(browser_opts)
-            .await
-            .map_err(|error| format!("failed to start browser: {error}"))?,
-    );
+    let pool = Arc::new(match shadowdriver::Pool::new(browser_opts).await {
+        Ok(pool) => pool,
+        Err(error) => {
+            let message = format!("failed to start browser: {error}");
+            finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, &message);
+            return Err(message);
+        }
+    });
 
-    if let Some(path) = common_cfg.cookies.as_deref()
-        && let Err(error) = pool.set_cookies_file(path).await
-    {
-        pool.terminate().await;
-        return Err(format!(
-            "failed to install cookies from {}: {error}",
-            path.display()
-        ));
+    let runtime_budget = Arc::new(RuntimeBudget::new());
+    let interrupted = Arc::new(AtomicBool::new(false));
+    let received_signum = Arc::new(Mutex::new(None::<i32>));
+
+    if let Some(path) = common_cfg.cookies.as_deref() {
+        if let Err(error) = pool.set_cookies_file(path).await {
+            let message = format!("failed to install cookies from {}: {error}", path.display());
+            finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, &message);
+            pool.terminate().await;
+            return Err(message);
+        }
+    }
+
+    if flags.interactive {
+        for site in &plan.sites {
+            if let Err(error) = pool.open_interactive_tab(site.seed.as_str()).await {
+                let message = format!(
+                    "failed to open interactive tab for {}: {error}",
+                    site.display_label
+                );
+                finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, &message);
+                pool.terminate().await;
+                return Err(message);
+            }
+            eprintln!(
+                "[{}] Log in or complete any browser challenge, then press Enter here to start crawling.",
+                site.display_label
+            );
+            let _ = std::io::stderr().flush();
+            let mut line = String::new();
+            if std::io::stdin().lock().read_line(&mut line).is_err() || line.is_empty() {
+                let message = "interactive authentication cancelled (stdin closed)";
+                finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, message);
+                pool.terminate().await;
+                return Err(message.to_string());
+            }
+        }
+    }
+
+    let auth_cookie_source = if flags.interactive || common_cfg.cookies.is_some() {
+        Some(Arc::new(BrowserCookieSource::new(
+            Arc::clone(&pool) as Arc<dyn CookiePool>,
+            60.0,
+        )))
+    } else {
+        None
+    };
+
+    let interaction_enabled =
+        events.is_some() && flags.control_url.is_some() && flags.control.is_some();
+    let gates: Vec<Option<Arc<InteractionGate>>> = (0..plan.sites.len())
+        .map(|_| {
+            if interaction_enabled {
+                events
+                    .as_ref()
+                    .map(|writer| Arc::new(InteractionGate::new(Arc::clone(writer))))
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    let mut control: Option<Arc<ControlReader>> = None;
+    let mut control_join = None;
+    if let Some(path) = flags.control.as_deref() {
+        let mut reader = match ControlReader::new(path) {
+            Ok(reader) => reader,
+            Err(error) => {
+                let message = format!(
+                    "could not open control channel {}: {error}",
+                    path.display()
+                );
+                finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, &message);
+                pool.terminate().await;
+                return Err(message);
+            }
+        };
+        reader.start();
+        let reader = Arc::new(reader);
+        let task_reader = Arc::clone(&reader);
+        let budget = Arc::clone(&runtime_budget);
+        let gates_for_control = gates.clone();
+        control_join = Some(runtime::spawn(async move {
+            while let Some(command) = task_reader.next_command().await {
+                match command.as_str() {
+                    "resume" => {
+                        let mut resumed = false;
+                        for gate in &gates_for_control {
+                            if let Some(gate) = gate
+                                && gate.resume()
+                            {
+                                resumed = true;
+                            }
+                        }
+                        if !resumed {
+                            tracing::info!("control: resume ignored; no crawl is paused");
+                        }
+                    }
+                    "cancel" => {
+                        tracing::info!("control: cancel requested");
+                        budget.operator_cancel();
+                    }
+                    other => {
+                        tracing::warn!("control: unknown command {:?}; ignoring", other);
+                    }
+                }
+            }
+        }));
+        control = Some(reader);
     }
 
     // No site dispatch exists before browser/cookie startup succeeds, so the
@@ -282,6 +516,8 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
     for site in &plan.sites {
         let log_path = site.out_root.join("_grab").join("grab.log");
         if let Err(error) = log_mux.register_site(log_path).await {
+            let message = format!("{error}");
+            finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, &message);
             pool.terminate().await;
             let _ = log_mux.shutdown().await;
             return Err(error);
@@ -305,25 +541,29 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
     // The handler is process-global; install it once before site tasks start
     // so a process-global registration conflict is an actionable startup
     // error instead of a silently ignored detached-task failure.
-    let runtime_budget = Arc::new(RuntimeBudget::new());
     let interrupt_pool = Arc::clone(&pool);
     let interrupt_budget = Arc::clone(&runtime_budget);
-    let interrupted = Arc::new(AtomicBool::new(false));
     let interrupted_by_signal = Arc::clone(&interrupted);
+    let signal_signum = Arc::clone(&received_signum);
     let _interrupt = match runtime::signal::install_ctrl_c_with(move || {
-        // Publish cancellation before closing Chromium so every Cloner can
-        // finish capture attempts and persist resumable state. The shared
-        // process still stops promptly enough to break live navigations.
+        {
+            let mut signum = signal_signum.lock().unwrap();
+            if signum.is_none() {
+                *signum = Some(2);
+            }
+        }
         interrupted_by_signal.store(true, Ordering::Release);
         interrupt_budget.interrupt();
         interrupt_pool.force_terminate();
     }) {
         Ok(interrupt) => interrupt,
         Err(()) => {
+            let message = "failed to install shutdown signal handlers";
+            finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, message);
             let _ = telemetry.shutdown().await;
             pool.terminate().await;
             let _ = log_mux.shutdown().await;
-            return Err("failed to install Ctrl-C handler".into());
+            return Err(message.into());
         }
     };
 
@@ -353,6 +593,10 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
         let site_telemetry = Arc::clone(&telemetry);
         let site_runtime_budget = Arc::clone(&runtime_budget);
         let site_browser_admission = Arc::clone(&browser_admission);
+        let site_auth = auth_cookie_source.clone();
+        let site_events = events.clone();
+        let site_gate = gates.get(site.input_index).cloned().flatten();
+        let site_attached = flags.control_url.is_some();
         let completion_tx = completion_tx.clone();
         let persist_stats = site.cfg.persist;
         joins.push((
@@ -361,13 +605,17 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
             tracing::dispatcher::with_default(&dispatch, || {
                 runtime::spawn(async move {
                     tracing::info!(site = %site.display_label, "site crawl started");
-                    let mut cloner = Cloner::with_runtime_budget_and_admission(
+                    let mut cloner = Cloner::with_context(
                         site.seed,
                         site.cfg,
                         site_pool,
                         site_runtime_budget,
                         site_browser_admission,
                         site.input_index,
+                        site_auth,
+                        site_events,
+                        site_gate,
+                        site_attached,
                     );
                     let mut result = cloner.run().await.map_err(|error| error.to_string());
                     if persist_stats
@@ -456,17 +704,58 @@ pub async fn run(plan: BatchPlan, flags: BrowserFlags, quiet: bool) -> Result<()
     {
         task_failures.push("runtime budget supervisor panicked".to_string());
     }
+    if let Some(reader) = &control {
+        reader.stop();
+    }
+    if let Some(join) = control_join
+        && let Err(error) = join.await
+    {
+        task_failures.push(format!("control: {error}"));
+    }
+    drop(control);
     if let Err(error) = telemetry.shutdown().await {
-        task_failures.push(error);
+        task_failures.push(format!("telemetry: {error}"));
     }
     // No cloner owns this transition: fast sites cannot close the browser
     // while slower sites still hold the shared pool.
     pool.terminate().await;
+    if let Err(error) = log_mux.shutdown().await {
+        task_failures.push(format!("log multiplexer: {error}"));
+    }
 
     results.sort_by_key(|(index, _, _)| *index);
     let aggregate = print_results(&results);
-    if let Err(error) = log_mux.shutdown().await {
-        task_failures.push(error);
+    if interrupted.load(Ordering::Acquire) {
+        let signum = received_signum.lock().unwrap().unwrap_or(2);
+        finish_events(
+            &mut events,
+            &mut events_finished,
+            OUTCOME_INTERRUPTED,
+            &format!("signal {signum}"),
+        );
+    } else if runtime_budget.termination_reason() == Some("cancelled") {
+        finish_events(
+            &mut events,
+            &mut events_finished,
+            OUTCOME_CANCELLED,
+            "cancel requested on the control channel",
+        );
+    } else if let Err(error) = &aggregate {
+        finish_events(&mut events, &mut events_finished, OUTCOME_FAILED, error);
+    } else if !task_failures.is_empty() {
+        finish_events(
+            &mut events,
+            &mut events_finished,
+            OUTCOME_FAILED,
+            &task_failures.join("; "),
+        );
+    } else {
+        finish_events(
+            &mut events,
+            &mut events_finished,
+            OUTCOME_SUCCEEDED,
+            "crawl completed",
+        );
     }
     let aggregate = match aggregate {
         Ok(aggregate) => aggregate,
@@ -592,6 +881,15 @@ fn print_site_result(label: &str, result: &RunResult) {
         );
         if !finalization.report_path.is_empty() {
             eprintln!("[{label}] Integrity report: {}", finalization.report_path);
+        }
+    }
+    if let Some(required_resources) = &result.required_resources {
+        eprintln!(
+            "[{label}] Required resources: {}",
+            required_resources.describe()
+        );
+        for url in &required_resources.missing_samples {
+            eprintln!("[{label}]   missing: {url}");
         }
     }
     if !result.failures.is_empty() {
@@ -722,6 +1020,95 @@ mod tests {
         plan.preflight().unwrap();
         assert!(!sentinel.exists());
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn bctl_rejects_each_host_only_option_with_the_python_message() {
+        let mut flags = BrowserFlags::default();
+        assert_eq!(bctl_unsupported(&flags, false, false), Vec::<&str>::new());
+
+        let cases: Vec<(BrowserFlags, bool, bool, &str)> = vec![
+            (
+                BrowserFlags::default(),
+                false,
+                true,
+                "SHADOWDRIVER_RENDERER_PROCESS_LIMIT",
+            ),
+            (
+                BrowserFlags {
+                    interactive: true,
+                    ..BrowserFlags::default()
+                },
+                false,
+                false,
+                "--interactive",
+            ),
+            (
+                BrowserFlags {
+                    extensions: vec![PathBuf::from("/ext")],
+                    ..BrowserFlags::default()
+                },
+                false,
+                false,
+                "--extension",
+            ),
+            (
+                BrowserFlags {
+                    profile_root: Some(PathBuf::from("/profile")),
+                    ..BrowserFlags::default()
+                },
+                false,
+                false,
+                "--profile-root",
+            ),
+            (
+                BrowserFlags {
+                    preserve_native_extensions: true,
+                    ..BrowserFlags::default()
+                },
+                false,
+                false,
+                "--preserve-native-extensions",
+            ),
+            (
+                BrowserFlags {
+                    ublock: false,
+                    ..BrowserFlags::default()
+                },
+                false,
+                false,
+                "--no-ublock",
+            ),
+            (BrowserFlags::default(), true, false, "--http-only"),
+        ];
+        for (mut flag, http_only, renderer_limit, expected) in cases {
+            let names = bctl_unsupported(&flag, http_only, renderer_limit);
+            assert_eq!(names, vec![expected]);
+            flag = BrowserFlags::default();
+            let _ = flag;
+        }
+    }
+
+    #[test]
+    fn helium_and_preserve_native_extensions_keep_browser_extensions() {
+        let default = BrowserFlags::default();
+        assert!(!preserve_native_extensions(&default));
+        let preserved = BrowserFlags {
+            preserve_native_extensions: true,
+            ..BrowserFlags::default()
+        };
+        assert!(preserve_native_extensions(&preserved));
+        let helium = BrowserFlags {
+            binary: Some(PathBuf::from("/Applications/Helium.app/Contents/MacOS/Helium")),
+            ..BrowserFlags::default()
+        };
+        assert!(preserve_native_extensions(&helium));
+        let disabled = BrowserFlags {
+            binary: Some(PathBuf::from("/Applications/Helium.app/Contents/MacOS/Helium")),
+            ublock: false,
+            ..BrowserFlags::default()
+        };
+        assert!(!preserve_native_extensions(&disabled));
     }
 
     #[test]

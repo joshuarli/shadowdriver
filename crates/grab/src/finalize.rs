@@ -103,7 +103,7 @@ pub fn run(root: &Path, seen: &Seen) -> Result<FinalizationSummary, String> {
     for resource in candidates {
         summary.image_candidates += 1;
         let source_path = mirror_file(root, &resource.local_path)?;
-        let source_bytes = match fs::read(&source_path) {
+        let source_bytes = match crate::mirror::read_bytes(root, &resource.local_path) {
             Ok(bytes) => bytes,
             Err(error) => {
                 summary.images_skipped += 1;
@@ -123,7 +123,7 @@ pub fn run(root: &Path, seen: &Seen) -> Result<FinalizationSummary, String> {
             webp::OptimizeResult::Encoded(encoded)
                 if webp::is_smaller(&encoded.bytes, &source_bytes) =>
             {
-                atomic_write(&mirror_file(root, &destination)?, &encoded.bytes)?;
+                crate::mirror::atomic_write(root, &destination, &encoded.bytes)?;
                 conversions.push(Conversion {
                     key: resource.key,
                     source: resource.local_path,
@@ -135,7 +135,7 @@ pub fn run(root: &Path, seen: &Seen) -> Result<FinalizationSummary, String> {
             webp::OptimizeResult::AlreadyWebp => {
                 // A mislabelled WebP must be normalized to its real extension,
                 // but never decoded/re-encoded. It has no size-saving claim.
-                atomic_write(&mirror_file(root, &destination)?, &source_bytes)?;
+                crate::mirror::atomic_write(root, &destination, &source_bytes)?;
                 conversions.push(Conversion {
                     key: resource.key,
                     source: resource.local_path,
@@ -201,7 +201,7 @@ pub fn run(root: &Path, seen: &Seen) -> Result<FinalizationSummary, String> {
         // The destination was atomically published before any reference moved.
         // A failed removal merely leaves a harmless stale source, never a bad
         // reference or a false manifest record.
-        let _ = fs::remove_file(mirror_file(root, &conversion.source)?);
+        let _ = crate::mirror::unlink(root, &conversion.source);
         debug_assert!(destination_path.is_file());
     }
 
@@ -231,10 +231,11 @@ fn image_candidates(
             continue;
         }
         let path = mirror_file(root, &resource.local_path)?;
-        let bytes = match fs::read(&path) {
+        let bytes = match crate::mirror::read_bytes(root, &resource.local_path) {
             Ok(bytes) => bytes,
             Err(_) => continue,
         };
+        let _ = path;
         if matches!(
             webp::sniff(&bytes),
             webp::ImageFormat::Jpeg | webp::ImageFormat::Png | webp::ImageFormat::Webp
@@ -369,21 +370,29 @@ fn rewrite_references(
             continue;
         }
         let path = mirror_file(root, &resource.local_path)?;
-        let input = fs::read_to_string(&path).map_err(|error| {
-            format!(
-                "read finalization reference file {}: {error}",
-                path.display()
-            )
-        })?;
+        let input = String::from_utf8(crate::mirror::read_bytes(root, &resource.local_path)?)
+            .map_err(|error| {
+                format!(
+                    "read finalization reference file {}: {error}",
+                    path.display()
+                )
+            })?;
+        let directory = urlx::dir(&resource.local_path);
         let output = if is_html_resource(resource) {
-            rewrite_html(&input, root, &resource.local_path, Arc::clone(&mapping))?
+            html::anchor_custom_property_urls(
+                &rewrite_html(&input, root, &resource.local_path, Arc::clone(&mapping))?,
+                &directory,
+            )
         } else {
-            css::map_references(&input, |raw| {
-                mapped_reference(root, &resource.local_path, raw, &mapping)
-            })
+            css::anchor_custom_property_urls(
+                &css::map_references(&input, |raw| {
+                    mapped_reference(root, &resource.local_path, raw, &mapping)
+                }),
+                &directory,
+            )
         };
         if output != input {
-            atomic_write(&path, output.as_bytes())?;
+            crate::mirror::atomic_write(root, &resource.local_path, output.as_bytes())?;
         }
     }
     Ok(())
@@ -611,7 +620,8 @@ fn write_report(
             ))
     });
     let body = integrity_json(summary, &violations);
-    atomic_write(&path, body.as_bytes())
+    let _ = path;
+    crate::mirror::atomic_write(root, "_grab/diagnostics/integrity.json", body.as_bytes())
 }
 
 fn integrity_json(summary: &FinalizationSummary, violations: &[check::Violation]) -> String {

@@ -245,12 +245,13 @@ impl Default for Config {
 /// Resolve the common parent directory for every mirror in an invocation.
 ///
 /// This intentionally accepts environment values from the caller so parser
-/// tests do not mutate process-global state. `GRAB_ROOT` is an explicit
+/// tests do not mutate process-global state. `GRAB_HOME` is an explicit
 /// operator setting: an empty value is an error rather than a surprising
-/// fallback. We also deliberately do not expand `~` in it.
+/// fallback. The `.grab` suffix is always appended, so `GRAB_HOME` behaves
+/// like an alternate `HOME`. We also deliberately do not expand `~` in it.
 pub fn resolve_output_root(
     explicit: Option<PathBuf>,
-    grab_root: Option<PathBuf>,
+    grab_home: Option<PathBuf>,
     home: Option<PathBuf>,
 ) -> Result<PathBuf, String> {
     if let Some(path) = explicit {
@@ -259,17 +260,17 @@ pub fn resolve_output_root(
         }
         return Ok(path);
     }
-    if let Some(path) = grab_root {
+    if let Some(path) = grab_home {
         if path.as_os_str().is_empty() {
-            return Err("GRAB_ROOT is set but empty; set it to a directory or unset it".into());
+            return Err("GRAB_HOME is set but empty; set it to a directory or unset it".into());
         }
-        return Ok(path);
+        return Ok(path.join(".grab"));
     }
     let Some(home) = home else {
-        return Err("no output root: use --out, set GRAB_ROOT, or set HOME".into());
+        return Err("no output root: use --out, set GRAB_HOME, or set HOME".into());
     };
     if home.as_os_str().is_empty() {
-        return Err("HOME is set but empty; use --out or set GRAB_ROOT".into());
+        return Err("HOME is set but empty; use --out or set GRAB_HOME".into());
     }
     Ok(home.join(".grab"))
 }
@@ -297,9 +298,10 @@ pub fn resolve_browser_cache_root(home: Option<PathBuf>, current_dir: PathBuf) -
 /// Command-line parsing always calls `resolve_output_root` and therefore
 /// reports a useful error if no output root can be determined.
 fn default_out_dir() -> PathBuf {
-    std::env::var_os("GRAB_ROOT")
+    std::env::var_os("GRAB_HOME")
         .map(PathBuf::from)
         .filter(|path| !path.as_os_str().is_empty())
+        .map(|grab_home| grab_home.join(".grab"))
         .or_else(|| {
             std::env::var_os("HOME")
                 .map(PathBuf::from)
@@ -561,7 +563,7 @@ mod tests {
                 Some(PathBuf::from("/home/user")),
             )
             .unwrap(),
-            PathBuf::from("~/not-expanded")
+            PathBuf::from("~/not-expanded/.grab")
         );
         assert_eq!(
             resolve_output_root(None, None, Some(PathBuf::from("/home/user"))).unwrap(),
@@ -574,7 +576,7 @@ mod tests {
         assert!(
             resolve_output_root(None, Some(PathBuf::new()), Some(PathBuf::from("/home")))
                 .unwrap_err()
-                .contains("GRAB_ROOT")
+                .contains("GRAB_HOME")
         );
         assert!(
             resolve_output_root(None, None, None)

@@ -6,12 +6,9 @@ use rusqlite::Connection;
 use crate::errors::ErrorKind;
 use crate::stats::Progress;
 
-/// Version 8 records why a crawl run ended. It also retains
-/// typed page-classifier provenance from version 7. Browser snapshots may
-/// belong to a crawl or replay verification run. Version 1 state is migrated
-/// through deliberate evidence migrations; older schemas are recreated
-/// because their scheduler shape is not a supported migration source.
-const SCHEMA_VERSION: i64 = 8;
+/// The current schema is intentionally self-contained. It is reset as a whole
+/// when a persisted database has another version.
+pub const SCHEMA_VERSION: i64 = 1;
 const MAX_DISCOVERY_EVIDENCE_BYTES: usize = 2048;
 const MAX_ATTEMPT_DIAGNOSTIC_BYTES: usize = 256 * 1024;
 
@@ -222,6 +219,33 @@ pub struct CapturedResource {
     pub key: String,
     pub local_path: String,
     pub content_type: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyOmissionRecord {
+    pub url: String,
+    pub asset_key: String,
+    pub resource_type: String,
+    pub reason: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OmittedBodyRow {
+    pub page_key: String,
+    pub url: String,
+    pub resource_type: String,
+    pub reason: String,
+    pub detail: String,
+    pub asset_status: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OmittedBodies {
+    pub rows: Vec<OmittedBodyRow>,
+    pub pages_assessed: i64,
+    pub pages_visited: i64,
+    pub pages_truncated: i64,
 }
 
 /// Current asset facts copied into the terminal immutable attempt after the
@@ -956,7 +980,7 @@ impl Seen {
         true
     }
 
-    pub fn mark_visited(&self, key: &str) {
+    pub fn mark_visited(&self, key: &str) -> Result<(), String> {
         self.mark_visited_meta(
             key,
             "",
@@ -968,12 +992,20 @@ impl Seen {
                 etag: None,
                 last_modified: None,
             },
-        );
+        )
     }
 
-    pub fn mark_visited_meta(&self, key: &str, final_url: &str, meta: ResourceMeta) {
-        let db = self.db.lock().unwrap();
-        db.execute(
+    pub fn mark_visited_meta(
+        &self,
+        key: &str,
+        final_url: &str,
+        meta: ResourceMeta,
+    ) -> Result<(), String> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db
+            .transaction()
+            .map_err(|error| format!("mark visited: {error}"))?;
+        tx.execute(
             "INSERT INTO pages(key,url,status,local_path,final_url,content_type,content_length,etag,last_modified) \
              VALUES(?1,'','visited',?2,?3,?4,?5,?6,?7) \
              ON CONFLICT(key) DO UPDATE SET status='visited', local_path=excluded.local_path, \
@@ -989,10 +1021,10 @@ impl Seen {
                 meta.last_modified.unwrap_or("")
             ],
         )
-        .ok();
-        let ctx = page_context(&db, key);
+        .map_err(|error| format!("mark visited: {error}"))?;
+        let ctx = page_context(&tx, key);
         upsert_manifest(
-            &db,
+            &tx,
             ManifestUpdate {
                 kind: "page",
                 key,
@@ -1015,7 +1047,9 @@ impl Seen {
                 failure_reason: "",
             },
         )
-        .ok();
+        .map_err(|error| format!("upsert manifest: {error}"))?;
+        tx.commit().map_err(|error| format!("mark visited: {error}"))?;
+        Ok(())
     }
 
     pub fn prepare_update(&self) -> Vec<PageResumeEntry> {
@@ -1583,7 +1617,7 @@ impl Seen {
         true
     }
 
-    pub fn mark_asset_done(&self, key: &str) {
+    pub fn mark_asset_done(&self, key: &str) -> Result<(), String> {
         self.mark_asset_done_meta(
             key,
             ResourceMeta {
@@ -1594,12 +1628,15 @@ impl Seen {
                 etag: None,
                 last_modified: None,
             },
-        );
+        )
     }
 
-    pub fn mark_asset_done_meta(&self, key: &str, meta: ResourceMeta) {
-        let db = self.db.lock().unwrap();
-        db.execute(
+    pub fn mark_asset_done_meta(&self, key: &str, meta: ResourceMeta) -> Result<(), String> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db
+            .transaction()
+            .map_err(|error| format!("mark asset done: {error}"))?;
+        tx.execute(
             "INSERT INTO assets(key,url,referer,status,local_path,content_type,content_length,etag,last_modified) \
              VALUES(?1,'','','done',?2,?3,?4,?5,?6) \
              ON CONFLICT(key) DO UPDATE SET status='done', local_path=excluded.local_path, \
@@ -1614,10 +1651,10 @@ impl Seen {
                 meta.last_modified.unwrap_or("")
             ],
         )
-        .ok();
-        let ctx = asset_context(&db, key);
+        .map_err(|error| format!("mark asset done: {error}"))?;
+        let ctx = asset_context(&tx, key);
         upsert_manifest(
-            &db,
+            &tx,
             ManifestUpdate {
                 kind: "asset",
                 key,
@@ -1640,7 +1677,10 @@ impl Seen {
                 failure_reason: "",
             },
         )
-        .ok();
+        .map_err(|error| format!("upsert manifest: {error}"))?;
+        tx.commit()
+            .map_err(|error| format!("mark asset done: {error}"))?;
+        Ok(())
     }
 
     pub fn mark_asset_skipped(&self, key: &str, failure_kind: ErrorKind, reason: &str) {
@@ -1803,57 +1843,21 @@ impl Seen {
             let version: i64 = conn
                 .query_row("PRAGMA user_version;", [], |row| row.get(0))
                 .unwrap_or(0);
-            match version {
-                SCHEMA_VERSION => {}
-                1 => {
-                    migrate_v1_to_v3(&conn).map_err(|e| format!("migrate schema v1 to v3: {e}"))?;
-                    migrate_v3_to_v4(&conn).map_err(|e| format!("migrate schema v3 to v4: {e}"))?;
-                    migrate_v4_to_v5(&conn).map_err(|e| format!("migrate schema v4 to v5: {e}"))?;
-                    migrate_v5_to_v6(&conn).map_err(|e| format!("migrate schema v5 to v6: {e}"))?;
-                    migrate_v6_to_v7(&conn).map_err(|e| format!("migrate schema v6 to v7: {e}"))?;
-                    migrate_v7_to_v8(&conn).map_err(|e| format!("migrate schema v7 to v8: {e}"))?;
-                }
-                2 => {
-                    migrate_v2_to_v3(&conn).map_err(|e| format!("migrate schema v2 to v3: {e}"))?;
-                    migrate_v3_to_v4(&conn).map_err(|e| format!("migrate schema v3 to v4: {e}"))?;
-                    migrate_v4_to_v5(&conn).map_err(|e| format!("migrate schema v4 to v5: {e}"))?;
-                    migrate_v5_to_v6(&conn).map_err(|e| format!("migrate schema v5 to v6: {e}"))?;
-                    migrate_v6_to_v7(&conn).map_err(|e| format!("migrate schema v6 to v7: {e}"))?;
-                    migrate_v7_to_v8(&conn).map_err(|e| format!("migrate schema v7 to v8: {e}"))?;
-                }
-                3 => {
-                    migrate_v3_to_v4(&conn).map_err(|e| format!("migrate schema v3 to v4: {e}"))?;
-                    migrate_v4_to_v5(&conn).map_err(|e| format!("migrate schema v4 to v5: {e}"))?;
-                    migrate_v5_to_v6(&conn).map_err(|e| format!("migrate schema v5 to v6: {e}"))?;
-                    migrate_v6_to_v7(&conn).map_err(|e| format!("migrate schema v6 to v7: {e}"))?;
-                    migrate_v7_to_v8(&conn).map_err(|e| format!("migrate schema v7 to v8: {e}"))?;
-                }
-                4 => {
-                    migrate_v4_to_v5(&conn).map_err(|e| format!("migrate schema v4 to v5: {e}"))?;
-                    migrate_v5_to_v6(&conn).map_err(|e| format!("migrate schema v5 to v6: {e}"))?;
-                    migrate_v6_to_v7(&conn).map_err(|e| format!("migrate schema v6 to v7: {e}"))?;
-                    migrate_v7_to_v8(&conn).map_err(|e| format!("migrate schema v7 to v8: {e}"))?;
-                }
-                5 => {
-                    migrate_v5_to_v6(&conn).map_err(|e| format!("migrate schema v5 to v6: {e}"))?;
-                    migrate_v6_to_v7(&conn).map_err(|e| format!("migrate schema v6 to v7: {e}"))?;
-                    migrate_v7_to_v8(&conn).map_err(|e| format!("migrate schema v7 to v8: {e}"))?;
-                }
-                6 => {
-                    migrate_v6_to_v7(&conn).map_err(|e| format!("migrate schema v6 to v7: {e}"))?;
-                    migrate_v7_to_v8(&conn).map_err(|e| format!("migrate schema v7 to v8: {e}"))?
-                }
-                7 => migrate_v7_to_v8(&conn).map_err(|e| format!("migrate schema v7 to v8: {e}"))?,
-                _ => {
-                    drop(conn);
-                    std::fs::remove_file(path).map_err(|e| format!("remove old state db: {e}"))?;
-                    let _ = std::fs::remove_file(path.with_extension("db-wal"));
-                    let _ = std::fs::remove_file(path.with_extension("db-shm"));
-                    conn = Connection::open(path).map_err(|e| format!("recreate db: {e}"))?;
-                }
+            if version != SCHEMA_VERSION {
+                drop(conn);
+                std::fs::remove_file(path).map_err(|e| format!("remove old state db: {e}"))?;
+                let _ = std::fs::remove_file(path.with_extension("db-wal"));
+                let _ = std::fs::remove_file(path.with_extension("db-shm"));
+                conn = Connection::open(path).map_err(|e| format!("recreate db: {e}"))?;
             }
         }
         init_schema(&conn).map_err(|e| format!("init schema: {e}"))?;
+        conn.execute(
+            "UPDATE pages SET status='seen' WHERE status='visited' AND NOT EXISTS \
+             (SELECT 1 FROM capture_manifest m WHERE m.kind='page' AND m.key=pages.key)",
+            [],
+        )
+        .map_err(|e| format!("requeue legacy visited pages: {e}"))?;
 
         let visited_count: usize = conn
             .query_row(
@@ -1898,18 +1902,6 @@ impl Seen {
             entries
         };
 
-        {
-            let tx = conn
-                .transaction()
-                .map_err(|e| format!("start resume cleanup: {e}"))?;
-            tx.execute("DELETE FROM pages WHERE status='seen'", [])
-                .map_err(|e| format!("clear unseen: {e}"))?;
-            tx.execute("DELETE FROM assets WHERE status='seen'", [])
-                .map_err(|e| format!("clear assets unseen: {e}"))?;
-            tx.commit()
-                .map_err(|e| format!("finish resume cleanup: {e}"))?;
-        }
-
         let mut db = self.db.lock().unwrap();
         *db = conn;
 
@@ -1919,6 +1911,148 @@ impl Seen {
             unseen,
             assets_unseen,
         })
+    }
+
+    pub fn record_body_capture(
+        &self,
+        page_key: &str,
+        omissions: &[BodyOmissionRecord],
+        total: i64,
+        truncated: bool,
+    ) -> Result<(), String> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db
+            .transaction()
+            .map_err(|error| format!("record body capture: {error}"))?;
+        tx.execute(
+            "DELETE FROM body_omissions WHERE page_key=?1",
+            [page_key],
+        )
+        .map_err(|error| format!("record body capture: {error}"))?;
+        tx.execute(
+            "INSERT INTO body_capture_pages(page_key,omitted_total,truncated) VALUES(?1,?2,?3) \
+             ON CONFLICT(page_key) DO UPDATE SET omitted_total=excluded.omitted_total, \
+             truncated=excluded.truncated",
+            rusqlite::params![page_key, total, i64::from(truncated)],
+        )
+        .map_err(|error| format!("record body capture: {error}"))?;
+        for omission in omissions {
+            tx.execute(
+                "INSERT OR IGNORE INTO body_omissions(page_key,url,asset_key,resource_type,reason,detail) \
+                 VALUES(?1,?2,?3,?4,?5,?6)",
+                rusqlite::params![
+                    page_key,
+                    omission.url,
+                    omission.asset_key,
+                    omission.resource_type,
+                    omission.reason,
+                    omission.detail
+                ],
+            )
+            .map_err(|error| format!("record body capture: {error}"))?;
+        }
+        tx.commit()
+            .map_err(|error| format!("record body capture: {error}"))?;
+        Ok(())
+    }
+
+    pub fn omitted_bodies(&self) -> Result<OmittedBodies, String> {
+        let db = self.db.lock().unwrap();
+        load_omitted_bodies(&db).map_err(|error| format!("read omitted bodies: {error}"))
+    }
+
+    pub fn reconcile_done_assets(&self, root: &Path) -> Result<(), String> {
+        let rows: Vec<(String, String, String, String, String, String, String, String)> = {
+            let db = self.db.lock().unwrap();
+            let mut statement = db
+                .prepare(
+                    "SELECT a.key,a.url,a.referer,a.discovery_source,a.local_path,a.content_type,a.etag,a.last_modified \
+                     FROM assets AS a LEFT JOIN capture_manifest AS m \
+                     ON m.kind='asset' AND m.key=a.key \
+                     WHERE a.status='done' AND a.local_path!='' AND m.key IS NULL",
+                )
+                .map_err(|error| format!("query done assets: {error}"))?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                        row.get(7)?,
+                    ))
+                })
+                .map_err(|error| format!("query done assets: {error}"))?;
+            rows.filter_map(Result::ok).collect()
+        };
+        for (
+            key,
+            url,
+            referer,
+            discovery_source,
+            local_path,
+            content_type,
+            etag,
+            last_modified,
+        ) in rows
+        {
+            let (content_length, content_hash) = match mirror_file_info(root, &local_path) {
+                Ok(info) => info,
+                Err(MirrorFileError::Missing) => continue,
+                Err(MirrorFileError::Other(error)) => {
+                    return Err(format!(
+                        "validate completed asset path {local_path}: {error}"
+                    ));
+                }
+            };
+            let mut db = self.db.lock().unwrap();
+            let tx = db
+                .transaction()
+                .map_err(|error| format!("recover asset manifest {key}: {error}"))?;
+            let current: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM assets AS a LEFT JOIN capture_manifest AS m \
+                     ON m.kind='asset' AND m.key=a.key \
+                     WHERE a.key=?1 AND a.status='done' AND a.local_path=?2 AND m.key IS NULL",
+                    rusqlite::params![key, local_path],
+                    |row| row.get(0),
+                )
+                .ok();
+            if current.is_none() {
+                continue;
+            }
+            upsert_manifest(
+                &tx,
+                ManifestUpdate {
+                    kind: "asset",
+                    key: &key,
+                    url: &url,
+                    final_url: &url,
+                    local_path: &local_path,
+                    status: "done",
+                    referer: &referer,
+                    discovery_source: &discovery_source,
+                    depth: None,
+                    attempts: None,
+                    content_type: &content_type,
+                    content_length: Some(content_length),
+                    content_hash: &content_hash,
+                    etag: &etag,
+                    last_modified: &last_modified,
+                    http_status: Some(200),
+                    render_backend: "",
+                    failure_kind: "",
+                    failure_reason: "",
+                },
+            )
+            .map_err(|error| format!("recover asset manifest {key}: upsert manifest: {error}"))?;
+            tx.commit()
+                .map_err(|error| format!("recover asset manifest {key}: {error}"))?;
+        }
+        Ok(())
     }
 
     /// Open an existing state database for evidence-only operations such as
@@ -1936,75 +2070,8 @@ impl Seen {
         let version: i64 = conn
             .query_row("PRAGMA user_version;", [], |row| row.get(0))
             .map_err(|error| format!("read state schema version: {error}"))?;
-        match version {
-            SCHEMA_VERSION => {}
-            1 => {
-                migrate_v1_to_v3(&conn)
-                    .map_err(|error| format!("migrate schema v1 to v3: {error}"))?;
-                migrate_v3_to_v4(&conn)
-                    .map_err(|error| format!("migrate schema v3 to v4: {error}"))?;
-                migrate_v4_to_v5(&conn)
-                    .map_err(|error| format!("migrate schema v4 to v5: {error}"))?;
-                migrate_v5_to_v6(&conn)
-                    .map_err(|error| format!("migrate schema v5 to v6: {error}"))?;
-                migrate_v6_to_v7(&conn)
-                    .map_err(|error| format!("migrate schema v6 to v7: {error}"))?;
-                migrate_v7_to_v8(&conn)
-                    .map_err(|error| format!("migrate schema v7 to v8: {error}"))?;
-            }
-            2 => {
-                migrate_v2_to_v3(&conn)
-                    .map_err(|error| format!("migrate schema v2 to v3: {error}"))?;
-                migrate_v3_to_v4(&conn)
-                    .map_err(|error| format!("migrate schema v3 to v4: {error}"))?;
-                migrate_v4_to_v5(&conn)
-                    .map_err(|error| format!("migrate schema v4 to v5: {error}"))?;
-                migrate_v5_to_v6(&conn)
-                    .map_err(|error| format!("migrate schema v5 to v6: {error}"))?;
-                migrate_v6_to_v7(&conn)
-                    .map_err(|error| format!("migrate schema v6 to v7: {error}"))?;
-                migrate_v7_to_v8(&conn)
-                    .map_err(|error| format!("migrate schema v7 to v8: {error}"))?;
-            }
-            3 => {
-                migrate_v3_to_v4(&conn)
-                    .map_err(|error| format!("migrate schema v3 to v4: {error}"))?;
-                migrate_v4_to_v5(&conn)
-                    .map_err(|error| format!("migrate schema v4 to v5: {error}"))?;
-                migrate_v5_to_v6(&conn)
-                    .map_err(|error| format!("migrate schema v5 to v6: {error}"))?;
-                migrate_v6_to_v7(&conn)
-                    .map_err(|error| format!("migrate schema v6 to v7: {error}"))?;
-                migrate_v7_to_v8(&conn)
-                    .map_err(|error| format!("migrate schema v7 to v8: {error}"))?;
-            }
-            4 => {
-                migrate_v4_to_v5(&conn)
-                    .map_err(|error| format!("migrate schema v4 to v5: {error}"))?;
-                migrate_v5_to_v6(&conn)
-                    .map_err(|error| format!("migrate schema v5 to v6: {error}"))?;
-                migrate_v6_to_v7(&conn)
-                    .map_err(|error| format!("migrate schema v6 to v7: {error}"))?;
-                migrate_v7_to_v8(&conn)
-                    .map_err(|error| format!("migrate schema v7 to v8: {error}"))?;
-            }
-            5 => {
-                migrate_v5_to_v6(&conn)
-                    .map_err(|error| format!("migrate schema v5 to v6: {error}"))?;
-                migrate_v6_to_v7(&conn)
-                    .map_err(|error| format!("migrate schema v6 to v7: {error}"))?;
-                migrate_v7_to_v8(&conn)
-                    .map_err(|error| format!("migrate schema v7 to v8: {error}"))?;
-            }
-            6 => {
-                migrate_v6_to_v7(&conn)
-                    .map_err(|error| format!("migrate schema v6 to v7: {error}"))?;
-                migrate_v7_to_v8(&conn)
-                    .map_err(|error| format!("migrate schema v7 to v8: {error}"))?
-            }
-            7 => migrate_v7_to_v8(&conn)
-                .map_err(|error| format!("migrate schema v7 to v8: {error}"))?,
-            _ => return Err(format!("unsupported state schema version {version}")),
+        if version != SCHEMA_VERSION {
+            return Err(format!("unsupported state schema version {version}"));
         }
         init_schema(&conn).map_err(|error| format!("init state schema: {error}"))?;
         *self.db.lock().unwrap() = conn;
@@ -2042,12 +2109,109 @@ impl Seen {
     }
 }
 
+pub(crate) fn load_omitted_bodies(conn: &Connection) -> Result<OmittedBodies, rusqlite::Error> {
+    let mut statement = conn.prepare(
+        "SELECT o.page_key,o.url,o.resource_type,o.reason,o.detail,m.status \
+         FROM body_omissions o \
+         LEFT JOIN capture_manifest m ON m.kind='asset' AND m.key=o.asset_key AND o.asset_key != '' \
+         ORDER BY o.page_key,o.url,o.reason",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(OmittedBodyRow {
+                page_key: row.get(0)?,
+                url: row.get(1)?,
+                resource_type: row.get(2)?,
+                reason: row.get(3)?,
+                detail: row.get(4)?,
+                asset_status: row.get(5)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let (assessed, truncated): (i64, i64) = conn.query_row(
+        "SELECT COUNT(*),COALESCE(SUM(b.truncated),0) FROM body_capture_pages b WHERE EXISTS \
+         (SELECT 1 FROM capture_manifest m WHERE m.kind='page' AND m.key=b.page_key AND m.status='visited')",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let visited: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM capture_manifest WHERE kind='page' AND status='visited' AND local_path != ''",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(OmittedBodies {
+        rows,
+        pages_assessed: assessed,
+        pages_visited: visited,
+        pages_truncated: truncated,
+    })
+}
+
+enum MirrorFileError {
+    Missing,
+    Other(String),
+}
+
+fn mirror_file_info(root: &Path, local: &str) -> Result<(u64, String), MirrorFileError> {
+    if local.is_empty() || local.starts_with('/') {
+        return Err(MirrorFileError::Other(format!(
+            "refusing to write outside mirror root: {local}"
+        )));
+    }
+    let parts: Vec<&str> = local.split('/').collect();
+    if parts
+        .iter()
+        .any(|part| part.is_empty() || matches!(*part, "." | ".."))
+    {
+        return Err(MirrorFileError::Other(format!(
+            "refusing to write outside mirror root: {local}"
+        )));
+    }
+    let mut current = root.to_path_buf();
+    for part in &parts[..parts.len() - 1] {
+        current.push(part);
+        match std::fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+                return Err(MirrorFileError::Other(format!(
+                    "mirror parent is not a directory: {local}"
+                )));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(MirrorFileError::Missing);
+            }
+            Err(error) => return Err(MirrorFileError::Other(error.to_string())),
+        }
+    }
+    current.push(parts[parts.len() - 1]);
+    let metadata = match std::fs::symlink_metadata(&current) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(MirrorFileError::Missing);
+        }
+        Err(error) => return Err(MirrorFileError::Other(error.to_string())),
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(MirrorFileError::Other(
+            "mirror artifact is not a regular file".into(),
+        ));
+    }
+    let bytes = std::fs::read(&current).map_err(|error| MirrorFileError::Other(error.to_string()))?;
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(&bytes);
+    Ok((
+        bytes.len() as u64,
+        format!("{:x}", digest.finalize()),
+    ))
+}
+
 fn init_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
          PRAGMA busy_timeout = 5000;
-         PRAGMA user_version = 8;
+         PRAGMA user_version = 1;
          CREATE TABLE IF NOT EXISTS pages (
              key      TEXT PRIMARY KEY,
              url      TEXT NOT NULL DEFAULT '',
@@ -2314,7 +2478,23 @@ fn create_v2_evidence_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
              UNIQUE(verification_run_id, page_key)
          );
          CREATE INDEX IF NOT EXISTS verification_pages_status_idx
-             ON verification_pages(verification_run_id, status);",
+             ON verification_pages(verification_run_id, status);
+         CREATE TABLE IF NOT EXISTS body_capture_pages (
+             page_key TEXT PRIMARY KEY,
+             omitted_total INTEGER NOT NULL DEFAULT 0,
+             truncated INTEGER NOT NULL DEFAULT 0
+         );
+         CREATE TABLE IF NOT EXISTS body_omissions (
+             page_key TEXT NOT NULL,
+             url TEXT NOT NULL,
+             asset_key TEXT NOT NULL DEFAULT '',
+             resource_type TEXT NOT NULL DEFAULT '',
+             reason TEXT NOT NULL,
+             detail TEXT NOT NULL DEFAULT '',
+             PRIMARY KEY(page_key, url, reason)
+         );
+         CREATE INDEX IF NOT EXISTS body_omissions_asset_idx
+             ON body_omissions(asset_key);",
     )
 }
 
@@ -2853,7 +3033,7 @@ mod tests {
             Some("https://ex.com/fail")
         );
         assert!(f2.offer("k2"));
-        assert!(f2.offer("k3"));
+        assert!(!f2.offer("k3"));
 
         assert_eq!(
             lr.assets_unseen,
@@ -2862,7 +3042,7 @@ mod tests {
                 referer: "https://ex.com/".into(),
             }]
         );
-        assert!(f2.offer_asset("https://ex.com/a.png", "https://ex.com/"));
+        assert!(!f2.offer_asset("https://ex.com/a.png", "https://ex.com/"));
         assert!(!f2.offer_asset("https://ex.com/b.png", "https://ex.com/"));
         let af = f2.asset_failed_entries();
         assert_eq!(
@@ -3381,65 +3561,36 @@ mod tests {
     }
 
     #[test]
-    fn test_v1_state_is_migrated_additively_to_v3() {
-        let p = tmp_path("schema-v1-migration");
+    fn test_old_state_db_v8_is_discarded() {
+        let p = tmp_path("old-schema-v8");
         let _ = std::fs::remove_file(&p);
         let _ = std::fs::remove_file(p.with_extension("db-wal"));
         let _ = std::fs::remove_file(p.with_extension("db-shm"));
         {
             let conn = Connection::open(&p).unwrap();
-            init_schema(&conn).unwrap();
             conn.execute_batch(
-                "DROP TABLE verification_pages;
-                 DROP TABLE verification_runs;
-                 DROP TABLE discovery_events;
-                 DROP TABLE capture_attempt_resources;
-                 DROP TABLE capture_attempts;
-                 DROP TABLE browser_capture_components;
-                 DROP TABLE browser_observed_extension_ids;
-                 DROP TABLE browser_extensions;
-                 DROP TABLE browser_sessions;
-                 ALTER TABLE crawl_runs DROP COLUMN package_version;
-                 ALTER TABLE crawl_runs DROP COLUMN config_hash;
-                 ALTER TABLE crawl_runs DROP COLUMN config_snapshot;
-                 ALTER TABLE crawl_runs DROP COLUMN seed_origin;
-                 ALTER TABLE capture_manifest DROP COLUMN latest_attempt_id;
-                 PRAGMA user_version = 1;",
-            )
-            .unwrap();
-            conn.execute(
-                "INSERT INTO pages(key, url, status) VALUES('preserved', 'https://example.test/', 'visited')",
-                [],
+                "PRAGMA user_version = 8;
+                 CREATE TABLE pages (
+                     key TEXT PRIMARY KEY,
+                     url TEXT NOT NULL DEFAULT '',
+                     status TEXT NOT NULL,
+                     attempts INTEGER NOT NULL DEFAULT 0
+                 );",
             )
             .unwrap();
         }
 
         let f = Seen::new(0);
         let loaded = f.open(&p).unwrap();
-        assert_eq!(loaded.visited_count, 1);
-        assert!(f.is_visited("preserved"));
-
+        assert!(loaded.state_found);
+        assert_eq!(loaded.visited_count, 0);
+        assert!(loaded.unseen.is_empty());
+        assert!(f.offer_page("https://ex.com/new", "https://ex.com/new", 0, "", ""));
         let conn = Connection::open(&p).unwrap();
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
         assert_eq!(version, SCHEMA_VERSION);
-        let latest_column: bool = conn
-            .query_row(
-                "SELECT 1 FROM pragma_table_info('capture_manifest') WHERE name='latest_attempt_id'",
-                [],
-                |_| Ok(()),
-            )
-            .is_ok();
-        assert!(latest_column);
-        let attempts_exists: bool = conn
-            .query_row(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='capture_attempts'",
-                [],
-                |_| Ok(()),
-            )
-            .is_ok();
-        assert!(attempts_exists);
 
         let _ = std::fs::remove_file(&p);
         let _ = std::fs::remove_file(p.with_extension("db-wal"));
@@ -3447,58 +3598,32 @@ mod tests {
     }
 
     #[test]
-    fn test_v2_state_is_migrated_additively_to_v3() {
-        let p = tmp_path("schema-v2-migration");
+    fn test_a_state_db_that_is_not_a_database_is_recreated() {
+        let p = tmp_path("damaged-state");
         let _ = std::fs::remove_file(&p);
         let _ = std::fs::remove_file(p.with_extension("db-wal"));
         let _ = std::fs::remove_file(p.with_extension("db-shm"));
-        {
-            let conn = Connection::open(&p).unwrap();
-            init_schema(&conn).unwrap();
-            conn.execute_batch(
-                "DROP TABLE browser_observed_extension_ids;
-                 DROP TABLE browser_extensions;
-                 CREATE TABLE browser_extensions (
-                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                     browser_session_id INTEGER NOT NULL,
-                     extension_id TEXT NOT NULL DEFAULT '',
-                     name TEXT NOT NULL DEFAULT '',
-                     version TEXT NOT NULL DEFAULT '',
-                     enabled INTEGER NOT NULL DEFAULT 1,
-                     UNIQUE(browser_session_id, extension_id)
-                 );
-                 ALTER TABLE capture_attempt_resources DROP COLUMN failed;
-                 ALTER TABLE capture_attempt_resources DROP COLUMN failure_reason;
-                 ALTER TABLE capture_attempt_resources DROP COLUMN from_cache;
-                 ALTER TABLE capture_attempt_resources DROP COLUMN body_collected;
-                 PRAGMA user_version = 2;",
-            )
-            .unwrap();
-        }
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, b"not a database at all".repeat(40)).unwrap();
 
-        let seen = Seen::new(0);
-        seen.open(&p).unwrap();
+        let f = Seen::new(0);
+        let loaded = f.open(&p).unwrap();
+        assert!(loaded.state_found);
         let conn = Connection::open(&p).unwrap();
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        let extension_hash: bool = conn
-            .query_row(
-                "SELECT 1 FROM pragma_table_info('browser_extensions') WHERE name='content_hash'",
-                [],
-                |_| Ok(()),
-            )
-            .is_ok();
-        let observed_ids: bool = conn
-            .query_row(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='browser_observed_extension_ids'",
-                [],
-                |_| Ok(()),
-            )
-            .is_ok();
         assert_eq!(version, SCHEMA_VERSION);
-        assert!(extension_hash);
-        assert!(observed_ids);
+        let tables: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(tables > 0);
+        assert!(!f.is_visited("k1"));
+        assert!(f.open(&p).is_ok());
 
         let _ = std::fs::remove_file(&p);
         let _ = std::fs::remove_file(p.with_extension("db-wal"));
@@ -3837,5 +3962,65 @@ mod tests {
             f.is_visited(&sitemap_key),
             "sitemap URL with trailing slash must match already-visited crawled URL"
         );
+    }
+
+    #[test]
+    fn recording_a_page_again_replaces_its_earlier_omissions() {
+        let p = tmp_path("body-capture-replace");
+        let seen = Seen::new(0);
+        seen.open(&p).unwrap();
+        seen.begin_run_with_provenance("crawl", &CrawlRunProvenance::empty())
+            .unwrap();
+        let page = "https://example.com/";
+        assert!(seen.offer_page(page, page, 0, "", "seed"));
+        seen.mark_visited_meta(
+            page,
+            page,
+            ResourceMeta {
+                local_path: "index.html",
+                content_type: "text/html",
+                content_length: None,
+                content_hash: "",
+                etag: None,
+                last_modified: None,
+            },
+        )
+        .unwrap();
+        let css = crate::seen::BodyOmissionRecord {
+            url: "https://example.com/a.css".into(),
+            asset_key: "https://example.com/a.css".into(),
+            resource_type: "Stylesheet".into(),
+            reason: "read_failed".into(),
+            detail: "boom".into(),
+        };
+        seen.record_body_capture(page, std::slice::from_ref(&css), 1, false)
+            .unwrap();
+        seen.mark_asset_done_meta(
+            &css.asset_key,
+            ResourceMeta {
+                local_path: "a.css",
+                content_type: "text/css",
+                content_length: None,
+                content_hash: "",
+                etag: None,
+                last_modified: None,
+            },
+        )
+        .unwrap();
+        let first = seen.omitted_bodies().unwrap();
+        assert_eq!(first.rows.len(), 1);
+        assert_eq!(first.rows[0].asset_status.as_deref(), Some("done"));
+        assert_eq!((first.pages_assessed, first.pages_visited), (1, 1));
+        seen.record_body_capture(page, &[], 0, false).unwrap();
+        let second = seen.omitted_bodies().unwrap();
+        assert!(second.rows.is_empty());
+        assert_eq!(second.pages_assessed, 1);
+        seen.save(&p).unwrap();
+        let conn = Connection::open(&p).unwrap();
+        let loaded = load_omitted_bodies(&conn).unwrap();
+        assert_eq!(loaded.pages_assessed, 1);
+        let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_file(p.with_extension("db-wal"));
+        let _ = std::fs::remove_file(p.with_extension("db-shm"));
     }
 }

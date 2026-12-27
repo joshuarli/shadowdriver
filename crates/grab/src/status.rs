@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 
 #[derive(Debug, Default)]
 struct LogSummary {
@@ -107,6 +107,7 @@ pub(crate) struct StatusReport {
     site_policy: Option<SitePolicySummary>,
     verification: Option<VerificationSummary>,
     finalization: Option<FinalizationStatus>,
+    required_resources: Option<crate::required::RequiredResourcesSummary>,
 }
 
 #[derive(Debug, Default)]
@@ -173,7 +174,14 @@ pub(crate) fn status(root: &Path, show_cpu: bool) -> Result<StatusReport, String
     let grab_dir = root.join("_grab");
     let state_path = grab_dir.join("state.db");
     let log_path = grab_dir.join("grab.log");
-    let conn = Connection::open(&state_path)
+    if !state_path.is_file() {
+        return Err(format!(
+            "{}: no state.db found at '{}'",
+            root.display(),
+            state_path.display()
+        ));
+    }
+    let conn = Connection::open_with_flags(&state_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| format!("{}: failed to open state.db: {e}", root.display()))?;
 
     let (pages, assets) = load_counts(&conn)?;
@@ -194,6 +202,7 @@ pub(crate) fn status(root: &Path, show_cpu: bool) -> Result<StatusReport, String
     let evidence = load_evidence_summary(&conn)?;
     let site_policy = load_site_policy_summary(&conn)?;
     let verification = load_latest_verification(&conn)?;
+    let required_resources = load_required_resources(&conn);
     let finalization = load_finalization_status(&grab_dir.join("diagnostics/integrity.json"))?;
     Ok(StatusReport {
         root: root.to_path_buf(),
@@ -210,7 +219,16 @@ pub(crate) fn status(root: &Path, show_cpu: bool) -> Result<StatusReport, String
         site_policy,
         verification,
         finalization,
+        required_resources,
     })
+}
+
+fn load_required_resources(conn: &Connection) -> Option<crate::required::RequiredResourcesSummary> {
+    let omitted = crate::seen::load_omitted_bodies(conn).ok()?;
+    if omitted.pages_assessed == 0 {
+        return None;
+    }
+    Some(crate::required::summarize(&omitted))
 }
 
 pub(crate) fn print_status(report: &StatusReport) {
@@ -322,6 +340,13 @@ pub(crate) fn print_status(report: &StatusReport) {
                 "Integrity: incomplete — {} broken local refs, {} remote resource dependencies",
                 finalization.broken_local_references, finalization.remote_resource_dependencies,
             );
+        }
+    }
+
+    if let Some(required_resources) = &report.required_resources {
+        println!("Required resources: {}", required_resources.describe());
+        for url in &required_resources.missing_samples {
+            println!("  missing: {url}");
         }
     }
 

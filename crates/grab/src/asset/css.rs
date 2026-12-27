@@ -10,6 +10,76 @@ static URL_RE: LazyLock<Regex> =
 static IMPORT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"@import\s+("[^"]*"|'[^']*')"#).unwrap());
 
+static CUSTOM_PROPERTY_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*--[A-Za-z0-9_-]+\s*:").unwrap());
+static SCHEME_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z][A-Za-z0-9+.-]*:").unwrap());
+
+pub fn anchor_custom_property_urls(css: &str, from_dir: &str) -> String {
+    let encoded_dir = if from_dir.is_empty() {
+        String::new()
+    } else {
+        let rel = urlx::rel("", &format!("{from_dir}/x"));
+        rel.strip_suffix("/x").unwrap_or(&rel).to_string()
+    };
+    URL_RE
+        .replace_all(css, |caps: &regex_lite::Captures| {
+            let full = caps.get(0).unwrap();
+            if !in_custom_property(css, full.start()) {
+                return full.as_str().to_string();
+            }
+            let quoted = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+            let reference = unquote(quoted);
+            if is_local(reference) || reference.starts_with('/') || SCHEME_RE.is_match(reference) {
+                return full.as_str().to_string();
+            }
+            let joined_path = if encoded_dir.is_empty() {
+                reference.to_string()
+            } else {
+                format!("{encoded_dir}/{reference}")
+            };
+            let joined = normalize_posix_path(&joined_path);
+            if joined == ".." || joined.starts_with("../") {
+                return full.as_str().to_string();
+            }
+            format!("url(\"/{}\")", escape_css_string(&joined))
+        })
+        .to_string()
+}
+
+fn in_custom_property(css: &str, position: usize) -> bool {
+    let start = css[..position]
+        .rfind(['{', '}', ';'])
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    CUSTOM_PROPERTY_RE.is_match(&css[start..position])
+}
+
+fn normalize_posix_path(path: &str) -> String {
+    let absolute = path.starts_with('/');
+    let mut parts = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if parts.last().is_some_and(|last| *last != "..") {
+                    parts.pop();
+                } else if !absolute {
+                    parts.push("..");
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    if absolute {
+        format!("/{}", parts.join("/"))
+    } else if parts.is_empty() {
+        ".".to_string()
+    } else {
+        parts.join("/")
+    }
+}
+
 /// RewriteCSS rewrites url() and @import references in CSS, replacing each
 /// external reference with its local filesystem path via the sink callback.
 pub fn rewrite_css(
@@ -180,5 +250,19 @@ mod tests {
         assert_eq!(seen, ["nested.css", "../img/a.jpg?x=1#part"]);
         assert!(out.contains("@import 'nested.css'"));
         assert!(out.contains("a.webp?x=1#part"));
+    }
+
+    #[test]
+    fn custom_property_urls_are_anchored_to_the_mirror_root() {
+        let css = ".x { --bg: url(../img/a.png); background: var(--bg); }
+.y { --ext: url(https://cdn.test/a.png); --abs: url(/a.png); --data: url(data:image/png;base64,AA); }
+.z { --climb: url(../../../../far.png); }";
+        let out = anchor_custom_property_urls(css, "_grab/site/css");
+        assert!(out.contains("--bg: url(\"/_grab/site/img/a.png\")"), "{out}");
+        assert!(out.contains("--ext: url(https://cdn.test/a.png)"), "{out}");
+        assert!(out.contains("--abs: url(/a.png)"), "{out}");
+        assert!(out.contains("--data: url(data:image/png;base64,AA)"), "{out}");
+        assert!(out.contains("--climb: url(../../../../far.png)"), "{out}");
+        assert!(out.contains("background: var(--bg)"), "{out}");
     }
 }

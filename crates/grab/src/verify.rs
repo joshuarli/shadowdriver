@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 use shadowdriver::{
     BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, HookFailurePolicy, HookPhase,
     NetworkAccessPolicy, PageFingerprint, Pool, RenderRequest, ScriptHook, VisualStabilityMode,
@@ -72,6 +72,7 @@ pub(crate) async fn verify(
             None => "no captured pages available for verification".to_owned(),
         });
     }
+    let source_missing = load_source_missing_assets(&state_path)?;
 
     let audit = Seen::new(0);
     audit.open_for_audit(&state_path)?;
@@ -98,7 +99,15 @@ pub(crate) async fn verify(
         let _ = audit.set_verification_browser_session(verification_run_id, session_id);
     }
 
-    let report = verify_pages(&pool, &server.origin, pages, verification_run_id, &audit).await;
+    let report = verify_pages(
+        &pool,
+        &server.origin,
+        pages,
+        verification_run_id,
+        &audit,
+        &source_missing,
+    )
+    .await;
     pool.terminate().await;
     let _ = fs::remove_dir_all(&profile_dir);
     server.stop();
@@ -118,6 +127,7 @@ async fn verify_pages(
     pages: Vec<SourcePage>,
     verification_run_id: i64,
     audit: &Seen,
+    source_missing: &rustc_hash::FxHashSet<String>,
 ) -> Result<VerificationReport, String> {
     let mut report = VerificationReport {
         pages_checked: 0,
@@ -127,7 +137,7 @@ async fn verify_pages(
     };
     for page in pages {
         let verification = if let Some(source) = page.fingerprint.clone() {
-            replay_page(pool, origin, &page, source).await
+            replay_page(pool, origin, &page, source, source_missing).await
         } else {
             PageVerification {
                 key: page.key.clone(),
@@ -171,6 +181,7 @@ async fn replay_page(
     origin: &str,
     page: &SourcePage,
     source: PageFingerprint,
+    source_missing: &rustc_hash::FxHashSet<String>,
 ) -> PageVerification {
     let replay_url = match replay_url(origin, &page.local_path) {
         Ok(url) => url,
@@ -248,8 +259,11 @@ async fn replay_page(
     };
 
     let external_requests = blocked_external_requests(&render.diagnostics.network_observations);
-    let local_resource_failures =
-        local_resource_failures(origin, &render.diagnostics.network_observations);
+    let local_resource_failures = local_resource_failures(
+        origin,
+        &render.diagnostics.network_observations,
+        source_missing,
+    );
     let Some(replay) = render.diagnostics.fingerprint else {
         return PageVerification {
             key: page.key.clone(),
@@ -357,6 +371,7 @@ fn blocked_external_requests(observations: &[shadowdriver::NetworkObservation]) 
 fn local_resource_failures(
     origin: &str,
     observations: &[shadowdriver::NetworkObservation],
+    source_missing: &rustc_hash::FxHashSet<String>,
 ) -> Vec<String> {
     unique_limited(observations.iter().filter_map(|observation| {
         let is_critical = matches!(observation.resource_type.as_str(), "Stylesheet" | "Image");
@@ -365,6 +380,15 @@ fn local_resource_failures(
             .is_some_and(|url| url.origin().ascii_serialization() == origin);
         let unsuccessful =
             observation.failed || observation.status.is_some_and(|status| status >= 400);
+        if is_critical
+            && local
+            && unsuccessful
+            && !source_missing.is_empty()
+            && mirror_path(&observation.url, origin)
+                .is_some_and(|path| source_missing.contains(&path))
+        {
+            return None;
+        }
         (is_critical && local && unsuccessful).then(|| {
             let outcome = observation
                 .status
@@ -373,6 +397,45 @@ fn local_resource_failures(
             format!("{} ({outcome})", observation.url)
         })
     }))
+}
+
+fn mirror_path(url: &str, origin: &str) -> Option<String> {
+    let target = url.strip_prefix(origin)?;
+    let target = target.split('?').next().unwrap_or(target);
+    let target = target.split('#').next().unwrap_or(target);
+    safe_mirror_relative(target)
+        .ok()
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
+fn load_source_missing_assets(state_path: &Path) -> Result<rustc_hash::FxHashSet<String>, String> {
+    let connection = Connection::open_with_flags(state_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| format!("open {}: {error}", state_path.display()))?;
+    let mut statement = connection
+        .prepare(
+            "SELECT url FROM capture_manifest
+             WHERE kind='asset' AND status='failed' AND http_status BETWEEN 400 AND 499 AND url != ''",
+        )
+        .map_err(|error| format!("read failed assets: {error}"))?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|error| format!("read failed assets: {error}"))?;
+    let mut missing = rustc_hash::FxHashSet::default();
+    for url in rows {
+        let Ok(url) = url else {
+            continue;
+        };
+        let Ok(parsed) = Url::parse(&url) else {
+            continue;
+        };
+        missing.insert(crate::urlx::local_path(
+            "",
+            &parsed,
+            crate::urlx::Kind::Asset,
+            "",
+        ));
+    }
+    Ok(missing)
 }
 
 fn unique_limited(values: impl IntoIterator<Item = String>) -> Vec<String> {
@@ -394,17 +457,20 @@ fn plural(count: usize) -> &'static str {
 fn replay_url(origin: &str, local_path: &str) -> Result<String, String> {
     let base = Url::parse(&format!("{origin}/"))
         .map_err(|error| format!("invalid replay origin: {error}"))?;
-    let local_path = if local_path.is_empty() {
-        "index.html"
-    } else {
-        local_path
-    };
-    base.join(local_path)
+    let path = crate::urlx::rel("", if local_path.is_empty() { "index.html" } else { local_path });
+    base.join(&path)
         .map(|url| url.into())
-        .map_err(|error| format!("invalid mirror-local path {local_path:?}: {error}"))
+        .map_err(|error| format!("invalid mirror-local path {path:?}: {error}"))
 }
 
 fn verification_browser_options(profile_dir: &Path) -> BrowserOptions {
+    let native = std::env::var_os("SHADOWDRIVER_CHROMIUM_BINARY")
+        .is_some_and(|value| !value.is_empty());
+    let binary = if native {
+        shadowdriver::default_chromium_binary()
+    } else {
+        PathBuf::new()
+    };
     BrowserOptions {
         common: BrowserCommonOptions {
             native_compatibility: shadowdriver::NativeCompatibilityMode::Disabled,
@@ -420,7 +486,7 @@ fn verification_browser_options(profile_dir: &Path) -> BrowserOptions {
             load_deferred_before_frames: true,
             document_start_hooks: Vec::new(),
             pre_capture_hooks: Vec::new(),
-            http_only: true,
+            http_only: native,
             collect_assets: false,
             body_concurrency_per_tab: 1,
             ignored_target_url_prefixes: Vec::new(),
@@ -429,9 +495,17 @@ fn verification_browser_options(profile_dir: &Path) -> BrowserOptions {
             visual_stability_tolerance_bytes: 0,
         },
         backend: ChromiumBackendOptions {
-            backend: None,
-            binary: crate::config::native_chromium_binary(None),
-            profile_dir: profile_dir.to_owned(),
+            backend: Some(if native {
+                shadowdriver::BrowserBackend::Native
+            } else {
+                shadowdriver::BrowserBackend::Bctl
+            }),
+            binary,
+            profile_dir: if native {
+                profile_dir.to_owned()
+            } else {
+                PathBuf::new()
+            },
             control_url: None,
             fresh_browser: true,
             extensions: Vec::new(),
@@ -455,7 +529,10 @@ fn verification_profile_dir() -> PathBuf {
 }
 
 fn load_source_pages(state_path: &Path, target: Option<&str>) -> Result<Vec<SourcePage>, String> {
-    let connection = Connection::open(state_path)
+    if !state_path.is_file() {
+        return Err(format!("no state.db found at '{}'", state_path.display()));
+    }
+    let connection = Connection::open_with_flags(state_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|error| format!("open {}: {error}", state_path.display()))?;
     let normalized_target = target.and_then(normalized_target_key);
     let mut statement = connection
@@ -737,6 +814,8 @@ impl Drop for MirrorServer {
 }
 
 fn serve_mirror_connection(mut stream: TcpStream, root: PathBuf) {
+    // Accepted sockets inherit the listener's non-blocking mode on macOS and BSD.
+    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let mut request = [0_u8; 16 * 1024];
@@ -1185,6 +1264,116 @@ mod tests {
         assert_eq!(
             page.failure_kind,
             Some(VerificationFailureKind::VisibleContentLoss)
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn observation(
+        url: &str,
+        resource_type: &str,
+        status: Option<u16>,
+        failed: bool,
+        failure_reason: &str,
+    ) -> shadowdriver::NetworkObservation {
+        shadowdriver::NetworkObservation {
+            url: url.to_owned(),
+            resource_type: resource_type.to_owned(),
+            status,
+            failed,
+            failure_reason: failure_reason.to_owned(),
+            from_cache: false,
+            body_collected: false,
+        }
+    }
+
+    #[test]
+    fn mirror_server_waits_for_a_request_sent_after_the_connection_opens() {
+        let root = fixture_root("late-request");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("index.html"), "late").unwrap();
+        let mut server = MirrorServer::start(root.clone()).unwrap();
+        let mut stream = TcpStream::connect(server.origin.strip_prefix("http://").unwrap()).unwrap();
+        thread::sleep(Duration::from_millis(200));
+        stream.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(response.ends_with("\r\n\r\nlate"), "{response}");
+        server.stop();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn replay_url_builds_loopback_targets() {
+        assert_eq!(replay_url("http://127.0.0.1:9", "").unwrap(), "http://127.0.0.1:9/index.html");
+        assert_eq!(
+            replay_url("http://127.0.0.1:9", "index.html").unwrap(),
+            "http://127.0.0.1:9/index.html"
+        );
+        assert_eq!(
+            replay_url("http://127.0.0.1:9", "nested/page.html").unwrap(),
+            "http://127.0.0.1:9/nested/page.html"
+        );
+        assert_eq!(
+            replay_url("http://127.0.0.1:9", "a b.html").unwrap(),
+            "http://127.0.0.1:9/a%20b.html"
+        );
+        assert!(
+            replay_url("not a url", "index.html")
+                .unwrap_err()
+                .starts_with("invalid replay origin:")
+        );
+    }
+
+    #[test]
+    fn source_4xx_assets_do_not_fail_the_replay() {
+        let root = fixture_root("source-missing");
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&root);
+        seed_replay_fixture(&root, "<html>one</html>", &fingerprint(1_000));
+        let state_path = root.join("_grab/state.db");
+        let seen = Seen::new(0);
+        seen.open(&state_path).unwrap();
+        let key = "https://source.example.test/";
+        let gone = "https://source.example.test/cdn/assets/vendor.css?v=2869";
+        let flaky = "https://source.example.test/cdn/assets/flaky.png";
+        for (url, status) in [(gone, 404u16), (flaky, 503u16)] {
+            assert!(seen.offer_asset(url, key));
+            seen.mark_asset_failed_reason(
+                url,
+                key,
+                crate::errors::ErrorKind::AssetHttp,
+                &format!("HTTP {status}"),
+                Some(status),
+            );
+        }
+        let missing = load_source_missing_assets(&state_path).unwrap();
+        assert!(missing.contains("_grab/source.example.test/cdn/assets/vendor__q-15996b.css"));
+        let origin = "http://127.0.0.1:9";
+        let failures = local_resource_failures(
+            origin,
+            &[
+                observation(
+                    &format!("{origin}/_grab/source.example.test/cdn/assets/vendor__q-15996b.css"),
+                    "Stylesheet",
+                    Some(404),
+                    false,
+                    "",
+                ),
+                observation(
+                    &format!("{origin}/_grab/source.example.test/cdn/assets/flaky.png"),
+                    "Image",
+                    Some(404),
+                    false,
+                    "",
+                ),
+            ],
+            &missing,
+        );
+        assert_eq!(
+            failures,
+            [format!("{origin}/_grab/source.example.test/cdn/assets/flaky.png (HTTP 404)")]
         );
         let _ = fs::remove_dir_all(&root);
     }
