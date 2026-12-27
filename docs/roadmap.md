@@ -339,20 +339,18 @@ The [evaluation example](../examples/evaluate.xsh) opens a local archive in a ne
 profile and returns the browser's JSON result to XSH. It exercises the public Rust
 API without changing the default backend.
 
-[observe](../examples/observe.rs) attaches to an existing trusted local CDP endpoint
-and creates one tab. Pass the control URL, exact origin, page URL, request path
-suffix and either a comma-separated list of header names or `--response`.
-In header mode each stdin line is a JSON string containing a trusted JavaScript
-function. It runs on the expected origin with the observed URL and selected
-headers. Keep credentials in the tab and return only the application result.
-Close stdin to disconnect. In response mode the example returns the matching
-HTTP 200 URL and UTF-8 body directly. The body limit is 8 MiB and the encoded
-output limit is 16 MiB per result. Use a private pipe for both modes.
+[shadowdriver-tab](../src/bin/shadowdriver-tab.rs) serves the archive's live requests.
+It attaches to a trusted local CDP endpoint and drives one hidden tab; the
+[README](../README.md#drive-one-tab-from-another-process) has its contract. The
+browser closes a hidden tab when its CDP session ends, so a killed driver leaves
+nothing behind.
 
-Build with `cargo build --locked --example observe`. Set
+Build it with `cargo build --locked --bin shadowdriver-tab`. Set
 `SHADOWDRIVER_CHROMIUM_BINARY` to a local Chrome executable and run
-`python3 examples/test_observe.py` with a writable scratch TMPDIR.
-The fixture checks both modes, an aborted navigation and a cross-origin
-redirect. It verifies the original page targets after each disconnect.
-Extensions used both modes live for its XSH pilot. Forced process death
-during navigation remains unqualified and can leave the new tab open.
+`python3 tools/test-shadowdriver-tab.py` with a writable scratch TMPDIR. The
+fixture covers held requests, ordered response capture, oversized and failed
+operations, leaving the origin, and tab cleanup after a cancelled navigation and
+after SIGKILL.
+
+Chromium can report `Network.loadingFinished` before `Network.responseReceived`.
+A listener that waits for the response first can miss the end of loading.

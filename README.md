@@ -97,3 +97,28 @@ TMPDIR="$PWD/.work/tmp" xsh examples/evaluate.xsh -- target/debug/examples/evalu
 The caller supplies a trusted JavaScript expression. The example writes its JSON
 result to stdout and closes the browser. XSH owns a fresh temporary profile for
 each invocation. This example opts into native Chromium so it can open local files.
+
+## Drive one tab from another process
+
+`shadowdriver-tab CONTROL ORIGIN` attaches to an existing trusted CDP endpoint,
+opens one hidden tab and reads one JSON command per line from stdin. It writes
+one line when the tab is ready and one per command, either
+`{"ok":true,"value":...}` or `{"ok":false,"error":"..."}`. Wait for each reply
+before sending the next command. Close stdin to cancel the running command and
+close the tab.
+
+```sh
+cargo build --locked --bin shadowdriver-tab
+target/debug/shadowdriver-tab http://127.0.0.1:9222 https://example.com
+```
+
+| Command | Effect |
+| --- | --- |
+| `{"op":"navigate","url":U,"paths":[...],"headers":[...]}` | Opens `U` and returns the final URL. Requests and responses are recorded when their path ends with one of `paths`. A request is held only when it carries every named header. |
+| `{"op":"evaluate","function":F,"path":P}` | Waits for a held request for `P`, then calls the trusted JavaScript function `F` with it as `{url, headers}`. Without `path`, calls `F` with `null`. Returns its awaited JSON result. |
+| `{"op":"response","path":P,"headers":[...]}` | Waits for the next response for `P` and returns its `url`, `status`, `body` and the named headers it carries. |
+
+Every command accepts `timeout_ms`, which defaults to 30000. Held header values
+stay in the driver and the page; they reach stdout only if the function returns
+them. `evaluate` refuses to run once the tab has left `ORIGIN`. A response body
+is limited to 16 MiB of UTF-8 and an output line to 40 MiB.

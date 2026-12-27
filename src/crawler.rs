@@ -90,6 +90,9 @@ pub struct TabOptions {
     pub apply_stealth: bool,
     pub viewport_width: u64,
     pub viewport_height: u64,
+    /// Keep the tab out of the tab strip. The page still renders as visible and
+    /// focused, and the browser closes the tab when this session disconnects.
+    pub hidden: bool,
 }
 
 impl Default for TabOptions {
@@ -99,6 +102,7 @@ impl Default for TabOptions {
             apply_stealth: true,
             viewport_width: DEFAULT_WIDTH,
             viewport_height: DEFAULT_HEIGHT,
+            hidden: false,
         }
     }
 }
@@ -1166,7 +1170,7 @@ impl CrawlerSession {
         let mut allocation = CrawlerAllocationGuard { session: self.clone(), key: None };
         let (target_id, context) = {
             let mut creation = inner.tab_creation.lock().await;
-            let startup_target = if !creation.startup_target_claimed {
+            let startup_target = if !opts.hidden && !creation.startup_target_claimed {
                 creation.startup_target_claimed = true;
                 try_attach_initial_target(&inner.conn, &mut allocation).await?
             } else {
@@ -1175,7 +1179,11 @@ impl CrawlerSession {
             let (target_id, context) = if let Some((tid, sid)) = startup_target {
                 (tid, sid)
             } else {
-                let target = target::methods::CreateTarget::new("about:blank")
+                let mut create = target::methods::CreateTarget::new("about:blank");
+                if opts.hidden {
+                    create = create.with_hidden(true).with_background(true);
+                }
+                let target = create
                     .send(inner.conn.transport())
                     .await
                     .map_err(CrawlerError::from)?;
@@ -1231,6 +1239,12 @@ impl CrawlerSession {
             }
             if let Some(script) = opts.preload_script {
                 tab.add_preload_script(&script).await?;
+            }
+            if opts.hidden {
+                emulation::methods::SetFocusEmulationEnabled::new(true)
+                    .send(&session)
+                    .await
+                    .map_err(CrawlerError::from)?;
             }
             tab.set_viewport(opts.viewport_width, opts.viewport_height)
                 .await?;
