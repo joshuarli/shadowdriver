@@ -119,6 +119,37 @@ fn read_loop(path: &Path, sender: &async_channel::Sender<String>, stop: &AtomicB
     }
 }
 
+pub(crate) async fn dispatch_control(
+    reader: Arc<ControlReader>,
+    budget: Arc<crate::cloner::RuntimeBudget>,
+    gates: Vec<Option<Arc<InteractionGate>>>,
+) {
+    while let Some(command) = reader.next_command().await {
+        match command.as_str() {
+            "resume" => {
+                let mut resumed = false;
+                for gate in &gates {
+                    if let Some(gate) = gate
+                        && gate.resume()
+                    {
+                        resumed = true;
+                    }
+                }
+                if !resumed {
+                    tracing::info!("control: resume ignored; no crawl is paused");
+                }
+            }
+            "cancel" => {
+                tracing::info!("control: cancel requested");
+                budget.operator_cancel();
+            }
+            other => {
+                tracing::warn!("control: unknown command '{}'; ignoring", other);
+            }
+        }
+    }
+}
+
 pub struct InteractionGate {
     events: Arc<EventWriter>,
     paused: AtomicBool,
@@ -251,5 +282,51 @@ mod tests {
             ]
         );
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn test_control_dispatch_warns_and_ignores_unknown_commands() {
+        let path = std::env::temp_dir().join(format!(
+            "grab-dispatch-{}-{}",
+            std::process::id(),
+            fastrand::u64(..)
+        ));
+        std::fs::write(&path, "dance\ncancel\n").unwrap();
+        let mut reader = ControlReader::new(&path).unwrap();
+        reader.start();
+        let reader = Arc::new(reader);
+        let budget = Arc::new(crate::cloner::RuntimeBudget::new());
+        let capture = crate::runtime::capture::capture();
+        let task = capture.with_events(|| {
+            crate::runtime::spawn(dispatch_control(
+                Arc::clone(&reader),
+                Arc::clone(&budget),
+                vec![None],
+            ))
+        });
+        async_io::block_on(crate::runtime::time::timeout(Duration::from_secs(5), async {
+            while !budget.is_cancelled() {
+                crate::runtime::time::sleep(Duration::from_millis(5)).await;
+            }
+        }))
+        .expect("the cancel command must stop the budget");
+        reader.stop();
+        async_io::block_on(crate::runtime::time::timeout(
+            Duration::from_secs(5),
+            task,
+        ))
+        .expect("control dispatch task must exit after reader stop")
+        .expect("control dispatch task must not panic");
+        let _ = std::fs::remove_file(&path);
+
+        assert!(
+            capture
+                .messages()
+                .iter()
+                .any(|message| message.contains("unknown command 'dance'")),
+            "missing warning in {:?}",
+            capture.messages()
+        );
+        assert_eq!(budget.termination_reason(), Some("cancelled"));
     }
 }

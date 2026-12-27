@@ -233,4 +233,15 @@ mod tests {
 
         assert_eq!(stats.recorded_failures().len(), 1);
     }
+
+    #[test]
+    fn test_stats_count_browser_failures_and_rate_limit_waits_for_progress() {
+        let stats = Stats::new();
+        for _ in 0..3 {
+            stats.record_browser_failure();
+        }
+        stats.record_rate_limit_wait();
+        let snapshot = stats.snapshot();
+        assert_eq!((snapshot.browser_failures, snapshot.rate_limit_waits), (3, 1));
+    }
 }
