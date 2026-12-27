@@ -182,6 +182,23 @@ fn parse_seconds(parser: &mut lexopt::Parser, name: &str) -> Result<Duration, St
         .map_err(|_| format!("{name}: value is too large for a duration"))
 }
 
+#[derive(Clone, Copy)]
+enum EndpointSource { Stdin, Bctl }
+
+fn read_endpoint(input: impl std::io::Read) -> Result<String, String> {
+    use std::io::BufRead;
+    let mut value = String::new();
+    std::io::BufReader::new(input.take(8193)).read_line(&mut value)
+        .map_err(|_| "cannot read DevTools endpoint")?;
+    let endpoint = value.trim_end_matches(['\r', '\n']);
+    if value.len() > 8192 || endpoint.chars().any(char::is_whitespace)
+        || !Url::parse(endpoint).is_ok_and(|url| url.has_host() && matches!(url.scheme(), "http" | "https" | "ws" | "wss"))
+    {
+        return Err("invalid or missing DevTools endpoint".into());
+    }
+    Ok(endpoint.to_owned())
+}
+
 fn parse_config() -> Result<ParseResult, String> {
     parse_config_from_with_env(std::env::args_os().skip(1), ParseEnvironment::current())
 }
@@ -214,6 +231,21 @@ where
     I: IntoIterator,
     I::Item: Into<OsString>,
 {
+    parse_with_endpoint(args, env, |source| match source {
+        EndpointSource::Stdin => read_endpoint(std::io::stdin().lock()),
+        EndpointSource::Bctl => {
+            let endpoint = std::env::var("BCTL_CDP_URL").map_err(|_| "missing BCTL_CDP_URL")?;
+            if endpoint.contains(['\r', '\n']) { return Err("invalid BCTL_CDP_URL".into()); }
+            read_endpoint(endpoint.as_bytes())
+        }
+    })
+}
+
+fn parse_with_endpoint<I>(args: I, env: ParseEnvironment, endpoint: impl FnOnce(EndpointSource) -> Result<String, String>) -> Result<ParseResult, String>
+where
+    I: IntoIterator,
+    I::Item: Into<OsString>,
+{
     let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
     if args.is_empty() {
         return Ok(ParseResult::Help { command: None });
@@ -225,6 +257,7 @@ where
     let mut asset_workers_set = false;
     let mut user_agent_set = false;
     let mut flags = BrowserFlags::default();
+    let mut source = None;
     // Keep website arguments raw until every option has been parsed. URL
     // canonicalization is affected by --http-only, --no-strip-www, and
     // --no-sort-query, all of which may legally occur after a website.
@@ -424,6 +457,7 @@ where
                     Some(PathBuf::from(parser.value().map_err(|e| e.to_string())?));
             }
             Long("control-url") => {
+                if source.is_some() { return Err("conflicting DevTools endpoint options".into()); }
                 flags.control_url = Some(
                     parser
                         .value()
@@ -431,6 +465,16 @@ where
                         .to_string_lossy()
                         .to_string(),
                 );
+            }
+            Long("control-url-stdin") => {
+                if source.replace(EndpointSource::Stdin).is_some() || flags.control_url.is_some() {
+                    return Err("conflicting DevTools endpoint options".into());
+                }
+            }
+            Long("control-url-env") => {
+                if source.replace(EndpointSource::Bctl).is_some() || flags.control_url.is_some() {
+                    return Err("conflicting DevTools endpoint options".into());
+                }
             }
             Long("events") => {
                 flags.events = Some(PathBuf::from(parser.value().map_err(|e| e.to_string())?));
@@ -640,6 +684,12 @@ where
                 .map_err(|error| format!("invalid website '{website}': {error}"))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if let Some(source) = source {
+        if matches!(source, EndpointSource::Stdin) && flags.interactive {
+            return Err("--control-url-stdin conflicts with --interactive".into());
+        }
+        flags.control_url = Some(endpoint(source)?);
+    }
     Ok(ParseResult::Run {
         seeds,
         cfg: Box::new(cfg),
@@ -770,6 +820,21 @@ async fn async_main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_endpoint_is_bounded_and_errors_hide_input() {
+        assert_eq!(read_endpoint(&b"http://fixture.localhost:9222\r\n"[..]).unwrap(), "http://fixture.localhost:9222");
+        for invalid in ["", "private", "file:///private", "https://private/ bad", &format!("ws://private/{}", "x".repeat(8192))] {
+            assert!(!read_endpoint(invalid.as_bytes()).unwrap_err().contains("private"));
+        }
+        for args in [
+            &["--control-url-stdin", "--interactive", "https://example.com"][..],
+            &["--control-url-env", "--control-url-stdin", "https://example.com"],
+            &["--control-url-stdin", "--control-url", "private", "https://example.com"],
+        ] {
+            assert!(parse(args).is_err());
+        }
+    }
 
     fn env() -> ParseEnvironment {
         ParseEnvironment {
@@ -1978,9 +2043,16 @@ mod tests {
                     args.push("--update".to_string());
                 }
                 args.push("https://example.com".to_string());
-                let result = parse_config_from_with_env(
+                let result = parse_with_endpoint(
                     args.into_iter().map(OsString::from),
                     test_env(),
+                    |source| {
+                        assert_eq!(option.long, match source {
+                            EndpointSource::Stdin => "control-url-stdin",
+                            EndpointSource::Bctl => "control-url-env",
+                        });
+                        read_endpoint(&b"http://127.0.0.1:9222\n"[..])
+                    },
                 );
                 assert!(
                     matches!(result, Ok(ParseResult::Run { .. })),

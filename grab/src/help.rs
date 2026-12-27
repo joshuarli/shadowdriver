@@ -322,6 +322,8 @@ pub const BROWSER_OPTIONS: &[Option] = &[
     Option::new("binary", "Chromium binary path").value("PATH"),
     Option::new("profile-root", "Managed Chromium profile root").value("PATH"),
     Option::new("control-url", "Attach to an existing DevTools endpoint").value("URL"),
+    Option::new("control-url-stdin", "Read the DevTools endpoint from stdin"),
+    Option::new("control-url-env", "Read the DevTools endpoint from BCTL_CDP_URL"),
     Option::new(
         "events",
         "Write newline-delimited JSON crawl events",

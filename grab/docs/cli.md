@@ -14,6 +14,13 @@ Worker settings are per website. Without `-j`, defaults are 4 page workers, 2 br
 
 The managed browser profile is under `$HOME/.cache/grab/profile-chromium`, or under the current directory when `HOME` is unavailable. It is independent of the mirror output parent. `--control-url` attaches to an existing DevTools endpoint.
 
+To keep a private endpoint out of the argument list, use `--control-url-stdin`
+for one line on standard input or `--control-url-env` for a job that already
+receives `BCTL_CDP_URL`. Grab reads the environment variable only on request.
+Both accept an HTTP(S) or WebSocket URL up to 8,192 bytes including any line
+ending. Choose one source. Interactive login also reads stdin and cannot share
+it with `--control-url-stdin`.
+
 ## Interactive authentication
 
 `grab --interactive https://example.com` implies headed Chromium and requires
