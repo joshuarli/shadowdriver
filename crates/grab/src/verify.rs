@@ -17,7 +17,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OpenFlags};
 use shadowdriver::{
     BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, HookFailurePolicy, HookPhase,
-    NetworkAccessPolicy, PageFingerprint, Pool, RenderRequest, ScriptHook, VisualStabilityMode,
+    NetworkAccessPolicy, PageFingerprint, Pool, RenderPolicy, RenderRequest, ScriptHook,
+    VisualStabilityMode,
 };
 use url::Url;
 
@@ -178,41 +179,19 @@ async fn verify_pages(
     Ok(report)
 }
 
-async fn replay_page(
-    pool: &Pool,
-    origin: &str,
-    page: &SourcePage,
-    source: PageFingerprint,
-    source_missing: &rustc_hash::FxHashSet<String>,
-) -> PageVerification {
-    let replay_url = match replay_url(origin, &page.local_path) {
-        Ok(url) => url,
-        Err(error) => {
-            return PageVerification {
-                key: page.key.clone(),
-                local_path: page.local_path.clone(),
-                status: VerificationPageStatus::Failed,
-                failure_kind: Some(VerificationFailureKind::OfflineLoad),
-                failure_reason: error,
-                text_exact: None,
-                text_similarity: None,
-                source: Some(source),
-                replay: None,
-                external_requests: Vec::new(),
-                local_resource_failures: Vec::new(),
-            };
-        }
-    };
-    let mut policy = pool.default_render_policy();
-    policy.collect_assets = false;
-    // The normal capture preload script intentionally force-fetches every
-    // anchor to surface image lightboxes and lazy content. During replay that
-    // would turn an ordinary outbound navigation into synthetic egress. Keep
-    // the link element and visible fingerprint, but neutralize only remote
-    // HTTP(S) anchor destinations before that preload phase. Real resource
-    // dependencies and script-driven requests remain subject to the egress
-    // guard below.
-    policy.hooks.push(ScriptHook {
+struct ReplayObservation {
+    fingerprint: Option<PageFingerprint>,
+    network_observations: Vec<shadowdriver::NetworkObservation>,
+}
+
+struct ReplayFailureObservation {
+    error: String,
+    fingerprint: Option<PageFingerprint>,
+    network_observations: Vec<shadowdriver::NetworkObservation>,
+}
+
+fn neutralize_remote_navigation_hook() -> ScriptHook {
+    ScriptHook {
         id: "verification-neutralize-remote-navigation".to_string(),
         phase: HookPhase::AfterInitialSettle,
         source: r#"
@@ -230,15 +209,51 @@ async fn replay_page(
         "#
         .to_string(),
         failure_policy: HookFailurePolicy::Continue,
-    });
-    policy.network_access = NetworkAccessPolicy {
+    }
+}
+
+fn loopback_only_network_access(origin: &str) -> NetworkAccessPolicy {
+    NetworkAccessPolicy {
         block_unmatched_http: true,
         allowed_http_origins: vec![origin.to_owned()],
         blocked_http_url_prefixes: Vec::new(),
-    };
-    let result = pool
-        .render_with(RenderRequest::new(replay_url, policy))
-        .await;
+    }
+}
+
+fn configure_replay_policy(mut policy: RenderPolicy, origin: &str) -> RenderPolicy {
+    policy.collect_assets = false;
+    policy.hooks.push(neutralize_remote_navigation_hook());
+    policy.network_access = loopback_only_network_access(origin);
+    policy
+}
+
+fn offline_replay_target(
+    page: &SourcePage,
+    source: PageFingerprint,
+    error: String,
+) -> PageVerification {
+    PageVerification {
+        key: page.key.clone(),
+        local_path: page.local_path.clone(),
+        status: VerificationPageStatus::Failed,
+        failure_kind: Some(VerificationFailureKind::OfflineLoad),
+        failure_reason: error,
+        text_exact: None,
+        text_similarity: None,
+        source: Some(source),
+        replay: None,
+        external_requests: Vec::new(),
+        local_resource_failures: Vec::new(),
+    }
+}
+
+fn replay_page_from_render(
+    page: &SourcePage,
+    origin: &str,
+    source: PageFingerprint,
+    source_missing: &rustc_hash::FxHashSet<String>,
+    result: Result<ReplayObservation, ReplayFailureObservation>,
+) -> PageVerification {
     let render = match result {
         Ok(render) => render,
         Err(failure) => {
@@ -247,26 +262,20 @@ async fn replay_page(
                 local_path: page.local_path.clone(),
                 status: VerificationPageStatus::Failed,
                 failure_kind: Some(VerificationFailureKind::OfflineLoad),
-                failure_reason: failure.error.to_string(),
+                failure_reason: failure.error,
                 text_exact: None,
                 text_similarity: None,
                 source: Some(source),
-                replay: failure.diagnostics.fingerprint,
-                external_requests: blocked_external_requests(
-                    &failure.diagnostics.network_observations,
-                ),
+                replay: failure.fingerprint,
+                external_requests: blocked_external_requests(&failure.network_observations),
                 local_resource_failures: Vec::new(),
             };
         }
     };
-
-    let external_requests = blocked_external_requests(&render.diagnostics.network_observations);
-    let local_resource_failures = local_resource_failures(
-        origin,
-        &render.diagnostics.network_observations,
-        source_missing,
-    );
-    let Some(replay) = render.diagnostics.fingerprint else {
+    let external_requests = blocked_external_requests(&render.network_observations);
+    let local_failures =
+        local_resource_failures(origin, &render.network_observations, source_missing);
+    let Some(replay) = render.fingerprint else {
         return PageVerification {
             key: page.key.clone(),
             local_path: page.local_path.clone(),
@@ -278,10 +287,9 @@ async fn replay_page(
             source: Some(source),
             replay: None,
             external_requests,
-            local_resource_failures,
+            local_resource_failures: local_failures,
         };
     };
-
     let text_exact = source.visible_text_sha256 == replay.visible_text_sha256;
     let text_similarity =
         simhash_similarity(source.visible_text_simhash, replay.visible_text_simhash);
@@ -289,7 +297,7 @@ async fn replay_page(
         &source,
         &replay,
         &external_requests,
-        &local_resource_failures,
+        &local_failures,
     );
     PageVerification {
         key: page.key.clone(),
@@ -306,8 +314,37 @@ async fn replay_page(
         source: Some(source),
         replay: Some(replay),
         external_requests,
-        local_resource_failures,
+        local_resource_failures: local_failures,
     }
+}
+
+async fn replay_page(
+    pool: &Pool,
+    origin: &str,
+    page: &SourcePage,
+    source: PageFingerprint,
+    source_missing: &rustc_hash::FxHashSet<String>,
+) -> PageVerification {
+    let replay_target = match replay_url(origin, &page.local_path) {
+        Ok(url) => url,
+        Err(error) => return offline_replay_target(page, source, error),
+    };
+    let policy = configure_replay_policy(pool.default_render_policy(), origin);
+    let result = match pool
+        .render_with(RenderRequest::new(replay_target, policy))
+        .await
+    {
+        Ok(render) => Ok(ReplayObservation {
+            fingerprint: render.diagnostics.fingerprint,
+            network_observations: render.diagnostics.network_observations,
+        }),
+        Err(failure) => Err(ReplayFailureObservation {
+            error: failure.error.to_string(),
+            fingerprint: failure.diagnostics.fingerprint,
+            network_observations: failure.diagnostics.network_observations,
+        }),
+    };
+    replay_page_from_render(page, origin, source, source_missing, result)
 }
 
 fn classify_replay(
@@ -701,6 +738,20 @@ fn json_escape(value: &str) -> String {
 }
 
 pub(crate) fn print_verification(report: &VerificationReport) {
+    print!("{}", format_verification(report));
+}
+
+fn format_verification(report: &VerificationReport) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    macro_rules! println {
+        () => {
+            out.push('\n');
+        };
+        ($($arg:tt)*) => {{
+            let _ = writeln!(out, $($arg)*);
+        }};
+    }
     for page in &report.pages {
         println!("{}", page.local_path);
         println!(
@@ -717,24 +768,24 @@ pub(crate) fn print_verification(report: &VerificationReport) {
             } else {
                 "different"
             };
-            println!("text                 {text}");
+            println!("text                 {text} (diagnostic)");
             if let Some(similarity) = page.text_similarity {
-                println!("text similarity      {:.3}", similarity);
+                println!("text similarity      {:.3} (diagnostic)", similarity);
             }
             println!(
-                "elements             {} -> {}",
+                "elements             {} -> {} (diagnostic)",
                 source.element_count, replay.element_count
             );
             println!(
-                "images loaded        {} -> {}",
+                "images loaded        {} -> {} (diagnostic)",
                 source.loaded_image_count, replay.loaded_image_count
             );
             println!(
-                "stylesheets          {} -> {}",
+                "stylesheets          {} -> {} (diagnostic)",
                 source.stylesheet_count, replay.stylesheet_count
             );
             println!(
-                "document height      {} -> {}",
+                "document height      {} -> {} (diagnostic)",
                 source.document_height, replay.document_height
             );
         }
@@ -757,6 +808,9 @@ pub(crate) fn print_verification(report: &VerificationReport) {
         "Verification: {} checked, {} passed, {} failed",
         report.pages_checked, report.pages_passed, report.pages_failed
     );
+    println!("Replay checks: {REPLAY_CHECKS}");
+    println!("Not checked: {REPLAY_NOT_CHECKED}");
+    out
 }
 
 /// Minimal loopback-only static server. It is intentionally private to
@@ -765,6 +819,12 @@ struct MirrorServer {
     origin: String,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+}
+
+fn is_loopback_address(address: &str) -> bool {
+    address
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|address| address.is_loopback())
 }
 
 impl MirrorServer {
@@ -1000,20 +1060,28 @@ mod tests {
         )
     }
 
-    fn seed_replay_fixture(root: &Path, html: &str, source: &PageFingerprint) {
+    fn seed_visited_page(
+        root: &Path,
+        html: &str,
+        source: &PageFingerprint,
+        key: &str,
+        local_path: &str,
+    ) {
         fs::create_dir_all(root.join("_grab")).unwrap();
-        fs::write(root.join("index.html"), html).unwrap();
+        if let Some(parent) = root.join(local_path).parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(root.join(local_path), html).unwrap();
         let state_path = root.join("_grab/state.db");
         let seen = Seen::new(0);
         seen.open(&state_path).unwrap();
         seen.begin_run("crawl").unwrap();
-        let key = "https://source.example.test/";
         assert!(seen.offer_page(key, key, 0, "", "seed"));
         seen.mark_visited_meta(
             key,
             key,
             ResourceMeta {
-                local_path: "index.html",
+                local_path,
                 content_type: "text/html",
                 content_length: Some(html.len() as u64),
                 content_hash: "fixture",
@@ -1058,6 +1126,78 @@ mod tests {
             .unwrap();
     }
 
+    fn seed_replay_fixture(root: &Path, html: &str, source: &PageFingerprint) {
+        seed_visited_page(
+            root,
+            html,
+            source,
+            "https://source.example.test/",
+            "index.html",
+        );
+    }
+
+    const KEY: &str = "https://source.example.test/";
+    const ORIGIN: &str = "http://127.0.0.1:9";
+
+    fn blocked(url: &str, resource_type: &str) -> shadowdriver::NetworkObservation {
+        observation(
+            url,
+            resource_type,
+            None,
+            true,
+            "blocked by render network policy",
+        )
+    }
+
+    fn source_page(local_path: &str) -> SourcePage {
+        SourcePage {
+            key: KEY.to_owned(),
+            url: KEY.to_owned(),
+            local_path: local_path.to_owned(),
+            fingerprint: Some(fingerprint(1_000)),
+        }
+    }
+
+    fn empty_missing() -> rustc_hash::FxHashSet<String> {
+        rustc_hash::FxHashSet::default()
+    }
+
+    fn render_ok(
+        page: &SourcePage,
+        replay: Option<PageFingerprint>,
+        observations: Vec<shadowdriver::NetworkObservation>,
+    ) -> PageVerification {
+        replay_page_from_render(
+            page,
+            ORIGIN,
+            fingerprint(1_000),
+            &empty_missing(),
+            Ok(ReplayObservation {
+                fingerprint: replay,
+                network_observations: observations,
+            }),
+        )
+    }
+
+    fn default_render_policy(hooks: Vec<ScriptHook>) -> RenderPolicy {
+        RenderPolicy {
+            settle: Duration::from_millis(1500),
+            render_timeout: Duration::from_secs(120),
+            scroll: true,
+            load_deferred_before_frames: true,
+            collect_assets: true,
+            ignored_target_url_prefixes: Vec::new(),
+            network_access: NetworkAccessPolicy {
+                block_unmatched_http: false,
+                allowed_http_origins: Vec::new(),
+                blocked_http_url_prefixes: vec!["https://blocked.example.test/".to_owned()],
+            },
+            visual_stability: VisualStabilityMode::LayoutOnly,
+            visual_stability_tolerance_bytes: 0,
+            hooks,
+        }
+    }
+
     #[test]
     fn replay_comparison_keeps_minor_text_differences_diagnostic_only() {
         let source = fingerprint(1_000);
@@ -1090,6 +1230,16 @@ mod tests {
             classify_replay(&source, &replay, &[], &["/main.css (HTTP 404)".to_owned()]).0,
             Some(VerificationFailureKind::LocalResource)
         );
+        assert_eq!(
+            classify_replay(
+                &source,
+                &replay,
+                &["https://example.test/a".to_owned()],
+                &["/main.css (HTTP 404)".to_owned()]
+            )
+            .0,
+            Some(VerificationFailureKind::ExternalRequest)
+        );
     }
 
     #[test]
@@ -1104,6 +1254,13 @@ mod tests {
         );
         assert!(safe_mirror_relative("../state.db").is_err());
         assert!(safe_mirror_relative("%2e%2e/state.db").is_err());
+        assert!(safe_mirror_relative("folder/../state.db").is_err());
+        assert!(safe_mirror_relative("bad%zz.html").is_err());
+        assert_eq!(
+            safe_mirror_relative("/index.html").unwrap(),
+            PathBuf::from("index.html")
+        );
+        assert_eq!(safe_mirror_relative("/").unwrap(), PathBuf::new());
     }
 
     #[test]
@@ -1112,6 +1269,25 @@ mod tests {
         let fingerprint = fingerprint_from_json(encoded).unwrap();
         assert_eq!(fingerprint.visible_text_sha256, "hash");
         assert_eq!(fingerprint.document_height, 11);
+        assert!(!fingerprint.text_truncated);
+        assert!(fingerprint_from_json("null").is_none());
+        assert!(fingerprint_from_json("").is_none());
+        assert!(
+            fingerprint_from_json(&encoded.replace("\"link_count\":5,", "")).is_none()
+        );
+        assert!(
+            fingerprint_from_json(&encoded.replace("\"link_count\":5", "\"link_count\":-5"))
+                .is_none()
+        );
+        assert!(
+            fingerprint_from_json(
+                &encoded.replace(
+                    "\"link_count\":5",
+                    "\"link_count\":18446744073709551616"
+                )
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -1329,15 +1505,14 @@ mod tests {
     }
 
     #[test]
-    fn source_4xx_assets_do_not_fail_the_replay() {
+    fn test_an_asset_the_source_answered_4xx_does_not_fail_the_replay() {
         let root = fixture_root("source-missing");
-        let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&root);
         seed_replay_fixture(&root, "<html>one</html>", &fingerprint(1_000));
         let state_path = root.join("_grab/state.db");
         let seen = Seen::new(0);
         seen.open(&state_path).unwrap();
-        let key = "https://source.example.test/";
+        let key = KEY;
         let gone = "https://source.example.test/cdn/assets/vendor.css?v=2869";
         let flaky = "https://source.example.test/cdn/assets/flaky.png";
         for (url, status) in [(gone, 404u16), (flaky, 503u16)] {
@@ -1351,20 +1526,24 @@ mod tests {
             );
         }
         let missing = load_source_missing_assets(&state_path).unwrap();
-        assert!(missing.contains("_grab/source.example.test/cdn/assets/vendor__q-15996b.css"));
-        let origin = "http://127.0.0.1:9";
+        assert_eq!(
+            missing,
+            rustc_hash::FxHashSet::from_iter([
+                "_grab/source.example.test/cdn/assets/vendor__q-15996b.css".to_owned()
+            ])
+        );
         let failures = local_resource_failures(
-            origin,
+            ORIGIN,
             &[
                 observation(
-                    &format!("{origin}/_grab/source.example.test/cdn/assets/vendor__q-15996b.css"),
+                    &format!("{ORIGIN}/_grab/source.example.test/cdn/assets/vendor__q-15996b.css"),
                     "Stylesheet",
                     Some(404),
                     false,
                     "",
                 ),
                 observation(
-                    &format!("{origin}/_grab/source.example.test/cdn/assets/flaky.png"),
+                    &format!("{ORIGIN}/_grab/source.example.test/cdn/assets/flaky.png"),
                     "Image",
                     Some(404),
                     false,
@@ -1375,8 +1554,890 @@ mod tests {
         );
         assert_eq!(
             failures,
-            [format!("{origin}/_grab/source.example.test/cdn/assets/flaky.png (HTTP 404)")]
+            [format!("{ORIGIN}/_grab/source.example.test/cdn/assets/flaky.png (HTTP 404)")]
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_replay_neutralizes_remote_navigation_before_the_preload_phase() {
+        let policy = configure_replay_policy(default_render_policy(Vec::new()), ORIGIN);
+        assert!(!policy.collect_assets);
+        assert_eq!(policy.hooks.len(), 1);
+        let hook = &policy.hooks[0];
+        assert_eq!(hook.id, "verification-neutralize-remote-navigation");
+        assert_eq!(hook.phase, HookPhase::AfterInitialSettle);
+        assert_ne!(hook.phase, HookPhase::DocumentStart);
+        assert_ne!(hook.phase, HookPhase::BeforeCapture);
+        assert_eq!(hook.failure_policy, HookFailurePolicy::Continue);
+        assert!(hook.source.contains("a[href], area[href]"));
+        assert!(hook.source.contains("target.origin !== location.origin"));
+        assert!(hook.source.contains("anchor.setAttribute('href', '#')"));
+        assert!(policy.network_access.block_unmatched_http);
+        assert_eq!(policy.network_access.allowed_http_origins, [ORIGIN]);
+        assert!(policy.network_access.blocked_http_url_prefixes.is_empty());
+    }
+
+    #[test]
+    fn test_replay_appends_the_hook_to_the_pool_default_policy() {
+        let existing = ScriptHook {
+            id: "pool-default".to_owned(),
+            phase: HookPhase::DocumentStart,
+            source: "1;".to_owned(),
+            failure_policy: HookFailurePolicy::Continue,
+        };
+        let policy = configure_replay_policy(default_render_policy(vec![existing]), ORIGIN);
+        assert_eq!(
+            policy
+                .hooks
+                .iter()
+                .map(|hook| hook.id.as_str())
+                .collect::<Vec<_>>(),
+            ["pool-default", "verification-neutralize-remote-navigation"]
+        );
+    }
+
+    #[test]
+    fn test_verification_browser_options_are_single_worker_and_headless() {
+        static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let old = std::env::var_os("SHADOWDRIVER_CHROMIUM_BINARY");
+        unsafe { std::env::set_var("SHADOWDRIVER_CHROMIUM_BINARY", "/host/chromium") };
+        let options = verification_browser_options(Path::new("/tmp/grab-verify-test"));
+        unsafe {
+            match old {
+                Some(value) => std::env::set_var("SHADOWDRIVER_CHROMIUM_BINARY", value),
+                None => std::env::remove_var("SHADOWDRIVER_CHROMIUM_BINARY"),
+            }
+        }
+        let common = &options.common;
+        assert!(common.headless);
+        assert_eq!(common.workers, 1);
+        assert!(!common.collect_assets);
+        assert!(common.http_only);
+        assert_eq!(common.settle, Duration::from_millis(1500));
+        assert_eq!(common.render_timeout, Duration::from_secs(120));
+        assert_eq!(common.body_concurrency_per_tab, 1);
+        assert_eq!(common.tab_jitter, Duration::ZERO);
+        assert!(options.backend.stealth);
+        assert_eq!(
+            options.backend.profile_dir,
+            PathBuf::from("/tmp/grab-verify-test")
+        );
+        assert_eq!(
+            options.backend.backend,
+            Some(shadowdriver::BrowserBackend::Native)
+        );
+    }
+
+    #[test]
+    fn test_replay_reports_blocked_external_image() {
+        let url = "https://outside.example.invalid/pixel.png";
+        let page = render_ok(
+            &source_page("index.html"),
+            Some(fingerprint(1_000)),
+            vec![blocked(url, "Image")],
+        );
+        assert_eq!(page.status, VerificationPageStatus::Failed);
+        assert_eq!(
+            page.failure_kind,
+            Some(VerificationFailureKind::ExternalRequest)
+        );
+        assert_eq!(page.failure_reason, "1 external HTTP(S) request blocked");
+        assert_eq!(page.external_requests, [url]);
+    }
+
+    #[test]
+    fn test_replay_reports_missing_local_css_and_image() {
+        let page = render_ok(
+            &source_page("index.html"),
+            Some(fingerprint(1_000)),
+            vec![
+                observation(
+                    &format!("{ORIGIN}/missing.css"),
+                    "Stylesheet",
+                    Some(404),
+                    false,
+                    "",
+                ),
+                observation(
+                    &format!("{ORIGIN}/missing.png"),
+                    "Image",
+                    None,
+                    true,
+                    "net::ERR_FAILED",
+                ),
+            ],
+        );
+        assert_eq!(
+            page.failure_kind,
+            Some(VerificationFailureKind::LocalResource)
+        );
+        assert_eq!(
+            page.failure_reason,
+            "2 local stylesheet/image requests failed"
+        );
+        assert!(page
+            .local_resource_failures
+            .contains(&format!("{ORIGIN}/missing.css (HTTP 404)")));
+        assert!(page
+            .local_resource_failures
+            .contains(&format!("{ORIGIN}/missing.png (net::ERR_FAILED)")));
+    }
+
+    #[test]
+    fn test_replay_reports_gross_visible_content_loss() {
+        let mut replay = fingerprint(100);
+        replay.visible_text_sha256 = "replayed".to_owned();
+        let page = render_ok(
+            &source_page("index.html"),
+            Some(replay),
+            Vec::new(),
+        );
+        assert_eq!(page.status, VerificationPageStatus::Failed);
+        assert_eq!(
+            page.failure_kind,
+            Some(VerificationFailureKind::VisibleContentLoss)
+        );
+        assert_eq!(
+            page.failure_reason,
+            "visible text shrank from 1000 to 100 bytes"
+        );
+        assert_eq!(page.text_exact, Some(false));
+        assert_eq!(page.text_similarity, Some(1.0));
+    }
+
+    #[test]
+    fn test_replay_passes_when_only_text_metrics_shift() {
+        let mut replay = fingerprint(800);
+        replay.visible_text_sha256 = "replayed".to_owned();
+        replay.visible_text_simhash = 3;
+        let page = render_ok(
+            &source_page("index.html"),
+            Some(replay),
+            Vec::new(),
+        );
+        assert_eq!(page.status, VerificationPageStatus::Passed);
+        assert_eq!(page.failure_kind, None);
+        assert_eq!(page.failure_reason, "");
+        assert_eq!(page.text_exact, Some(false));
+        assert!(
+            (page.text_similarity.unwrap() - (1.0 - 2.0 / 64.0)).abs() < 1e-12
+        );
+    }
+
+    #[test]
+    fn test_replay_reports_offline_load_when_the_render_fails() {
+        let url = "https://outside.example.invalid/pixel.png";
+        let page = replay_page_from_render(
+            &source_page("index.html"),
+            ORIGIN,
+            fingerprint(1_000),
+            &empty_missing(),
+            Err(ReplayFailureObservation {
+                error: "net::ERR_CONNECTION_REFUSED".to_owned(),
+                fingerprint: Some(fingerprint(10)),
+                network_observations: vec![blocked(url, "Image")],
+            }),
+        );
+        assert_eq!(page.status, VerificationPageStatus::Failed);
+        assert_eq!(page.failure_kind, Some(VerificationFailureKind::OfflineLoad));
+        assert_eq!(page.failure_reason, "net::ERR_CONNECTION_REFUSED");
+        assert_eq!(page.replay.unwrap().visible_text_bytes, 10);
+        assert_eq!(page.external_requests, [url]);
+        assert!(page.local_resource_failures.is_empty());
+        assert_eq!(page.text_exact, None);
+        assert_eq!(page.text_similarity, None);
+    }
+
+    #[test]
+    fn test_replay_reports_offline_load_without_a_replay_fingerprint() {
+        let url = "https://outside.example.invalid/pixel.png";
+        let page = render_ok(
+            &source_page("index.html"),
+            None,
+            vec![blocked(url, "Image")],
+        );
+        assert_eq!(page.failure_kind, Some(VerificationFailureKind::OfflineLoad));
+        assert_eq!(
+            page.failure_reason,
+            "offline render did not return a page fingerprint"
+        );
+        assert!(page.replay.is_none());
+        assert_eq!(page.external_requests, [url]);
+    }
+
+    #[test]
+    fn test_replay_reports_offline_load_for_an_unusable_replay_url() {
+        let error = replay_url("not a url", "index.html").unwrap_err();
+        let page = offline_replay_target(&source_page("index.html"), fingerprint(1_000), error);
+        assert_eq!(page.failure_kind, Some(VerificationFailureKind::OfflineLoad));
+        assert!(page.failure_reason.starts_with("invalid replay origin:"));
+        assert!(page.replay.is_none());
+    }
+
+    #[test]
+    fn test_blocked_external_requests_deduplicates_and_bounds_samples() {
+        let observations = vec![
+            blocked("https://b.example.test/", "Image"),
+            blocked("https://a.example.test/", "Image"),
+            blocked("https://a.example.test/", "Image"),
+            observation(
+                "https://c.example.test/",
+                "Image",
+                None,
+                true,
+                "net::ERR_FAILED",
+            ),
+            observation("https://d.example.test/", "Image", Some(200), false, ""),
+        ];
+        assert_eq!(
+            blocked_external_requests(&observations),
+            ["https://a.example.test/", "https://b.example.test/"]
+        );
+        let many: Vec<_> = (0..30)
+            .map(|index| blocked(&format!("https://host.test/{index}"), "Image"))
+            .collect();
+        assert_eq!(blocked_external_requests(&many).len(), MAX_ISSUE_SAMPLES);
+        assert_eq!(
+            unique_limited(["b", "a", "b"].map(str::to_owned)),
+            ["a", "b"]
+        );
+    }
+
+    #[test]
+    fn test_simhash_similarity_is_the_normalized_hamming_distance() {
+        assert_eq!(simhash_similarity(0, 0), 1.0);
+        assert_eq!(simhash_similarity(0, 1), 1.0 - 1.0 / 64.0);
+        assert_eq!(
+            simhash_similarity(0, 0xFFFF_FFFF_FFFF_FFFF),
+            0.0
+        );
+    }
+
+    #[test]
+    fn test_gross_visible_content_loss_ignores_small_pages() {
+        assert!(!gross_visible_content_loss(&fingerprint(199), &fingerprint(0)));
+        assert!(gross_visible_content_loss(&fingerprint(200), &fingerprint(119)));
+        assert!(!gross_visible_content_loss(&fingerprint(200), &fingerprint(120)));
+    }
+
+    #[test]
+    fn test_replay_url_reaches_the_file_grab_saved() {
+        let root = fixture_root("replay-url-file");
+        let _ = fs::remove_dir_all(&root);
+        for local_path in [
+            "blogs/journal/hitotoki-%E6%99%82-recap/index.html",
+            "a%20b.html",
+            "blogs/journal/hitotoki-時-recap/index.html",
+            "a b.html",
+        ] {
+            let saved = root.join(local_path);
+            fs::create_dir_all(saved.parent().unwrap()).unwrap();
+            fs::write(&saved, "<html></html>").unwrap();
+            let url = replay_url(ORIGIN, local_path).unwrap();
+            let target = url.strip_prefix(ORIGIN).unwrap();
+            assert_eq!(
+                mirror_response(&root, "GET", target).unwrap(),
+                ("text/html; charset=utf-8", b"<html></html>".to_vec()),
+                "{local_path}"
+            );
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_verification_json_persists_compact_diagnostics() {
+        let verification = PageVerification {
+            key: KEY.to_owned(),
+            local_path: "index.html".to_owned(),
+            status: VerificationPageStatus::Failed,
+            failure_kind: Some(VerificationFailureKind::ExternalRequest),
+            failure_reason: "1 external HTTP(S) request blocked".to_owned(),
+            text_exact: Some(true),
+            text_similarity: Some(1.0),
+            source: Some(fingerprint(1_000)),
+            replay: Some(fingerprint(1_000)),
+            external_requests: vec!["https://outside.test/a\"b".to_owned()],
+            local_resource_failures: Vec::new(),
+        };
+        assert_eq!(
+            verification_json(&verification),
+            "{\"text_exact\":true,\"text_similarity\":1.000000,\"source\":{\"visible_text_sha256\":\"source\",\"visible_text_simhash\":0,\"visible_text_bytes\":1000,\"element_count\":10,\"link_count\":1,\"image_count\":1,\"loaded_image_count\":1,\"stylesheet_count\":1,\"document_height\":100},\"replay\":{\"visible_text_sha256\":\"source\",\"visible_text_simhash\":0,\"visible_text_bytes\":1000,\"element_count\":10,\"link_count\":1,\"image_count\":1,\"loaded_image_count\":1,\"stylesheet_count\":1,\"document_height\":100},\"external_requests\":[\"https://outside.test/a\\\"b\"],\"local_resource_failures\":[]}"
+        );
+        let empty = PageVerification {
+            key: KEY.to_owned(),
+            local_path: String::new(),
+            status: VerificationPageStatus::Failed,
+            failure_kind: Some(VerificationFailureKind::SourceFingerprintMissing),
+            failure_reason: "no successful source fingerprint is available".to_owned(),
+            text_exact: None,
+            text_similarity: None,
+            source: None,
+            replay: None,
+            external_requests: Vec::new(),
+            local_resource_failures: Vec::new(),
+        };
+        assert_eq!(
+            verification_json(&empty),
+            "{\"text_exact\":null,\"text_similarity\":null,\"source\":null,\"replay\":null,\"external_requests\":[],\"local_resource_failures\":[]}"
+        );
+    }
+
+    #[test]
+    fn test_print_verification_reports_pages_and_the_summary() {
+        let passed = PageVerification {
+            key: KEY.to_owned(),
+            local_path: "index.html".to_owned(),
+            status: VerificationPageStatus::Passed,
+            failure_kind: None,
+            failure_reason: String::new(),
+            text_exact: Some(true),
+            text_similarity: Some(1.0),
+            source: Some(fingerprint(1_000)),
+            replay: Some(fingerprint(1_000)),
+            external_requests: Vec::new(),
+            local_resource_failures: Vec::new(),
+        };
+        let failed = PageVerification {
+            key: KEY.to_owned(),
+            local_path: "about/index.html".to_owned(),
+            status: VerificationPageStatus::Failed,
+            failure_kind: Some(VerificationFailureKind::ExternalRequest),
+            failure_reason: "1 external HTTP(S) request blocked".to_owned(),
+            text_exact: None,
+            text_similarity: None,
+            source: None,
+            replay: None,
+            external_requests: vec!["https://outside.test/".to_owned()],
+            local_resource_failures: vec![format!("{ORIGIN}/missing.css (HTTP 404)")],
+        };
+        let report = VerificationReport {
+            pages_checked: 2,
+            pages_passed: 1,
+            pages_failed: 1,
+            pages: vec![passed, failed],
+        };
+        let expected = format!(
+            "index.html\nPASS\ntext                 exact (diagnostic)\ntext similarity      1.000 (diagnostic)\nelements             10 -> 10 (diagnostic)\nimages loaded        1 -> 1 (diagnostic)\nstylesheets          1 -> 1 (diagnostic)\ndocument height      100 -> 100 (diagnostic)\n\nabout/index.html\nFAIL\nfailure              external_request: 1 external HTTP(S) request blocked\nexternal request     https://outside.test/\nlocal resource       {ORIGIN}/missing.css (HTTP 404)\n\nVerification: 2 checked, 1 passed, 1 failed\nReplay checks: {REPLAY_CHECKS}\nNot checked: {REPLAY_NOT_CHECKED}\n"
+        );
+        assert_eq!(format_verification(&report), expected);
+    }
+
+    #[test]
+    fn test_load_source_pages_selects_by_key_local_path_and_url() {
+        let root = fixture_root("select-pages");
+        let _ = fs::remove_dir_all(&root);
+        seed_visited_page(
+            &root,
+            "<html>one</html>",
+            &fingerprint(1_000),
+            KEY,
+            "index.html",
+        );
+        seed_visited_page(
+            &root,
+            "<html>two</html>",
+            &fingerprint(2_000),
+            "https://source.example.test/about",
+            "about/index.html",
+        );
+        let state_path = root.join("_grab/state.db");
+        let pages = load_source_pages(&state_path, None).unwrap();
+        assert_eq!(
+            pages.iter().map(|page| page.key.as_str()).collect::<Vec<_>>(),
+            [KEY, "https://source.example.test/about"]
+        );
+        assert_eq!(
+            pages
+                .iter()
+                .map(|page| page.local_path.as_str())
+                .collect::<Vec<_>>(),
+            ["index.html", "about/index.html"]
+        );
+        assert_eq!(pages[0].fingerprint.as_ref().unwrap().visible_text_bytes, 1_000);
+        for target in [
+            "https://source.example.test/about",
+            "about/index.html",
+            "source.example.test/about",
+        ] {
+            let selected = load_source_pages(&state_path, Some(target)).unwrap();
+            assert_eq!(
+                selected
+                    .iter()
+                    .map(|page| page.local_path.as_str())
+                    .collect::<Vec<_>>(),
+                ["about/index.html"],
+                "{target}"
+            );
+        }
+        assert!(load_source_pages(&state_path, Some("https://missing.test/"))
+            .unwrap()
+            .is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_load_source_pages_reads_a_mirror_path_with_uri_metacharacters() {
+        let base = fixture_root("uri-metacharacters");
+        let _ = fs::remove_dir_all(&base);
+        let root = base.join("ex%61mple.com?x");
+        seed_visited_page(
+            &root,
+            "<html>one</html>",
+            &fingerprint(1_000),
+            KEY,
+            "index.html",
+        );
+        let pages = load_source_pages(&root.join("_grab/state.db"), None).unwrap();
+        assert_eq!(
+            pages
+                .iter()
+                .map(|page| page.local_path.as_str())
+                .collect::<Vec<_>>(),
+            ["index.html"]
+        );
+        assert!(!base.join("example.com").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_load_source_pages_keeps_pages_without_a_successful_fingerprint() {
+        let root = fixture_root("missing-fingerprint");
+        let _ = fs::remove_dir_all(&root);
+        seed_visited_page(
+            &root,
+            "<html>one</html>",
+            &fingerprint(1_000),
+            KEY,
+            "index.html",
+        );
+        let state_path = root.join("_grab/state.db");
+        let seen = Seen::new(0);
+        seen.open(&state_path).unwrap();
+        seen.begin_run("crawl").unwrap();
+        let failed_key = "https://source.example.test/failed";
+        let attempt = seen
+            .begin_capture_attempt(CaptureAttemptStart {
+                kind: CaptureAttemptKind::Page,
+                key: failed_key,
+                url: failed_key,
+                browser_session_id: None,
+                capture_policy_hash: "fixture",
+                site_policy_hash: "fixture",
+                policy_contributors_json: "[]",
+            })
+            .unwrap();
+        assert!(seen.offer_page(failed_key, failed_key, 1, KEY, "html"));
+        seen.mark_visited_meta(
+            failed_key,
+            failed_key,
+            ResourceMeta {
+                local_path: "failed/index.html",
+                content_type: "text/html",
+                content_length: None,
+                content_hash: "",
+                etag: None,
+                last_modified: None,
+            },
+        );
+        let pages = load_source_pages(&state_path, None).unwrap();
+        assert_eq!(pages.len(), 2);
+        let failed = &pages[1];
+        assert_eq!(failed.key, failed_key);
+        assert!(failed.fingerprint.is_none());
+        assert!(attempt > 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_verify_runs_without_captured_pages() {
+        let root = fixture_root("no-pages");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("_grab")).unwrap();
+        let state_path = root.join("_grab/state.db");
+        let seen = Seen::new(0);
+        seen.open(&state_path).unwrap();
+        let error = async_io::block_on(verify(&root, None)).unwrap_err();
+        assert_eq!(error, "no captured pages available for verification");
+        let error = async_io::block_on(verify(&root, Some("https://x.test/"))).unwrap_err();
+        assert_eq!(error, "no captured page matches \"https://x.test/\"");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn http_request(origin: &str, method: &str, path: &str) -> (u16, Vec<u8>, Option<String>) {
+        let address = origin.strip_prefix("http://").unwrap();
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        write!(
+            stream,
+            "{method} {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).unwrap();
+        let split = response
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .unwrap();
+        let head = String::from_utf8_lossy(&response[..split]).into_owned();
+        let body = response[split + 4..].to_vec();
+        let status = head
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<u16>()
+            .unwrap();
+        let content_type = head.lines().skip(1).find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-type")
+                .then(|| value.trim().to_owned())
+        });
+        (status, body, content_type)
+    }
+
+    #[test]
+    fn test_mirror_server_serves_the_mirror_and_404s_everything_else() {
+        let root = fixture_root("mirror-server");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("nested")).unwrap();
+        fs::write(root.join("index.html"), "<html>root</html>").unwrap();
+        fs::write(root.join("nested/index.html"), "<html>nested</html>").unwrap();
+        fs::write(root.join("app.css"), "body{}").unwrap();
+        fs::write(root.join("photo.bin"), b"\x00\x01").unwrap();
+        let mut server = MirrorServer::start(root.clone()).unwrap();
+        assert_eq!(
+            http_request(&server.origin, "GET", "/"),
+            (
+                200,
+                b"<html>root</html>".to_vec(),
+                Some("text/html; charset=utf-8".to_owned())
+            )
+        );
+        assert_eq!(
+            http_request(&server.origin, "GET", "/nested").1,
+            b"<html>nested</html>"
+        );
+        assert_eq!(http_request(&server.origin, "GET", "/nested/").0, 404);
+        assert_eq!(
+            http_request(&server.origin, "GET", "/app.css").2.as_deref(),
+            Some("text/css; charset=utf-8")
+        );
+        assert_eq!(
+            http_request(&server.origin, "GET", "/photo.bin")
+                .2
+                .as_deref(),
+            Some("application/octet-stream")
+        );
+        assert_eq!(
+            http_request(&server.origin, "GET", "/app.css?v=2").1,
+            b"body{}"
+        );
+        assert_eq!(
+            http_request(&server.origin, "HEAD", "/app.css"),
+            (
+                200,
+                Vec::new(),
+                Some("text/css; charset=utf-8".to_owned())
+            )
+        );
+        assert_eq!(
+            http_request(&server.origin, "GET", "/missing.html"),
+            (
+                404,
+                b"not found\n".to_vec(),
+                Some("text/plain; charset=utf-8".to_owned())
+            )
+        );
+        assert_eq!(http_request(&server.origin, "POST", "/").0, 404);
+        assert_eq!(http_request(&server.origin, "GET", "/../state.db").0, 404);
+        assert_eq!(http_request(&server.origin, "GET", "/%2e%2e/state.db").0, 404);
+        assert_eq!(
+            http_request(&server.origin, "GET", "/nested//index.html").0,
+            404
+        );
+        assert_eq!(http_request(&server.origin, "GET", "/%00").0, 404);
+        server.stop();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_mirror_server_is_loopback_only() {
+        assert!(is_loopback_address("127.0.0.1"));
+        assert!(is_loopback_address("127.4.5.6"));
+        assert!(is_loopback_address("::1"));
+        assert!(!is_loopback_address("0.0.0.0"));
+        assert!(!is_loopback_address("10.0.0.1"));
+        assert!(!is_loopback_address("example.test"));
+    }
+
+    #[test]
+    fn test_mirror_server_binds_a_loopback_port_and_stops() {
+        let mut server = MirrorServer::start(PathBuf::from("/")).unwrap();
+        assert!(server.origin.starts_with("http://127.0.0.1:"));
+        let port: u16 = server
+            .origin
+            .rsplit(':')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(port > 0);
+        server.stop();
+        server.stop();
+    }
+
+    #[test]
+    fn test_a_pass_says_nothing_about_layout_text_equality_or_media() {
+        let source = fingerprint(1_000);
+        let mut replay = source.clone();
+        replay.visible_text_sha256 = "different".to_owned();
+        replay.visible_text_simhash = 0xFFFF_FFFF;
+        replay.visible_text_bytes = 600;
+        replay.element_count = 3;
+        replay.loaded_image_count = 0;
+        replay.stylesheet_count = 0;
+        replay.document_height = 10;
+        assert_eq!(classify_replay(&source, &replay, &[], &[]), (None, String::new()));
+        assert!(simhash_similarity(source.visible_text_simhash, replay.visible_text_simhash) < 0.6);
+    }
+
+    #[test]
+    fn test_only_failed_mirror_local_stylesheets_and_images_are_graded() {
+        let failed = vec![
+            observation(&format!("{ORIGIN}/ok.css"), "Stylesheet", Some(200), false, ""),
+            observation(
+                "https://cdn.example.test/a.css",
+                "Stylesheet",
+                None,
+                true,
+                "net::ERR_FAILED",
+            ),
+            observation(&format!("{ORIGIN}/font.woff2"), "Font", Some(404), false, ""),
+            observation(
+                &format!("{ORIGIN}/font-blocked.woff2"),
+                "Font",
+                None,
+                true,
+                "net::ERR_FAILED",
+            ),
+            observation(&format!("{ORIGIN}/app.js"), "Script", Some(500), false, ""),
+            observation(&format!("{ORIGIN}/clip.mp4"), "Media", Some(404), false, ""),
+            observation(&format!("{ORIGIN}/api"), "Fetch", Some(500), false, ""),
+            observation(&format!("{ORIGIN}/other.html"), "Document", Some(404), false, ""),
+            observation(&format!("{ORIGIN}/app.css"), "Stylesheet", Some(404), false, ""),
+            observation(
+                &format!("{ORIGIN}/logo.png"),
+                "Image",
+                None,
+                true,
+                "net::ERR_FAILED",
+            ),
+            observation(&format!("{ORIGIN}:not-a-url"), "Image", Some(500), false, ""),
+        ];
+        assert_eq!(
+            local_resource_failures(ORIGIN, &failed, &empty_missing()),
+            [
+                format!("{ORIGIN}/app.css (HTTP 404)"),
+                format!("{ORIGIN}/logo.png (net::ERR_FAILED)")
+            ]
+        );
+    }
+
+    #[test]
+    #[ignore = "requires local Chromium"]
+    fn test_verify_records_and_finishes_a_run_without_chromium() {
+        let root = fixture_root("records-pass");
+        let _ = fs::remove_dir_all(&root);
+        seed_replay_fixture(
+            &root,
+            "<!doctype html><html><head><title>Replay</title></head><body><main><h1>Offline replay fixture</h1><p>This page has enough stable local text for Chromium to serialize an offline replay without consulting any live origin.</p></main></body></html>",
+            &fingerprint(0),
+        );
+        let report = async_io::block_on(verify(&root, None)).unwrap();
+        assert_eq!(
+            (report.pages_checked, report.pages_passed, report.pages_failed),
+            (1, 1, 0)
+        );
+        let connection = Connection::open(root.join("_grab/state.db")).unwrap();
+        let run: (String, String, i64, i64, i64, Option<i64>) = connection
+            .query_row(
+                "SELECT status,verifier_version,pages_checked,pages_passed,pages_failed,browser_session_id FROM verification_runs",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            run,
+            (
+                "completed".to_owned(),
+                VERIFIER_VERSION.to_owned(),
+                1,
+                1,
+                0,
+                Some(1)
+            )
+        );
+        let page: (String, String, String, String, String, String) = connection
+            .query_row(
+                "SELECT page_key,local_path,status,failure_kind,failure_reason,diagnostics_json FROM verification_pages",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+            )
+            .unwrap();
+        assert_eq!(page.0, KEY);
+        assert_eq!(page.1, "index.html");
+        assert_eq!(page.2, "passed");
+        assert_eq!(page.3, "");
+        assert_eq!(page.4, "");
+        assert!(page.5.contains("\"text_exact\":true"));
+        let session: (i64, Option<i64>) = connection
+            .query_row(
+                "SELECT generation,verification_run_id FROM browser_sessions",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(session, (1, Some(1)));
+        drop(connection);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[ignore = "requires local Chromium"]
+    fn test_verify_records_a_failed_page_and_closes_the_run_as_failed() {
+        let root = fixture_root("records-fail");
+        let _ = fs::remove_dir_all(&root);
+        seed_replay_fixture(
+            &root,
+            "<html><body>offline content<img src=\"https://outside.example.invalid/pixel.png\"></body></html>",
+            &fingerprint(1_000),
+        );
+        let report = async_io::block_on(verify(&root, None)).unwrap();
+        assert_eq!(
+            (report.pages_checked, report.pages_passed, report.pages_failed),
+            (1, 0, 1)
+        );
+        assert_eq!(
+            report.pages[0].failure_kind,
+            Some(VerificationFailureKind::ExternalRequest)
+        );
+        let connection = Connection::open(root.join("_grab/state.db")).unwrap();
+        let run: (String, i64) = connection
+            .query_row(
+                "SELECT status,pages_failed FROM verification_runs",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(run, ("failed".to_owned(), 1));
+        let page: (String, String) = connection
+            .query_row(
+                "SELECT status,failure_kind FROM verification_pages",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(page, ("failed".to_owned(), "external_request".to_owned()));
+        drop(connection);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[ignore = "requires local Chromium"]
+    fn test_verify_starts_no_browser_for_a_page_whose_fingerprint_is_missing() {
+        let root = fixture_root("records-missing-fingerprint");
+        let _ = fs::remove_dir_all(&root);
+        seed_replay_fixture(&root, "<html>one</html>", &fingerprint(1_000));
+        Connection::open(root.join("_grab/state.db"))
+            .unwrap()
+            .execute("UPDATE capture_attempts SET fingerprint_json='null'", [])
+            .unwrap();
+        let report = async_io::block_on(verify(&root, None)).unwrap();
+        assert_eq!(
+            (report.pages_checked, report.pages_passed, report.pages_failed),
+            (1, 0, 1)
+        );
+        let page = &report.pages[0];
+        assert_eq!(
+            page.failure_kind,
+            Some(VerificationFailureKind::SourceFingerprintMissing)
+        );
+        assert_eq!(
+            page.failure_reason,
+            "no successful source fingerprint is available"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[ignore = "requires local Chromium"]
+    fn test_replay_passes_a_page_whose_web_font_was_lost() {
+        let root = fixture_root("web-font-lost");
+        let _ = fs::remove_dir_all(&root);
+        seed_replay_fixture(
+            &root,
+            "<!doctype html><html><head><style>@font-face { font-family: \"Fixture\"; src: url(\"/missing.woff2\") format(\"woff2\"); } body { font-family: \"Fixture\", serif; }</style></head><body><main><h1>Replay font fixture</h1><p>This page has enough stable local text for the visible-text comparison to be meaningful, and it asks for a web font the mirror does not hold. Nothing else leaves the mirror.</p></main></body></html>",
+            &fingerprint(0),
+        );
+        let report = async_io::block_on(verify(&root, None)).unwrap();
+        assert_eq!(report.pages_failed, 0);
+        let page = &report.pages[0];
+        assert_eq!(page.failure_kind, None);
+        assert!(page.local_resource_failures.is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[ignore = "requires local Chromium"]
+    fn test_replay_passes_a_page_whose_layout_rules_were_lost_but_not_one_missing_its_stylesheet() {
+        let root = fixture_root("layout-rules");
+        let _ = fs::remove_dir_all(&root);
+        let html = "<!doctype html><html><head><link rel=\"stylesheet\" href=\"/layout.css\"></head><body><main><h1>Replay layout fixture</h1><div class=\"column\"><p>This page has enough stable local text for the visible-text comparison to be meaningful, and its look comes from one stylesheet. Nothing on it is interactive and nothing leaves the mirror.</p></div></main></body></html>";
+        let lost_root = root.join("lost-rules");
+        seed_replay_fixture(&lost_root, html, &fingerprint(0));
+        fs::write(lost_root.join("layout.css"), "/* every rule was lost */").unwrap();
+        let absent_root = root.join("absent-stylesheet");
+        seed_replay_fixture(&absent_root, html, &fingerprint(0));
+        let lost = async_io::block_on(verify(&lost_root, None)).unwrap();
+        let lost_page = &lost.pages[0];
+        assert_eq!(lost_page.text_exact, Some(true));
+        assert!(lost_page.replay.is_some());
+        assert_eq!(lost_page.failure_kind, None);
+        assert!(lost_page.local_resource_failures.is_empty());
+        let absent = async_io::block_on(verify(&absent_root, None)).unwrap();
+        assert_eq!(
+            absent.pages[0].failure_kind,
+            Some(VerificationFailureKind::LocalResource)
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[ignore = "requires local Chromium"]
+    fn test_replay_survives_the_document_navigating_during_a_render_step() {
+        let root = fixture_root("navigating");
+        let _ = fs::remove_dir_all(&root);
+        seed_replay_fixture(
+            &root,
+            "<!doctype html><html><head><meta http-equiv=\"refresh\" content=\"0;url=/landed.html\"><title>Redirecting</title></head><body><main><h1>Redirecting soon</h1><p>This page replaces itself after a short delay.</p><a href=\"/slow\">slow</a></main></body></html>",
+            &fingerprint(0),
+        );
+        fs::write(
+            root.join("landed.html"),
+            "<!doctype html><html><head><title>Landed</title></head><body><main><h1>Landed</h1><p>The page the redirect lands on.</p></main></body></html>",
+        )
+        .unwrap();
+        let report = async_io::block_on(verify(&root, None)).unwrap();
+        let page = &report.pages[0];
+        assert_eq!(page.failure_reason, "");
+        assert_eq!(page.failure_kind, None);
+        assert!(page.replay.is_some());
         let _ = fs::remove_dir_all(&root);
     }
 }
