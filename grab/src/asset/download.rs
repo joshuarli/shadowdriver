@@ -712,8 +712,26 @@ impl Downloader {
     }
 }
 
+/// Deletes a partial download on every exit, including when a timeout drops the
+/// request.
+struct PartialFile(Option<PathBuf>);
+
+impl PartialFile {
+    fn keep(mut self) -> PathBuf {
+        self.0.take().expect("kept once")
+    }
+}
+
+impl Drop for PartialFile {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 /// Stream a non-CSS response body to a temp file, enforcing the size cap.
-/// On success returns the path; on oversize deletes the temp file and errors.
+/// The caller owns the returned file.
 async fn stream_to_file(
     resp: hyper::Response<hyper::body::Incoming>,
     max_bytes: u64,
@@ -724,42 +742,38 @@ async fn stream_to_file(
     let tmp = std::env::temp_dir().join(format!("grab-dl-{}", fastrand::u64(..)));
     let mut file = std::fs::File::create(&tmp)
         .map_err(|e| network_error(NetworkErrorKind::Write, format!("create temp file: {e}")))?;
+    let partial = PartialFile(Some(tmp));
     let mut total: usize = 0;
+    // What the HTML check reads: the first bytes after leading whitespace.
+    let mut head = Vec::with_capacity(HTML_SNIFF_BYTES);
     let mut stream = resp.into_body().into_data_stream();
 
     while let Some(chunk) = stream.next().await {
-        let chunk = match chunk {
-            Ok(chunk) => chunk,
-            Err(error) => {
-                let _ = std::fs::remove_file(&tmp);
-                return Err(network_error(NetworkErrorKind::Read, error.to_string()));
-            }
-        };
+        let chunk =
+            chunk.map_err(|error| network_error(NetworkErrorKind::Read, error.to_string()))?;
         if total + chunk.len() > limit {
-            let _ = std::fs::remove_file(&tmp);
             return Err(DownloadError::TooLarge);
         }
-        if let Err(error) = file.write_all(&chunk) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(network_error(
-                NetworkErrorKind::Write,
-                format!("write temp file: {error}"),
-            ));
-        }
+        file.write_all(&chunk).map_err(|error| {
+            network_error(NetworkErrorKind::Write, format!("write temp file: {error}"))
+        })?;
         total += chunk.len();
+        let unread = if head.is_empty() {
+            chunk.trim_ascii_start()
+        } else {
+            &chunk[..]
+        };
+        head.extend(unread.iter().take(HTML_SNIFF_BYTES - head.len()));
     }
 
-    // Check for HTML error pages by reading the first bytes.
-    let head = std::fs::read(&tmp).unwrap_or_default();
     if looks_like_html_error_page(&head, "") {
-        let _ = std::fs::remove_file(&tmp);
         return Err(DownloadError::Http(StatusError {
             code: 429,
             retry_after: None,
         }));
     }
 
-    Ok(AssetBody::File(tmp))
+    Ok(AssetBody::File(partial.keep()))
 }
 
 /// Exponential backoff with jitter. Attempt 1 = 1s, 2 = 2s, 3 = 4s, ...
@@ -812,6 +826,8 @@ fn parse_retry_after(headers: &hyper::HeaderMap) -> Option<Duration> {
     s.parse::<u64>().ok().map(Duration::from_secs)
 }
 
+const HTML_SNIFF_BYTES: usize = 5;
+
 /// Detect HTML error pages served as 200 for CSS/JS/assets.
 fn looks_like_html_error_page(body: &[u8], content_type: &str) -> bool {
     if is_html_ct(content_type) {
@@ -820,7 +836,7 @@ fn looks_like_html_error_page(body: &[u8], content_type: &str) -> bool {
     // Non-HTML content type but the first non-whitespace looks like <html
     let start = body.iter().position(|&b| !b.is_ascii_whitespace());
     if let Some(i) = start
-        && body[i..].len() >= 5
+        && body[i..].len() >= HTML_SNIFF_BYTES
         && (body[i..].starts_with(b"<html")
             || body[i..].starts_with(b"<HTML")
             || body[i..].starts_with(b"<!DOC"))
@@ -1732,6 +1748,53 @@ mod tests {
             .unwrap_err();
         assert!(matches!(&error, DownloadError::TooLarge));
         assert_eq!(temp_files(), before);
+    }
+
+    #[test]
+    fn a_download_that_times_out_leaves_no_partial_temp_file() {
+        let _temp = lock_temp();
+        let before = temp_files();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = url::Url::parse(&format!("http://{}/a.bin", listener.local_addr().unwrap()));
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 4096];
+            let _ = std::io::Read::read(&mut stream, &mut request);
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial")
+                .unwrap();
+            let _ = released.recv();
+        });
+        let downloader = make_downloader(Options {
+            timeout: 0.5,
+            max_bytes: 1024,
+            ..Options::default()
+        });
+        let error = async_io::block_on(downloader.get(&url.unwrap(), "", false)).unwrap_err();
+        release.send(()).unwrap();
+        server.join().unwrap();
+        assert!(matches!(&error, DownloadError::Timeout), "{error:?}");
+        assert_eq!(temp_files(), before);
+    }
+
+    #[test]
+    fn an_html_error_page_is_recognized_across_chunks() {
+        let _temp = lock_temp();
+        let server = TestServer::start(|request| {
+            (request.path == "/a.bin").then(|| TestResponse {
+                content_type: Some("application/octet-stream".to_string()),
+                chunks: Some(vec![b" \n".to_vec(), b"\n<ht".to_vec(), b"ml>slow down".to_vec()]),
+                ..TestResponse::default()
+            })
+        });
+        let downloader = make_downloader(Options {
+            max_bytes: 1024,
+            ..Options::default()
+        });
+        let error = async_io::block_on(downloader.get(&server.url_parsed("/a.bin"), "", false))
+            .unwrap_err();
+        assert!(matches!(&error, DownloadError::Http(http) if http.code == 429), "{error:?}");
     }
 
     #[test]
