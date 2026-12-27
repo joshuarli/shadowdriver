@@ -259,9 +259,16 @@ fn make_entry(e1: &ManifestEntry, e2: Option<&ManifestEntry>) -> DiffEntry {
 }
 
 pub fn print_diff(result: &DiffResult) {
+    print!("{}", format_diff(result));
+}
+
+fn format_diff(result: &DiffResult) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
     let files1 = result.files_same + result.files_removed + result.files_changed;
     let files2 = result.files_same + result.files_added + result.files_changed;
-    println!(
+    let _ = writeln!(
+        out,
         "Files (excluding _grab): {:>5} → {:>5}   ({:>5} same, {:>4} new, {:>4} gone, {:>4} changed)",
         files1,
         files2,
@@ -270,7 +277,8 @@ pub fn print_diff(result: &DiffResult) {
         result.files_removed,
         result.files_changed,
     );
-    print_row(
+    write_row(
+        &mut out,
         "Pages",
         result.stats1.pages_ok,
         result.stats1.pages_fail,
@@ -283,7 +291,8 @@ pub fn print_diff(result: &DiffResult) {
             changed: result.pages_changed,
         },
     );
-    print_row(
+    write_row(
+        &mut out,
         "Assets",
         result.stats1.assets_ok,
         result.stats1.assets_fail,
@@ -301,24 +310,26 @@ pub fn print_diff(result: &DiffResult) {
         || !result.added_pages.is_empty()
         || !result.removed_pages.is_empty()
     {
-        println!();
+        out.push('\n');
     }
 
-    print_section("Changed pages", &result.changed_pages);
-    print_section("New pages", &result.added_pages);
-    print_section("Gone pages", &result.removed_pages);
-    print_file_section("Changed files", &result.changed_files);
-    print_file_section("New files", &result.added_files);
-    print_file_section("Gone files", &result.removed_files);
+    write_section(&mut out, "Changed pages", &result.changed_pages);
+    write_section(&mut out, "New pages", &result.added_pages);
+    write_section(&mut out, "Gone pages", &result.removed_pages);
+    write_file_section(&mut out, "Changed files", &result.changed_files);
+    write_file_section(&mut out, "New files", &result.added_files);
+    write_file_section(&mut out, "Gone files", &result.removed_files);
+    out
 }
 
-fn print_section(heading: &str, entries: &[DiffEntry]) {
-    println!("{heading} ({}):", entries.len());
+fn write_section(out: &mut String, heading: &str, entries: &[DiffEntry]) {
+    use std::fmt::Write as _;
+    let _ = writeln!(out, "{heading} ({}):", entries.len());
     if entries.is_empty() {
-        println!("  (none)");
+        out.push_str("  (none)\n");
     } else {
         for e in entries {
-            println!("  {}", e.key);
+            let _ = writeln!(out, "  {}", e.key);
         }
     }
 }
@@ -381,14 +392,15 @@ fn hash_file(path: &Path) -> Result<[u8; 32], String> {
     Ok(hasher.finalize().into())
 }
 
-fn print_file_section(heading: &str, entries: &[String]) {
+fn write_file_section(out: &mut String, heading: &str, entries: &[String]) {
+    use std::fmt::Write as _;
     if entries.is_empty() {
         return;
     }
-    println!();
-    println!("{heading} ({}):", entries.len());
+    out.push('\n');
+    let _ = writeln!(out, "{heading} ({}):", entries.len());
     for entry in entries {
-        println!("  {entry}");
+        let _ = writeln!(out, "  {entry}");
     }
 }
 
@@ -399,8 +411,18 @@ struct RowDelta {
     changed: usize,
 }
 
-fn print_row(label: &str, ok1: usize, fail1: usize, ok2: usize, fail2: usize, d: RowDelta) {
-    println!(
+fn write_row(
+    out: &mut String,
+    label: &str,
+    ok1: usize,
+    fail1: usize,
+    ok2: usize,
+    fail2: usize,
+    d: RowDelta,
+) {
+    use std::fmt::Write as _;
+    let _ = writeln!(
+        out,
         "{:>6}: {:>4} ok + {:>3} fail  → {:>4} ok + {:>3} fail   ({:>4} same, {:>4} new, {:>4} gone, {:>4} changed)",
         label, ok1, fail1, ok2, fail2, d.same, d.added, d.removed, d.changed,
     );
@@ -570,7 +592,7 @@ mod tests {
     }
 
     #[test]
-    fn test_empty_hash_is_changed() {
+    fn test_empty_hash_is_a_change_on_either_side() {
         let d1 = tmp_dir("eh-1");
         let d2 = tmp_dir("eh-2");
         create_state_db(&d1, &[("page", "https://ex.com/", "visited", "")]);
@@ -579,6 +601,17 @@ mod tests {
         let r = diff(&d1, &d2).unwrap();
         assert_eq!(r.pages_changed, 1);
         assert_eq!(r.changed_pages.len(), 1);
+
+        let d3 = tmp_dir("one-sided-hash-1");
+        let d4 = tmp_dir("one-sided-hash-2");
+        create_state_db(&d3, &[("page", "https://ex.com/", "visited", "abc")]);
+        create_state_db(&d4, &[("page", "https://ex.com/", "visited", "")]);
+        let r = diff(&d3, &d4).unwrap();
+        assert_eq!(r.pages_changed, 1);
+        assert_eq!(r.pages_same, 0);
+        let entry = &r.changed_pages[0];
+        assert_eq!((entry.status1.as_str(), entry.status2.as_str()), ("visited", "visited"));
+        assert_eq!((entry.hash1.as_str(), entry.hash2.as_str()), ("abc", ""));
     }
 
     #[test]
@@ -590,6 +623,7 @@ mod tests {
             err.contains("state.db"),
             "expected state.db mention, got: {err}"
         );
+        assert!(err.contains(&d.join("_grab").join("state.db").display().to_string()));
     }
 
     #[test]
@@ -696,5 +730,177 @@ mod tests {
         assert_eq!(r.changed_files, vec!["changed.txt"]);
         assert_eq!(r.added_files, vec!["new.txt"]);
         assert_eq!(r.removed_files, vec!["gone.txt"]);
+    }
+
+    #[test]
+    fn test_files_ignore_only_the_top_level_grab_directory() {
+        let d1 = tmp_dir("nested-1");
+        let d2 = tmp_dir("nested-2");
+        create_state_db(&d1, &[]);
+        create_state_db(&d2, &[]);
+        let nested = d1.join("site").join("_grab");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(nested.join("keep.txt"), "keep").unwrap();
+        let r = diff(&d1, &d2).unwrap();
+        assert_eq!(r.files_removed, 1);
+        assert_eq!(r.removed_files, vec!["site/_grab/keep.txt"]);
+    }
+
+    #[test]
+    fn test_diffs_against_the_real_seen_schema() {
+        let d1 = tmp_dir("real-1");
+        let d2 = tmp_dir("real-2");
+        for (directory, hash_value) in [(&d1, "abc"), (&d2, "xyz")] {
+            let grab_dir = directory.join("_grab");
+            std::fs::create_dir_all(&grab_dir).unwrap();
+            let state_path = grab_dir.join("state.db");
+            let seen = crate::seen::Seen::new(0);
+            seen.open(&state_path).unwrap();
+            let connection = Connection::open(&state_path).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO capture_manifest(kind, key, status, content_hash) VALUES('page', ?1, 'visited', ?2)",
+                    params!["https://ex.com/", hash_value],
+                )
+                .unwrap();
+            connection
+                .execute(
+                    "INSERT INTO capture_manifest(kind, key, status, content_hash) VALUES('asset', 'https://ex.com/s.css', 'done', 'hx')",
+                    [],
+                )
+                .unwrap();
+        }
+        let r = diff(&d1, &d2).unwrap();
+        assert_eq!(r.pages_changed, 1);
+        assert_eq!(r.assets_same, 1);
+    }
+
+    #[test]
+    fn test_is_success_matches_the_rust_status_sets() {
+        assert!(is_success("page", "visited"));
+        assert!(!is_success("page", "failed"));
+        assert!(!is_success("page", "not_found"));
+        assert!(is_success("asset", "done"));
+        assert!(!is_success("asset", "failed"));
+        assert!(!is_success("other", "visited"));
+    }
+
+    #[test]
+    fn test_hash_file_hashes_the_bytes() {
+        let root = std::env::temp_dir().join(format!("grab-diff-hash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("payload.bin"), b"grab").unwrap();
+        let files = load_files(&root).unwrap();
+        let entry = &files["payload.bin"];
+        assert_eq!(entry.size, 4);
+        let hex = entry
+            .hash
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        assert_eq!(
+            hex,
+            "234afbd5f044f3636494f368fb8dc1139c181caad86b15cdbc3cf16550acdcd0"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_load_files_reports_an_unreadable_root() {
+        let root = tmp_dir("absent");
+        let _ = std::fs::remove_dir_all(&root);
+        let error = load_files(&root).unwrap_err();
+        assert!(error.contains("failed to read directory"), "{error}");
+    }
+
+    fn layout_result() -> (PathBuf, DiffResult) {
+        let d1 = tmp_dir("layout-1");
+        let d2 = tmp_dir("layout-2");
+        create_state_db(
+            &d1,
+            &[
+                ("page", "https://ex.com/a", "visited", "ha"),
+                ("page", "https://ex.com/b", "failed", ""),
+                ("asset", "https://ex.com/x.css", "done", "hx"),
+            ],
+        );
+        create_state_db(
+            &d2,
+            &[
+                ("page", "https://ex.com/a", "visited", "ha"),
+                ("page", "https://ex.com/b", "visited", "hb"),
+                ("asset", "https://ex.com/x.css", "done", "hx"),
+                ("asset", "https://ex.com/new.png", "done", "hn"),
+            ],
+        );
+        std::fs::write(d1.join("index.html"), "one").unwrap();
+        std::fs::write(d1.join("old.css"), "old").unwrap();
+        std::fs::write(d1.join("style.css"), "v1").unwrap();
+        std::fs::write(d2.join("index.html"), "one").unwrap();
+        std::fs::write(d2.join("new.css"), "n").unwrap();
+        std::fs::write(d2.join("other.css"), "o").unwrap();
+        std::fs::write(d2.join("style.css"), "v2").unwrap();
+        let result = diff(&d1, &d2).unwrap();
+        (d1, result)
+    }
+
+    #[test]
+    fn test_print_diff_layout() {
+        let (root, result) = layout_result();
+        assert!(!result.is_empty());
+        let printed = format_diff(&result);
+        assert_eq!(
+            printed.lines().collect::<Vec<_>>(),
+            vec![
+                "Files (excluding _grab):     3 →     4   (    1 same,    2 new,    1 gone,    1 changed)",
+                " Pages:    1 ok +   1 fail  →    2 ok +   0 fail   (   1 same,    0 new,    0 gone,    1 changed)",
+                "Assets:    1 ok +   0 fail  →    2 ok +   0 fail   (   1 same,    1 new,    0 gone,    0 changed)",
+                "",
+                "Changed pages (1):",
+                "  https://ex.com/b",
+                "New pages (0):",
+                "  (none)",
+                "Gone pages (0):",
+                "  (none)",
+                "",
+                "Changed files (1):",
+                "  style.css",
+                "",
+                "New files (2):",
+                "  new.css",
+                "  other.css",
+                "",
+                "Gone files (1):",
+                "  old.css",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("grab-diff-test-layout-2"));
+    }
+
+    #[test]
+    fn test_print_diff_omits_the_file_sections_when_there_are_no_files() {
+        let d1 = tmp_dir("quiet-1");
+        let d2 = tmp_dir("quiet-2");
+        create_state_db(&d1, &[("page", "https://ex.com/", "visited", "abc")]);
+        create_state_db(&d2, &[("page", "https://ex.com/", "visited", "abc")]);
+        let result = diff(&d1, &d2).unwrap();
+        assert!(result.is_empty());
+        let printed = format_diff(&result);
+        assert_eq!(
+            printed.lines().collect::<Vec<_>>(),
+            vec![
+                "Files (excluding _grab):     0 →     0   (    0 same,    0 new,    0 gone,    0 changed)",
+                " Pages:    1 ok +   0 fail  →    1 ok +   0 fail   (   1 same,    0 new,    0 gone,    0 changed)",
+                "Assets:    0 ok +   0 fail  →    0 ok +   0 fail   (   0 same,    0 new,    0 gone,    0 changed)",
+                "Changed pages (0):",
+                "  (none)",
+                "New pages (0):",
+                "  (none)",
+                "Gone pages (0):",
+                "  (none)",
+            ]
+        );
     }
 }
