@@ -960,22 +960,31 @@ mod tests {
 
     #[test]
     fn resolver_handles_local_suffixes_and_escaping() {
-        assert!(matches!(
+        assert_eq!(
             resolve_reference("nested/page/index.html", "../../_grab/cdn/photo%20one.jpg?size=2#hero"),
-            ResolvedReference::Local { path, suffix } if path == "_grab/cdn/photo one.jpg" && suffix == "?size=2#hero"
-        ));
-        assert!(matches!(
+            ResolvedReference::Local {
+                path: "_grab/cdn/photo one.jpg".to_owned(),
+                suffix: "?size=2#hero".to_owned(),
+            }
+        );
+        assert_eq!(
             resolve_reference("index.html", "../../escape.jpg"),
             ResolvedReference::EscapesRoot
-        ));
-        assert!(matches!(
+        );
+        assert_eq!(
             resolve_reference("nested/index.html", "#fragment"),
-            ResolvedReference::Local { path, .. } if path == "nested/index.html"
-        ));
-        assert!(matches!(
+            ResolvedReference::Local {
+                path: "nested/index.html".to_owned(),
+                suffix: "#fragment".to_owned(),
+            }
+        );
+        assert_eq!(
             resolve_reference("nested/index.html", "?x=1"),
-            ResolvedReference::Local { path, .. } if path == "nested/index.html"
-        ));
+            ResolvedReference::Local {
+                path: "nested/index.html".to_owned(),
+                suffix: "?x=1".to_owned(),
+            }
+        );
     }
 
     #[test]
@@ -1004,26 +1013,30 @@ mod tests {
 
     #[test]
     fn resolver_inverts_grab_relative_path_encoding_once() {
-        assert!(matches!(
+        let local = |path: &str| ResolvedReference::Local {
+            path: path.to_owned(),
+            suffix: String::new(),
+        };
+        assert_eq!(
             resolve_reference("nested/index.html", "../_grab/cdn/literal%25name.jpg"),
-            ResolvedReference::Local { path, .. } if path == "_grab/cdn/literal%name.jpg"
-        ));
-        assert!(matches!(
+            local("_grab/cdn/literal%name.jpg")
+        );
+        assert_eq!(
             resolve_reference("index.html", "_grab/cdn/space%20and%20snowman%E2%98%83.jpg"),
-            ResolvedReference::Local { path, .. } if path == "_grab/cdn/space and snowman☃.jpg"
-        ));
-        assert!(matches!(
+            local("_grab/cdn/space and snowman☃.jpg")
+        );
+        assert_eq!(
             resolve_reference("index.html", "_grab/cdn/literal%252Fsegment.jpg"),
-            ResolvedReference::Local { path, .. } if path == "_grab/cdn/literal%2Fsegment.jpg"
-        ));
-        assert!(matches!(
+            local("_grab/cdn/literal%2Fsegment.jpg")
+        );
+        assert_eq!(
             resolve_reference("nested/index.html", "/about/"),
-            ResolvedReference::Local { path, .. } if path == "about"
-        ));
-        assert!(matches!(
+            local("about")
+        );
+        assert_eq!(
             resolve_reference("nested/index.html", "./sibling.html"),
-            ResolvedReference::Local { path, .. } if path == "nested/sibling.html"
-        ));
+            local("nested/sibling.html")
+        );
     }
 
     #[test]
@@ -1057,7 +1070,204 @@ mod tests {
                 .iter()
                 .any(|violation| violation.reason == "reference-escapes-mirror-root")
         );
+        assert!(report.has_findings());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_check_is_visual_only_by_default() {
+        let root = temporary_root("visual-only");
+        fs::write(
+            root.join("index.html"),
+            "<link rel=\"canonical\" href=\"missing-canonical.html\"><link rel=\"alternate\" type=\"application/atom+xml\" href=\"missing.atom\"><link rel=\"stylesheet\" href=\"missing.css\"><a href=\"missing-page.html\">page</a><img src=\"missing.png\">",
+        )
+        .unwrap();
+        let report = check(&root).unwrap();
+        assert!(report.visual_only);
+        let targets: Vec<Option<&str>> = report
+            .inventory
+            .broken
+            .iter()
+            .map(|violation| violation.resolved_target.as_deref())
+            .collect();
+        assert_eq!(targets, [Some("missing.css"), Some("missing.png")]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_check_can_include_non_visual_references() {
+        let root = temporary_root("all-references");
+        fs::write(
+            root.join("index.html"),
+            "<link rel=\"canonical\" href=\"missing-canonical.html\"><a href=\"missing-page.html\">page</a>",
+        )
+        .unwrap();
+        let report = check_with_options(&root, false, false).unwrap();
+        assert!(!report.visual_only);
+        let targets: BTreeSet<&str> = report
+            .inventory
+            .broken
+            .iter()
+            .filter_map(|violation| violation.resolved_target.as_deref())
+            .collect();
+        assert_eq!(
+            targets,
+            BTreeSet::from(["missing-canonical.html", "missing-page.html"])
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_check_excludes_remote_links_by_default() {
+        let root = temporary_root("excludes-remote");
+        fs::write(
+            root.join("index.html"),
+            "<a href=\"https://outside.test/page\">offsite</a><img src=\"missing.png\">",
+        )
+        .unwrap();
+        let report = check(&root).unwrap();
+        assert_eq!(report.files_checked, 1);
+        assert_eq!(report.broken_local_references(), 1);
+        assert_eq!(report.remote_resource_dependencies(), 0);
+        assert_eq!(report.external_navigation_links(), 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_a_reference_holding_a_bare_ampersand_resolves_as_written() {
+        let root = temporary_root("bare-ampersand");
+        fs::create_dir_all(root.join("_grab/cdn.test")).unwrap();
+        fs::write(root.join("_grab/cdn.test/x&copy.jpg"), b"jpeg").unwrap();
+        fs::write(
+            root.join("index.html"),
+            "<img src=\"_grab/cdn.test/x&copy.jpg\"><a href=\"_grab/cdn.test/x&copy.jpg?q=1&amp;page=2\">same file, query form</a>",
+        )
+        .unwrap();
+        let report = check(&root).unwrap();
+        assert!(report.inventory.broken.is_empty(), "{:?}", report.inventory.broken);
+        assert_eq!(report.broken_local_references(), 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn captured(kind: &str, key: &str, local_path: &str, content_type: &str) -> CapturedResource {
+        CapturedResource {
+            kind: kind.to_owned(),
+            key: key.to_owned(),
+            local_path: local_path.to_owned(),
+            content_type: content_type.to_owned(),
+        }
+    }
+
+    #[test]
+    fn test_inspect_resources_reuses_the_audit_rules_for_manifest_resources() {
+        let root = temporary_root("inspect-resources");
+        fs::create_dir_all(root.join("_grab/cdn.test")).unwrap();
+        fs::write(
+            root.join("index.html"),
+            "<a href=\"https://outside.test/page\">offsite</a><img src=\"https://cdn.test/remote.jpg\"><img src=\"_grab/cdn.test/photo.jpg\"><link rel=\"stylesheet\" href=\"_grab/cdn.test/style.css\">",
+        )
+        .unwrap();
+        fs::write(root.join("_grab/cdn.test/photo.jpg"), b"jpeg").unwrap();
+        fs::write(
+            root.join("_grab/cdn.test/style.css"),
+            ".card{background:url(photo.jpg)}.missing{background:url(gone.png)}",
+        )
+        .unwrap();
+        let resources = vec![
+            captured("page", "https://site.test/", "index.html", "text/html"),
+            captured(
+                "asset",
+                "https://cdn.test/photo.jpg",
+                "_grab/cdn.test/photo.jpg",
+                "image/jpeg",
+            ),
+            captured(
+                "asset",
+                "https://cdn.test/style.css",
+                "_grab/cdn.test/style.css",
+                "text/css",
+            ),
+        ];
+        let inventory = inspect_resources(&root, &resources).unwrap();
+        assert_eq!(
+            inventory.local_targets,
+            BTreeSet::from([
+                "_grab/cdn.test/photo.jpg".to_owned(),
+                "_grab/cdn.test/style.css".to_owned(),
+                "_grab/cdn.test/gone.png".to_owned(),
+            ])
+        );
+        assert_eq!(
+            inventory.broken.iter().map(|v| v.reason).collect::<Vec<_>>(),
+            ["missing-or-untracked-local-target"]
+        );
+        assert_eq!(
+            inventory
+                .remote_resources
+                .iter()
+                .map(|v| v.reason)
+                .collect::<Vec<_>>(),
+            ["remote-resource-dependency"]
+        );
+        assert_eq!(
+            inventory
+                .external_navigation
+                .iter()
+                .map(|v| v.reason)
+                .collect::<Vec<_>>(),
+            ["remote-navigation-link"]
+        );
+        assert_eq!(
+            inventory.remote_resources[0].raw_reference,
+            "https://cdn.test/remote.jpg"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_manifest_backed_audit_uses_the_manifest_not_the_filesystem() {
+        let root = temporary_root("manifest-audit");
+        fs::write(root.join("index.html"), "<img src=\"untracked.png\">").unwrap();
+        fs::write(root.join("untracked.png"), b"png").unwrap();
+        let resources = vec![captured(
+            "page",
+            "https://site.test/",
+            "index.html",
+            "text/html",
+        )];
+        let inventory = inspect_resources(&root, &resources).unwrap();
+        assert_eq!(
+            inventory
+                .broken
+                .iter()
+                .map(|v| v.resolved_target.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("untracked.png")]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_check_walks_every_saved_file_not_just_the_manifest() {
+        let root = temporary_root("walks-files");
+        fs::write(root.join("kept.html"), "<a href=\"also-kept.html\">x</a>").unwrap();
+        fs::write(root.join("also-kept.html"), "<p>ok</p>").unwrap();
+        let report = check(&root).unwrap();
+        assert_eq!(report.files_checked, 2);
+        assert_eq!(report.broken_local_references(), 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_textual_resource_classification() {
+        let page = captured("page", "k", "index.html", "text/html");
+        let stylesheet = captured("asset", "k", "_grab/a/style.css", "text/css");
+        let image = captured("asset", "k", "_grab/a/photo.jpg", "image/jpeg");
+        assert!(is_html_resource(&page));
+        assert!(is_textual_resource(&page));
+        assert!(!is_html_resource(&stylesheet));
+        assert!(is_textual_resource(&stylesheet));
+        assert!(!is_textual_resource(&image));
     }
 
     #[test]
