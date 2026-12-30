@@ -318,6 +318,7 @@ pub(crate) fn validate_browser_launch(
     profile: &Path,
     binary: &Path,
     expected_args: &[String],
+    identity: crate::BrowserIdentityMode,
 ) -> Result<(), String> {
     let pid = read_browser_pid(profile).ok_or("managed browser PID is missing")?;
     let (executable, args) =
@@ -325,7 +326,17 @@ pub(crate) fn validate_browser_launch(
     if !owns_profile(&executable, &args, profile) {
         return Err("managed browser PID no longer owns the profile".into());
     }
-    validate_launch_identity(&executable, &args, binary, expected_args)
+    validate_launch_identity(&executable, &args, binary, expected_args)?;
+    let recorded = fs::read_to_string(profile.join("browser-identity"))
+        .map_err(|error| format!("read managed browser identity: {error}"))?;
+    if recorded != identity_record(pid, identity) {
+        return Err("managed browser identity differs from the requested policy".into());
+    }
+    Ok(())
+}
+
+fn identity_record(pid: u32, mode: crate::BrowserIdentityMode) -> String {
+    format!("{pid} {}", mode.as_str())
 }
 
 fn validate_launch_identity(
@@ -549,6 +560,7 @@ fn read_browser_pid(profile_dir: &Path) -> Option<u32> {
 
 fn clear_browser_pid(profile_dir: &Path) {
     let _ = fs::remove_file(profile_dir.join("browser-pid"));
+    let _ = fs::remove_file(profile_dir.join("browser-identity"));
 }
 
 /// Terminate all browser processes for this profile.
@@ -707,6 +719,23 @@ pub(crate) struct BrowserChild {
 }
 
 impl BrowserChild {
+    pub(crate) fn managed(
+        child: std::process::Child,
+        profile: PathBuf,
+        identity: crate::BrowserIdentityMode,
+    ) -> Result<Self, String> {
+        use std::io::Write;
+
+        let child = Self::new(child, profile);
+        let pid = child.id();
+        fs::File::create_new(child.profile.join("browser-identity"))
+            .and_then(|mut file| file.write_all(identity_record(pid, identity).as_bytes()))
+            .map_err(|error| format!("record managed browser identity: {error}"))?;
+        fs::write(child.profile.join("browser-pid"), pid.to_string())
+            .map_err(|error| format!("record managed browser PID: {error}"))?;
+        Ok(child)
+    }
+
     pub(crate) fn new(child: std::process::Child, profile: PathBuf) -> Self {
         Self {
             child: Some(child),
@@ -730,13 +759,13 @@ impl BrowserChild {
 }
 
 pub(crate) fn cleanup_chromium_profile(profile_dir: &Path) {
+    clear_browser_pid(profile_dir);
     for file in &[
         "SingletonLock",
         "SingletonSocket",
         "SingletonCookie",
         "DevToolsActivePort",
         "devtools-port",
-        "browser-pid",
     ] {
         let path = profile_dir.join(file);
         let _ = std::fs::remove_file(&path);

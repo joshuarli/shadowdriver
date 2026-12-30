@@ -914,8 +914,8 @@ impl ChromiumStartupEnvironment {
         process::terminate_profile_processes(&self.profile_dir);
         cleanup_chromium_profile(&self.profile_dir);
         let child = launch_chromium_with_args(&self.binary, &self.profile_dir, &self.args)?;
-        process::save_browser_pid(&self.profile_dir, child.id());
-        Ok(child)
+        Ok(process::BrowserChild::managed(child, self.profile_dir.clone(), self.identity_mode)?
+            .into_child())
     }
 
     pub async fn wait_for_devtools(&self, timeout: Duration) -> Result<String, String> {
@@ -4477,10 +4477,7 @@ async fn launch_managed_browser(
                     false,
                 ),
             }?;
-            let pid = child.id();
-            let child = process::BrowserChild::new(child, profile_dir.clone());
-            process::save_browser_pid(&profile_dir, pid);
-            Ok::<_, String>(child)
+            process::BrowserChild::managed(child, profile_dir, identity_mode)
         })
         .await
         .map_err(|e| format!("spawn Chromium: {e}"))??;
@@ -4658,7 +4655,12 @@ fn validate_existing_launch(opts: &Options) -> Result<(), String> {
             )?;
             args
         };
-        process::validate_browser_launch(&opts.profile_dir, &opts.binary, &args)?;
+        process::validate_browser_launch(
+            &opts.profile_dir,
+            &opts.binary,
+            &args,
+            opts.common.identity_mode,
+        )?;
     }
     Ok(())
 }

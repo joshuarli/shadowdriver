@@ -483,8 +483,13 @@ impl CrawlerSession {
                     opts.native_compatibility,
                 )
                 .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
-                process::validate_browser_launch(&opts.profile_dir, &opts.binary, &args)
-                    .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
+                process::validate_browser_launch(
+                    &opts.profile_dir,
+                    &opts.binary,
+                    &args,
+                    opts.identity_mode,
+                )
+                .map_err(|message| CrawlerError::backend(BackendErrorKind::Startup, message))?;
                 provenance_config.launch_policy_verified = true;
                 match crate::chromium::resolve_browser_ws_url(&control_url).await {
                     Ok(browser_ws_url) => {
@@ -586,10 +591,7 @@ impl CrawlerSession {
                 native_compatibility,
                 no_sandbox,
             )?;
-            let pid = child.id();
-            let child = process::BrowserChild::new(child, profile_dir.clone());
-            process::save_browser_pid(&profile_dir, pid);
-            Ok::<_, String>(child)
+            process::BrowserChild::managed(child, profile_dir, identity_mode)
         })
         .await
         .map_err(|e| {

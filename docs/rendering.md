@@ -122,8 +122,12 @@ Caller-supplied preload scripts remain explicit main-world effects.
 
 Provenance records `instrumentation` and `native_compatibility`. The launch
 policy hash uses schema `shadowdriver-launch-policy-v3`. `launch_policy_verified`
-is true for managed launches and managed reuse whose live executable and full
-launch arguments match. Explicit external attachment leaves this value false.
+is true for managed launches and managed reuse when the live executable,
+full launch arguments and recorded identity mode match. Linux uses the same
+arguments for both modes. Shadowdriver stores the PID and mode together
+in the profile's `browser-identity` file. Close a browser started by an older
+SDK before reconnecting with this version. The profile data can be reused.
+Explicit external attachment leaves this value false.
 In that case, headless and identity fields describe requested driver policy,
 not verified external launch settings. Native compatibility requests still
 require the runtime behavior check before attachment succeeds.

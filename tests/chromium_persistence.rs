@@ -82,7 +82,7 @@ fn persistent_identity_policy_mismatch_is_rejected() -> Result<(), Box<dyn std::
             assert_eq!(std::fs::read_to_string(profile.join("browser-pid"))?, pid);
             same.close(false).await;
             drop(same);
-            for marker in ["browser-pid", "devtools-port"] {
+            for marker in ["browser-pid", "devtools-port", "browser-identity"] {
                 let path = profile.join(marker);
                 let contents = std::fs::read(&path)?;
                 std::fs::remove_file(&path)?;
@@ -101,6 +101,14 @@ fn persistent_identity_policy_mismatch_is_rejected() -> Result<(), Box<dyn std::
                 );
                 assert!(shadowdriver::process::browser_pid_alive(&profile));
             }
+            let path = profile.join("browser-identity");
+            let record = std::fs::read_to_string(&path)?;
+            let (owner, mode) = record.split_once(' ').ok_or("missing identity mode")?;
+            assert_eq!(owner, pid);
+            std::fs::write(&path, format!("{} {mode}", std::process::id()))?;
+            let wrong_owner = CrawlerSession::ensure_chromium(options.clone()).await;
+            std::fs::write(&path, record)?;
+            assert!(wrong_owner.is_err(), "identity from another PID was trusted");
             options.identity_mode = if initial == shadowdriver::BrowserIdentityMode::Emulated {
                 shadowdriver::BrowserIdentityMode::BrowserNative
             } else {
