@@ -231,7 +231,7 @@ fn attached_pool_fails_instead_of_replacing_a_dead_browser()
 }
 
 #[test]
-#[ignore = "requires the staged native compatibility candidate"]
+#[ignore = "requires local Chromium with the native compatibility overlay on macOS"]
 fn persistent_native_compatibility_policy_mismatch_is_rejected()
 -> Result<(), Box<dyn std::error::Error>> {
     let _browser_lock = browser_test_lock();
@@ -246,6 +246,19 @@ fn persistent_native_compatibility_policy_mismatch_is_rejected()
             let mut options = ChromiumSessionOptions::new(binary.clone(), profile.clone());
             options.identity_mode = shadowdriver::BrowserIdentityMode::BrowserNative;
             options.native_compatibility = initial;
+            if !cfg!(target_os = "macos") && initial == shadowdriver::NativeCompatibilityMode::Enabled {
+                match CrawlerSession::ensure_chromium(options.clone()).await {
+                    Err(shadowdriver::CrawlerError::Backend(error)) => {
+                        assert_eq!(error.kind, shadowdriver::BackendErrorKind::Startup);
+                        assert_eq!(error.message, "native compatibility requires macOS BrowserNative identity");
+                    }
+                    Err(error) => return Err(error.into()),
+                    Ok(_) => return Err("unsupported native compatibility launched a browser".into()),
+                }
+                assert!(!profile.try_exists()?);
+                options.native_compatibility = shadowdriver::NativeCompatibilityMode::Disabled;
+            }
+            let launched = options.native_compatibility;
             let session = CrawlerSession::ensure_chromium(options.clone()).await?;
             session.close(false).await;
             drop(session);
@@ -254,7 +267,7 @@ fn persistent_native_compatibility_policy_mismatch_is_rejected()
             same.close(false).await;
             drop(same);
             options.native_compatibility =
-                if initial == shadowdriver::NativeCompatibilityMode::Disabled {
+                if launched == shadowdriver::NativeCompatibilityMode::Disabled {
                     shadowdriver::NativeCompatibilityMode::Enabled
                 } else {
                     shadowdriver::NativeCompatibilityMode::Disabled
@@ -268,7 +281,7 @@ fn persistent_native_compatibility_policy_mismatch_is_rejected()
             let port = std::fs::read_to_string(profile.join("devtools-port"))?;
             options.control_url = Some(format!("http://127.0.0.1:{}", port.trim()));
             let external = CrawlerSession::ensure_chromium(options).await;
-            if initial == shadowdriver::NativeCompatibilityMode::Disabled {
+            if launched == shadowdriver::NativeCompatibilityMode::Disabled {
                 assert!(
                     external.is_err(),
                     "an ignored native compatibility request was accepted"
