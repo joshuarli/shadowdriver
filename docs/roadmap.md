@@ -368,7 +368,7 @@ this initiative.
 - Untracked follow-up: after a clean 32-tab capture acceptance, alternate release samples at 1, 8 and 32 tabs against the baseline and sweep per-tab body limits 1, 2, 4 and 8; measure median elapsed, throughput, contention, queues, body high-water, parsing, RSS and timeout/drop/late-response counts. See [historical performance evidence](cdp-performance.md).
 - Untracked follow-up: qualify long-crawl liveness with fresh isolated paired and standalone controls before claiming both sites complete; distinguish origin 429 backoff from shared-browser starvation and require natural completion and integrity reports.
 
-Ticket details and priorities are in [TODO.md](../TODO.md).
+Ticket details and priorities are in [work/tickets](../work/tickets).
 
 ## XSH browser callers
 

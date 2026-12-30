@@ -1,0 +1,19 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/shadowdriver",
+    "id": "SHD-60"
+  },
+  "title": "native Chromium with uBlock fails to start on every second run of a managed profile",
+  "priority": "P2",
+  "state": "open",
+  "problem": "With Google Chrome for Testing 161.0.8219.4, `grab` on native Chromium with its default uBlock Origin works on a new managed profile and then fails on each later run with `no active chrome-extension target appeared`. The Python and Rust versions both do it. We write `extensions.ui.developer_mode` to `Preferences`; Chromium moves it to `Secure Preferences` with a MAC and ignores the unsigned value from the second run on, so the unpacked extension stays off. Deleting only `Default/Secure Preferences` before a launch makes that launch work, which confirms the cause. The default bctl backend and `--no-ublock` are not affected. Where: src/chromium.rs `set_developer_mode_pref`, `require_extension_target`.",
+  "recommendation": "Load the extension without the preference, for example with CDP `Extensions.loadUnpacked`, or reset the protected preference only in profiles that Shadowdriver created. Do not delete `Secure Preferences` in a profile the caller supplied, because that resets its extensions and protected settings. Test two launches on one profile.",
+  "done_when": [
+    "A test launches native Chromium with the default uBlock Origin twice on one managed profile and both launches find the extension target; a caller-supplied profile keeps its settings."
+  ],
+  "scope": [
+    "src/chromium.rs"
+  ]
+}
