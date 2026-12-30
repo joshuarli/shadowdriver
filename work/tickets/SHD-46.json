@@ -1,0 +1,18 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/shadowdriver",
+    "id": "SHD-46"
+  },
+  "title": "grab --interactive and --extension are unavailable on the default bctl backend",
+  "priority": "P3",
+  "state": "open",
+  "problem": "Grab still rejects `--interactive`, `--extension`, `--profile-root`, `--preserve-native-extensions`, `--no-ublock`, and `--http-only` on bctl and asks for native Chromium. The pin (`2b858053`) predates `bctl control resume NAME`. The published bctl release `445499b0` supports handing a headed session back to automation with that command and setting `--adblock on|off` at launch. Where: grab/src/coordinator.rs; src/backend.rs `BctlSession`; tools/bctl-release.json.",
+  "recommendation": "Qualify a bctl release with `control resume`, then wire the headed sign-in handoff into `--interactive`. Evaluate whether bctl's adblock flag can support `--no-ublock` and determine what bctl needs to load custom `--extension` paths.",
+  "scope": [
+    "grab/src/coordinator.rs",
+    "src/backend.rs",
+    "tools/bctl-release.json"
+  ]
+}

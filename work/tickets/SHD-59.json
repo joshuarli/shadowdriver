@@ -1,0 +1,17 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/shadowdriver",
+    "id": "SHD-59"
+  },
+  "title": "make setup fails on a new machine because bctl is private",
+  "priority": "P2",
+  "state": "open",
+  "problem": "The bctl repository is private, so its release downloads answer 404 without a login. `make setup` stops with `setup: HTTP status 404 Not Found`. The Python version failed the same way. With the archive served locally the installer works, and then `bctl image pull` fails on its own download from the same release. Observed 2026-12-26. Where: tools/setup.xsh `install_bctl`; tools/bctl-release.json.",
+  "recommendation": "Decide in bctl whether releases are public or its downloads take a credential. Setup and `bctl image pull` need the same answer.",
+  "scope": [
+    "tools/setup.xsh",
+    "tools/bctl-release.json"
+  ]
+}

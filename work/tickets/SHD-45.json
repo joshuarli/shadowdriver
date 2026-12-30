@@ -1,0 +1,16 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/shadowdriver",
+    "id": "SHD-45"
+  },
+  "title": "every SDK-owned bctl session leaves a profile record because bctl cannot remove profiles",
+  "priority": "P3",
+  "state": "open",
+  "problem": "The default backend starts each session with a fresh profile named after the session. `bctl down` and `bctl rm` keep the profile, and the released bctl has no profile removal command, so every run adds an empty record (about 3 MiB of the sparse 2 GiB image) to the bctl home. Observed with a scratch `BCTL_HOME` on 2026-11-20. Where: src/backend.rs `BctlSession::start`.",
+  "recommendation": "When bctl ships profile removal, call it after `bctl rm` in the Rust driver, which the Python SDK wraps; until then consider a small pool of reusable profile names so repeated runs do not accumulate records.",
+  "scope": [
+    "src/backend.rs"
+  ]
+}
