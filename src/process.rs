@@ -900,6 +900,7 @@ mod ownership_tests {
 
     #[test]
     fn kernel_identity_matches_space_containing_profile_exactly() {
+        use crate::BrowserIdentityMode::{BrowserNative, Emulated};
         use std::os::unix::process::CommandExt;
         let root =
             std::env::temp_dir().join(format!("shadowdriver-identity-{}", std::process::id()));
@@ -922,16 +923,19 @@ mod ownership_tests {
         );
         let profile = root.join("owned profile");
         std::fs::create_dir_all(&profile).unwrap();
+        let args = [
+            "-c".to_owned(),
+            "read value".to_owned(),
+            format!("--user-data-dir={}", profile.display()),
+        ];
         let child = std::process::Command::new(&binary)
-            .args(["-c", "read value"])
-            .arg(format!("--user-data-dir={}", profile.display()))
+            .args(&args)
             .stdin(std::process::Stdio::piped())
             .process_group(0)
             .spawn()
             .unwrap();
         let pid = child.id();
-        let child = super::BrowserChild::new(child, profile.clone());
-        super::save_browser_pid(&profile, pid);
+        let child = super::BrowserChild::managed(child, profile.clone(), BrowserNative).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while !super::browser_pid_alive(&profile) {
             assert!(
@@ -941,6 +945,14 @@ mod ownership_tests {
             std::thread::yield_now();
         }
         assert!(!super::profile_pid_owned(pid, &root.join("owned")));
+        let validate = |mode| super::validate_browser_launch(&profile, &binary, &args, mode);
+        validate(BrowserNative).unwrap();
+        assert!(validate(Emulated).is_err());
+        let marker = profile.join("browser-identity");
+        std::fs::write(&marker, super::identity_record(std::process::id(), BrowserNative)).unwrap();
+        assert!(validate(BrowserNative).is_err());
+        std::fs::remove_file(marker).unwrap();
+        assert!(validate(BrowserNative).is_err());
         assert!(
             super::profile_process_commands(&profile)
                 .iter()
