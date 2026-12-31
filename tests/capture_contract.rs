@@ -3,10 +3,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use shadowdriver::{
-    HookFailurePolicy, HookPhase, NetworkAccessPolicy, ReadinessReason, RenderRequest,
+    BrowserError, HookFailurePolicy, HookPhase, NetworkAccessPolicy, ReadinessReason, RenderRequest,
     RenderResult, ScriptHook, VisualStabilityMode,
 };
 
+#[path = "../grab/src/mirror_policy.rs"]
+mod mirror_policy;
 mod support;
 use support::chromium::{browser_test_lock, render_pool, temp_profile_dir};
 use support::http::{LocalHttpServer, Request, Response};
@@ -254,11 +256,28 @@ fn a_document_start_state_isolated_between_tabs_and_navigations()
 #[ignore = "requires local Chromium"]
 fn finalization_reveals_content_without_opening_modal_ui() -> Result<(), Box<dyn std::error::Error>>
 {
-    let (result, _) = render_fixture(
-        "reveal-finalization",
+    let _browser_lock = browser_test_lock();
+    let server = LocalHttpServer::serve_dir(Path::new(FIXTURES).join("reveal-finalization"));
+    let pool = async_io::block_on(render_pool(
+        temp_profile_dir("shadowdriver-reveal-finalization"),
+        Duration::from_millis(250),
         false,
         VisualStabilityMode::LayoutOnly,
-    )?;
+    ))?;
+    let url = server.url("/index.html");
+    let plain = async_io::block_on(pool.render(&url))?;
+    assert!(plain.html.contains("content without reveal callback"));
+    assert!(!plain.html.contains("data-grab-reveal-finalized"));
+    assert!(!plain.html.contains("data-grab-static-carousel"));
+    let mut policy = pool.default_render_policy();
+    let hook = mirror_policy::offline_reveal_hook();
+    let id = hook.id.clone();
+    policy.hooks.push(hook);
+    let result = async_io::block_on(pool.render_with(RenderRequest::new(url, policy)))?;
+    async_io::block_on(pool.terminate());
+    assert!(result.diagnostics.hook_results.iter().any(|hook| {
+        hook.id == id && hook.outcome == "success"
+    }));
     assert!(result.html.contains("data-grab-reveal-finalized"));
     assert!(result.html.contains("content without reveal callback"));
     assert!(result.html.contains("id=\"closed-modal\""));
@@ -606,9 +625,9 @@ fn browser_termination_is_recovered_by_pool_relaunch() -> Result<(), Box<dyn std
     assert!(!first_browser.capture_build_hash.is_empty());
     assert!(profile_dir.join("browser-pid").exists());
     assert!(profile_dir.join("devtools-port").exists());
-    pool.force_terminate();
-    let browser_pid_cleared = !profile_dir.join("browser-pid").exists();
-    let devtools_port_cleared = !profile_dir.join("devtools-port").exists();
+    shadowdriver::process::terminate_profile_processes(&profile_dir);
+    assert!(!profile_dir.join("browser-pid").exists());
+    assert!(!profile_dir.join("devtools-port").exists());
     let second = async_io::block_on(pool.render(&server.url("/")))?;
     assert!(second.html.contains("startup observer content"));
     assert!(
@@ -621,13 +640,19 @@ fn browser_termination_is_recovered_by_pool_relaunch() -> Result<(), Box<dyn std
             .capture_build_hash,
         first_browser.capture_build_hash
     );
-    async_io::block_on(pool.terminate());
+    assert!(profile_dir.join("browser-pid").exists());
+    assert!(profile_dir.join("devtools-port").exists());
+    pool.force_terminate();
+    assert!(matches!(
+        async_io::block_on(pool.render(&server.url("/"))),
+        Err(BrowserError::PoolClosed)
+    ));
     assert!(
-        browser_pid_cleared,
+        !profile_dir.join("browser-pid").exists(),
         "force termination must clear the browser-pid tracking marker"
     );
     assert!(
-        devtools_port_cleared,
+        !profile_dir.join("devtools-port").exists(),
         "force termination must clear the devtools-port tracking marker"
     );
     Ok(())
