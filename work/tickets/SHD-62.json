@@ -1,0 +1,21 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/shadowdriver",
+    "id": "SHD-62"
+  },
+  "title": "A render with blocked URL prefixes fails on pages that start a dedicated worker",
+  "priority": "P2",
+  "state": "open",
+  "problem": "When a render policy blocks URL prefixes or unmatched origins, `prepare_service_worker_session` sends `Fetch.enable` to every worker target. Chromium answers -32601 (`Fetch.enable` wasn't found) on some of them, so child setup fails and grab retries the page until it gives up. Seen on every page of www.foundmyfitness.com with Chromium from bctl when a blocked prefix was set; grab sets such prefixes itself for recognized platforms. The exact target type was not recorded.",
+  "recommendation": "Find which target type rejects `Fetch.enable` and whether its requests already pass through the page session's interception. Skip the command only for that type, and keep failing closed when a policy blocks unmatched origins and the requests cannot be intercepted.",
+  "done_when": [
+    "A Chromium test renders a page with a dedicated worker under a blocked prefix.",
+    "The same test shows that a blocked request from the worker does not reach the server."
+  ],
+  "scope": [
+    "src/chromium.rs",
+    "tests/capture_contract.rs"
+  ]
+}
