@@ -3,7 +3,6 @@
 #
 # Lanes:
 #   rust  `make rust-test`  (cargo workspace tests + codegen check)
-#   py    `make py-test`    (Python SDK maturin develop + pytest)
 #   node  `make test-node`  (browser-program type check only)
 #
 # Each lane streams to a distinct log in the invocation’s scratch directory. While lanes run, the
@@ -34,16 +33,15 @@ lane() {
   printf '%s %s\n' "$code" "$(( $(date +%s) - start ))" >"$result"
 }
 
-printf 'test lanes running in parallel: rust py node\n'
+printf 'test lanes running in parallel: rust node\n'
 printf 'lane logs: %s/test-<lane>.log\n' "$LOG_RELATIVE"
 
 lane rust "$MAKE_BIN" -C "$ROOT" rust-test &
-lane py "$MAKE_BIN" -C "$ROOT" py-test &
 lane node "$MAKE_BIN" -C "$ROOT" test-node &
 wait
 
 fail=0
-for name in rust py node; do
+for name in rust node; do
   result="$LOG_DIR/test-$name.result"
   if [ ! -f "$result" ]; then
     printf 'FAIL %s (no result recorded)\n' "$name"
@@ -60,7 +58,7 @@ for name in rust py node; do
   fi
 done
 
-for name in rust py node; do
+for name in rust node; do
   result="$LOG_DIR/test-$name.result"
   code=1
   if [ -f "$result" ]; then

@@ -8,7 +8,7 @@ license = "MIT"
 exclude = ["LICENSE"]
 
 [workspace]
-members = ["py", "grab", "crates/shadowdriver-cdp-codegen", "crates/shadowdriver-cdp-protocol"]
+members = ["grab", "crates/shadowdriver-cdp-codegen", "crates/shadowdriver-cdp-protocol"]
 resolver = "3"
 
 [workspace.package]

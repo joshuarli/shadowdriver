@@ -14,7 +14,7 @@ invalid body payloads, and full body-work backlogs can omit responses without
 failing the render. A
 successful render therefore does not guarantee a complete response list.
 
-The Rust and Python results name what was dropped. `RenderDiagnostics` carries
+Results name what was dropped. `RenderDiagnostics` carries
 `body_omissions`, each with the URL, resource type, a `BodyOmissionReason`
 (`read_failed`, `invalid_payload`, or `backlog_saturated`) and bounded detail
 text, plus `total_body_omission_count` and `body_omissions_truncated`. The list
@@ -82,7 +82,7 @@ fake Keychain provider. BrowserNative launches keep this flag and omit
 `--disable-gpu`, `--disable-blink-features=AutomationControlled`, and
 `--allow-running-insecure-content`. Other platforms keep the existing launch
 flags. `ChromiumSessionOptions.no_sandbox` defaults to false. Set it to pass
-`--no-sandbox` on a Rust crawler launch. The render pool and the Python API do
+`--no-sandbox` on a Rust crawler launch. The render pool does
 not expose that switch. Rust acceptance sets it from
 `CHROMIUM_TEST_NO_SANDBOX=1`. A `ChromiumStartupEnvironment` must use the same mode as its pool; the
 pool rejects mismatches. A pool attached through `control_url` cannot change

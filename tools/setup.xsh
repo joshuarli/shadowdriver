@@ -302,8 +302,8 @@ proc rust_environment(environment: Map[Str], triple: Str) -> Result[Map[Str], Er
   Ok(next)
 }
 
-## Install the pinned bctl release under cache and write the bctl shim into venv_bin.
-export proc install_bctl(pin: Pin, triple: Str, cache: Path, venv_bin: Path, environment: Map[Str], base_url: Str? = null) -> Result[Unit, Error] {
+## Install the pinned bctl release under cache and write the bctl shim into bin_dir.
+export proc install_bctl(pin: Pin, triple: Str, cache: Path, bin_dir: Path, environment: Map[Str], base_url: Str? = null) -> Result[Unit, Error] {
   if triple not in pin.targets { return Err(fail_setup(f"no bctl release for {triple}")) }
   let release = pin.release
   let commit = pin.commit
@@ -351,7 +351,7 @@ export proc install_bctl(pin: Pin, triple: Str, cache: Path, venv_bin: Path, env
   if installed_kind == "symlink" or (installed_kind != null and installed_kind != "dir") {
     return Err(fail_setup("the managed image location must be a directory"))
   }
-  venv_bin.mkdir()
+  bin_dir.mkdir()
   let shim = stage / "bctl-shim"
   let default_env = environment.remove("BCTL_HOME")
   let default_home = shlex.quote(app_home(default_env)?.display())
@@ -378,7 +378,7 @@ export proc install_bctl(pin: Pin, triple: Str, cache: Path, venv_bin: Path, env
   if had_images { installed_images.rename(to: previous, overwrite: true)? }
   let published = try {
     images.rename(to: installed_images)?
-    shim.rename(to: venv_bin / "bctl", overwrite: true)?
+    shim.rename(to: bin_dir / "bctl", overwrite: true)?
     link.rename(to: cache / "current", overwrite: true)?
     ()
   }
@@ -407,7 +407,7 @@ export proc install_bctl(pin: Pin, triple: Str, cache: Path, venv_bin: Path, env
   Ok(())
 }
 
-## Run setup: provision the pinned Rust toolchain, sync dependencies, and install bctl.
+## Run setup: provision the pinned Rust toolchain and install bctl.
 export proc start() -> Result[Unit, Error] {
   var environment = current_env()?
   let cache = cache_path()
@@ -421,7 +421,6 @@ export proc start() -> Result[Unit, Error] {
   let pin = raw_pin.require(Pin)?
   if triple not in pin.targets { return Err(fail_setup(f"no bctl release for {triple}")) }
   let next = rust_environment(environment, triple)?
-  run_program(["uv", "sync", "--locked", "--managed-python"], next)?
-  install_bctl(pin, triple, cache / "bctl", project_root() / ".venv/bin", next, null)?
+  install_bctl(pin, triple, cache / "bctl", cache / "bin", next, null)?
   Ok(())
 }

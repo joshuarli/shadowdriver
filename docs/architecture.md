@@ -6,20 +6,6 @@ process cleanup. By default it starts Hydrogen in a bctl Reactor VM; see
 [Browser backends](#browser-backends). Two workspace members produce the typed CDP protocol
 boundary; see [CDP protocol generation](cdp-protocol.md).
 
-The `py/` package exposes the Rust session and pool APIs through PyO3. Its
-public package and Python 3.15 setup are described in the
-[Python SDK guide](../py/README.md).
-
-Async PyO3 entry points use `relay_wakes` (`py/src/wake.rs`).
-PyO3's asyncio waker takes the GIL, and the async primitives under the runtime
-wake tasks while holding their own locks. If a waker ran directly on a runtime
-thread, that thread could hold such a lock while it waited for the GIL, and the
-event-loop thread would hold the GIL while it waited for that lock. The two
-threads would deadlock. `relay_wakes` passes wakes to a dedicated thread,
-keeping Python's GIL acquisition off the runtime thread that holds the lock.
-Cancelling a pooled Python operation signals its owning worker to drop the
-native future; termination continues independently once started.
-
 Rust is the only maintained browser-control implementation (owner decision,
 2026-11-22). `ts/browser/src` stays, because it holds the browser-side programs
 Rust embeds. The `ts/` package is only the build toolchain for those programs;
@@ -28,7 +14,7 @@ it has no runtime API. Its checks are in
 
 ## Browser backends
 
-Two backends serve Rust and Python callers. The choice is made once, when a session starts.
+Two backends serve callers. The choice is made once, when a session starts.
 
 | Caller specifies | Backend |
 | --- | --- |
@@ -40,13 +26,13 @@ Two backends serve Rust and Python callers. The choice is made once, when a sess
 
 `ChromiumSessionOptions::new(binary, profile)` stays native; `ChromiumSessionOptions::default()` follows the table. Pool options carry `backend: Option<BrowserBackend>` where `None` follows the table.
 
-A bctl session is started with `bctl up NAME --profile NAME --headless|--headed --allow-private 127.0.0.1/32`, attached through `bctl cdp-url NAME`, and released with `bctl down` and `bctl rm` when the session or pool closes or drops. Each SDK-owned session has a fresh profile. Bctl has no profile removal command, so every session leaves one small sparse profile record in the bctl home. The `bctl` executable is found on `PATH`; `make setup` installs a shim in `.venv/bin`. Because `127.0.0.1/32` is allowed, pages in the guest can reach host loopback services.
+A bctl session is started with `bctl up NAME --profile NAME --headless|--headed --allow-private 127.0.0.1/32`, attached through `bctl cdp-url NAME`, and released with `bctl down` and `bctl rm` when the session or pool closes or drops. Each SDK-owned session has a fresh profile. Bctl has no profile removal command, so every session leaves one small sparse profile record in the bctl home. The `bctl` executable is found on `PATH`; `make setup` installs a shim in `.work/setup/bin`. Because `127.0.0.1/32` is allowed, pages in the guest can reach host loopback services.
 
 Bctl owns the guest profile, extensions, adblock, and launch flags, so these requests fail before any session starts. The error names each option and says to set `SHADOWDRIVER_CHROMIUM_BINARY` or select the native backend. Nothing falls back to native silently.
 
 | Unsupported on bctl | Where it is rejected |
 | --- | --- |
-| host binary, host profile directory, host extensions, `no_sandbox`, native compatibility, `SHADOWDRIVER_RENDERER_PROCESS_LIMIT` | Rust `CrawlerSession::ensure_chromium` (`src/crawler.rs`), Rust `Pool::new` (`src/chromium.rs`), also `http_only` for pools; Python `ensure_browser`, `browser_session`, `Pool.create` through the same code |
+| host binary, host profile directory, host extensions, `no_sandbox`, native compatibility, `SHADOWDRIVER_RENDERER_PROCESS_LIMIT` | Rust `CrawlerSession::ensure_chromium` (`src/crawler.rs`), Rust `Pool::new` (`src/chromium.rs`), also `http_only` for pools |
 | `file:` URLs | Rust `CrawlerTab::navigate`, `fetch_bytes`, `Pool::render_with` |
 | Grab `--interactive`, `--extension`, `--profile-root`, `--preserve-native-extensions`, `--no-ublock`, `--http-only`, file seeds | `grab/src/coordinator.rs` |
 
@@ -240,7 +226,6 @@ SHA-256, and caches the unpacked extension under
 | `src/provenance.rs` | Stable hashes for browser launch, extensions, and embedded capture components. |
 | `src/rt.rs` | Local async runtime facade, task spawning, timers, channels, mutexes, and semaphores. |
 | `src/ublock.rs` | Verified uBlock Origin download, unpacking, and versioned cache reuse. |
-| `py/` | PyO3 extension and typed Python package for session and pooled-render callers. |
 | `ts/browser/src/` | Canonical browser-side TypeScript sources and ambient browser-type declarations. |
 | `ts/browser/generated/` | Compiler-emitted standalone browser programs embedded at compile time; never hand-edit. Includes lifecycle, readiness, preload, capture, stealth, and scroll helpers. |
 | `ts/` | Build toolchain for the browser programs the Rust driver embeds. |

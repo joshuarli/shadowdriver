@@ -1,6 +1,6 @@
 # shadowdriver
 
-Headless Chromium automation for Rust and Python callers. It drives Chromium directly through CDP; Selenium and a WebDriver server are not required.
+Headless Chromium automation for Rust callers. It drives Chromium directly through CDP; Selenium and a WebDriver server are not required.
 
 ## Browser backends
 
@@ -9,10 +9,9 @@ Sessions run in a bctl session by default: Hydrogen, the appliance Chromium, in 
 Native Chromium on the host stays fully supported. It is used when you supply a binary, set `SHADOWDRIVER_CHROMIUM_BINARY`, or select it explicitly, which needs no binary path and keeps native discovery:
 
 - Rust: `ChromiumSessionOptions::native()`, or `backend: Some(BrowserBackend::Native)` in `ChromiumBackendOptions`.
-- Python: `backend="native"` on `ensure_browser` and `browser_session`, or on `ChromiumBackendOptions`.
 - Grab: `--binary PATH` or `SHADOWDRIVER_CHROMIUM_BINARY`.
 
-An explicit control URL attaches to an existing browser and never starts a session. Options bctl cannot serve fail before any session starts, naming the option; they are listed in [architecture](docs/architecture.md#browser-backends). Existing code that relied on automatic native discovery must now set `backend="native"` or `SHADOWDRIVER_CHROMIUM_BINARY`.
+An explicit control URL attaches to an existing browser and never starts a session. Options bctl cannot serve fail before any session starts, naming the option; they are listed in [architecture](docs/architecture.md#browser-backends). Existing code that relied on automatic native discovery must now select the native backend or set `SHADOWDRIVER_CHROMIUM_BINARY`.
 
 ## Rust
 
@@ -58,7 +57,6 @@ grab https://example.com
 ```
 
 See [Grab](grab/README.md) for application details.
-See the [Python SDK guide](py/README.md) for the `py/` API.
 
 ## Embedded browser programs
 
