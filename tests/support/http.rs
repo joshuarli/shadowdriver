@@ -207,18 +207,17 @@ fn serve_connection(
         };
         let response = handler(&request);
         let keep_alive = request_keeps_connection_alive(&request) && !response.close_connection;
+        record_request(&requests, request.clone());
         if !response.delay.is_zero() {
             // Delayed stress responses should not monopolize an origin worker.
             thread::spawn(move || {
                 thread::sleep(response.delay);
                 let _ = write_response(&mut stream, &request, response, keep_alive);
-                record_request(requests, request);
             });
             return;
         }
         let response_completed =
             write_response(&mut stream, &request, response, keep_alive).is_ok();
-        record_request(Arc::clone(&requests), request);
         if !response_completed || !keep_alive {
             return;
         }
@@ -264,7 +263,7 @@ fn request_keeps_connection_alive(request: &Request) -> bool {
     })
 }
 
-fn record_request(requests: Arc<Mutex<Vec<RequestRecord>>>, request: Request) {
+fn record_request(requests: &Mutex<Vec<RequestRecord>>, request: Request) {
     requests
         .lock()
         .expect("lock HTTP requests")
