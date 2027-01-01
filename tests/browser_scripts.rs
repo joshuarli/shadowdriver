@@ -250,9 +250,14 @@ fn preload_awaits_batched_fetches() -> Result<(), Box<dyn std::error::Error>> {
         let server = LocalHttpServer::bind_handler(|request| match request.target.as_str() {
             "/" => Response::ok(
                 "text/html; charset=utf-8",
-                "<!doctype html><html><body><img src=\"/asset.png\"></body></html>",
+                concat!(
+                    "<!doctype html><html><body><img src=\"/asset.png\">",
+                    "<a href=\"/full.png\">image</a><a href=\"/logout\">page</a></body></html>"
+                ),
             ),
-            "/asset.png" => Response::ok("image/png", b"fake-png-bytes".to_vec()),
+            "/asset.png" | "/full.png" => {
+                Response::ok("image/png", b"fake-png-bytes".to_vec())
+            }
             _ => Response::not_found(),
         });
         let (_browser, session) = browser_session("shadowdriver-scripts-preload").await?;
@@ -267,13 +272,15 @@ fn preload_awaits_batched_fetches() -> Result<(), Box<dyn std::error::Error>> {
             "preload must await batched fetches, elapsed={:?}",
             started.elapsed()
         );
-        assert!(
+        let requested = |target: &str| {
             server
                 .requests()
                 .iter()
-                .any(|record| record.request.target == "/asset.png"),
-            "preload must fetch the page asset"
-        );
+                .any(|record| record.request.target == target)
+        };
+        assert!(requested("/asset.png"), "preload must fetch the page asset");
+        assert!(requested("/full.png"), "preload must fetch a linked image");
+        assert!(!requested("/logout"), "preload must not follow page links");
         session.close(true).await;
         Ok(())
     })

@@ -61,8 +61,9 @@
       addSrcset(element.getAttribute("data-srcset") ?? "");
       add(element.getAttribute("src"));
       addSrcset(element.getAttribute("srcset") ?? "");
-      if (element.tagName === "A") {
-        add(element.getAttribute("href"));
+      const href = element.tagName === "A" ? element.getAttribute("href") : null;
+      if (href !== null && /\.(jpe?g|png|gif|svg|webp|bmp|ico)(\?|$)/iu.test(href)) {
+        add(href);
       }
     }
   };
@@ -70,13 +71,6 @@
 
   for (const element of document.querySelectorAll("img[srcset], source[srcset]")) {
     addSrcset(element.getAttribute("srcset") ?? "");
-  }
-
-  for (const anchor of document.querySelectorAll("a[href]")) {
-    const href = anchor.getAttribute("href");
-    if (href !== null && /\.(jpe?g|png|gif|svg|webp|bmp|ico)(\?|$)/iu.test(href)) {
-      add(href);
-    }
   }
 
   for (const image of document.querySelectorAll("img[data-src]")) {
