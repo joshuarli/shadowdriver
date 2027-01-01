@@ -10,7 +10,7 @@ Headless Chromium automation for Rust callers, driven directly over CDP.
 - Test: `make test` runs Rust (with Grab) and the embedded browser-program check.
 - Check browser programs: `make ts-check`; build them with `make ts-browser-build`.
 - Check Grab in a real browser: `make grab-browser-test`.
-- Check generated CDP bindings: `cargo run -p shadowdriver-cdp-codegen -- check`.
+- Check generated CDP bindings: `make cdp-generated-check` covers Rust and XSH.
 - Do not run formatters, linters, or pre-commit hooks.
 
 ## Invariants

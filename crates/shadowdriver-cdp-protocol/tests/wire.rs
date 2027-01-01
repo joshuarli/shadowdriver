@@ -180,3 +180,32 @@ fn unicode_and_escapes_round_trip_in_strings() {
     let value = response.result.value.expect("value present");
     assert_eq!(value.as_str(), Some("line\nbreak \"quoted\" \u{e9} \u{1f600} \\"));
 }
+
+/// `xsh/tests/messages.xsh` holds the XSH bindings to the same fixture.
+#[test]
+fn messages_shared_with_the_xsh_bindings_read_and_write_the_same() {
+    let shared: deser_value::Value =
+        decode(include_str!("../../../xsh/tests/fixtures/messages.json"));
+    let written = |json: String| decode::<deser_value::Value>(&json);
+    let calls = &shared["calls"];
+    let navigate =
+        page::methods::Navigate::new("https://example.com/").with_referrer("https://example.org/");
+    assert_eq!(written(encode(&navigate)), calls["Page.navigate"]);
+    let cookies = network::methods::SetCookies::new(decode(&encode(
+        &calls["Network.setCookies"]["cookies"],
+    )));
+    assert_eq!(written(encode(&cookies)), calls["Network.setCookies"]);
+    let attach = target::methods::SetAutoAttach::new(true, true)
+        .with_flatten(true)
+        .with_filter(decode(&encode(&calls["Target.setAutoAttach"]["filter"])));
+    assert_eq!(written(encode(&attach)), calls["Target.setAutoAttach"]);
+
+    let message = |name: &str| encode(&shared["received"][name]["message"]);
+    let kept = |name: &str| shared["received"][name]["kept"].clone();
+    let evaluated: runtime::responses::EvaluateResponse = decode(&message("Runtime.evaluate"));
+    assert_eq!(written(encode(&evaluated.result)), kept("Runtime.evaluate"));
+    let navigated: page::events::FrameNavigated = decode(&message("Page.frameNavigated"));
+    assert_eq!(written(encode(&navigated.frame)), kept("Page.frameNavigated"));
+    let attached: target::events::AttachedToTarget = decode(&message("Target.attachedToTarget"));
+    assert_eq!(written(encode(&attached.target_info)), kept("Target.attachedToTarget"));
+}

@@ -1,5 +1,5 @@
 .PHONY: setup lint test build install ts-browser-build \
-	browser-generated-check cdp-generated-check rust-check rust-test release ci ts-check grab-browser-test clean-browser
+	browser-generated-check cdp-generated-check cdp-xsh-check rust-check rust-test release ci ts-check grab-browser-test clean-browser
 
 .NOTPARALLEL: ci
 
@@ -28,7 +28,10 @@ browser-generated-check: ts-browser-build
 rust-check:
 	CARGO_BUILD_WARNINGS=deny cargo check --locked --all-targets --all-features
 
-cdp-generated-check:
+cdp-xsh-check:
+	sh tools/xsh tools/cdp.xsh -- check
+
+cdp-generated-check: cdp-xsh-check
 	cargo run --locked -p shadowdriver-cdp-codegen -- check
 
 rust-test: cdp-generated-check

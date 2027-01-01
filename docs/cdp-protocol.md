@@ -91,6 +91,30 @@ cargo run -p shadowdriver-cdp-codegen -- generate
 cargo run -p shadowdriver-cdp-codegen -- check
 ```
 
+## XSH bindings
+
+`tools/cdp.xsh` writes `xsh/cdp.xsh` from the same snapshots, for the calls
+listed in `tools/cdp-calls.json`. To use another command or event, add its name
+there and run:
+
+```console
+sh tools/xsh tools/cdp.xsh -- build
+```
+
+`make cdp-xsh-check`, which `make test` includes, fails when the file is stale.
+`xsht test .` in `xsh/` runs its tests. `xsh/tests/fixtures/messages.json` holds
+messages that both languages must read and write the same way.
+
+- A command is a function with named, optional arguments. It returns the method
+  name and the parameters, without those left unset.
+- A result or event has a record type and a reader. Use the reader: Chromium
+  writes whole numbers as integers, which XSH does not accept as `Float`.
+- Identifiers and enums are plain strings. XSH has no recursive records, so a type
+  that contains itself has `Any` at that point.
+- A keyword parameter has a trailing underscore, such as `type_`.
+
+The module has no transport. It does not send or receive messages.
+
 ## Generated layout
 
 - `crates/shadowdriver-cdp-protocol/src/generated/mod.rs` — lint posture,
