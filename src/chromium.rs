@@ -832,6 +832,7 @@ impl ChromiumStartupOptions {
 /// Resolve the Chromium executable without making callers know about the host
 /// operating system. An explicit environment override wins, followed by
 /// conventional application locations and finally a small PATH search.
+/// The search never returns Google Chrome.
 pub fn default_chromium_binary() -> PathBuf {
     if let Some(path) =
         std::env::var_os("SHADOWDRIVER_CHROMIUM_BINARY").filter(|path| !path.is_empty())
@@ -842,16 +843,14 @@ pub fn default_chromium_binary() -> PathBuf {
     #[cfg(target_os = "macos")]
     let candidates = [
         crate::DEFAULT_CHROMIUM_BINARY,
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-        "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+        "/Applications/Helium.app/Contents/MacOS/Helium",
         "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
     ];
     #[cfg(target_os = "linux")]
     let candidates = [
         "/usr/bin/chromium",
         "/usr/bin/chromium-browser",
-        "/usr/bin/google-chrome",
-        "/usr/bin/google-chrome-stable",
+        "/usr/local/bin/helium",
         "/snap/bin/chromium",
     ];
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -867,9 +866,7 @@ pub fn default_chromium_binary() -> PathBuf {
     for name in [
         "chromium",
         "chromium-browser",
-        "google-chrome",
-        "google-chrome-stable",
-        "chrome",
+        "helium",
         "microsoft-edge",
     ] {
         if let Some(path) = find_on_path(name) {

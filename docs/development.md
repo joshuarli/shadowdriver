@@ -10,7 +10,6 @@ Use the Rust toolchain pinned in [rust-toolchain.toml](../rust-toolchain.toml).
 |---|---|
 | Debug Rust build | `cargo build` |
 | Optimized Rust build | `make release` (rebuilds Rust std from source and writes to `target/<triple>/dist/`) |
-| Install browser-program dependencies | `make ts-deps` |
 | Build browser scripts | `make ts-browser-build` |
 | Check browser scripts | `make ts-check` |
 | Regenerate CDP bindings offline | `cargo run -p shadowdriver-cdp-codegen -- generate` |
@@ -20,13 +19,13 @@ Use the Rust toolchain pinned in [rust-toolchain.toml](../rust-toolchain.toml).
 `make lint` runs `cargo check` with warnings denied across the Rust workspace and checks the embedded
 browser programs.
 
-Use the Node.js and pnpm versions declared in [the browser-program manifest](../ts/package.json).
-To refresh embedded browser programs, rebuild `ts/browser/generated/` with
+TypeScript's native compiler checks and compiles the browser programs. The first
+`make` target that needs it downloads the package pinned in
+[tools/tsc-release.json](../tools/tsc-release.json) into `.work/setup/tsc`; Node and
+pnpm are not used. To refresh embedded browser programs, rebuild `ts/browser/generated/` with
 `make ts-browser-build` and commit the generated output.
 
 `make install` builds the `grab` application and places it in `~/.local/bin`.
-
-TypeScript 7 provides the browser-program typecheck.
 
 ## Boundaries
 

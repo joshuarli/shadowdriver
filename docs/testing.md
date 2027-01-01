@@ -31,7 +31,7 @@ executable; with it unset, tests that need a staged Chromium are skipped.
 ## Standard commands
 
 The standard CI workflow runs `make browser-generated-check`, `make rust-check` and
-`make test` on Ubuntu with the pinned Rust toolchain, Node and pnpm. `browser-generated-check` checks generated browser programs and `rust-check`
+`make test` on Ubuntu with the pinned Rust toolchain. `browser-generated-check` checks generated browser programs and `rust-check`
 runs `cargo check` with warnings denied. `test` runs Rust workspace tests and the CDP generator check, and typechecks the
 embedded browser programs. CI does not configure a Chromium binary, and Grab's
 browser, network and stress tests are ignored by default. These runs do not establish
@@ -44,7 +44,7 @@ live-browser coverage.
 - `make ts-check` checks the embedded browser programs.
 - `make grab-browser-test` runs Grab's tests that need Chromium.
 - `make test` runs the Rust and browser-program checks
-  in two parallel lanes (rust, node), each logging to
+  in two parallel lanes (rust, types), each logging to
   `.work/tmp/test.*/test-<lane>.log`. The rust lane includes Grab.
 - `cargo test --test <name> -- --ignored --nocapture` runs a selected ignored
   browser or stress test when its prerequisites are available.

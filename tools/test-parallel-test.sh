@@ -20,7 +20,7 @@ cat > "$scratch/fixture-make" <<'STUB'
 #!/bin/sh
 case "$FIXTURE_RUN:$3" in
   first:rust-test) exit 37 ;;
-  first:test-node)
+  first:ts-check)
     attempt=0
     while [ "$attempt" -lt 200 ]; do
       attempt=$((attempt + 1))

@@ -1,9 +1,8 @@
-.PHONY: setup lint test test-node build install ts-browser-build ts-deps \
+.PHONY: setup lint test build install ts-browser-build \
 	browser-generated-check cdp-generated-check rust-check rust-test release ci ts-check grab-browser-test clean-browser
 
 .NOTPARALLEL: ci
 
-PNPM ?= pnpm
 TARGET ?= $(shell rustc -vV | awk '/^host:/ {print $$2}')
 PREFIX ?= $(HOME)/.local
 BIN_DIR ?= $(PREFIX)/bin
@@ -11,12 +10,7 @@ BIN_DIR ?= $(PREFIX)/bin
 setup:
 	sh tools/xsh tools/setup_main.xsh
 
-lint: ts-deps
-	CARGO_BUILD_WARNINGS=deny cargo check --all-targets --all-features
-	pnpm --dir ts run lint
-
-ts-deps:
-	TMPDIR="$(CURDIR)/.work/tmp" $(PNPM) --dir ts install --frozen-lockfile
+lint: rust-check ts-check
 
 install:
 	cargo build --locked --release -p grab --target-dir ./target
@@ -25,14 +19,11 @@ install:
 	cp ./target/release/grab "$(BIN_DIR)/grab"
 	@printf 'Installed grab in %s\n' "$(BIN_DIR)"
 
-ts-browser-build: ts-deps
-	$(PNPM) --dir ts run browser:build
+ts-browser-build:
+	sh tools/xsh tools/tsc.xsh -- build
 
 browser-generated-check: ts-browser-build
-	@if ! git diff --quiet -- ts/browser/generated; then \
-		echo 'generated browser programs are stale; run make ts-browser-build and commit the result'; \
-		exit 1; \
-	fi
+	git diff --exit-code -- ts/browser/generated
 
 rust-check:
 	CARGO_BUILD_WARNINGS=deny cargo check --locked --all-targets --all-features
@@ -43,8 +34,8 @@ cdp-generated-check:
 rust-test: cdp-generated-check
 	cargo test --locked --workspace
 
-ts-check: ts-deps
-	$(PNPM) --dir ts run browser:check
+ts-check:
+	sh tools/xsh tools/tsc.xsh -- check
 
 grab-browser-test:
 	@test -n "$(SHADOWDRIVER_CHROMIUM_BINARY)" || { printf '%s\n' 'set SHADOWDRIVER_CHROMIUM_BINARY to a Chromium executable' >&2; exit 1; }
@@ -55,14 +46,11 @@ grab-browser-test:
 
 ci: browser-generated-check rust-check rust-test
 
-# `test` installs dependencies serially, then fans out to
-# tools/test-parallel.sh: rust and node lanes run side by side. The node
-# lane only checks the browser programs Rust embeds.
-test: ts-deps
+# tools/test-parallel.sh runs the rust lane beside the types lane, which checks
+# the browser programs Rust embeds.
+test:
 	sh tools/test-parallel-test.sh
 	sh tools/test-parallel.sh
-
-test-node: ts-check
 
 build:
 	cargo build

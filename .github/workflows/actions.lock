@@ -6,13 +6,11 @@ workflows:
     '.github/workflows/ci.yml':
         - 'actions/checkout@v7.0.1'
         - 'laputa-systems/buildlib@v0.17.0'
-        - 'pnpm/setup@v3.2.0'
     '.github/workflows/fleet-policy.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/lint.yml':
         - 'actions/checkout@v7.0.1'
         - 'laputa-systems/buildlib@v0.17.0'
-        - 'pnpm/setup@v3.2.0'
 dependencies:
     'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9':
         ref: 'v6.1.0'
@@ -31,8 +29,3 @@ dependencies:
         repo_id: 1455604523
         uses:
             - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
-    'pnpm/setup@v3.2.0':
-        ref: 'v3.2.0'
-        commit: 'sha1-731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1'
-        owner_id: 21320719
-        repo_id: 1235693694

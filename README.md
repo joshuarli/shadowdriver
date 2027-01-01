@@ -60,7 +60,7 @@ See [Grab](grab/README.md) for application details.
 
 ## Embedded browser programs
 
-The `ts/` package holds only the browser-side TypeScript programs that the Rust
+The `ts/` directory holds only the browser-side TypeScript programs that the Rust
 driver compiles and embeds. It is not a Node SDK. Build and check them with
 `make ts-browser-build` and `make ts-check`. See
 [rendering and capture](docs/rendering.md) for identity and capture policy.
