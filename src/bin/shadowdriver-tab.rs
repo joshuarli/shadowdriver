@@ -416,7 +416,7 @@ fn main() -> ExitCode {
         eprintln!("shadowdriver-tab: expected CONTROL and ORIGIN; see shadowdriver-tab -h");
         return ExitCode::from(2);
     }
-    let (control, mut origins) = args.split_first().unwrap();
+    let (control, origins) = args.split_first().unwrap();
     let (origin, extra) = origins.split_first().unwrap();
     match run(control.clone(), origin.clone(), extra.to_vec()) {
         Ok(()) => ExitCode::SUCCESS,
