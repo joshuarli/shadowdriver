@@ -153,29 +153,26 @@ fn open_parent(root: &Path, relative: &str, create: bool) -> Result<(PathBuf, St
     let mut current = fs::canonicalize(root).map_err(|error| format!("open parent: {error}"))?;
     for part in &parts[..parts.len() - 1] {
         current.push(part);
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) => {
-                if metadata.file_type().is_symlink() {
-                    return Err(format!(
-                        "open parent: refusing symlink parent {}",
-                        current.display()
-                    ));
+        if create {
+            match fs::create_dir(&current) {
+                Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+                    return Err(format!("open parent: create {}: {error}", current.display()));
                 }
-                if !metadata.is_dir() {
-                    return Err(format!(
-                        "open parent: {} is not a directory",
-                        current.display()
-                    ));
-                }
+                _ => {}
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                if !create {
-                    return Err(format!("open parent: {error}"));
-                }
-                fs::create_dir(&current)
-                    .map_err(|error| format!("open parent: create {}: {error}", current.display()))?;
-            }
-            Err(error) => return Err(format!("open parent: {error}")),
+        }
+        let metadata = fs::symlink_metadata(&current).map_err(|error| format!("open parent: {error}"))?;
+        if metadata.file_type().is_symlink() {
+            return Err(format!(
+                "open parent: refusing symlink parent {}",
+                current.display()
+            ));
+        }
+        if !metadata.is_dir() {
+            return Err(format!(
+                "open parent: {} is not a directory",
+                current.display()
+            ));
         }
     }
     Ok((current, parts[parts.len() - 1].to_string()))
@@ -214,6 +211,24 @@ mod tests {
             .filter(|name| name.ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn concurrent_writes_share_new_parent_directories() {
+        let root = root("concurrent");
+        for round in 0..50 {
+            let start = std::sync::Barrier::new(8);
+            std::thread::scope(|scope| {
+                for writer in 0..8 {
+                    let (root, start) = (&root, &start);
+                    scope.spawn(move || {
+                        start.wait();
+                        atomic_write(root, &format!("{round}/a/b/c/{writer}"), b"x").unwrap();
+                    });
+                }
+            });
+        }
         let _ = fs::remove_dir_all(root);
     }
 

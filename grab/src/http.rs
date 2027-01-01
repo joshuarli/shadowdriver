@@ -172,23 +172,24 @@ impl HttpClient {
         });
         let origin = format!("{}://{host}:{port}", uri.scheme_str().unwrap_or("http"));
         let https = uri.scheme_str() == Some("https");
-        add_host_header(&mut request, &uri, &host, port)?;
-        // Convert to origin-form (just path + query) for HTTP/1.1 connections.
-        // Hyper preserves the full absolute URI for proxy-style requests, but
-        // direct connections use origin-form with the Host header.
-        let path_and_query = uri.path_and_query().map(|pq| pq.as_str()).unwrap_or("/");
-        let origin_uri: hyper::Uri = path_and_query
-            .parse()
-            .map_err(|e| HttpError::Other(format!("origin-form URI {path_and_query}: {e}")))?;
-        *request.uri_mut() = origin_uri;
         let pooled = self.idle_connection(&origin);
         let sender = match pooled {
             Some(sender) => sender,
-            None => self.connect(&origin, host, port, https).await?,
+            None => self.connect(&origin, host.clone(), port, https).await?,
         };
         match sender {
+            // RFC 9113 section 8.3.1 requires `:scheme` and `:authority`, which
+            // hyper takes from the absolute URI.
             Sender::H2(mut sender) => self.await_response(sender.send_request(request)).await,
             Sender::H1(mut sender) => {
+                add_host_header(&mut request, &uri, &host, port)?;
+                // Convert to origin-form (just path + query) for HTTP/1.1 connections.
+                // Hyper preserves the full absolute URI for proxy-style requests, but
+                // direct connections use origin-form with the Host header.
+                let path_and_query = uri.path_and_query().map(|pq| pq.as_str()).unwrap_or("/");
+                *request.uri_mut() = path_and_query
+                    .parse()
+                    .map_err(|e| HttpError::Other(format!("origin-form URI {path_and_query}: {e}")))?;
                 let response = self.await_response(sender.send_request(request)).await?;
                 self.h1_connections.lock().unwrap().insert(origin, sender);
                 Ok(response)
@@ -748,6 +749,12 @@ mod tests {
                         .expect("request");
                     assert_eq!(request.version(), Version::HTTP_2);
                     assert_eq!(request.method(), Method::GET);
+                    assert_eq!(request.uri().scheme_str(), Some("http"));
+                    assert_eq!(
+                        request.uri().authority().map(|authority| authority.as_str()),
+                        Some(format!("127.0.0.1:{port}").as_str())
+                    );
+                    assert!(!request.headers().contains_key("host"));
                     assert_eq!(
                         request
                             .headers()
