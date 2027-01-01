@@ -8,4 +8,4 @@ The request uses `Accept-Encoding: identity` so reported content lengths and siz
 
 Sitemap responses are limited to 50 MiB and robots.txt responses to 500 KiB. The transport checks Content-Length and stops streamed reads before retaining a chunk that exceeds the limit, then closes the response. Oversized responses carry resource, URL, limit, and received-byte fields; the crawl logs a warning. Sitemap discovery follows its existing failed-fetch retry path, while unavailable robots policy keeps its existing permissive behavior.
 
-Robots discovery probes HTTPS first, including for HTTP seeds, and falls back to HTTP if that probe fails. `--http-only` disables the HTTPS probe.
+Robots discovery probes HTTPS first, including for HTTP seeds, and falls back to HTTP if that probe fails. `--http-only` disables the HTTPS probe. A redirect is followed up to five times, including to another host such as `www`, so the policy is the one the site serves.

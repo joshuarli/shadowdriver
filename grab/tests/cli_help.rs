@@ -33,7 +33,9 @@ fn run_grab(home: &Path, args: &[&str]) -> (i32, String, String) {
     )
 }
 
-const SUBCOMMANDS: [&str; 5] = ["diff", "check", "status", "explain", "verify"];
+const SUBCOMMANDS: [&str; 7] = [
+    "diff", "check", "status", "explain", "verify", "export", "sitemap",
+];
 const MAINTAINER: &str = "Maintained by Joshua Li: https://github.com/joshuarli/shadowdriver";
 
 fn build_mirror(root: &Path) -> PathBuf {

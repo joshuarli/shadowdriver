@@ -85,7 +85,19 @@ SIGINT and SIGTERM stop the crawl, save resumable state and close a browser that
 - `grab status <root> [--cpu]` reports crawl state and recent run details.
 - `grab explain <root> <url-or-key>` joins current state with attempt, discovery, and policy evidence.
 - `grab check <root>` scans saved HTML and CSS for broken local visual resources without opening the database or Chromium. `--include-remote-links` includes remote dependencies; `--all-references` also includes metadata and navigation.
+- `grab export <root>` prints the persisted runs, resources and discovery decisions as [JSON Lines](evidence.md#machine-readable-export).
 - `grab verify <root> [--page <url-or-local-path>]` replays saved pages in Chromium and runs three checks: no external HTTP(S) request, no failed mirror-local stylesheet or image, and no gross visible-text loss. A pass is not a fidelity claim and does not cover fonts, layout or required-resource completeness; see [replay verification](evidence.md#replay-verification).
 - `grab diff [--check] <old-root> <new-root>` compares mirrors; `--check` returns failure when they differ.
+
+## List a website's sitemaps
+
+`grab sitemap <website>` prints what the sitemaps of a website declare, without starting a browser or creating a mirror. It reads the sitemaps that `robots.txt` names, or the common paths when it names none, and follows nested sitemap indexes. Each output line is a JSON object with a `type`:
+
+- `robots`: the `url` the policy was read from after redirects, `status` (`found`, `missing` or `failed`) and `error`.
+- `sitemap`: `url`, the `parent` index or null, `status` (`read`, `truncated` or `failed`), the number of `urls` and nested `sitemaps` it declares, and `error`. Its URLs follow it.
+- `url`: the declared `url` unchanged, its `sitemap`, `robots_allowed` (null without a policy) and `fields`, an ordered list of `[name, value]` pairs for the other elements, such as `lastmod` or `video:title`. A URL declared twice appears twice.
+- `finished`: the last line, with the format `version`, `complete` and totals. Output without it was cut off.
+
+The exit status is 1 when `robots.txt` or any sitemap could not be read to its end. What was read is still printed. URLs that `robots.txt` disallows are listed and marked; the listing does not fetch them.
 
 Use `--debug-trace DIR` to save Chromium readiness and network diagnostics for a crawl.

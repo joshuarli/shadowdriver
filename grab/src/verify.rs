@@ -14,7 +14,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OpenFlags};
 use shadowdriver::{
     BrowserCommonOptions, BrowserOptions, ChromiumBackendOptions, HookFailurePolicy, HookPhase,
     NetworkAccessPolicy, PageFingerprint, Pool, RenderPolicy, RenderRequest, ScriptHook,
@@ -461,7 +460,7 @@ fn mirror_path(url: &str, origin: &str) -> Option<String> {
 }
 
 fn load_source_missing_assets(state_path: &Path) -> Result<rustc_hash::FxHashSet<String>, String> {
-    let connection = Connection::open_with_flags(state_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+    let connection = crate::seen::open_for_query(state_path)
         .map_err(|error| format!("open {}: {error}", state_path.display()))?;
     let mut statement = connection
         .prepare(
@@ -584,7 +583,7 @@ fn load_source_pages(state_path: &Path, target: Option<&str>) -> Result<Vec<Sour
     if !state_path.is_file() {
         return Err(format!("no state.db found at '{}'", state_path.display()));
     }
-    let connection = Connection::open_with_flags(state_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+    let connection = crate::seen::open_for_query(state_path)
         .map_err(|error| format!("open {}: {error}", state_path.display()))?;
     let normalized_target = target.and_then(normalized_target_key);
     let mut statement = connection
@@ -1029,6 +1028,8 @@ fn content_type_for(path: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use rusqlite::Connection;
+
     use super::*;
     use crate::seen::{
         CaptureAttemptFinish, CaptureAttemptKind, CaptureAttemptOutcome, CaptureAttemptStart,

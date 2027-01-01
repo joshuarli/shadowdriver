@@ -465,6 +465,7 @@ name = "grab"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "flate2",
  "futures-channel",
  "h12tiny-core",
  "h12tiny-server",

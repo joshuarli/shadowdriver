@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 
 #[derive(Debug, Default)]
 struct LogSummary {
@@ -181,7 +181,7 @@ pub(crate) fn status(root: &Path, show_cpu: bool) -> Result<StatusReport, String
             state_path.display()
         ));
     }
-    let conn = Connection::open_with_flags(&state_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+    let conn = crate::seen::open_for_query(&state_path)
         .map_err(|e| format!("{}: failed to open state.db: {e}", root.display()))?;
 
     let (pages, assets) = load_counts(&conn)?;

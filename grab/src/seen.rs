@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use rusqlite::{Connection, ErrorCode};
+use rusqlite::{Connection, ErrorCode, OpenFlags};
 
 use crate::errors::ErrorKind;
 use crate::stats::Progress;
@@ -2198,6 +2198,20 @@ fn mirror_file_info(root: &Path, local: &str) -> Result<(u64, String), MirrorFil
         bytes.len() as u64,
         format!("{:x}", digest.finalize()),
     ))
+}
+
+/// Opens an existing state database for queries only.
+///
+/// The connection itself is writable: a WAL database whose `-wal` and `-shm`
+/// files were removed by a clean close cannot be read through
+/// `SQLITE_OPEN_READ_ONLY`, which is not allowed to recreate them.
+pub(crate) fn open_for_query(path: &Path) -> Result<Connection, rusqlite::Error> {
+    let connection = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    connection.pragma_update(None, "query_only", true)?;
+    Ok(connection)
 }
 
 fn init_schema(conn: &Connection) -> Result<(), rusqlite::Error> {

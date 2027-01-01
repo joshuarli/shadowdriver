@@ -433,6 +433,20 @@ pub const COMMANDS: &[Command] = &[
         ],
         arguments: &[Argument::required("rootdir", "Mirror directory")],
     },
+    Command {
+        name: "export",
+        summary: "Print crawl runs, captured resources and discovery decisions as JSON Lines, without changing the mirror.",
+        example: "grab export ./mirrors/example.com",
+        options: &[HELP_OPTION],
+        arguments: &[Argument::required("rootdir", "Mirror directory")],
+    },
+    Command {
+        name: "sitemap",
+        summary: "Print the URLs a website's sitemaps declare as JSON Lines, without capturing pages. Exits 1 when robots.txt or a sitemap could not be read completely.",
+        example: "grab sitemap https://example.com",
+        options: &[HELP_OPTION],
+        arguments: &[Argument::required("website", "Website URL or host name")],
+    },
 ];
 
 pub const ENVIRONMENT: &[(&str, &str)] = &[
@@ -568,7 +582,7 @@ fn render_help() -> String {
     lines.extend(
         [
             "",
-            "Exit codes: 0 success; 1 failure, usage error, `check` findings, `verify` failures, or `diff --check` differences.",
+            "Exit codes: 0 success; 1 failure, usage error, `check` findings, `verify` failures, an incomplete `sitemap` listing, or `diff --check` differences.",
             "A bare `grab` prints this help.",
             "",
             "Examples:",
