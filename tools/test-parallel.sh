@@ -3,7 +3,7 @@
 #
 # Lanes:
 #   rust  `make rust-test`  (cargo workspace tests + codegen check)
-#   node  `make test-node`  (browser-program type check only)
+#   types `make ts-check`   (browser-program type check)
 #
 # Each lane streams to a distinct log in the invocation’s scratch directory. While lanes run, the
 # terminal shows only this script's own lines. Afterwards, failing lanes
@@ -33,15 +33,15 @@ lane() {
   printf '%s %s\n' "$code" "$(( $(date +%s) - start ))" >"$result"
 }
 
-printf 'test lanes running in parallel: rust node\n'
+printf 'test lanes running in parallel: rust types\n'
 printf 'lane logs: %s/test-<lane>.log\n' "$LOG_RELATIVE"
 
 lane rust "$MAKE_BIN" -C "$ROOT" rust-test &
-lane node "$MAKE_BIN" -C "$ROOT" test-node &
+lane types "$MAKE_BIN" -C "$ROOT" ts-check &
 wait
 
 fail=0
-for name in rust node; do
+for name in rust types; do
   result="$LOG_DIR/test-$name.result"
   if [ ! -f "$result" ]; then
     printf 'FAIL %s (no result recorded)\n' "$name"
@@ -58,7 +58,7 @@ for name in rust node; do
   fi
 done
 
-for name in rust node; do
+for name in rust types; do
   result="$LOG_DIR/test-$name.result"
   code=1
   if [ -f "$result" ]; then

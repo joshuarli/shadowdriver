@@ -1,0 +1,17 @@
+{
+  "version": "7.1.2",
+  "packages": {
+    "darwin-arm64": {
+      "sha256": "2b7fe05be9042551561fe37c9e5e9056d2dd44682593e236246a99c45698e673"
+    },
+    "darwin-x64": {
+      "sha256": "d1765962e9176fda231636bcf6e7b42ac0db538dcf52f01c93786a6cd27a1c60"
+    },
+    "linux-arm64": {
+      "sha256": "4a04ab4ee5df406b2de7fa09e8c32bdb6992d759cb7d646e176e19bbd8f2d7ea"
+    },
+    "linux-x64": {
+      "sha256": "aebf2043dea481bfe914e5c5243c3cd988ab3b390a412340de0f96583938e866"
+    }
+  }
+}

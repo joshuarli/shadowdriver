@@ -111,7 +111,8 @@ pure resolve_location(base: Str, location: Str) -> Result[Str, Error] {
   Ok(origin + directory + location)
 }
 
-proc download(url: Str, destination: Path, digest: Str) -> Result[Unit, Error] {
+## Download url to a new file and verify its SHA-256 digest.
+export proc download(url: Str, destination: Path, digest: Str) -> Result[Unit, Error] {
   var current = url
   var redirects = 0
   while true {
