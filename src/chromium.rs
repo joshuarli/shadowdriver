@@ -380,9 +380,25 @@ async fn prepare_child_session(
             sessions,
             child_session,
             "Emulation.setLocaleOverride",
-            emulation::methods::SetLocaleOverride::default()
-                .with_locale(setup.locale.as_str())
-                .send(&session),
+            async {
+                let result = emulation::methods::SetLocaleOverride::default()
+                    .with_locale(setup.locale.as_str())
+                    .send(&session)
+                    .await;
+                match result {
+                    // Chromium keeps one locale override per renderer process,
+                    // and frames of one site in several tabs share a process.
+                    // Every tab of a pool asks for the same locale.
+                    Err(error)
+                        if error
+                            .message()
+                            .contains("Another locale override is already in effect") =>
+                    {
+                        Ok(())
+                    }
+                    result => result.map(|_| ()),
+                }
+            },
         )
         .await?;
     }

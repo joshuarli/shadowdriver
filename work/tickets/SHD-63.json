@@ -1,0 +1,19 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/shadowdriver",
+    "id": "SHD-63"
+  },
+  "title": "grab reports a mirror as incomplete when a font has no file extension",
+  "priority": "P3",
+  "state": "open",
+  "problem": "Finalization reads a Google font saved as `_grab/fonts.gstatic.com/l/font__q-14e04b` as text and reports `read final integrity file ...: stream did not contain valid UTF-8`. The batch then counts one incomplete mirror although the font was saved correctly. Seen once on www.foundmyfitness.com; not yet reproduced in a test.",
+  "recommendation": "Choose the files that the integrity scan reads by their stored content type, not by their name.",
+  "done_when": [
+    "A test finalizes a mirror that has an extensionless binary font and reports no integrity error."
+  ],
+  "scope": [
+    "grab/src/finalize.rs"
+  ]
+}
