@@ -1,0 +1,127 @@
+{
+  "calls": {
+    "Page.navigate": {
+      "url": "https://example.com/",
+      "referrer": "https://example.org/"
+    },
+    "Network.setCookies": {
+      "cookies": [
+        {
+          "name": "a",
+          "value": "1",
+          "url": "https://example.com/",
+          "secure": true
+        },
+        {
+          "name": "b",
+          "value": "",
+          "domain": "example.com",
+          "path": "/"
+        }
+      ]
+    },
+    "Target.setAutoAttach": {
+      "autoAttach": true,
+      "waitForDebuggerOnStart": true,
+      "flatten": true,
+      "filter": [
+        {
+          "type": "worker",
+          "exclude": true
+        },
+        {}
+      ]
+    }
+  },
+  "received": {
+    "Runtime.evaluate": {
+      "message": {
+        "result": {
+          "type": "object",
+          "subtype": "array",
+          "value": [
+            1,
+            null,
+            {
+              "deep": [
+                2.5
+              ]
+            }
+          ],
+          "futureField": 1
+        }
+      },
+      "field": "result",
+      "kept": {
+        "type": "object",
+        "subtype": "array",
+        "value": [
+          1,
+          null,
+          {
+            "deep": [
+              2.5
+            ]
+          }
+        ]
+      }
+    },
+    "Page.frameNavigated": {
+      "message": {
+        "frame": {
+          "id": "F1",
+          "loaderId": "L1",
+          "url": "https://example.com/",
+          "domainAndRegistry": "example.com",
+          "securityOrigin": "https://example.com",
+          "mimeType": "text/html",
+          "secureContextType": "Secure",
+          "crossOriginIsolatedContextType": "NotIsolated",
+          "gatedAPIFeatures": [],
+          "futureField": {}
+        },
+        "type": "Navigation"
+      },
+      "field": "frame",
+      "kept": {
+        "id": "F1",
+        "loaderId": "L1",
+        "url": "https://example.com/",
+        "domainAndRegistry": "example.com",
+        "securityOrigin": "https://example.com",
+        "mimeType": "text/html",
+        "secureContextType": "Secure",
+        "crossOriginIsolatedContextType": "NotIsolated",
+        "gatedAPIFeatures": []
+      }
+    },
+    "Target.attachedToTarget": {
+      "message": {
+        "sessionId": "S1",
+        "waitingForDebugger": false,
+        "targetInfo": {
+          "targetId": "T1",
+          "type": "page",
+          "title": "Example",
+          "url": "https://example.com/",
+          "attached": true,
+          "canAccessOpener": false,
+          "browserContextId": "C1",
+          "futureField": [
+            1
+          ]
+        }
+      },
+      "field": "targetInfo",
+      "kept": {
+        "targetId": "T1",
+        "type": "page",
+        "title": "Example",
+        "url": "https://example.com/",
+        "attached": true,
+        "canAccessOpener": false,
+        "browserContextId": "C1"
+      }
+    }
+  }
+}
