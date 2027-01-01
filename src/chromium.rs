@@ -386,16 +386,7 @@ async fn prepare_child_session(
                     .send(&session)
                     .await;
                 match result {
-                    // Chromium keeps one locale override per renderer process,
-                    // and frames of one site in several tabs share a process.
-                    // Every tab of a pool asks for the same locale.
-                    Err(error)
-                        if error
-                            .message()
-                            .contains("Another locale override is already in effect") =>
-                    {
-                        Ok(())
-                    }
+                    Err(error) if locale_already_overridden(&error) => Ok(()),
                     result => result.map(|_| ()),
                 }
             },
@@ -448,6 +439,16 @@ async fn prepare_child_session(
     )
     .await?;
     Ok(())
+}
+
+/// Whether another tab already set the locale of this renderer process.
+///
+/// Chromium keeps one locale override per process, and frames of one site in
+/// several tabs share a process. Every tab of a pool asks for the same locale.
+/// The protocol gives this answer no code of its own.
+fn locale_already_overridden(error: &CdpError) -> bool {
+    error.kind() == CdpErrorKind::Protocol
+        && error.message() == "Another locale override is already in effect"
 }
 
 /// Whether `error` only means the child target is already gone.
@@ -6308,8 +6309,19 @@ mod tests {
         ));
     }
 
-    /// SHD-56: Chromium detaches the page session itself when an out-of-process
-    /// iframe promotion swaps the frame tree. The failure is page-scoped — the
+    #[test]
+    fn locale_already_overridden_accepts_only_that_protocol_answer() {
+        let message = "Another locale override is already in effect";
+        assert!(locale_already_overridden(&CdpError::protocol(message, Some(-32000), None)));
+        assert!(!locale_already_overridden(&CdpError::protocol(
+            "Invalid locale name",
+            Some(-32000),
+            None
+        )));
+        assert!(!locale_already_overridden(&CdpError::new(CdpErrorKind::Timeout, message)));
+    }
+
+    /// Chromium detaches a page session when its target closes. The failure is page-scoped — the
     /// connection and browser are healthy — so it must classify as a transient
     /// page retry, never as `ConnectionDead` infrastructure that opens Grab's
     /// browser circuit.
