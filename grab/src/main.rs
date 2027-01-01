@@ -358,8 +358,9 @@ where
                     .map_err(|e| e.to_string())?
                     .to_string_lossy()
                     .to_string();
-                cfg.accept_asset_exts.remove(&raw);
-                cfg.accept_asset_exts.remove(&raw.to_uppercase());
+                let ext = format!(".{}", raw.strip_prefix('.').unwrap_or(&raw));
+                cfg.accept_asset_exts.remove(&ext);
+                cfg.accept_asset_exts.remove(&ext.to_uppercase());
             }
             Long("all-asset-hosts") => cfg.asset_same_domain = false,
             Long("timeout") => {
@@ -1304,9 +1305,11 @@ mod tests {
         for ext in [".mp4", ".MP4", ".mp3"] {
             assert!(cfg.accept_asset_exts.contains(ext));
         }
-        let (_, cfg, _, _) = single_run(&["--skip-ext", ".png", "https://example.com"]);
-        assert!(!cfg.accept_asset_exts.contains(".png"));
-        assert!(!cfg.accept_asset_exts.contains(".PNG"));
+        for ext in [".png", "png"] {
+            let (_, cfg, _, _) = single_run(&["--skip-ext", ext, "https://example.com"]);
+            assert!(!cfg.accept_asset_exts.contains(".png"));
+            assert!(!cfg.accept_asset_exts.contains(".PNG"));
+        }
         let (_, cfg, _, _) = single_run(&["--skip-ext", ".PNG", "https://example.com"]);
         assert!(!cfg.accept_asset_exts.contains(".PNG"));
         assert!(cfg.accept_asset_exts.contains(".png"));
