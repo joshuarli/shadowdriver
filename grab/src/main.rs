@@ -12,6 +12,7 @@ mod diff;
 mod errors;
 mod events;
 mod explain;
+mod export;
 mod finalize;
 mod help;
 mod http;
@@ -26,6 +27,7 @@ mod runtime;
 mod seen;
 mod site;
 mod sitemap;
+mod sitemap_listing;
 mod stats;
 mod status;
 mod urlx;
@@ -68,6 +70,8 @@ enum ParseResult {
         root: PathBuf,
         page: Option<String>,
     },
+    Export(PathBuf),
+    Sitemap(String),
     Help {
         command: Option<String>,
     },
@@ -646,6 +650,34 @@ where
                         page,
                     });
                 }
+                if website_args.is_empty() && (name == "export" || name == "sitemap") {
+                    let expected = if name == "export" { "<rootdir> path" } else { "<website>" };
+                    let mut target = None;
+                    while let Some(arg) = parser.next().map_err(|e| e.to_string())? {
+                        match arg {
+                            Short('h') | Long("help") => {
+                                return Ok(ParseResult::Help {
+                                    command: Some(name.to_string()),
+                                });
+                            }
+                            Value(value) if target.is_none() => target = Some(value),
+                            arg => {
+                                return Err(format!(
+                                    "unexpected {name} argument '{}'",
+                                    format_arg(&arg)
+                                ));
+                            }
+                        }
+                    }
+                    let target = target.ok_or_else(|| format!("{name}: expected {expected}"))?;
+                    return Ok(if name == "export" {
+                        ParseResult::Export(PathBuf::from(target))
+                    } else {
+                        ParseResult::Sitemap(target.into_string().map_err(|value| {
+                            format!("sitemap: website is not UTF-8: '{}'", value.to_string_lossy())
+                        })?)
+                    });
+                }
                 website_args.push(val);
             }
             arg => {
@@ -786,6 +818,29 @@ async fn async_main() {
                     }
                     eprintln!("grab verify: interrupted");
                     error.exit();
+                }
+            }
+            return;
+        }
+        Ok(ParseResult::Export(root)) => {
+            let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+            if let Err(error) = export::export(&root, &mut out) {
+                eprintln!("grab export: {error}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        Ok(ParseResult::Sitemap(website)) => {
+            let mut out = std::io::BufWriter::new(std::io::stdout());
+            match sitemap_listing::list(&website, &mut out).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    eprintln!("grab sitemap: incomplete; see the failed and truncated records");
+                    std::process::exit(1);
+                }
+                Err(error) => {
+                    eprintln!("grab sitemap: {error}");
+                    std::process::exit(1);
                 }
             }
             return;
@@ -1939,6 +1994,8 @@ mod tests {
                 "status" => assert!(matches!(result, ParseResult::Status(..)), "{}", command.example),
                 "explain" => assert!(matches!(result, ParseResult::Explain { .. }), "{}", command.example),
                 "verify" => assert!(matches!(result, ParseResult::Verify { .. }), "{}", command.example),
+                "export" => assert!(matches!(result, ParseResult::Export(..)), "{}", command.example),
+                "sitemap" => assert!(matches!(result, ParseResult::Sitemap(..)), "{}", command.example),
                 other => panic!("unexpected command {other}"),
             }
         }

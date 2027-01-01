@@ -1,5 +1,6 @@
 // Sitemap XML fetching and parsing.
 
+use std::io::Read as _;
 use std::time::Duration;
 
 use http_body_util::{BodyExt, Limited};
@@ -24,7 +25,7 @@ pub const COMMON_SITEMAP_PATHS: &[&str] = &[
 ];
 
 const SITEMAP_FETCH_ATTEMPTS: usize = 3;
-const MAX_SITEMAP_FETCHES: usize = 100;
+pub const MAX_SITEMAP_FETCHES: usize = 100;
 
 #[derive(Debug, Clone)]
 pub struct SitemapEntry {
@@ -139,10 +140,24 @@ async fn fetch_sitemap_with_retries(
     url: &str,
     timeout: Duration,
 ) -> Option<(Vec<String>, Vec<String>)> {
+    fetch_document_with_retries(client, ua, url, timeout)
+        .await
+        .ok()
+        .map(SitemapDocument::into_locations)
+}
+
+pub async fn fetch_document_with_retries(
+    client: &HttpClient,
+    ua: &str,
+    url: &str,
+    timeout: Duration,
+) -> Result<SitemapDocument, String> {
+    let mut last_error = String::new();
     for attempt in 0..SITEMAP_FETCH_ATTEMPTS {
         let started = std::time::Instant::now();
-        if let Some(result) = fetch_sitemap(client, ua, url, timeout).await {
-            return Some(result);
+        match fetch_document(client, ua, url, timeout).await {
+            Ok(document) => return Ok(document),
+            Err(error) => last_error = error,
         }
         if attempt + 1 < SITEMAP_FETCH_ATTEMPTS {
             let retry_delay = Duration::from_millis(200 * (attempt as u64 + 1));
@@ -163,11 +178,36 @@ async fn fetch_sitemap_with_retries(
             );
         }
     }
-    None
+    Err(last_error)
 }
 
 /// The sitemap protocol's limit for one document.
 const MAX_SITEMAP_BODY_BYTES: usize = 50 * 1024 * 1024;
+
+/// One `<url>` entry. `fields` holds the text of every other leaf element in
+/// document order, named as written, such as `lastmod` or `video:title`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SitemapUrl {
+    pub loc: String,
+    pub fields: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SitemapDocument {
+    pub urls: Vec<SitemapUrl>,
+    pub children: Vec<String>,
+    /// The document was well formed to its end.
+    pub complete: bool,
+}
+
+impl SitemapDocument {
+    fn into_locations(self) -> (Vec<String>, Vec<String>) {
+        (
+            self.urls.into_iter().map(|url| url.loc).collect(),
+            self.children,
+        )
+    }
+}
 
 /// fetch_sitemap downloads and parses one sitemap, returning page locations
 /// and child sitemap URLs. Each HTTP request is bounded by `timeout`.
@@ -177,115 +217,164 @@ pub async fn fetch_sitemap(
     url: &str,
     timeout: Duration,
 ) -> Option<(Vec<String>, Vec<String>)> {
+    fetch_document(client, ua, url, timeout)
+        .await
+        .ok()
+        .map(SitemapDocument::into_locations)
+}
+
+async fn fetch_document(
+    client: &HttpClient,
+    ua: &str,
+    url: &str,
+    timeout: Duration,
+) -> Result<SitemapDocument, String> {
     let req = Request::builder()
         .uri(url)
         .header("User-Agent", ua)
         .body(RequestBody::new())
-        .ok()?;
+        .map_err(|error| format!("invalid sitemap URL: {error}"))?;
 
     let resp = runtime::time::timeout(timeout, client.request(req))
         .await
-        .ok()?
-        .ok()?;
-    if resp.status().as_u16() != 200 {
-        return None;
+        .map_err(|()| "request timed out".to_string())?
+        .map_err(|error| format!("request failed: {error}"))?;
+    let status = resp.status().as_u16();
+    if status != 200 {
+        return Err(format!("HTTP {status}"));
     }
 
     let body = Limited::new(resp.into_body(), MAX_SITEMAP_BODY_BYTES).collect();
     let body = runtime::time::timeout(timeout, body)
         .await
-        .ok()?
-        .ok()?
+        .map_err(|()| "body timed out".to_string())?
+        .map_err(|error| format!("body failed: {error}"))?
         .to_bytes();
-    let text = std::str::from_utf8(&body).ok()?;
-    parse_sitemap_xml(text)
+    let document = parse_sitemap(&sitemap_text(&body)?);
+    if document.urls.is_empty() && document.children.is_empty() {
+        return Err("no sitemap entries".into());
+    }
+    Ok(document)
+}
+
+/// A `.xml.gz` sitemap is a gzip file, not a content coding, so it is
+/// recognized by its magic bytes. The protocol limit applies to decoded bytes.
+fn sitemap_text(body: &[u8]) -> Result<String, String> {
+    let decoded = if body.starts_with(&[0x1f, 0x8b]) {
+        let mut decoded = Vec::new();
+        flate2::read::MultiGzDecoder::new(body)
+            .take(MAX_SITEMAP_BODY_BYTES as u64 + 1)
+            .read_to_end(&mut decoded)
+            .map_err(|error| format!("invalid gzip body: {error}"))?;
+        if decoded.len() > MAX_SITEMAP_BODY_BYTES {
+            return Err("decoded sitemap exceeds 50 MiB".into());
+        }
+        decoded
+    } else {
+        body.to_vec()
+    };
+    String::from_utf8(decoded).map_err(|_| "sitemap is not UTF-8".into())
 }
 
 pub fn parse_sitemap_xml(text: &str) -> Option<(Vec<String>, Vec<String>)> {
-    let mut locs = Vec::new();
-    let mut children = Vec::new();
-    let mut reader = Reader::from_str(text);
-    reader.config_mut().trim_text(true);
+    let document = parse_sitemap(text);
+    if document.urls.is_empty() && document.children.is_empty() {
+        return None;
+    }
+    Some(document.into_locations())
+}
 
+struct OpenEntry {
+    is_url: bool,
+    depth: usize,
+    loc: Option<String>,
+    fields: Vec<(String, String)>,
+}
+
+fn parse_sitemap(text: &str) -> SitemapDocument {
+    let mut document = SitemapDocument::default();
+    let mut reader = Reader::from_str(text);
     let mut buf = Vec::new();
-    let mut in_url = false;
-    let mut in_sitemap = false;
-    let mut in_loc = false;
-    let mut loc_text = String::new();
-    let mut current_loc: Option<String> = None;
+    let mut depth = 0;
+    let mut seen_root = false;
+    let mut entry: Option<OpenEntry> = None;
+    let mut leaf = false;
+    let mut leaf_text = String::new();
 
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
+                depth += 1;
+                seen_root = true;
+                leaf = true;
+                leaf_text.clear();
                 let name = e.local_name();
-                if name.as_ref() == b"url" {
-                    in_url = true;
-                    current_loc = None;
-                } else if name.as_ref() == b"sitemap" {
-                    in_sitemap = true;
-                    current_loc = None;
-                } else if name.as_ref() == b"loc" && (in_url || in_sitemap) {
-                    in_loc = true;
-                    loc_text.clear();
+                let is_url = name.as_ref() == b"url";
+                if entry.is_none() && (is_url || name.as_ref() == b"sitemap") {
+                    entry = Some(OpenEntry {
+                        is_url,
+                        depth,
+                        loc: None,
+                        fields: Vec::new(),
+                    });
                 }
             }
             Ok(Event::End(e)) => {
-                let name = e.local_name();
-                if name.as_ref() == b"loc" && in_loc {
-                    in_loc = false;
-                    if let Ok(loc) = quick_xml::escape::unescape(&loc_text) {
-                        let loc = loc.trim();
-                        if !loc.is_empty() {
-                            current_loc = Some(loc.to_string());
+                if entry.as_ref().is_some_and(|open| open.depth == depth) {
+                    let closed = entry.take().expect("an entry is open");
+                    if let Some(loc) = closed.loc {
+                        if closed.is_url {
+                            document.urls.push(SitemapUrl {
+                                loc,
+                                fields: closed.fields,
+                            });
+                        } else {
+                            document.children.push(loc);
                         }
                     }
-                } else if name.as_ref() == b"url" {
-                    if let Some(loc) = current_loc.take() {
-                        locs.push(loc);
+                } else if let Some(open) = entry.as_mut()
+                    && leaf
+                    && let Ok(value) = quick_xml::escape::unescape(&leaf_text)
+                    && !value.trim().is_empty()
+                {
+                    let value = value.trim().to_string();
+                    if depth == open.depth + 1 && e.local_name().as_ref() == b"loc" {
+                        open.loc = Some(value);
+                    } else {
+                        let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                        open.fields.push((name, value));
                     }
-                    in_url = false;
-                    current_loc = None;
-                } else if name.as_ref() == b"sitemap" {
-                    if let Some(loc) = current_loc.take() {
-                        children.push(loc);
-                    }
-                    in_sitemap = false;
-                    current_loc = None;
                 }
+                leaf = false;
+                depth -= 1;
             }
-            Ok(Event::Empty(e)) => {
-                // Self-closing element, ignore for now.
-                _ = e;
-            }
-            Ok(Event::Text(e)) if in_loc => {
+            Ok(Event::Text(e)) if leaf && entry.is_some() => {
                 if let Ok(txt) = e.decode() {
-                    loc_text.push_str(&txt);
+                    leaf_text.push_str(&txt);
                 }
             }
-            Ok(Event::CData(e)) if in_loc => {
+            Ok(Event::CData(e)) if leaf && entry.is_some() => {
                 if let Ok(txt) = e.decode() {
-                    loc_text.push_str(&txt);
+                    leaf_text.push_str(&txt);
                 }
             }
-            Ok(Event::GeneralRef(e)) if in_loc => {
+            Ok(Event::GeneralRef(e)) if leaf && entry.is_some() => {
                 if let Ok(reference) = e.decode() {
-                    loc_text.push('&');
-                    loc_text.push_str(&reference);
-                    loc_text.push(';');
+                    leaf_text.push('&');
+                    leaf_text.push_str(&reference);
+                    leaf_text.push(';');
                 }
             }
-            Ok(Event::Eof) => break,
+            Ok(Event::Eof) => {
+                document.complete = seen_root && depth == 0;
+                break;
+            }
             Err(_) => break,
             _ => {}
         }
         buf.clear();
     }
-
-    if locs.is_empty() && children.is_empty() {
-        return None;
-    }
-
-    Some((locs, children))
+    document
 }
 
 /// Walk sitemap seeds (following index files one level deep) and return all
@@ -1068,21 +1157,76 @@ mod tests {
         assert_eq!(result, None);
     }
 
+    pub(crate) fn gzip(bytes: &[u8]) -> Vec<u8> {
+        use std::io::Write as _;
+        let mut encoder =
+            flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(bytes).unwrap();
+        encoder.finish().unwrap()
+    }
+
     #[test]
-    fn test_fetch_sitemap_does_not_decode_gzip() {
+    fn test_gzip_sitemaps_on_another_host_seed_pages_of_the_site() {
         let server = TestServer::start("127.0.0.1");
         let base = server.base("127.0.0.1");
-        let xml = urlset(&[&format!("{base}/child-a.xml")]);
-        let mut gz = vec![0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00];
-        gz.extend_from_slice(&xml);
-        server.route("GET", "/index.xml", 200, &gz);
-        let result = async_io::block_on(fetch_sitemap(
+        let storage = server.base("storage.localhost");
+        let index = format!("{storage}/sitemap.xml.gz");
+        let child = format!("{storage}/sitemap1.xml.gz");
+        server.route("GET", "/sitemap.xml.gz", 200, &gzip(&sitemapindex(&[&child])));
+        server.route(
+            "GET",
+            "/sitemap1.xml.gz",
+            200,
+            &gzip(&urlset(&[&format!("{base}/a/"), &format!("{storage}/b/")])),
+        );
+        let entries = async_io::block_on(seed_from_sitemaps(
             &http_client(),
             UA,
-            &format!("{base}/index.xml"),
+            &Url::parse(&base).unwrap(),
+            &[index],
             Duration::from_secs(5),
+            &urlx::Subdomains::All,
+            true,
+            true,
         ));
-        assert_eq!(result, None);
+        assert_eq!(
+            entries.iter().map(|e| e.url.as_str()).collect::<Vec<_>>(),
+            [format!("{base}/a/")]
+        );
+        assert_eq!(entries[0].sitemap, child);
+    }
+
+    #[test]
+    fn test_damaged_and_oversized_gzip_bodies_are_rejected() {
+        let whole = gzip(&urlset(&["https://example.com/a/"]));
+        assert!(sitemap_text(&whole[..whole.len() - 9]).unwrap_err().contains("gzip"));
+        let bomb = gzip(&vec![b' '; MAX_SITEMAP_BODY_BYTES + 1]);
+        assert!(bomb.len() < 1024 * 1024);
+        assert!(sitemap_text(&bomb).unwrap_err().contains("exceeds"));
+    }
+
+    #[test]
+    fn test_parse_keeps_extension_fields_apart_from_the_page_location() {
+        let document = parse_sitemap(
+            "<urlset><url><loc>https://example.com/a/</loc><lastmod>2026-01-02</lastmod>\
+             <image:image><image:loc>https://cdn.example/a.jpg</image:loc></image:image>\
+             <video:video><video:title>Salt &amp; water</video:title><video:tag>a</video:tag>\
+             <video:tag>b</video:tag></video:video></url></urlset>",
+        );
+        let fields = [
+            ("lastmod", "2026-01-02"),
+            ("image:loc", "https://cdn.example/a.jpg"),
+            ("video:title", "Salt & water"),
+            ("video:tag", "a"),
+            ("video:tag", "b"),
+        ];
+        assert!(document.complete);
+        assert_eq!(document.urls.len(), 1);
+        assert_eq!(document.urls[0].loc, "https://example.com/a/");
+        assert_eq!(
+            document.urls[0].fields,
+            fields.map(|(name, value)| (name.to_string(), value.to_string()))
+        );
     }
 
     #[test]

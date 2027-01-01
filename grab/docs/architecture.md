@@ -50,7 +50,7 @@ When a narrower update excludes a previously completed page, its prior completed
 ## Edge cases
 
 - Sitemap CDATA locations are preserved, and non-finite `Crawl-delay` values mean no delay.
-- Gzip sitemap bodies are not decoded.
+- Gzip sitemap bodies are recognized by their content, not by file name or header, and the 50 MiB limit applies to the decoded text.
 - Read-only `status` and `verify` report missing state without creating a database in the mirror.
 - Direct HTTP requests resolve `*.localhost` to loopback explicitly, including on musl systems.
 - A crawl raises its soft open-file limit to the hard limit before opening browser tabs.

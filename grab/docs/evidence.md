@@ -21,6 +21,17 @@ Run the human-facing commands before querying SQLite:
 
 Browser resource observations are runtime-only; raw repeated request events are not stored in SQLite. Diagnostic payloads have explicit size bounds.
 
+## Machine-readable export
+
+`grab export <root>` is the supported interface for other programs. The SQLite schema can change with any release. The command opens the database read-only, takes one snapshot, and prints one JSON object per line:
+
+- `run`: one row of `crawl_runs`, without the configuration body.
+- `resource`: one row of `capture_manifest`: `kind`, `key`, `url`, `final_url`, `local_path` relative to the mirror, `status`, `http_status`, `content_hash`, `fetched_at`, failure details and how it was discovered.
+- `discovery`: one row of `discovery_events`, with `accepted` and the `reason`.
+- `finished`: the last line, with the format `version` and the number of records of each type. Output without it was cut off.
+
+Empty text is printed as null. A database with another schema version is an error.
+
 ## Required resources
 
 A completed page capture and a preserved resource are different facts. The browser capture collects response bodies on a best-effort, bounded basis: a body can be dropped after a read failure, an undecodable payload or a full per-tab backlog, and the page still captures. Grab records each drop in `body_omissions` (reason `read_failed`, `invalid_payload` or `backlog_saturated`; bounded to 256 per page, with `body_capture_pages` holding the engine's total and whether it was cut) and lets the asset workers recover what they can by HTTP fallback. When the crawl ends, after finalization, it joins each omission to the manifest row for the same asset key:

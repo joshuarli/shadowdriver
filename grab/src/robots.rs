@@ -4,6 +4,144 @@
 
 use std::time::Duration;
 
+use futures_lite::StreamExt as _;
+use http_body_util::BodyExt as _;
+use hyper::Request;
+use hyper::header::LOCATION;
+use url::Url;
+
+use crate::http::{HttpClient, RequestBody};
+use crate::runtime;
+
+pub const MAX_BODY_BYTES: usize = 500 * 1024;
+/// RFC 9309 section 2.3.1.2 asks crawlers to follow at least five.
+const MAX_REDIRECTS: usize = 5;
+
+#[derive(Debug)]
+pub enum Fetched {
+    Found { url: Url, matcher: Matcher },
+    /// The server answered with an HTTP error status.
+    Missing { url: Url, status: u16 },
+    Failed { url: Url, error: String },
+}
+
+pub fn candidates(seed: &Url, http_only: bool) -> Vec<Url> {
+    let mut url = seed.clone();
+    url.set_path("/robots.txt");
+    url.set_query(None);
+    url.set_fragment(None);
+    let with_scheme = |from: &str, to: &str| {
+        url.as_str()
+            .replacen(from, to, 1)
+            .parse::<Url>()
+            .unwrap_or_else(|_| url.clone())
+    };
+    if http_only {
+        vec![with_scheme("https://", "http://")]
+    } else if url.scheme() == "http" {
+        vec![with_scheme("http://", "https://"), url]
+    } else {
+        vec![url]
+    }
+}
+
+/// Fetches the policy from the first candidate that answers with one, and
+/// otherwise returns the last candidate's outcome. An oversized policy is
+/// an error because ignoring it would drop rules the site published.
+pub async fn fetch(
+    candidates: Vec<Url>,
+    http_only: bool,
+    user_agent: &str,
+    timeout: Duration,
+) -> Result<Fetched, String> {
+    let client = HttpClient::new(timeout);
+    let mut outcome = None;
+    for candidate in candidates {
+        let fetched = runtime::time::timeout(
+            timeout,
+            fetch_following_redirects(&client, &candidate, http_only, user_agent),
+        )
+        .await
+        .unwrap_or_else(|()| {
+            Ok(Fetched::Failed {
+                url: candidate.clone(),
+                error: "timed out".into(),
+            })
+        })?;
+        match &fetched {
+            Fetched::Found { .. } => return Ok(fetched),
+            Fetched::Missing { url, status } => {
+                tracing::debug!("robots.txt fetch returned HTTP {status} ({url})");
+            }
+            Fetched::Failed { url, error } => {
+                tracing::debug!("robots.txt fetch failed ({url}): {error}");
+            }
+        }
+        outcome = Some(fetched);
+    }
+    outcome.ok_or_else(|| "no robots.txt candidate".into())
+}
+
+async fn fetch_following_redirects(
+    client: &HttpClient,
+    start: &Url,
+    http_only: bool,
+    user_agent: &str,
+) -> Result<Fetched, String> {
+    let mut url = start.clone();
+    for _ in 0..=MAX_REDIRECTS {
+        let failed = |error: String| Ok(Fetched::Failed { url: url.clone(), error });
+        let request = match Request::get(url.as_str())
+            .header("user-agent", user_agent)
+            .header("referer", "")
+            .body(RequestBody::new())
+        {
+            Ok(request) => request,
+            Err(error) => return failed(format!("build request: {error}")),
+        };
+        let response = match client.request(request).await {
+            Ok(response) => response,
+            Err(error) => return failed(error.to_string()),
+        };
+        let status = response.status();
+        if status.is_redirection() {
+            let next = response
+                .headers()
+                .get(LOCATION)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| url.join(value).ok());
+            match next {
+                Some(next) if next.scheme() == "http" || (next.scheme() == "https" && !http_only) => {
+                    url = next;
+                    continue;
+                }
+                _ => return failed(format!("HTTP {} without a usable location", status.as_u16())),
+            }
+        }
+        if status.as_u16() >= 400 {
+            return Ok(Fetched::Missing { url, status: status.as_u16() });
+        }
+        let mut stream = response.into_body().into_data_stream();
+        let mut body = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            let chunk = match chunk {
+                Ok(chunk) => chunk,
+                Err(error) => return failed(format!("read body: {error}")),
+            };
+            if body.len() + chunk.len() > MAX_BODY_BYTES {
+                return Err("robots.txt body exceeds limit".into());
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let matcher = parse(&String::from_utf8_lossy(&body), "grab");
+        return Ok(Fetched::Found { url, matcher });
+    }
+    Ok(Fetched::Failed {
+        url,
+        error: format!("more than {MAX_REDIRECTS} redirects"),
+    })
+}
+
 /// Whether a `<meta name=... content=...>` pair requests nofollow.
 pub(crate) fn meta_robots_nofollow(name: &str, content: &str) -> bool {
     name.eq_ignore_ascii_case("robots")

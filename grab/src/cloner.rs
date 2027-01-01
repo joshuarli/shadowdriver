@@ -9,9 +9,6 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use http_body_util::BodyExt;
-use hyper::Request;
-
 #[cfg(test)]
 use std::io::Write;
 #[cfg(test)]
@@ -35,7 +32,6 @@ use crate::asset::html::{self, HtmlOptions};
 use crate::auth::BrowserCookieSource;
 use crate::control::InteractionGate;
 use crate::events::EventWriter;
-use crate::http::{HttpClient, RequestBody};
 use crate::config::{
     BROWSER_INFRA_REQUEUES, BROWSER_REQUEUE_BACKOFF_CAP, BROWSER_REQUEUE_EXPONENT_CAP,
     CHECKPOINT_INTERVAL, Config, MAX_ASSET_RETRIES, MIN_PAGE_BYTES, PAGE_RENDER_RETRIES,
@@ -5355,115 +5351,22 @@ fn make_css_sink(inner: &Arc<Inner>, file_dir: &str, referer: &str) -> (RefSink,
     (sink, discovered)
 }
 
-const MAX_ROBOTS_BODY_BYTES: usize = 500 * 1024;
-
-fn robots_candidates(c: &Inner) -> Vec<Url> {
-    let robots_url = if let Some(port) = c.seed.port() {
-        format!(
-            "{}://{}:{port}/robots.txt",
-            c.seed.scheme(),
-            c.seed.host_str().unwrap_or("")
-        )
-    } else {
-        format!(
-            "{}://{}/robots.txt",
-            c.seed.scheme(),
-            c.seed.host_str().unwrap_or("")
-        )
-    };
-    let u = match Url::parse(&robots_url) {
-        Ok(u) => u,
-        Err(e) => {
-            tracing::debug!("robots.txt URL parse error {robots_url:?}: {e}");
-            return Vec::new();
-        }
-    };
-    if c.cfg.http_only {
-        let downgraded = u
-            .as_str()
-            .replacen("https://", "http://", 1)
-            .parse::<Url>()
-            .unwrap_or_else(|_| u.clone());
-        return vec![downgraded];
-    }
-    if u.scheme() == "http" {
-        let mut candidates = Vec::new();
-        if let Ok(https) = u.as_str().replacen("http://", "https://", 1).parse::<Url>() {
-            candidates.push(https);
-        }
-        candidates.push(u);
-        return candidates;
-    }
-    vec![u]
-}
-
 async fn load_robots(c: &Inner) -> Result<(), String> {
-    let candidates = robots_candidates(c);
-    if candidates.is_empty() {
-        return Ok(());
+    let fetched = robots::fetch(
+        robots::candidates(&c.seed, c.cfg.http_only),
+        c.cfg.http_only,
+        &c.cfg.user_agent,
+        c.cfg.timeout,
+    )
+    .await?;
+    if let robots::Fetched::Found { matcher, .. } = fetched {
+        tracing::debug!(
+            "robots.txt: {} sitemaps, crawl_delay {:?}",
+            matcher.sitemaps.len(),
+            matcher.crawl_delay,
+        );
+        *c.robots.lock().unwrap() = matcher;
     }
-    let client = HttpClient::new(c.cfg.timeout);
-    let mut raw: Option<Vec<u8>> = None;
-    for candidate in &candidates {
-        let fetch = runtime::time::timeout(c.cfg.timeout, async {
-            let request = Request::builder()
-                .method(hyper::Method::GET)
-                .uri(candidate.as_str())
-                .header("user-agent", &c.cfg.user_agent)
-                .header("referer", "")
-                .body(RequestBody::new())
-                .map_err(|error| format!("build robots request: {error}"))?;
-            let response = client
-                .request(request)
-                .await
-                .map_err(|error| format!("robots fetch failed: {error}"))?;
-            if response.status().as_u16() >= 400 {
-                tracing::debug!(
-                    "robots.txt fetch returned HTTP {} ({})",
-                    response.status().as_u16(),
-                    candidate
-                );
-                return Ok::<Option<Vec<u8>>, String>(None);
-            }
-            use futures_lite::StreamExt;
-            let mut stream = response.into_body().into_data_stream();
-            let mut body = Vec::new();
-            while let Some(chunk) = stream.next().await {
-                let chunk = chunk.map_err(|error| format!("robots read failed: {error}"))?;
-                if body.len() + chunk.len() > MAX_ROBOTS_BODY_BYTES {
-                    return Err("robots.txt body exceeds limit".to_string());
-                }
-                body.extend_from_slice(&chunk);
-            }
-            Ok(Some(body))
-        })
-        .await;
-        match fetch {
-            Err(()) => {
-                tracing::debug!("robots.txt fetch failed ({candidate}): timed out");
-            }
-            Ok(Err(error)) if error.contains("exceeds limit") => return Err(error),
-            Ok(Err(error)) => {
-                tracing::debug!("robots.txt fetch failed ({candidate}): {error}");
-            }
-            Ok(Ok(None)) => {}
-            Ok(Ok(Some(body))) => {
-                raw = Some(body);
-                break;
-            }
-        }
-    }
-    let Some(raw) = raw else {
-        return Ok(());
-    };
-    let text = String::from_utf8_lossy(&raw);
-    let matcher = robots::parse(&text, "grab");
-    tracing::debug!(
-        "robots.txt: {} sitemaps, crawl_delay {:?}",
-        matcher.sitemaps.len(),
-        matcher.crawl_delay,
-    );
-    *c.robots.lock().unwrap() = matcher;
     Ok(())
 }
 
@@ -5738,7 +5641,7 @@ mod tests {
         BROWSER_CIRCUIT_THRESHOLD, BROWSER_INFRA_REQUEUES, BROWSER_REQUEUE_BACKOFF_CAP,
         BROWSER_REQUEUE_EXPONENT_CAP, BrowserAdmission, BrowserCircuit, Cloner, INITIAL_PAGE_ORIGIN_CONCURRENCY,
         Inner, MAX_JSON_BYTES, MAX_PAGE_ORIGIN_QUIET_PERIOD, MAX_PERSISTED_HOOKS, MAX_RESULT_BYTES,
-        MAX_ROBOTS_BODY_BYTES, PAGE_RENDER_RETRIES, PageItem, PageOriginBackoff, RATE_LIMIT_REQUEUES,
+        PAGE_RENDER_RETRIES, PageItem, PageOriginBackoff, RATE_LIMIT_REQUEUES,
         RuntimeBudget, SitemapPolicy, TestRenderPool, WaitGroup, WorkClaim, WorkQueue,
         abort_pending_work, browser_requeue_delay, cancelled_page_render_attempt, classify_page_render,
         close_supervisor, collected_cache_key, cpu_sample, enqueue_asset, enqueue_asset_pending,
@@ -10088,7 +9991,7 @@ Request ID: example
             None,
             false,
         );
-        let candidates = super::robots_candidates(&cloner.inner);
+        let candidates = crate::robots::candidates(&cloner.inner.seed, cloner.inner.cfg.http_only);
         assert_eq!(
             candidates
                 .iter()
@@ -10110,7 +10013,7 @@ Request ID: example
             None,
             false,
         );
-        let candidates = super::robots_candidates(&cloner2.inner);
+        let candidates = crate::robots::candidates(&cloner2.inner.seed, cloner2.inner.cfg.http_only);
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].as_str(), "http://example.com/robots.txt");
     }
@@ -10152,7 +10055,7 @@ Request ID: example
             (
                 200,
                 "text/plain".to_owned(),
-                vec![b'x'; MAX_ROBOTS_BODY_BYTES + 1],
+                vec![b'x'; crate::robots::MAX_BODY_BYTES + 1],
             )
         });
         let mut cfg = test_config(tmp.path());
