@@ -52,7 +52,8 @@ Linux matches macOS for managed Chromium automation: launch, CDP, capture, crawl
   and Linux preparation does not load that directory. Linux keeps failing fast
   with the existing message. Reversal: a Linux overlay exists and passes the
   signal acceptance.
-- Prescribed: CI browser acceptance uses the runner's `/usr/bin/google-chrome`.
+- Prescribed: CI browser acceptance uses the runner's `/usr/bin/chromium`. Google Chrome is
+  banned (owner decision, 2027-01-01).
   The Helium musl archive is an owner-run gate (Needs environment), never a PR
   CI download.
 - Prescribed: no default `--no-sandbox`. Tests set
@@ -105,7 +106,7 @@ Measured 2026-10-31 on the planning host, before the Node and Python SDKs and th
 - L0 Linux test harness. Owns `tools/linux/Dockerfile` and
   `tools/linux-test.sh`. No prereq. Builds a pinned Ubuntu 24.04 image for the
   host architecture with the repo's Rust nightly, Node 26, pnpm 12.15.0, a
-  pinned Playwright Chromium, fonts, and build tools. Runs lanes with the repo mounted and named
+  pinned Chromium, fonts, and build tools. Runs lanes with the repo mounted and named
   cache/target volumes; scratch stays under `.work/tmp`; browser tests set
   `SHADOWDRIVER_CHROMIUM_BINARY` to the image browser. Acceptance:
   `tools/linux-test.sh build` succeeds once; `tools/linux-test.sh rust` exits 0;
@@ -134,7 +135,7 @@ Measured 2026-10-31 on the planning host, before the Node and Python SDKs and th
   (Needs environment).
 - L4 Browser lane on Ubuntu CI. Owns `.github/workflows/ci.yml`,
   `grab/tests/integration.rs`. Prereq: L3. After `make ts-deps`, run with
-  `SHADOWDRIVER_CHROMIUM_BINARY=/usr/bin/google-chrome`:
+  `SHADOWDRIVER_CHROMIUM_BINARY=/usr/bin/chromium`:
   `cargo test --locked --test chromium_tabs --test capture_contract --test
   crawler_tabs --test browser_scripts --test extension_preflight -- --ignored`,
   `cargo test --locked --test zzz_cleanup`,
@@ -340,7 +341,7 @@ browser closes a hidden tab when its CDP session ends, so a killed driver leaves
 nothing behind.
 
 Build it with `cargo build --locked --bin shadowdriver-tab`. Set
-`SHADOWDRIVER_CHROMIUM_BINARY` to a local Chrome executable and run
+`SHADOWDRIVER_CHROMIUM_BINARY` to a local Helium or Chromium executable and run
 `sh tools/xsh tools/test-shadowdriver-tab.xsh` with a writable scratch TMPDIR. The
 fixture covers held requests, ordered response capture, oversized and failed
 operations, leaving the origin, and tab cleanup after a cancelled navigation and

@@ -929,7 +929,7 @@ fn verify_identity_surfaces(
     let brands = request_header(request, "sec-ch-ua")
         .ok_or("request did not contain the Sec-CH-UA header")?;
     ensure(
-        brands.contains("Chromium") || brands.contains("Google Chrome"),
+        brands.contains("Chromium"),
         "Sec-CH-UA did not contain the browser brand reported by Chromium",
     )?;
     Ok(user_agent.to_owned())
