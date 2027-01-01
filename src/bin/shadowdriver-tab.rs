@@ -19,7 +19,8 @@ Drive one hidden tab of a running Chromium with JSON lines on stdin.
 
   CONTROL     trusted CDP endpoint, such as http://127.0.0.1:9222; - reads it from
               the first input line, which keeps a secret endpoint out of ps
-  ORIGIN      the only origin whose requests are observed and scripted
+  ORIGIN      the origin navigated to and scripted
+  [OBSERVE]   additional origins whose requests are observed (e.g. an API host)
   -h, --help  show this help
 
 One line is written when the tab is ready and one per command: {"ok":true,
@@ -63,6 +64,8 @@ struct Response {
 
 #[derive(Default)]
 struct Observed {
+    /// Origins whose requests are observed; the first is the navigated origin.
+    prefixes: Vec<String>,
     paths: Vec<String>,
     names: Vec<String>,
     requests: Vec<(String, Object)>,
@@ -75,19 +78,24 @@ struct Observed {
 }
 
 impl Observed {
-    fn path(&self, prefix: &str, url: &str) -> Option<String> {
-        let path = url.strip_prefix(prefix)?;
-        if !path.starts_with('/') {
-            return None;
+    fn path(&self, url: &str) -> Option<String> {
+        for prefix in &self.prefixes {
+            if let Some(rest) = url.strip_prefix(prefix.as_str()) {
+                if rest.starts_with('/') {
+                    let path = rest.split(['?', '#']).next()?;
+                    if let Some(suffix) = self.paths.iter().find(|suffix| path.ends_with(suffix.as_str())) {
+                        return Some(suffix.clone());
+                    }
+                }
+            }
         }
-        let path = path.split(['?', '#']).next()?;
-        self.paths.iter().find(|suffix| path.ends_with(suffix.as_str())).cloned()
+        None
     }
 
-    fn request(&mut self, prefix: &str, event: &Object) -> Option<()> {
+    fn request(&mut self, event: &Object) -> Option<()> {
         let request = object(event, "request")?;
         let url = string(request, "url")?;
-        let path = self.path(prefix, url)?;
+        let path = self.path(url)?;
         if let (Some(id), Some(body)) = (string(event, "requestId"), string(request, "postData")) {
             if self.sent.len() == RESPONSE_LIMIT {
                 self.sent.pop_front();
@@ -108,10 +116,10 @@ impl Observed {
         Some(())
     }
 
-    fn response(&mut self, prefix: &str, event: &Object) -> Option<()> {
+    fn response(&mut self, event: &Object) -> Option<()> {
         let response = object(event, "response")?;
         let url = string(response, "url")?;
-        let path = self.path(prefix, url)?;
+        let path = self.path(url)?;
         if self.responses.len() == RESPONSE_LIMIT {
             self.responses.pop_front();
         }
@@ -203,11 +211,14 @@ impl Driver<'_> {
 
     async fn navigate(&self, command: &Object, timeout: Duration) -> Result<Value> {
         let url = self.own_url(command)?;
-        *self.observed.lock().unwrap() = Observed {
-            paths: strings(command, "paths")?,
-            names: strings(command, "headers")?,
-            ..Observed::default()
-        };
+        let mut observed = self.observed.lock().unwrap();
+        observed.paths = strings(command, "paths")?;
+        observed.names = strings(command, "headers")?;
+        observed.requests.clear();
+        observed.sent.clear();
+        observed.responses.clear();
+        observed.loaded.clear();
+        drop(observed);
         self.tab.navigate(url, "interactive", timeout).await.map_err(|error| error.to_string())?;
         self.tab.document_ready(timeout).await.map_err(|error| error.to_string())?;
         self.evaluate("() => location.href", "null").await
@@ -335,18 +346,21 @@ fn read_lines(lines: &Sender<String>, _ended: Sender<()>) {
 }
 
 async fn serve(
-    session: &CrawlerSession, origin: String, commands: Receiver<String>, ended: Receiver<()>,
+    session: &CrawlerSession, origin: String, extra_origins: Vec<String>,
+    commands: Receiver<String>, ended: Receiver<()>,
 ) -> Result<()> {
     let tab = session.new_tab(TabOptions { apply_stealth: false, hidden: true, ..TabOptions::default() }).await
         .map_err(|error| format!("new tab failed: {error}"))?;
-    let observed = Arc::new(Mutex::new(Observed::default()));
+    let observed = Arc::new(Mutex::new(Observed {
+        prefixes: std::iter::once(origin.clone()).chain(extra_origins).collect(),
+        ..Observed::default()
+    }));
     let (notify, changed) = async_channel::bounded(1);
-    let prefix = Arc::<str>::from(origin.as_str());
-    let handler = |method: &str, record: fn(&mut Observed, &str, &Object) -> Option<()>| {
-        let (observed, notify, prefix) = (observed.clone(), notify.clone(), prefix.clone());
+    let handler = |method: &str, record: fn(&mut Observed, &Object) -> Option<()>| {
+        let (observed, notify) = (observed.clone(), notify.clone());
         tab.add_handler(method, Box::new(move |event| {
             let Value::Object(event) = event else { return };
-            if record(&mut observed.lock().unwrap(), &prefix, &event).is_some() {
+            if record(&mut observed.lock().unwrap(), &event).is_some() {
                 let _ = notify.try_send(());
             }
         }))
@@ -354,8 +368,8 @@ async fn serve(
     let _handlers = [
         handler("Network.requestWillBeSent", Observed::request),
         handler("Network.responseReceived", Observed::response),
-        handler("Network.loadingFinished", |observed, _, event| observed.loaded(event, true)),
-        handler("Network.loadingFailed", |observed, _, event| observed.loaded(event, false)),
+        handler("Network.loadingFinished", |observed, event| observed.loaded(event, true)),
+        handler("Network.loadingFailed", |observed, event| observed.loaded(event, false)),
     ];
     write_line(Ok(Value::Null))?;
     let driver = Driver { session, tab, origin, observed, changed, shown: Mutex::new(None) };
@@ -374,7 +388,7 @@ async fn serve(
     result
 }
 
-fn run(control: String, origin: String) -> Result<()> {
+fn run(control: String, origin: String, extra_origins: Vec<String>) -> Result<()> {
     let (lines, commands) = async_channel::bounded(1);
     let (open, ended) = async_channel::bounded(1);
     // Blocked on stdin until the caller closes it or this process exits.
@@ -387,7 +401,7 @@ fn run(control: String, origin: String) -> Result<()> {
     let session = block_on(rt::timeout(Duration::from_secs(15), CrawlerSession::connect_external(control, false)))
         .map_err(|_| "attach timed out")?
         .map_err(|error| format!("attach failed: {error}"))?;
-    let result = block_on(serve(&session, origin, commands, ended));
+    let result = block_on(serve(&session, origin, extra_origins, commands, ended));
     session.close_blocking(false);
     result
 }
@@ -398,11 +412,13 @@ fn main() -> ExitCode {
         print!("{HELP}");
         return ExitCode::SUCCESS;
     }
-    let Ok([control, origin]) = <[String; 2]>::try_from(args) else {
+    if args.len() < 2 {
         eprintln!("shadowdriver-tab: expected CONTROL and ORIGIN; see shadowdriver-tab -h");
         return ExitCode::from(2);
-    };
-    match run(control, origin) {
+    }
+    let (control, mut origins) = args.split_first().unwrap();
+    let (origin, extra) = origins.split_first().unwrap();
+    match run(control.clone(), origin.clone(), extra.to_vec()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("shadowdriver-tab: {error}");
@@ -417,11 +433,16 @@ mod tests {
 
     #[test]
     fn only_the_whole_origin_matches() {
-        let observed = Observed { paths: vec!["/probe".into()], ..Observed::default() };
-        let path = |url| observed.path("https://x.com", url);
-        assert_eq!(path("https://x.com/api/probe?q=1").as_deref(), Some("/probe"));
-        assert_eq!(path("https://x.com.example/probe"), None);
-        assert_eq!(path("https://x.com@example.com/probe"), None);
-        assert_eq!(path("https://x.com/other?next=/probe"), None);
+        let observed = Observed {
+            prefixes: vec!["https://x.com".into(), "https://api.x.com".into()],
+            paths: vec!["/probe".into()],
+            ..Observed::default()
+        };
+        assert_eq!(observed.path("https://x.com/api/probe?q=1").as_deref(), Some("/probe"));
+        assert_eq!(observed.path("https://api.x.com/graphql/abc/probe").as_deref(), Some("/probe"));
+        assert_eq!(observed.path("https://x.com.example/probe"), None);
+        assert_eq!(observed.path("https://x.com@example.com/probe"), None);
+        assert_eq!(observed.path("https://x.com/other?next=/probe"), None);
+        assert_eq!(observed.path("https://evil.example/api/probe"), None);
     }
 }
