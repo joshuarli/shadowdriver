@@ -832,7 +832,7 @@ impl ChromiumStartupOptions {
 /// Resolve the Chromium executable without making callers know about the host
 /// operating system. An explicit environment override wins, followed by
 /// conventional application locations and finally a small PATH search.
-/// Google Chrome is never chosen.
+/// The search never returns Google Chrome.
 pub fn default_chromium_binary() -> PathBuf {
     if let Some(path) =
         std::env::var_os("SHADOWDRIVER_CHROMIUM_BINARY").filter(|path| !path.is_empty())
