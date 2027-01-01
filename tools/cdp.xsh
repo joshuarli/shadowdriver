@@ -136,12 +136,22 @@ pure builder(types: Map[Any], domain: Str, name: Str, doc: Str, fields: List[Any
   f"\n## {doc}\nexport pure {name}({(required + optional).join(", ")}) -> {result} {{ {wrap.replace("FIELDS", with: f"{{{values.join(", ")}}}")} }}\n"
 }
 
+# The wire type of a field's innermost items, or null for a record.
+pure scalar(types: Map[Any], domain: Str, schema: Any) -> Result[Str?, Error] {
+  if let name = reference(domain, schema) {
+    let target = types.get(name)?
+    return if members(target, "properties") == [] { scalar(types, name.split(".")[0], target)? } else { null }
+  }
+  let items = json.get(schema, ["items"], null)
+  if items == null { text(schema, "type") } else { scalar(types, domain, items)? }
+}
+
 # The literal that tells widened where the number fields are, or null without any.
 pure floats(types: Map[Any], domain: Str, fields: List[Any], owners: List[Str]) -> Result[Str?, Error] {
   var parts: List[Str] = []
   for field in fields {
     let label = text(field, "name") ?? ""
-    if "Float" in shape(types, domain, field, null)? { parts += [f"{label}: true"] }
+    if scalar(types, domain, field)? == "number" { parts += [f"{label}: true"] }
     for name in records(types, domain, field)? {
       continue if name in owners
       let inner = floats(types, name.split(".")[0], members(types.get(name)?, "properties"), owners + [name])?
@@ -217,7 +227,7 @@ cli main(action: Str) {
   let snapshots = [json.read(protocol / name)?.require(Snapshot)? for name in ["browser_protocol.json", "js_protocol.json"]]
   let source = render(calls, snapshots)?
   match action {
-    "build" => output.write(source)
+    "build" => output.write_atomic(source)
     "check" => {
       if !output.exists()? or output.read_text()? != source {
         eprint "xsh/cdp.xsh is stale; run: sh tools/xsh tools/cdp.xsh -- build"
@@ -225,7 +235,7 @@ cli main(action: Str) {
       }
     }
     else => {
-      eprint "usage: cdp.xsh check|build"
+      eprint f"cdp.xsh: unknown action {action}; usage: cdp.xsh check|build"
       exit 2
     }
   }

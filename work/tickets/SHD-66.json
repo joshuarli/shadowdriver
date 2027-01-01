@@ -1,0 +1,22 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/shadowdriver",
+    "id": "SHD-66"
+  },
+  "title": "ignored browser tests fail on Helium",
+  "priority": "P2",
+  "state": "open",
+  "problem": "With `SHADOWDRIVER_CHROMIUM_BINARY` set to Helium, the same tests fail on `master` whichever compiler emits the browser programs. In four runs each: `browser_termination_is_recovered_by_pool_relaunch` always fails with `PoolClosed`, and `finalization_reveals_content_without_opening_modal_ui` always fails, because it expects the reveal hook that now lives in `grab/src/mirror_policy`. `preload_awaits_batched_fetches` fails 7 of 8 times with `Inspected target navigated or closed`. `stealth_hides_webdriver_flag`, `unfinished_interval_reaches_a_diagnostic_deadline` and `concurrent_chromium_renders_use_independent_tabs` fail some of the time, mostly with `net::ERR_ABORTED` or `net::ERR_SOCKET_NOT_CONNECTED` from the local test server. Disabling Chromium's HTTPS-first features does not help. No other Chromium was tried.",
+  "recommendation": "Move or remove the reveal assertions. Decide whether a pool may relaunch after `force_terminate`. Find what reloads or aborts the first navigation in Helium, for example its onboarding or a browser extension.",
+  "done_when": [
+    "`browser_scripts`, `capture_contract` and `chromium_tabs` pass three times in a row on Helium."
+  ],
+  "scope": [
+    "tests/browser_scripts.rs",
+    "tests/capture_contract.rs",
+    "tests/chromium_tabs.rs",
+    "src/chromium.rs"
+  ]
+}
