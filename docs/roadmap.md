@@ -6,7 +6,7 @@ This is the single plan for this repository: all current and future work, and th
 
 - State: active; Linux campaign, L0 next; no accepted Linux slice recorded.
 - Last accepted repository revision: `cda86feb9efd80e28a298b76742ba28cf7e0d48d`; integration green at that revision is not recorded.
-- Linux baseline: unit, clippy, and codegen passed in Ubuntu; browser and Python app baselines remain open.
+- Linux baseline: unit, clippy, and codegen passed in Ubuntu; the browser baseline remains open.
 - CloudFront investigation pending; interactive authentication verification was not executed in its implementation commit.
 - Parked branches: none recorded.
 
@@ -16,14 +16,13 @@ This is the single plan for this repository: all current and future work, and th
 - L1 · Linux · `src/process.rs`, `src/rt.rs` · no prerequisite · `tools/linux-test.sh exec 'cargo test --locked -p shadowdriver --lib process::'`.
 - L2 · Linux · `src/chromium.rs`, `tests/fixtures/chromium_launch_args.json` · no prerequisite · `tools/linux-test.sh exec 'cargo test --locked --workspace chromium::tests'`.
 - CF1 · CloudFront · `grab/src/page/`, `grab/src/cloner.rs`, capture evidence · no prerequisite · compare recorded headers and request IDs for denied and successful routes against interactive Chrome as described below.
-- PY4 · Python retirement · `py/` · bctl and Manganese plans must allow it · see the campaign below.
 - AUTH1 · Interactive authentication · `grab/` · no prerequisite · `cargo test --locked -p grab` and `make grab-browser-test`, then the manual checks below.
 
 ## Campaign: Linux as a first-class platform
 
 ### Goal and state
 
-Linux matches macOS for managed Chromium automation: launch, CDP, capture, crawler, process cleanup, telemetry, the Rust and Python SDKs and CI. Linux-specific paths must be executed by tests. L0 is next.
+Linux matches macOS for managed Chromium automation: launch, CDP, capture, crawler, process cleanup, telemetry, the Rust SDK and CI. Linux-specific paths must be executed by tests. L0 is next.
 
 ### Execution rules
 
@@ -45,7 +44,7 @@ Linux matches macOS for managed Chromium automation: launch, CDP, capture, crawl
   (`874df56`). Linux CI is the gate, and macOS remains a local/owner
   verification host.
 - Prescribed: Linux parity covers the headless automation surface: launch,
-  discovery, CDP, capture, crawler, cleanup, telemetry, Rust and Python SDKs,
+  discovery, CDP, capture, crawler, cleanup, telemetry, the Rust SDK
   and Grab. Reversal requires an owner order.
 - Prescribed: `BrowserNative` identity works on Linux; `NativeCompatibility`
   stays a documented macOS capability. The chromium-build overlay is
@@ -61,8 +60,7 @@ Linux matches macOS for managed Chromium automation: launch, CDP, capture, crawl
 - Prescribed: no new runtime dependency. Linux telemetry reads `/proc` and uses
   `rustix::param::clock_ticks_per_second()`.
 - Prescribed: release packaging is out of scope. There is no release workflow
-  for macOS either; `py/tools/verify_wheel.py:124` and the macOS-only wheel
-  classifier stay until a packaging campaign owns both platforms.
+  for macOS either.
 - Delegated: CI job layout. Extend `quality` when the extra steps keep the job
   under 12 minutes; otherwise add a job. Reuse the existing setup when the
   difference is under one minute.
@@ -76,11 +74,11 @@ Linux matches macOS for managed Chromium automation: launch, CDP, capture, crawl
 
 ### Baseline
 
-Measured 2026-10-31 on the planning host, before `e96f7ed` retired the Node SDK and the IG applications; their lanes are omitted below.
+Measured 2026-10-31 on the planning host, before the Node and Python SDKs and the IG applications were removed; their lanes are omitted below.
 
 - CI: `make ci` = `browser-generated-check`, `rust-check`, `rust-test`. The
-  current workflow has no browser step; the macOS release gate removed in
-  `0aeff03` ran Python browser tests. The platform switch is `874df56`.
+  current workflow has no browser step; the macOS release gate was
+  removed in `0aeff03`. The platform switch is `874df56`.
 - Linux 24.04 arm64 container (Docker on an 18-vCPU Apple Silicon host, pinned
   nightly, Python 3.15.0): `cargo clippy --locked --all-targets --all-features
   --deny warnings` green; `cargo test --locked --workspace` green; codegen
@@ -93,9 +91,6 @@ Measured 2026-10-31 on the planning host, before `e96f7ed` retired the Node SDK 
   `cdp::connection::tests::a_blocked_writer_ends_the_connection_instead_of_hanging`
   under 18 test threads before that fix; not reproduced in 20 later runs. L6
   owns the stress proof.
-- Python SDK in a browserless container: 112 passed, 11 skipped, 14 failed only
-  because default discovery found no Chromium at `/usr/bin/chromium`; the Grab
-  pytest lane was not reached.
 - Platform branches: 24 `target_os = "macos"` sites and 7 `target_os = "linux"`
   sites in Rust.
 - 41 ignored browser/stress tests. `grab/tests/integration.rs`
@@ -109,8 +104,8 @@ Measured 2026-10-31 on the planning host, before `e96f7ed` retired the Node SDK 
 
 - L0 Linux test harness. Owns `tools/linux/Dockerfile` and
   `tools/linux-test.sh`. No prereq. Builds a pinned Ubuntu 24.04 image for the
-  host architecture with the repo's Rust nightly, Node 26, pnpm 12.15.0, uv
-  0.13.2, a pinned Playwright Chromium, fonts, and build tools. Runs lanes with the repo mounted and named
+  host architecture with the repo's Rust nightly, Node 26, pnpm 12.15.0, a
+  pinned Playwright Chromium, fonts, and build tools. Runs lanes with the repo mounted and named
   cache/target volumes; scratch stays under `.work/tmp`; browser tests set
   `SHADOWDRIVER_CHROMIUM_BINARY` to the image browser. Acceptance:
   `tools/linux-test.sh build` succeeds once; `tools/linux-test.sh rust` exits 0;
@@ -138,25 +133,23 @@ Measured 2026-10-31 on the planning host, before `e96f7ed` retired the Node SDK 
   `tools/linux-test.sh all` exits 0 locally; the owner-run CI push is green
   (Needs environment).
 - L4 Browser lane on Ubuntu CI. Owns `.github/workflows/ci.yml`,
-  `grab/tests/integration.rs`. Prereq: L3. After `make py-deps
-  ts-deps`, run with
+  `grab/tests/integration.rs`. Prereq: L3. After `make ts-deps`, run with
   `SHADOWDRIVER_CHROMIUM_BINARY=/usr/bin/google-chrome`:
   `cargo test --locked --test chromium_tabs --test capture_contract --test
   crawler_tabs --test browser_scripts --test extension_preflight -- --ignored`,
   `cargo test --locked --test zzz_cleanup`,
-  `cd py && uv run --locked pytest -q tests`, and
-  `make grab-browser-test`. Skip staged acceptance,
+  and `make grab-browser-test`. Skip staged acceptance,
   persistence, stress, and internet tests. Make the mock-keychain assertion
   platform-specific: macOS asserts the flag, Linux asserts its absence and
   `--disable-dev-shm-usage`. Acceptance: `tools/linux-test.sh browser` exits 0;
   the owner-run CI job is green (Needs environment).
 - L5 Platform docs. Owns `README.md`, `docs/testing.md`, `docs/debugging.md`,
-  `docs/rendering.md`, `docs/development.md`, `py/README.md`, `AGENTS.md`.
+  `docs/rendering.md`, `docs/development.md`, `AGENTS.md`.
   Prereq: L1-L4. Add the Linux prerequisite commands (Chrome/Chromium/Helium,
   fonts, Xvfb for headed local runs), the Linux browser lane, `/proc` and `gdb`
   debugging, and a capability matrix that marks `NativeCompatibility` as
   macOS-only and release packaging as out of scope for both platforms. Acceptance:
-  `mdtool check --untracked README.md AGENTS.md docs py/README.md` reports no
+  `mdtool check --untracked README.md AGENTS.md docs` reports no
   broken links or anchors; every Linux command in the new sections runs in
   `tools/linux-test.sh shell`.
 - L6 Transport flake hardening. Owns `src/cdp/connection.rs` tests and, only if
@@ -182,10 +175,10 @@ Milestones: after L2 run `tools/linux-test.sh rust` and `node`; after L4 run
 - D2 Launch parity: Linux argv is fully pinned by the shared fixture, contains
   no macOS-only flag, and Helium is discovered from its install paths. Failure:
   a Linux case is missing or differs from the generated argv.
-- D3 Full Linux suites: `make test` (Rust, Python SDK and Grab, browser-program
+- D3 Full Linux suites: `make test` (Rust with Grab, browser-program
   check) passes on Ubuntu CI. Failure: any lane skips for a Linux-only reason.
-- D4 Linux browser parity: the named Rust browser tests,
-  Python SDK browser tests, and Grab browser marker pass against Chrome in CI
+- D4 Linux browser parity: the named Rust browser tests
+  and Grab browser marker pass against Chrome in CI
   and Playwright Chromium locally. Failure: a shared assertion encodes a
   macOS-only launch flag.
 - D5 Docs: the capability matrix matches runtime behavior, links resolve, and
@@ -213,7 +206,7 @@ Owner-run; never blocks local completion. Record outputs in Status.
 
 ### Execution boundary and non-goals
 
-- Authorized: local Docker pulls, apt/npm/cargo/uv downloads for the test
+- Authorized: local Docker pulls, apt/npm/cargo downloads for the test
   image, source and test edits, documentation edits, commits.
 - Forbidden: pushing; release or publish changes; a Linux
   `--native-automation-compatibility` flag; a general Chromium downloader in
@@ -225,7 +218,7 @@ Owner-run; never blocks local completion. Record outputs in Status.
   paths; if the delegated password-store condition fires, Linux launch argv and
   the policy hash change.
 - Non-goals with reason: Helium prebuilt on Linux arm64 (chromium-build is
-  amd64-only; system Chromium on arm64 stays supported); Linux wheels and
+  amd64-only; system Chromium on arm64 stays supported); Linux
   publishing (no release pipeline for either platform); Windows; a Linux
   native-compatibility overlay (chromium-build owns patches); performance
   tuning (no Linux baseline exists until D1 lands).
@@ -241,7 +234,7 @@ Owner-run; never blocks local completion. Record outputs in Status.
   `grab/tests/integration.rs`.
 - CI: `.github/workflows/ci.yml`, `.github/workflows/lint.yml`, `Makefile`.
 - Docs: `docs/testing.md:70`, `docs/debugging.md:11`,
-  `docs/rendering.md:56`, `py/README.md:13`.
+  `docs/rendering.md:56`.
 - Helium packaging:
   [chromium-build Linux guide](https://github.com/laputa-systems/chromium-build/blob/master/docs/linux.md)
   (musl amd64, installer at `$HOME/.local/bin/helium`) and
@@ -278,46 +271,6 @@ AUTH1 verifies the implemented interactive login and authenticated asset fallbac
 
 Do not introduce a login framework without failed examples. No automatic mid-crawl re-prompt, generic sessionStorage replication, browser-native asset fallback or credential propagation to unrelated CDNs is currently provided.
 
-## Campaign: Retire Python
-
-### Goal and state
-
-Approved 2026-12-26. No Python remains in this repository: the `tools/` scripts, the
-`grab` application and the `py/` SDK. The browser core stays Rust, and the embedded
-browser programs stay TypeScript. PY1 to PY3 are done. PY4 waits
-for its two consumers.
-
-### Slices
-
-- PY1 · `tools/`: done. Setup, its test, the fingerprint comparison and the
-  `shadowdriver-tab` test are XSH, and the CI sandbox helper is POSIX sh. Not run:
-  the sandbox helper on Linux.
-- PY2 · Parity corpus for `grab`: done. The Python help text and its command-line
-  cases are recorded in `grab/tests/support/cli_expected.rs`, a state database it
-  wrote is in `grab/tests/fixtures/python-state/`, and the six golden sites carried
-  over unchanged.
-- PY3 · Rust `grab`: done. It has a test for each behavior the Python tests covered.
-  Both versions ran the same crawl, resume, retry and update sequence against one
-  local site with redirects, 404, 429 and 503 responses, CSS, a PDF and a sitemap.
-  The final mirrors were identical, and so was a mirror started by the Python version
-  and finished by the Rust one. Not compared: the bctl backend, and live sites.
-- PY4 · Move the two outside users of the SDK, the qualification tests in bctl and
-  the workload client in Manganese, then delete `py/` and its CI. Each move needs
-  that repository's own plan to allow it.
-
-### Decisions
-
-- `grab` returns to Rust. A complete Rust `grab` with its tests is at `a9deed9^` in
-  the archived `joshuarli/grab` repository, 34,700 lines that match the Python
-  modules one to one. It calls the browser pool directly, so `py/` loses its
-  consumer here. The cost is a compile after each edit, which was the reason for the
-  move to Python in September. XSH would avoid that cost but needs a second, much
-  larger driver protocol for the pool, render policies, cookies and telemetry, and
-  Rust helpers for host names, images and HTML.
-- Mirrors that the Python version started must resume.
-- Do not start new Python. The Linux campaign's Python SDK and Grab items (part of
-  its D3) are not worth finishing first; its Rust and Chromium items still are.
-
 ## Later campaign: Music catalog transport support (owner-triggered)
 
 **State: deferred / conditional (2026-12-18).** Separate personal media
@@ -334,7 +287,7 @@ transport deficiency. Prefer published dumps, supported APIs and normal
 exports; do not use this campaign to bypass access controls, service quotas
 or source restrictions.
 
-- S0: Inspect the reproducible consumer failure and existing Rust/Python SDK,
+- S0: Inspect the reproducible consumer failure and existing Rust SDK,
   bctl/native backends and capture interfaces. First qualify the existing
   transport with local synthetic fixtures; if adequate, close without changes.
 - S1 (conditional): Fix only reusable transport gaps evidenced by S0, such as

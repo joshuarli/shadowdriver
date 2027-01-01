@@ -154,7 +154,7 @@ proc setup_case(ctx: TestContext) -> Result[Case, Error] {
     assets: assets,
     home: home,
     cache: root / "cache",
-    bin: root / "venv bin",
+    bin: root / "tool bin",
     env: environment,
     base: base,
     server: server,

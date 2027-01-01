@@ -1,5 +1,5 @@
-.PHONY: setup lint test test-node build install ts-browser-build ts-deps py-deps \
-	browser-generated-check rust-check rust-test release py-test ci ts-check grab-browser-test clean-browser
+.PHONY: setup lint test test-node build install ts-browser-build ts-deps \
+	browser-generated-check rust-check rust-test release ci ts-check grab-browser-test clean-browser
 
 .NOTPARALLEL: ci
 
@@ -37,15 +37,9 @@ browser-generated-check: ts-browser-build
 rust-check:
 	CARGO_BUILD_WARNINGS=deny cargo check --locked --all-targets --all-features
 
-py-deps:
-	cd py && uv sync --locked
-
-rust-test: py-deps
-	PATH="$(CURDIR)/py/.venv/bin:$$PATH" cargo test --locked --workspace
+rust-test:
+	cargo test --locked --workspace
 	cargo run --locked -p shadowdriver-cdp-codegen -- check
-
-py-test: py-deps
-	cd py && uv run --locked maturin develop && uv run --locked pytest tests
 
 ts-check: ts-deps
 	$(PNPM) --dir ts run browser:check
@@ -57,12 +51,12 @@ grab-browser-test:
 		CARGO_HOME="$${CARGO_HOME:-$$HOME/.cargo}" RUSTUP_HOME="$${RUSTUP_HOME:-$$HOME/.rustup}" HOME="$$scratch" \
 		cargo test --locked -p grab --no-fail-fast -- --ignored --test-threads=1 --skip stress --skip adblock
 
-ci: browser-generated-check rust-check rust-test py-test
+ci: browser-generated-check rust-check rust-test
 
 # `test` installs dependencies serially, then fans out to
-# tools/test-parallel.sh: rust, py, and node lanes run side by side. The node
+# tools/test-parallel.sh: rust and node lanes run side by side. The node
 # lane only checks the browser programs Rust embeds.
-test: py-deps ts-deps
+test: ts-deps
 	sh tools/test-parallel-test.sh
 	sh tools/test-parallel.sh
 
@@ -71,8 +65,8 @@ test-node: ts-check
 build:
 	cargo build
 
-release: py-deps
-	PATH="$(CURDIR)/py/.venv/bin:$$PATH" cargo build --locked --workspace --profile dist \
+release:
+	cargo build --locked --workspace --profile dist \
 		-Z build-std=std -Z build-std-features= --target "$(TARGET)"
 
 .PHONY: clean

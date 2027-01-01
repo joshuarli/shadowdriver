@@ -11,11 +11,8 @@ Use the Rust toolchain pinned in [rust-toolchain.toml](../rust-toolchain.toml).
 | Debug Rust build | `cargo build` |
 | Optimized Rust build | `make release` (rebuilds Rust std from source and writes to `target/<triple>/dist/`) |
 | Install browser-program dependencies | `make ts-deps` |
-| Install Python SDK dependencies | `make py-deps` |
 | Build browser scripts | `make ts-browser-build` |
 | Check browser scripts | `make ts-check` |
-| Build the Python extension | `cd py && uv run maturin develop` |
-| Check the Python crate | `cargo check -p shadowdriver-py` |
 | Regenerate CDP bindings offline | `cargo run -p shadowdriver-cdp-codegen -- generate` |
 | Check generated CDP bindings | `cargo run -p shadowdriver-cdp-codegen -- check` |
 | Refresh the pinned CDP snapshot | `cargo run -p shadowdriver-cdp-codegen -- update <immutable-commit>` |
@@ -30,9 +27,6 @@ To refresh embedded browser programs, rebuild `ts/browser/generated/` with
 `make install` builds the `grab` application and places it in `~/.local/bin`.
 
 TypeScript 7 provides the browser-program typecheck.
-
-The Python SDK requires Python 3.15 or newer. Its Rust extension is a workspace
-member; Python package commands and the public API guide are in `py/README.md`.
 
 ## Boundaries
 
@@ -60,20 +54,19 @@ source locations are in the [architecture guide](architecture.md).
 Rust driver and `grab`. It does not create an application runtime. Setup runs
 through the pinned XSH runtime in `tools/xsh-runtime.lock`, launched by
 `tools/xsh`, which verifies and caches the runtime before running. Setup requires
-`uv`, network access, and on macOS the Command Line Tools (`xcode-select --install`).
+network access, and on macOS the Command Line Tools (`xcode-select --install`).
 On Linux, a working C compiler and system development tools are required.
 The current bctl release pin supports macOS arm64 only and includes headed
-Helium on Nanos with the matching image kernel. The Python SDK is built from `py`.
-
+Helium on Nanos with the matching image kernel.
 Setup uses an existing installed pinned Rust toolchain when available. Otherwise
 it verifies and installs rustup and the pinned toolchain under `.work/setup/rust`;
 no shell profile or global toolchain is changed. Builds use at most two Cargo
 jobs. The verified bctl release cache and current link are under
-`.work/setup/bctl`; `.venv/bin/bctl` selects that release. Profile and daemon
+`.work/setup/bctl`; `.work/setup/bin/bctl` selects that release. Profile and daemon
 data live in `~/Library/Application Support/shadowdriver/bctl` on macOS or
 `${XDG_DATA_HOME:-~/.local/share}/shadowdriver/bctl` on Linux. An explicitly
 set `BCTL_HOME` overrides that location for both setup and the shim. Keep this
-data when removing `.work` or `.venv`.
+data when removing `.work`.
 
 Setup stages image downloads and runs doctor in a temporary home before
 selecting the release. Existing images are linked into that staging directory;

@@ -13,8 +13,7 @@ both settings and records this narrower acceptance scope.
 Bctl is the default browser backend, so a test that sets nothing starts a bctl
 session. Tests of native-only features (host profile directories, extensions,
 `file:` URLs, launch flags, `http_only`, native compatibility) select the
-native backend explicitly (`backend="native"`, `backend: "native"`,
-`BrowserBackend::Native`, or `SHADOWDRIVER_CHROMIUM_BINARY`). Tests that
+native backend explicitly (`BrowserBackend::Native` or `SHADOWDRIVER_CHROMIUM_BINARY`). Tests that
 exercise the bctl failure paths pass `backend` bctl and assert the error names
 the option and `SHADOWDRIVER_CHROMIUM_BINARY`; they fail before `bctl` runs.
 
@@ -32,28 +31,20 @@ executable; with it unset, tests that need a staged Chromium are skipped.
 ## Standard commands
 
 The standard CI workflow runs `make browser-generated-check`, `make rust-check` and
-`make test` on Ubuntu with the pinned Rust toolchain, Node and pnpm, and uv-managed
-Python. `browser-generated-check` checks generated browser programs and `rust-check`
-runs `cargo check` with warnings denied. `test` runs Rust workspace tests and the CDP generator check, builds the
-Python extension and runs the Python SDK pytest suite, and typechecks the
-embedded browser programs. The Python
-SDK requires Python 3.15 or newer. CI does not configure a Chromium binary:
-SDK tests gated by `SHADOWDRIVER_CHROMIUM_BINARY` are skipped, and Grab's
+`make test` on Ubuntu with the pinned Rust toolchain, Node and pnpm. `browser-generated-check` checks generated browser programs and `rust-check`
+runs `cargo check` with warnings denied. `test` runs Rust workspace tests and the CDP generator check, and typechecks the
+embedded browser programs. CI does not configure a Chromium binary, and Grab's
 browser, network and stress tests are ignored by default. These runs do not establish
 live-browser coverage.
 
-For SDK tests gated by `SHADOWDRIVER_CHROMIUM_BINARY`, set it to the intended
-executable before `make py-test`. The SDK pool round-trip tests use a separate
-gate: set `SHADOWDRIVER_POOL_BROWSER=1` and select an intended Chromium executable. `make grab-browser-test`
-runs Grab's browser tests; see [Grab's tests](../grab/docs/development.md#tests).
+`make grab-browser-test` runs Grab's browser tests; see [Grab's tests](../grab/docs/development.md#tests).
 
 - `cargo test --locked --workspace` runs Rust unit and integration tests for
   every workspace member that do not require a live Chromium instance.
-- `cd py && uv sync --locked && uv run --locked maturin develop && uv run --locked pytest tests` runs the Python SDK suite.
 - `make ts-check` checks the embedded browser programs.
 - `make grab-browser-test` runs Grab's tests that need Chromium.
-- `make test` runs the Rust, Python SDK, and browser-program checks
-  in three parallel lanes (rust, py, node), each logging to
+- `make test` runs the Rust and browser-program checks
+  in two parallel lanes (rust, node), each logging to
   `.work/tmp/test.*/test-<lane>.log`. The rust lane includes Grab.
 - `cargo test --test <name> -- --ignored --nocapture` runs a selected ignored
   browser or stress test when its prerequisites are available.
@@ -62,10 +53,6 @@ Most Chromium integration and stress tests are marked `#[ignore]` because they
 need a local Chromium binary, extra time, or public internet access. The
 uBlock smoke test and download checks are especially environment-dependent.
 Use the narrowest target while investigating a failure.
-
-Python package tests that launch native Chromium also require `SHADOWDRIVER_CHROMIUM_BINARY`
-to point to the intended executable. The SDK's package and wheel-metadata checks
-do not launch a browser.
 
 ## CDP protocol and transport coverage
 
