@@ -1,0 +1,21 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/shadowdriver",
+    "id": "SHD-64"
+  },
+  "title": "Renders of pages with cross-site iframes may always wait the full network-idle limit",
+  "priority": "P3",
+  "state": "open",
+  "problem": "On www.foundmyfitness.com every successful render spent about 6 s in `resource_preload` and 6 s in `final_readiness`, close to the 5 s limits of `wait_for_network_idle` and the browser-side activity wait. `tests/shared_iframe_process.rs`, whose pages hold one line of text and one cross-site iframe, takes about 12 s for each batch. Suspected and not yet confirmed: `render.active` is keyed by session and request, and Chromium can report the iframe's document request on the page session but its end on the iframe's session, so the entry stays until it expires.",
+  "recommendation": "Record which requests are still active when `wait_for_network_idle` reaches its limit on that test's page. If the suspicion holds, clear document requests by request ID when the frame moves to its own session.",
+  "done_when": [
+    "The cause is confirmed or ruled out with a recorded trace.",
+    "A render of a static page with one cross-site iframe does not reach the network-idle limit."
+  ],
+  "scope": [
+    "src/chromium.rs",
+    "tests/shared_iframe_process.rs"
+  ]
+}

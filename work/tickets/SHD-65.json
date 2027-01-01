@@ -1,0 +1,21 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/shadowdriver",
+    "id": "SHD-65"
+  },
+  "title": "grab does not recover when its bctl browser VM stops",
+  "priority": "P2",
+  "state": "open",
+  "problem": "With 8 tabs on www.foundmyfitness.com the bctl session (2 CPUs, 4 GiB) failed with `machine ... stopped unexpectedly` after about two minutes. grab then opened the site browser circuit and retried against the same dead endpoint (`chromium browser crashed: attached browser at http://...localhost`) until it was stopped by hand. The same site with 4 tabs ran without a failure. Memory use in the VM was not recorded.",
+  "recommendation": "Start a new bctl session when the owned one reports `failed`, as grab does for a native browser. Decide whether the default tab count should follow the VM's memory.",
+  "done_when": [
+    "A test stops the owned bctl session during a crawl and the crawl finishes on a new one."
+  ],
+  "scope": [
+    "src/backend.rs",
+    "src/chromium.rs",
+    "grab/src/coordinator.rs"
+  ]
+}
