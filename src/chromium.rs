@@ -2477,7 +2477,7 @@ impl Pool {
                     {
                         main_document_finished.store(true, Ordering::Release);
                     }
-                    lock_named(&active, "render.active").remove(&key);
+                    end_request(&active, &key);
                     network_counters.completed.fetch_add(1, Ordering::Relaxed);
                     body_capture.completed.fetch_add(1, Ordering::Relaxed);
                     if let Some(meta) = lock_named(&responses, "render.responses").get_mut(&key) {
@@ -2675,7 +2675,7 @@ impl Pool {
                     let request_id = event.request_id.as_str();
                     if !request_id.is_empty() {
                         let key = ResponseKey::new(session_id, request_id);
-                        let active_request = lock_named(&active, "render.active").remove(&key);
+                        let active_request = end_request(&active, &key);
                         network_counters.failed.fetch_add(1, Ordering::Relaxed);
                         let error_text = event.error_text.as_str();
                         if let Some(request) = active_request {
@@ -3640,6 +3640,19 @@ fn blocked_http_request(url: &str, prefixes: &[String]) -> bool {
 
 fn ignored_readiness_request(url: &str, prefixes: &[String]) -> bool {
     matches_http_or_path_prefix(url, prefixes)
+}
+
+/// Ends a request in every session. Chromium announces the document of a
+/// cross-origin frame and the script of a worker in the parent's session, and
+/// ends them with the same id in the session of the new target.
+fn end_request(
+    active: &Mutex<FxHashMap<ResponseKey, ActiveRequest>>,
+    key: &ResponseKey,
+) -> Option<ActiveRequest> {
+    let mut active = lock_named(active, "render.active");
+    let ended = active.remove(key);
+    active.retain(|other, _| other.request_id != key.request_id);
+    ended
 }
 
 async fn wait_for_network_idle(
@@ -6197,6 +6210,37 @@ impl Drop for ActiveRenderGuard<'_> {
 mod tests {
     use super::*;
     use crate::cdp::testkit::{FakePeer, Handshake};
+
+    #[test]
+    fn a_request_ends_in_every_session_that_announced_it() {
+        let request = |resource_type: &str| ActiveRequest {
+            url: "https://frame.example/".to_owned(),
+            resource_type: resource_type.to_owned(),
+            started: Instant::now(),
+            frame_id: None,
+            document_url: None,
+            initiator: None,
+        };
+        let active = Mutex::new(FxHashMap::default());
+        {
+            let mut active = active.lock().unwrap();
+            active.insert(ResponseKey::new("parent", "frame-loader"), request("Document"));
+            active.insert(ResponseKey::new("parent", "image"), request("Image"));
+        }
+
+        assert!(end_request(&active, &ResponseKey::new("frame", "frame-loader")).is_none());
+        let left: Vec<String> = active
+            .lock()
+            .unwrap()
+            .keys()
+            .map(|key| key.request_id.clone())
+            .collect();
+        assert_eq!(left, ["image"]);
+
+        let ended = end_request(&active, &ResponseKey::new("parent", "image")).unwrap();
+        assert_eq!(ended.resource_type, "Image");
+        assert!(active.lock().unwrap().is_empty());
+    }
 
     fn child_setup_commands(identity_mode: crate::BrowserIdentityMode) -> Vec<deser_value::Value> {
         let peer = FakePeer::start(Handshake::Valid);

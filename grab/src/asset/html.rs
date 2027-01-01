@@ -184,8 +184,7 @@ fn lol_html_pass(
                 && !opts_a.accept_exts.is_empty()
                 && !opts_a.accept_exts.contains(&ext)
             {
-                el.before("<!--", ContentType::Html);
-                el.after("-->", ContentType::Html);
+                el.set_attribute("href", u.as_str()).ok();
                 return Ok(());
             }
             el.set_attribute("href", &sink2(u, kind)).ok();
@@ -2468,7 +2467,7 @@ mod tests {
     }
 
     #[test]
-    fn test_accept_exts_comments_out_banned_when_populated() {
+    fn links_to_skipped_extensions_keep_their_text_and_address() {
         let opts = HtmlOptions {
             accept_exts: Arc::new(crate::config::default_accept_exts()),
             ..Default::default()
@@ -2478,9 +2477,9 @@ mod tests {
         let sort_query = true;
         let strip_www = true;
 
-        // .swf is NOT in default_accept_exts → commented out
+        // A DOI suffix parses as an extension that no asset rule accepts.
         let (out, _) = rewrite_html(
-            r#"<a href="/game.swf">Play</a>"#,
+            r#"<a href="https://doi.org/10.1073/pnas.73.8.2895">Beta-endorphin</a>"#,
             &base,
             &sink,
             &opts,
@@ -2488,20 +2487,12 @@ mod tests {
             strip_www,
         )
         .unwrap();
-        assert!(
-            out.contains("<!--<a href"),
-            ".swf link must be wrapped in comments, got: {out}"
-        );
-        assert!(
-            out.contains("-->"),
-            ".swf link must be wrapped in comments, got: {out}"
-        );
-        assert!(
-            out.contains("game.swf"),
-            ".swf URL text preserved inside comment, got: {out}"
+        assert_eq!(
+            out,
+            r#"<a href="https://doi.org/10.1073/pnas.73.8.2895">Beta-endorphin</a>"#
         );
 
-        // .png IS in default_accept_exts → rewritten normally (not commented)
+        // .png IS in default_accept_exts → rewritten normally
         let (out2, _) = rewrite_html(
             r#"<a href="/img/photo.png">Photo</a>"#,
             &base,
