@@ -6,11 +6,14 @@ process cleanup. By default it starts Hydrogen in a bctl Reactor VM; see
 [Browser backends](#browser-backends). Two workspace members produce the typed CDP protocol
 boundary; see [CDP protocol generation](cdp-protocol.md).
 
-Rust is the only maintained browser-control implementation (owner decision,
-2026-11-22). `ts/browser/src` stays, because it holds the browser-side programs
-Rust embeds. The `ts/` package is only the build toolchain for those programs;
-it has no runtime API. Its checks are in
-[build and check](development.md#build-and-check).
+Rust implements browser control today. The goal is pure-XSH browser
+orchestration, with native code only for the transport primitives that need it
+(owner decision, 2027-01-01). That decision replaces the one of 2026-11-22, which
+made Rust the permanent owner. The
+[XSH campaign](roadmap.md#campaign-pure-xsh-browser-orchestration) has the plan.
+
+`ts/browser/src` holds the browser-side programs Rust embeds; it has no runtime
+API. Its checks are in [build and check](development.md#build-and-check).
 
 ## Browser backends
 

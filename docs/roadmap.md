@@ -16,6 +16,7 @@ This is the single plan for this repository: all current and future work, and th
 - L1 · Linux · `src/process.rs`, `src/rt.rs` · no prerequisite · `tools/linux-test.sh exec 'cargo test --locked -p shadowdriver --lib process::'`.
 - L2 · Linux · `src/chromium.rs`, `tests/fixtures/chromium_launch_args.json` · no prerequisite · `tools/linux-test.sh exec 'cargo test --locked --workspace chromium::tests'`.
 - CF1 · CloudFront · `grab/src/page/`, `grab/src/cloner.rs`, capture evidence · no prerequisite · compare recorded headers and request IDs for denied and successful routes against interactive Chrome as described below.
+- X1 · XSH orchestration · `cdp-codegen`, a new XSH bindings module · no prerequisite · the generator writes and checks both languages from one snapshot.
 - AUTH1 · Interactive authentication · `grab/` · no prerequisite · `cargo test --locked -p grab` and `make grab-browser-test`, then the manual checks below.
 
 ## Campaign: Linux as a first-class platform
@@ -105,7 +106,7 @@ Measured 2026-10-31 on the planning host, before the Node and Python SDKs and th
 
 - L0 Linux test harness. Owns `tools/linux/Dockerfile` and
   `tools/linux-test.sh`. No prereq. Builds a pinned Ubuntu 24.04 image for the
-  host architecture with the repo's Rust nightly, Node 26, pnpm 12.15.0, a
+  host architecture with the repo's Rust nightly, a
   pinned Chromium, fonts, and build tools. Runs lanes with the repo mounted and named
   cache/target volumes; scratch stays under `.work/tmp`; browser tests set
   `SHADOWDRIVER_CHROMIUM_BINARY` to the image browser. Acceptance:
@@ -134,7 +135,7 @@ Measured 2026-10-31 on the planning host, before the Node and Python SDKs and th
   `tools/linux-test.sh all` exits 0 locally; the owner-run CI push is green
   (Needs environment).
 - L4 Browser lane on Ubuntu CI. Owns `.github/workflows/ci.yml`,
-  `grab/tests/integration.rs`. Prereq: L3. After `make ts-deps`, run with
+  `grab/tests/integration.rs`. Prereq: L3. Run with
   `SHADOWDRIVER_CHROMIUM_BINARY=/usr/bin/chromium`:
   `cargo test --locked --test chromium_tabs --test capture_contract --test
   crawler_tabs --test browser_scripts --test extension_preflight -- --ignored`,
@@ -272,6 +273,29 @@ AUTH1 verifies the implemented interactive login and authenticated asset fallbac
 
 Do not introduce a login framework without failed examples. No automatic mid-crawl re-prompt, generic sessionStorage replication, browser-native asset fallback or credential propagation to unrelated CDNs is currently provided.
 
+## Campaign: Pure-XSH browser orchestration
+
+### Goal and state
+
+XSH drives the browser; native code keeps only the transport primitives that XSH cannot carry. The Python SDK and the Node toolchain are gone, and the Extensions tools share one XSH driver over `shadowdriver-tab`. X1 is next.
+
+### Decisions
+
+- Owner 2027-01-01: pure-XSH orchestration is the goal. This replaces the decision of 2026-11-22 that Rust is the permanent browser-control owner.
+- Owner 2027-01-01: keep the existing TypeScript checks until XTS shows equal coverage.
+- Low-level transport (WebSocket framing, body streaming, process ownership) stays native where XSH has no primitive for it.
+- Grab is migrated last, because it is the largest consumer and its parity suite depends on the other slices.
+
+### Execution slices
+
+- X1 CDP bindings. Generate typed XSH modules from the snapshots that the Rust generator pins, for the commands and events in use. Acceptance: one generator run writes both languages, the check fails on a stale file, and a fixture decodes recorded messages to the same values in both.
+- X2 Browser programs through XTS. XTS compiles all 14 programs, and its output equals TypeScript's when whitespace and trailing commas are ignored. It does not type-check this project. Acceptance: the browser tests pass on XTS output, including the completion value of each classic script. TypeScript's native compiler stays for type checks.
+- X3 Tab and session control. Port page lifetime, navigation and capture from `src/crawler.rs` to XSH on X1. Acceptance: `tools/test-shadowdriver-tab.xsh` passes with the XSH driver in place of the Rust one.
+- X4 Pools, adblock, profiles and process cleanup. Acceptance: the cleanup and crash tests pass with no orphaned browser or profile.
+- X5 Grab. Port its application logic module by module behind the existing integration suite. Acceptance: mirrors of the fixture sites are byte-identical.
+
+Each slice deletes the Rust it replaces. None keeps two implementations.
+
 ## Later campaign: Music catalog transport support (owner-triggered)
 
 **State: deferred / conditional (2026-12-18).** Separate personal media
@@ -313,7 +337,7 @@ this initiative.
 - SHD-47: closed with SHD-51; no IG fingerprint path remains.
 - SHD-48: closed with SHD-51; the IG capture tools were removed with the application.
 - SHD-49: closed here; the extensions port carries the parking behavior.
-- SHD-42: fulfilled; Rust is the sole browser-control owner and the TypeScript consumers are retired.
+- SHD-42: fulfilled; the TypeScript consumers are retired. Its rule that Rust stays the permanent browser-control owner is replaced by the [XSH campaign](#campaign-pure-xsh-browser-orchestration).
 - SHD-44: obsolete; the Node SDK and its test helper are deleted.
 - SHD-45: Address SDK-owned bctl profile records.
 - SHD-46: Resolve interactive and extension availability on bctl.
