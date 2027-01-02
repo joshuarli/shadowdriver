@@ -58,6 +58,11 @@ for one profile does not delay acquisition of an unrelated profile.
 Targets are tracked before attachment and throughout initialization. Failed or
 cancelled closes retain tracking for retry; session teardown owns its worker.
 
+On macOS a headless native browser runs from a copy of its app in
+`~/.cache/shadowdriver/apps/`, one for the installed version. macOS sends "open this
+app" to any process running from the app, and a headless browser activated that
+way keeps taking the user's focus; a copy at another path is a different app.
+
 Profile cleanup verifies the kernel-reported executable and exact
 `--user-data-dir` argument before signalling a process selected by a PID marker
 or process enumeration. It captures descendants before stopping the root.

@@ -325,7 +325,107 @@ pub(crate) fn validate_browser_launch(
     if !owns_profile(&executable, &args, profile) {
         return Err("managed browser PID no longer owns the profile".into());
     }
+    let copied = app_copy(binary, expected_args)?.is_some_and(|copy| {
+        executable.canonicalize().is_ok_and(|executable| copy.contains(&executable))
+    });
+    let binary = if copied { &executable } else { binary };
     validate_launch_identity(&executable, &args, binary, expected_args)
+}
+
+/// The copy of a macOS app that headless browsers run, one per app version.
+///
+/// macOS sends "open this app" (a Dock click, a link) to any process running
+/// from the app, headless ones included, and a headless browser activated this
+/// way keeps taking the user's focus. To macOS, a copy at another path is a
+/// different app. On APFS the copy shares its blocks with the original.
+struct AppCopy {
+    app: PathBuf,
+    /// Holds one directory per version.
+    versions: PathBuf,
+    /// `NAME.app/Contents/MacOS/NAME`
+    executable: PathBuf,
+}
+
+impl AppCopy {
+    /// `None` for a binary outside an app.
+    fn new(binary: &Path, cache: &Path) -> Option<Self> {
+        let binary = binary.canonicalize().ok()?;
+        let app = binary.ancestors().nth(3)?;
+        if app.extension()? != "app" {
+            return None;
+        }
+        Some(Self {
+            app: app.to_path_buf(),
+            versions: cache.join("apps").join(app.file_stem()?),
+            executable: binary.strip_prefix(app.parent()?).ok()?.to_path_buf(),
+        })
+    }
+
+    /// Whether `executable` is this app's copy, of any version: an update must
+    /// not disown a warm browser.
+    fn contains(&self, executable: &Path) -> bool {
+        self.versions.canonicalize().is_ok_and(|versions| {
+            executable.strip_prefix(versions).is_ok_and(|path| {
+                path.components().skip(1).eq(self.executable.components())
+            })
+        })
+    }
+
+    /// Returns the executable of the installed version's copy, making it first
+    /// and dropping other versions when it is missing.
+    fn prepare(&self) -> std::io::Result<PathBuf> {
+        let version = crate::provenance::sha256_hex(&fs::read(self.app.join("Contents/Info.plist"))?);
+        let current = self.versions.join(&version);
+        if !current.exists() {
+            let stale: Vec<_> = fs::read_dir(&self.versions)
+                .map(|entries| entries.filter_map(Result::ok).map(|entry| entry.path()).collect())
+                .unwrap_or_default();
+            // Staged outside `versions`, where another process would drop it.
+            let staged = self.versions.with_extension(format!("{}.new", std::process::id()));
+            fs::create_dir_all(&self.versions)?;
+            fs::create_dir_all(&staged)?;
+            let output = std::process::Command::new("/bin/cp")
+                .arg("-cR")
+                .args([&self.app, &staged])
+                .output()?;
+            let placed = if output.status.success() {
+                fs::rename(&staged, &current)
+            } else {
+                Err(std::io::Error::other(
+                    String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+                ))
+            };
+            if let Err(error) = placed {
+                fs::remove_dir_all(&staged)?;
+                // Another process may have placed the same version first.
+                if !current.exists() {
+                    return Err(error);
+                }
+            }
+            for path in stale.iter().filter(|path| **path != current) {
+                fs::remove_dir_all(path)?;
+            }
+        }
+        Ok(current.join(&self.executable))
+    }
+}
+
+/// The copy to run with `args`, if they call for one.
+fn app_copy(binary: &Path, args: &[String]) -> Result<Option<AppCopy>, String> {
+    if !cfg!(target_os = "macos") || !args.iter().any(|arg| arg == "--headless=new") {
+        return Ok(None);
+    }
+    let cache = crate::ublock::cache_dir().map_err(|error| error.to_string())?;
+    Ok(AppCopy::new(binary, &cache))
+}
+
+/// The executable to start for `binary`.
+pub(crate) fn launch_executable(binary: &Path, args: &[String]) -> Result<PathBuf, String> {
+    let Some(copy) = app_copy(binary, args)? else {
+        return Ok(binary.to_path_buf());
+    };
+    copy.prepare()
+        .map_err(|error| format!("copy {} for headless use: {error}", copy.app.display()))
 }
 
 fn validate_launch_identity(
@@ -341,7 +441,11 @@ fn validate_launch_identity(
         .canonicalize()
         .map_err(|error| format!("resolve requested Chromium executable: {error}"))?;
     if actual != expected {
-        return Err("managed browser executable differs from the requested executable".into());
+        return Err(format!(
+            "managed browser runs {}, not the requested {}",
+            actual.display(),
+            expected.display()
+        ));
     }
     let expected: Vec<Vec<u8>> = expected_args
         .iter()
@@ -918,6 +1022,40 @@ mod ownership_tests {
                 .any(|line| line.starts_with(&format!("{pid} ")))
         );
         async_io::block_on(child.terminate());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn headless_browsers_run_a_copy_of_the_installed_app_version() {
+        let root =
+            std::env::temp_dir().join(format!("shadowdriver-app-copy-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let contents = root.join("Helium.app/Contents");
+        let binary = contents.join("MacOS/Helium");
+        std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+        std::fs::write(contents.join("Info.plist"), "version 1").unwrap();
+        std::fs::write(&binary, "first").unwrap();
+        let cache = root.join("cache");
+        let visible = ["--start-maximized".to_owned()];
+        assert_eq!(super::launch_executable(&binary, &visible).unwrap(), binary);
+        assert!(super::AppCopy::new(std::path::Path::new("/bin/sh"), &cache).is_none());
+        let app = super::AppCopy::new(&binary, &cache).unwrap();
+
+        let first = app.prepare().unwrap();
+        assert!(first.ends_with("Helium.app/Contents/MacOS/Helium"));
+        assert!(app.contains(&first) && !app.contains(&binary));
+        std::fs::write(&binary, "second").unwrap();
+        assert_eq!(app.prepare().unwrap(), first);
+        assert_eq!(std::fs::read(&first).unwrap(), b"first", "one copy per version");
+
+        std::fs::write(contents.join("Info.plist"), "version 2").unwrap();
+        let second = app.prepare().unwrap();
+        assert_eq!(std::fs::read(&second).unwrap(), b"second");
+        assert!(!first.exists(), "the old version is dropped");
+        assert!(app.contains(&first), "a browser still running it stays owned");
+        assert_eq!(std::fs::read_dir(cache.join("apps")).unwrap().count(), 1);
         std::fs::remove_dir_all(root).unwrap();
     }
 
