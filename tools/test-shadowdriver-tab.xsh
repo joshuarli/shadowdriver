@@ -420,6 +420,12 @@ proc exercise(control_url: Str, origin: Str, other: Str, driver_path: Path) -> R
   let bodiless = driver_call(driver, {op: "response", path: "/probe", request_body: true})?
   check(json.get(bodiless, ["value", "request_body"])? == null, f"absent request body: {json.encode(bodiless)?}")?
 
+  let narrow = {width: 390, height: 844, deviceScaleFactor: 1, mobile: false}
+  let resized = driver_call(driver, {op: "command", method: "Emulation.setDeviceMetricsOverride", params: narrow})?
+  check(json.encode(resized)? == json.encode({ok: true, value: {}})?, f"command reply: {json.encode(resized)?}")?
+  let width = driver_call(driver, {op: "evaluate", function: "() => innerWidth"})?
+  check(json.get(width, ["value"])? == 390, f"width after the command: {json.encode(width)?}")?
+
   let checks: List[Check] = [
     Check(command: {op: "response", path: "/probe", timeout_ms: 200}, error: "timed out"),
     Check(command: {op: "evaluate", path: "/other", function: "r => r", timeout_ms: 200}, error: "timed out"),
@@ -428,6 +434,8 @@ proc exercise(control_url: Str, origin: Str, other: Str, driver_path: Path) -> R
     Check(command: {op: "evaluate"}, error: "expected a string"),
     Check(command: {op: "response", path: "/probe", request_body: "yes"}, error: "expected a boolean"),
     Check(command: {op: "other"}, error: "unknown op"),
+    Check(command: {op: "command", method: "Page.nothing"}, error: "Page.nothing"),
+    Check(command: {op: "command", method: "Page.reload", params: []}, error: "expected an object"),
     Check(command: {op: "navigate", url: other + "/"}, error: "unexpected origin"),
     Check(command: {op: "show", url: other + "/"}, error: "unexpected origin"),
     Check(command: {op: "navigate", url: origin + "/abort"}, error: "navigate failed"),
