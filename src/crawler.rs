@@ -880,6 +880,49 @@ impl CrawlerTab {
             .map(|_| ())
     }
 
+    /// Capture the current viewport as PNG bytes.
+    pub async fn screenshot(&self) -> Result<Vec<u8>, CrawlerError> {
+        self.screenshot_clip(None).await
+    }
+
+    /// Capture a CSS-pixel rectangle of the viewport as PNG bytes.
+    /// The clip is in device-independent pixels, so the image is at
+    /// device scale when the page is zoomed or the display is HiDPI.
+    pub async fn screenshot_clip(&self, clip: Option<(f64, f64, f64, f64)>) -> Result<Vec<u8>, CrawlerError> {
+        let mut request = page::methods::CaptureScreenshot::new()
+            .with_format(page::types::CaptureScreenshotFormat::Png)
+            .with_from_surface(true);
+        if let Some((x, y, width, height)) = clip {
+            request = request.with_clip(page::types::Viewport { x, y, width, height, scale: 2.0 });
+        }
+        let response = request
+            .send(&self.session.inner.conn.session(&self.context))
+            .await
+            .map_err(CrawlerError::from)?;
+        let data = response.data;
+        base64::engine::general_purpose::STANDARD
+            .decode(&data)
+            .map_err(|error| CrawlerError::protocol(ProtocolErrorKind::Decode, format!("screenshot base64: {error}")))
+    }
+
+    /// Click at CSS-pixel viewport coordinates with a real pointer press and release.
+    pub async fn click(&self, x: f64, y: f64) -> Result<(), CrawlerError> {
+        let session = self.session.inner.conn.session(&self.context);
+        let moved = input::methods::DispatchMouseEvent::new(input::types::DispatchMouseEventType::MouseMoved, x, y);
+        moved.send(&session).await.map_err(CrawlerError::from)?;
+        let pressed = input::methods::DispatchMouseEvent::new(input::types::DispatchMouseEventType::MousePressed, x, y)
+            .with_button(input::types::MouseButton::Left)
+            .with_click_count(1);
+        pressed.send(&session).await.map_err(CrawlerError::from)?;
+        // Hold briefly: some pages ignore sub-frame press/release pairs.
+        crate::rt::sleep(Duration::from_millis(120)).await;
+        let released = input::methods::DispatchMouseEvent::new(input::types::DispatchMouseEventType::MouseReleased, x, y)
+            .with_button(input::types::MouseButton::Left)
+            .with_click_count(1);
+        released.send(&session).await.map_err(CrawlerError::from)?;
+        Ok(())
+    }
+
     pub async fn close(&self) -> Result<(), CrawlerError> {
         let inner = &self.session.inner;
         let target_id = inner.targets.lock().unwrap().get(&self.context).cloned();

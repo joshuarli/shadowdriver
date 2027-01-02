@@ -9,6 +9,7 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use futures_lite::future::{block_on, or};
 use miniserde::json::{self, Number, Object, Value};
+use base64::Engine as _;
 use shadowdriver::{CrawlerSession, CrawlerTab, TabOptions, rt};
 
 type Result<T> = std::result::Result<T, String>;
@@ -21,6 +22,7 @@ Drive one hidden tab of a running Chromium with JSON lines on stdin.
               the first input line, which keeps a secret endpoint out of ps
   ORIGIN      the origin navigated to and scripted
   [OBSERVE]   additional origins whose requests are observed (e.g. an API host)
+  --visible   open a visible tab in the tab strip instead of a hidden one
   -h, --help  show this help
 
 One line is written when the tab is ready and one per command: {"ok":true,
@@ -33,6 +35,9 @@ closes the tab. So does ending this process with a signal such as Ctrl-C.
   {"op":"response","path":P,"headers":[...],"request_body":true}
   {"op":"show","url":U}   open U in a visible tab, for a person to act in
   {"op":"hide"}           close that tab; ending the session closes it too
+  {"op":"reveal"}         bring this tab to the front, for a person to act in it
+  {"op":"screenshot"}      return the viewport as base64 PNG in "data"
+  {"op":"click","x":X,"y":Y}  click at CSS-pixel viewport coordinates
 
 "request_body" (default false) also returns the text body of the request, or null.
 That body can hold secrets. Every command accepts "timeout_ms" (default 30000).
@@ -232,6 +237,14 @@ impl Driver<'_> {
         Ok(Value::Null)
     }
 
+    /// Bring the attached tab to the front so a person can act in it.
+    /// Unlike `show`, the tab stays attached: scripted input and reading
+    /// the result continue on the same page the person just used.
+    async fn reveal(&self) -> Result<Value> {
+        self.tab.activate().await.map_err(|error| error.to_string())?;
+        Ok(Value::Null)
+    }
+
     /// Closing fails when the person has already closed the tab.
     async fn hide(&self) {
         let shown = self.shown.lock().unwrap().take();
@@ -293,6 +306,36 @@ impl Driver<'_> {
         }
     }
 
+    async fn screenshot(&self, command: &Object) -> Result<Value> {
+        let clip = match (command.get("x"), command.get("y"), command.get("width"), command.get("height")) {
+            (Some(Value::Number(a)), Some(Value::Number(b)), Some(Value::Number(c)), Some(Value::Number(d))) => {
+                Some((number(a)?, number(b)?, number(c)?, number(d)?))
+            }
+            _ => None,
+        };
+        let bytes = self.tab.screenshot_clip(clip).await.map_err(|error| error.to_string())?;
+        let mut out = Object::new();
+        out.insert("data".into(), Value::String(base64::engine::general_purpose::STANDARD.encode(&bytes)));
+        Ok(Value::Object(out))
+    }
+
+    async fn click(&self, command: &Object) -> Result<Value> {
+        let x = match command.get("x") {
+            Some(Value::Number(Number::F64(value))) => *value,
+            Some(Value::Number(Number::U64(value))) => *value as f64,
+            Some(Value::Number(Number::I64(value))) => *value as f64,
+            _ => return Err("expected a number: x".into()),
+        };
+        let y = match command.get("y") {
+            Some(Value::Number(Number::F64(value))) => *value,
+            Some(Value::Number(Number::U64(value))) => *value as f64,
+            Some(Value::Number(Number::I64(value))) => *value as f64,
+            _ => return Err("expected a number: y".into()),
+        };
+        self.tab.click(x, y).await.map_err(|error| error.to_string())?;
+        Ok(Value::Null)
+    }
+
     async fn run(&self, line: &str) -> Result<Value> {
         let command: Object = json::from_str(line).map_err(|_| "expected a JSON object")?;
         let timeout = match command.get("timeout_ms") {
@@ -306,6 +349,9 @@ impl Driver<'_> {
                 "response" => self.response(&command).await,
                 "evaluate" => self.call(&command).await,
                 "show" => self.show(&command).await,
+                "reveal" => self.reveal().await,
+                "screenshot" => self.screenshot(&command).await,
+                "click" => self.click(&command).await,
                 "hide" => {
                     self.hide().await;
                     Ok(Value::Null)
@@ -313,6 +359,14 @@ impl Driver<'_> {
                 _ => Err("unknown op".into()),
             }
         }).await.map_err(|_| TIMED_OUT)?
+    }
+}
+
+fn number(value: &Number) -> std::result::Result<f64, String> {
+    match value {
+        Number::F64(value) => Ok(*value),
+        Number::U64(value) => Ok(*value as f64),
+        Number::I64(value) => Ok(*value as f64),
     }
 }
 
@@ -347,9 +401,9 @@ fn read_lines(lines: &Sender<String>, _ended: Sender<()>) {
 
 async fn serve(
     session: &CrawlerSession, origin: String, extra_origins: Vec<String>,
-    commands: Receiver<String>, ended: Receiver<()>,
+    commands: Receiver<String>, ended: Receiver<()>, visible: bool,
 ) -> Result<()> {
-    let tab = session.new_tab(TabOptions { apply_stealth: false, hidden: true, ..TabOptions::default() }).await
+    let tab = session.new_tab(TabOptions { apply_stealth: false, hidden: !visible, ..TabOptions::default() }).await
         .map_err(|error| format!("new tab failed: {error}"))?;
     let observed = Arc::new(Mutex::new(Observed {
         prefixes: std::iter::once(origin.clone()).chain(extra_origins).collect(),
@@ -388,7 +442,7 @@ async fn serve(
     result
 }
 
-fn run(control: String, origin: String, extra_origins: Vec<String>) -> Result<()> {
+fn run(control: String, origin: String, extra_origins: Vec<String>, visible: bool) -> Result<()> {
     let (lines, commands) = async_channel::bounded(1);
     let (open, ended) = async_channel::bounded(1);
     // Blocked on stdin until the caller closes it or this process exits.
@@ -401,7 +455,7 @@ fn run(control: String, origin: String, extra_origins: Vec<String>) -> Result<()
     let session = block_on(rt::timeout(Duration::from_secs(15), CrawlerSession::connect_external(control, false)))
         .map_err(|_| "attach timed out")?
         .map_err(|error| format!("attach failed: {error}"))?;
-    let result = block_on(serve(&session, origin, extra_origins, commands, ended));
+    let result = block_on(serve(&session, origin, extra_origins, commands, ended, visible));
     session.close_blocking(false);
     result
 }
@@ -416,7 +470,11 @@ fn main() -> ExitCode {
         eprintln!("shadowdriver-tab: expected CONTROL and ORIGIN; see shadowdriver-tab -h");
         return ExitCode::from(2);
     };
-    match run(control.clone(), origin.clone(), extra.to_vec()) {
+    let (visible, extra): (bool, Vec<String>) = match extra.first() {
+        Some(flag) if flag == "--visible" => (true, extra[1..].to_vec()),
+        _ => (false, extra.to_vec()),
+    };
+    match run(control.clone(), origin.clone(), extra, visible) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("shadowdriver-tab: {error}");
