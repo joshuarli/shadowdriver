@@ -63,7 +63,7 @@ impl From<std::io::Error> for UblockError {
 }
 
 pub async fn ensure_ublock_origin() -> Result<PathBuf, UblockError> {
-    ensure_ublock_origin_in(default_cache_dir()?).await
+    ensure_ublock_origin_in(cache_dir()?).await
 }
 
 pub async fn ensure_ublock_origin_in(cache_dir: PathBuf) -> Result<PathBuf, UblockError> {
@@ -86,7 +86,7 @@ fn ensure_ublock_origin_in_blocking(cache_dir: &Path) -> Result<PathBuf, UblockE
     Ok(extension_dir)
 }
 
-fn default_cache_dir() -> Result<PathBuf, UblockError> {
+pub(crate) fn cache_dir() -> Result<PathBuf, UblockError> {
     if let Some(path) = std::env::var_os("SHADOWDRIVER_CACHE_DIR") {
         return Ok(PathBuf::from(path));
     }

@@ -4610,7 +4610,8 @@ fn launch_chromium_with_args(
         .open(profile_dir.join("chromium.log"))
         .map_err(|e| format!("open log: {e}"))?;
 
-    Command::new(binary)
+    let executable = process::launch_executable(binary, args)?;
+    Command::new(&executable)
         .process_group(0)
         .args(args)
         .stdout(Stdio::from(
@@ -4619,7 +4620,7 @@ fn launch_chromium_with_args(
         .stderr(Stdio::from(log))
         .stdin(Stdio::null())
         .spawn()
-        .map_err(|e| format!("spawn Chromium: {e} (tried {})", binary.display()))
+        .map_err(|e| format!("spawn Chromium: {e} (tried {})", executable.display()))
 }
 
 pub(crate) async fn verify_native_compatibility(
