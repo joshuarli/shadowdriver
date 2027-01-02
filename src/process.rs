@@ -7,6 +7,8 @@ use rustix::process::{Pid, Signal};
 
 #[cfg(unix)]
 use rustix::fs::{Dir, Mode, OFlags, open};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt as _;
 
 /// Bind an ephemeral port, release it, and return the port number.
 pub fn free_port() -> Result<u16, String> {
@@ -364,11 +366,17 @@ impl AppCopy {
     /// Whether `executable` is this app's copy, of any version: an update must
     /// not disown a warm browser.
     fn contains(&self, executable: &Path) -> bool {
-        self.versions.canonicalize().is_ok_and(|versions| {
+        let by_path = self.versions.canonicalize().is_ok_and(|versions| {
             executable.strip_prefix(versions).is_ok_and(|path| {
                 path.components().skip(1).eq(self.executable.components())
             })
-        })
+        });
+        by_path
+            || fs::read_dir(&self.versions).is_ok_and(|versions| {
+                versions.filter_map(Result::ok).any(|version| {
+                    same_file(executable, &version.path().join(&self.executable)).unwrap_or(false)
+                })
+            })
     }
 
     /// Returns the executable of the installed version's copy, making it first
@@ -428,23 +436,27 @@ pub(crate) fn launch_executable(binary: &Path, args: &[String]) -> Result<PathBu
         .map_err(|error| format!("copy {} for headless use: {error}", copy.app.display()))
 }
 
+/// Whether two paths name one file. Chromium on macOS hard-links its executable
+/// into a code-signing clone, and the system may report the running process
+/// under either path.
+fn same_file(left: &Path, right: &Path) -> std::io::Result<bool> {
+    let (left, right) = (fs::metadata(left)?, fs::metadata(right)?);
+    Ok((left.dev(), left.ino()) == (right.dev(), right.ino()))
+}
+
 fn validate_launch_identity(
     executable: &Path,
     args: &[Vec<u8>],
     binary: &Path,
     expected_args: &[String],
 ) -> Result<(), String> {
-    let actual = executable
-        .canonicalize()
-        .map_err(|error| format!("resolve running Chromium executable: {error}"))?;
-    let expected = binary
-        .canonicalize()
-        .map_err(|error| format!("resolve requested Chromium executable: {error}"))?;
-    if actual != expected {
+    let same = same_file(executable, binary)
+        .map_err(|error| format!("identify the running Chromium executable: {error}"))?;
+    if !same {
         return Err(format!(
             "managed browser runs {}, not the requested {}",
-            actual.display(),
-            expected.display()
+            executable.display(),
+            binary.display()
         ));
     }
     let expected: Vec<Vec<u8>> = expected_args
@@ -1046,6 +1058,12 @@ mod ownership_tests {
         let first = app.prepare().unwrap();
         assert!(first.ends_with("Helium.app/Contents/MacOS/Helium"));
         assert!(app.contains(&first) && !app.contains(&binary));
+        let clone = root.join("code_sign_clone");
+        std::fs::hard_link(&first, &clone).unwrap();
+        assert!(app.contains(&clone), "the copy's code-signing clone");
+        let arguments = [b"Helium".to_vec()];
+        super::validate_launch_identity(&clone, &arguments, &first, &[]).unwrap();
+        super::validate_launch_identity(&clone, &arguments, &binary, &[]).unwrap_err();
         std::fs::write(&binary, "second").unwrap();
         assert_eq!(app.prepare().unwrap(), first);
         assert_eq!(std::fs::read(&first).unwrap(), b"first", "one copy per version");
