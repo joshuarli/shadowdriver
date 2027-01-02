@@ -113,7 +113,8 @@ messages that both languages must read and write the same way.
   that contains itself has `Any` at that point.
 - A keyword parameter has a trailing underscore, such as `type_`.
 
-The module has no transport. It does not send or receive messages.
+The module does not send messages. The `command` operation of
+`shadowdriver-tab` sends such a call and returns its result.
 
 ## Generated layout
 

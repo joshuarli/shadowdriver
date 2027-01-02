@@ -10,11 +10,11 @@ use async_channel::{Receiver, Sender};
 use futures_lite::future::{block_on, or};
 use miniserde::json::{self, Number, Object, Value};
 use base64::Engine as _;
-use shadowdriver::{CrawlerSession, CrawlerTab, TabOptions, rt};
+use shadowdriver::{CrawlerError, CrawlerSession, CrawlerTab, ProtocolErrorKind, TabOptions, rt};
 
 type Result<T> = std::result::Result<T, String>;
 
-const HELP: &str = r#"Usage: shadowdriver-tab CONTROL ORIGIN
+const HELP: &str = r#"Usage: shadowdriver-tab CONTROL ORIGIN [--visible] [OBSERVE...]
 
 Drive one hidden tab of a running Chromium with JSON lines on stdin.
 
@@ -38,6 +38,8 @@ closes the tab. So does ending this process with a signal such as Ctrl-C.
   {"op":"reveal"}         bring this tab to the front, for a person to act in it
   {"op":"screenshot"}      return the viewport as base64 PNG in "data"
   {"op":"click","x":X,"y":Y}  click at CSS-pixel viewport coordinates
+  {"op":"command","method":M,"params":{...}}  send one CDP command to the tab;
+                          "params" defaults to {}
 
 "request_body" (default false) also returns the text body of the request, or null.
 That body can hold secrets. Every command accepts "timeout_ms" (default 30000).
@@ -336,6 +338,19 @@ impl Driver<'_> {
         Ok(Value::Null)
     }
 
+    async fn command(&self, command: &Object, timeout: Duration) -> Result<Value> {
+        let params = match command.get("params") {
+            None => Object::new(),
+            Some(Value::Object(params)) => params.clone(),
+            Some(_) => return Err("expected an object: params".into()),
+        };
+        self.tab.command_with_timeout(required(command, "method")?, Value::Object(params), timeout).await
+            .map_err(|error| match error {
+                CrawlerError::Protocol(error) if error.kind == ProtocolErrorKind::CommandTimeout => TIMED_OUT.into(),
+                error => error.to_string(),
+            })
+    }
+
     async fn run(&self, line: &str) -> Result<Value> {
         let command: Object = json::from_str(line).map_err(|_| "expected a JSON object")?;
         let timeout = match command.get("timeout_ms") {
@@ -352,6 +367,7 @@ impl Driver<'_> {
                 "reveal" => self.reveal().await,
                 "screenshot" => self.screenshot(&command).await,
                 "click" => self.click(&command).await,
+                "command" => self.command(&command, timeout).await,
                 "hide" => {
                     self.hide().await;
                     Ok(Value::Null)
