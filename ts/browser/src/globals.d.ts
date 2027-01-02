@@ -81,6 +81,7 @@ interface ShadowdriverReadinessState {
   networkCompletedRequests?: number;
   networkFailedRequests?: number;
   networkRedirects?: number;
+  pendingVideos?: number;
   policyChanges: string[];
   serviceWorkerTargetCount?: number;
   stableFrames: number;
@@ -93,7 +94,6 @@ interface ShadowdriverReadinessState {
   terminationReason?: string;
   timers: Set<number>;
   unreadableStylesheets?: number;
-  videos: Set<object>;
   webSockets: Set<WebSocket>;
   workerTargetCount?: number;
   xhr: Set<object>;

@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>loading video fixture</title>
+<main>
+  <h1>loading video</h1>
+  <video id="loading"></video>
+</main>
+<script>
+  // An open MediaSource without data keeps the element loading forever.
+  document.querySelector('#loading').src = URL.createObjectURL(new MediaSource());
+</script>

@@ -330,6 +330,8 @@ fn pre_capture_serializes_resources_and_shadow_dom() -> Result<(), Box<dyn std::
     assert!(result.html.contains("selected") && result.html.contains(">two</option>"));
     assert!(!result.html.contains("<picture"), "{}", result.html);
     assert!(result.html.contains("poster=\"/poster.svg\""));
+    assert_eq!(result.readiness.pending_videos, 0);
+    assert_eq!(result.readiness.termination_reason, ReadinessReason::Stable);
     assert!(result.html.contains("data-grab-canvas=\"0\""));
     assert!(result.html.contains("open shadow content"));
     assert!(result.html.contains("data-grab-shadow-root=\"closed\""));
@@ -613,6 +615,16 @@ fn force_termination_clears_ownership_markers_and_closes_the_pool()
         after.err()
     );
     async_io::block_on(pool.terminate());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local Chromium"]
+fn a_video_that_is_still_loading_holds_readiness_until_the_deadline()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (result, _) = render_fixture("loading-video", false, VisualStabilityMode::Disabled)?;
+    assert_eq!(result.readiness.pending_videos, 1);
+    assert_eq!(result.readiness.termination_reason, ReadinessReason::Videos);
     Ok(())
 }
 
