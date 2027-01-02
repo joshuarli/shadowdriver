@@ -30,6 +30,7 @@ rust-check:
 
 cdp-xsh-check:
 	sh tools/xsh tools/cdp.xsh -- check
+	sh tools/xsht test
 
 cdp-generated-check: cdp-xsh-check
 	cargo run --locked -p shadowdriver-cdp-codegen -- check

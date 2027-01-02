@@ -139,6 +139,10 @@ impl LocalHttpServer {
             while !stop_for_thread.load(Ordering::Acquire) {
                 match listener.accept() {
                     Ok((stream, _)) => {
+                        // macOS accepted sockets inherit the listener's nonblocking mode.
+                        stream
+                            .set_nonblocking(false)
+                            .expect("make HTTP connection blocking");
                         if stream_tx.send(stream).is_err() {
                             return;
                         }
