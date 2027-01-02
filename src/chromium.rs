@@ -1947,6 +1947,10 @@ impl Pool {
         let metrics =
             emulation::methods::SetDeviceMetricsOverride::new(1920, viewport_height, 1.0, false)
                 .send(&session);
+        // Only the front tab gets animation frames unless every tab emulates
+        // focus. Scrolling and readiness wait for frames, so concurrent
+        // renders would otherwise take turns.
+        let focus = emulation::methods::SetFocusEmulationEnabled::new(true).send(&session);
         let identity_overrides = async {
             if self.opts.common.identity_mode == crate::BrowserIdentityMode::Emulated {
                 let ua_override =
@@ -1975,7 +1979,7 @@ impl Pool {
                 page::methods::AddScriptToEvaluateOnNewDocument::new(chromium_stealth_js())
                     .send(&session)
             });
-        let (_, _, _) = rt::try_join3(auto_attach, metrics, identity_overrides)
+        rt::try_join4(auto_attach, metrics, focus, identity_overrides)
             .await
             .map_err(chromium_protocol_error)?;
         document_start_setup
