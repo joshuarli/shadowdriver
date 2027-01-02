@@ -1,7 +1,7 @@
 use std::fs;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal};
 
@@ -204,6 +204,31 @@ pub fn process_tree_pids(root_pid: u32) -> Vec<u32> {
 fn process_identity(pid: u32) -> Option<(PathBuf, Vec<Vec<u8>>)> {
     unsafe extern "C" {
         fn proc_pidpath(pid: i32, buffer: *mut std::ffi::c_void, size: u32) -> i32;
+    }
+    use std::os::unix::ffi::OsStringExt;
+    let mut executable = vec![0u8; 4096];
+    // SAFETY: `proc_pidpath` writes at most 4096 bytes into `executable`.
+    let size = unsafe {
+        proc_pidpath(
+            i32::try_from(pid).ok()?,
+            executable.as_mut_ptr().cast(),
+            4096,
+        )
+    };
+    if size <= 0 {
+        return None;
+    }
+    executable.truncate(executable.iter().position(|b| *b == 0)?);
+    Some((
+        PathBuf::from(std::ffi::OsString::from_vec(executable)),
+        process_args(pid)?,
+    ))
+}
+
+/// Arguments of a running process; `None` once it has exited.
+#[cfg(target_os = "macos")]
+fn process_args(pid: u32) -> Option<Vec<Vec<u8>>> {
+    unsafe extern "C" {
         fn sysctl(
             name: *mut i32,
             len: u32,
@@ -213,15 +238,7 @@ fn process_identity(pid: u32) -> Option<(PathBuf, Vec<Vec<u8>>)> {
             new_len: usize,
         ) -> i32;
     }
-    use std::os::unix::ffi::OsStringExt;
     let pid = i32::try_from(pid).ok()?;
-    let mut executable = vec![0u8; 4096];
-    // SAFETY: `proc_pidpath` writes at most 4096 bytes into `executable`.
-    let size = unsafe { proc_pidpath(pid, executable.as_mut_ptr().cast(), 4096) };
-    if size <= 0 {
-        return None;
-    }
-    executable.truncate(executable.iter().position(|b| *b == 0)?);
     let mut name = [1, 49, pid]; // CTL_KERN, KERN_PROCARGS2
     let mut data = vec![0u8; 1024 * 1024];
     let mut len = data.len();
@@ -245,32 +262,40 @@ fn process_identity(pid: u32) -> Option<(PathBuf, Vec<Vec<u8>>)> {
     while data.get(offset) == Some(&0) {
         offset += 1;
     }
-    let args = data[offset..]
-        .split(|b| *b == 0)
-        .take(usize::try_from(argc).ok()?)
-        .map(|arg| arg.to_vec())
-        .collect();
-    Some((
-        PathBuf::from(std::ffi::OsString::from_vec(executable)),
-        args,
-    ))
+    Some(
+        data[offset..]
+            .split(|b| *b == 0)
+            .take(usize::try_from(argc).ok()?)
+            .map(|arg| arg.to_vec())
+            .collect(),
+    )
 }
 
 #[cfg(target_os = "linux")]
 fn process_identity(pid: u32) -> Option<(PathBuf, Vec<Vec<u8>>)> {
-    let root = PathBuf::from(format!("/proc/{pid}"));
-    let executable = fs::read_link(root.join("exe")).ok()?;
-    let args = fs::read(root.join("cmdline"))
+    let executable = fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    Some((executable, process_args(pid)?))
+}
+
+/// Arguments of a running process; empty or `None` once it has exited.
+#[cfg(target_os = "linux")]
+fn process_args(pid: u32) -> Option<Vec<Vec<u8>>> {
+    let args = fs::read(format!("/proc/{pid}/cmdline"))
         .ok()?
         .split(|b| *b == 0)
         .filter(|arg| !arg.is_empty())
         .map(|arg| arg.to_vec())
         .collect();
-    Some((executable, args))
+    Some(args)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn process_identity(_pid: u32) -> Option<(PathBuf, Vec<Vec<u8>>)> {
+    None
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn process_args(_pid: u32) -> Option<Vec<Vec<u8>>> {
     None
 }
 
@@ -481,8 +506,9 @@ fn kill_profile_group(pid: u32, profile: &Path) {
     let Some(group) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
         return;
     };
+    let tree = process_tree(pid);
     let _ = rustix::process::kill_process_group(group, Signal::TERM);
-    std::thread::sleep(Duration::from_secs(2));
+    wait_for_exit(&tree);
     if profile_pid_owned(pid, profile) {
         let _ = rustix::process::kill_process_group(group, Signal::KILL);
     }
@@ -545,7 +571,7 @@ fn process_alive(pid: u32) -> bool {
 /// entire process group. Requires the process to have been spawned with
 /// `.process_group(0)` so it is the group leader (PGID == PID).
 ///
-/// Sends SIGTERM to the group, waits 2 s for graceful shutdown, then
+/// Sends SIGTERM to the group, waits up to 2 s for graceful shutdown, then
 /// follows up with SIGKILL. The caller should `child.wait()` afterwards
 /// to reap the zombie.
 pub fn kill_process_group(leader_pid: u32) {
@@ -555,8 +581,9 @@ pub fn kill_process_group(leader_pid: u32) {
     let Some(pgid) = Pid::from_raw(pid) else {
         return;
     };
+    let tree = process_tree(leader_pid);
     let _ = rustix::process::kill_process_group(pgid, Signal::TERM);
-    std::thread::sleep(Duration::from_secs(2));
+    wait_for_exit(&tree);
     let _ = rustix::process::kill_process_group(pgid, Signal::KILL);
 }
 
@@ -565,7 +592,7 @@ pub fn kill_process_group(leader_pid: u32) {
 /// in a different process group, so killpg() misses them.  Walk the
 /// process tree deterministically via `proc_listchildpids` — no `ps`.
 ///
-/// Graceful shutdown (SIGTERM + 2 s wait) was already attempted by the
+/// Graceful shutdown (SIGTERM and a bounded wait) was already attempted by the
 /// caller, so this sends SIGKILL directly.
 fn kill_stragglers(root_pid: u32) {
     for descendant in descendant_processes(root_pid) {
@@ -586,6 +613,34 @@ fn descendant_processes(root_pid: u32) -> Vec<DescendantProcess> {
             identity: process_identity(pid),
         })
         .collect()
+}
+
+/// Arguments of a process and its descendants, to recognise them after a signal.
+/// The executable path is left out: it can change or become unreadable while a
+/// browser shuts down, because Chromium deletes the code-signing clone the
+/// system may report.
+fn process_tree(root_pid: u32) -> Vec<(u32, Vec<Vec<u8>>)> {
+    std::iter::once(root_pid)
+        .chain(descendant_pids(root_pid))
+        .filter_map(|pid| Some((pid, process_args(pid)?)))
+        .collect()
+}
+
+/// Wait until every process in `tree` has exited, for at most 2 s. An exited
+/// process can remain as a zombie until its parent reaps it.
+fn wait_for_exit(tree: &[(u32, Vec<Vec<u8>>)]) {
+    wait_while(|| {
+        tree.iter()
+            .any(|(pid, args)| process_args(*pid).as_ref() == Some(args))
+    });
+}
+
+/// Poll until `pending` is false, for at most 2 s.
+fn wait_while(pending: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline && pending() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 fn kill_descendant_process(descendant: &DescendantProcess) {
@@ -697,10 +752,11 @@ pub fn terminate_profile_processes(profile_dir: &Path) {
         {
             kill_profile_group(pid, profile_dir);
         } else {
+            let tree = process_tree(pid);
             if let Some(pid) = Pid::from_raw(pid as i32) {
                 let _ = rustix::process::kill_process(pid, Signal::TERM);
             }
-            std::thread::sleep(Duration::from_secs(2));
+            wait_for_exit(&tree);
             if profile_pid_owned(pid, profile_dir) {
                 kill_process(pid);
             }
@@ -708,6 +764,8 @@ pub fn terminate_profile_processes(profile_dir: &Path) {
         for descendant in &descendants {
             kill_descendant_process(descendant);
         }
+        // Callers expect the PID to be gone, so let its parent reap it.
+        wait_while(|| process_alive(pid));
     }
 
     if browser_pid_alive(profile_dir)
@@ -1162,6 +1220,50 @@ mod ownership_tests {
             &[b"--user-data-dir=/managed".to_vec()],
             profile
         ));
+    }
+
+    fn spawn_group_ready(script: &str) -> std::process::Child {
+        use std::io::Read;
+        use std::os::unix::process::CommandExt;
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", script])
+            .stdout(std::process::Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let mut ready = [0];
+        child.stdout.as_mut().unwrap().read_exact(&mut ready).unwrap();
+        child
+    }
+
+    #[test]
+    fn group_kill_returns_once_a_graceful_shutdown_finishes() {
+        use std::os::unix::process::ExitStatusExt;
+        let mut child = spawn_group_ready(
+            "trap 'trap \"\" TERM; sleep 0.3; exit 7' TERM; printf x; while :; do sleep 0.05; done",
+        );
+        let started = std::time::Instant::now();
+        super::kill_process_group(child.id());
+        let elapsed = started.elapsed();
+        let status = child.wait().unwrap();
+        assert_eq!(
+            (status.code(), status.signal()),
+            (Some(7), None),
+            "shutdown was cut short"
+        );
+        assert!(
+            elapsed < std::time::Duration::from_millis(1500),
+            "waited {elapsed:?} for a process that had exited"
+        );
+    }
+
+    #[test]
+    fn group_kill_ends_a_process_that_ignores_termination() {
+        use std::os::unix::process::ExitStatusExt;
+        let mut child =
+            spawn_group_ready("trap '' TERM; printf x; while :; do sleep 0.05; done");
+        super::kill_process_group(child.id());
+        assert_eq!(child.wait().unwrap().signal(), Some(9));
     }
 
     #[test]
