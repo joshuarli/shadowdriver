@@ -30,7 +30,6 @@
         stylesheetOrder: [],
         stylesheetUrls: new Set(),
         timers: new Set(),
-        videos: new Set(),
         webSockets: new Set(),
         xhr: new Set(),
     };
@@ -117,19 +116,6 @@
         image.addEventListener("load", finish, { once: true });
         image.addEventListener("error", finish, { once: true });
     };
-    const observeVideo = (video) => {
-        if (!(video instanceof HTMLVideoElement) || video.readyState >= 1) {
-            return;
-        }
-        const token = {};
-        remember(state.videos, token);
-        const finish = () => {
-            forget(state.videos, token);
-        };
-        video.addEventListener("loadedmetadata", finish, { once: true });
-        video.addEventListener("error", finish, { once: true });
-        video.addEventListener("emptied", finish, { once: true });
-    };
     const observeNode = (node) => {
         if (!(node instanceof Element)) {
             return;
@@ -138,14 +124,8 @@
         if (node instanceof HTMLImageElement) {
             observeImage(node);
         }
-        if (node instanceof HTMLVideoElement) {
-            observeVideo(node);
-        }
         for (const image of node.querySelectorAll("img")) {
             observeImage(image);
-        }
-        for (const video of node.querySelectorAll("video")) {
-            observeVideo(video);
         }
         for (const child of node.querySelectorAll("*")) {
             observeCustomElement(child);
@@ -196,11 +176,6 @@
     if (document.images !== undefined) {
         for (const image of document.images) {
             observeImage(image);
-        }
-    }
-    if (typeof document.querySelectorAll === "function") {
-        for (const video of document.querySelectorAll("video")) {
-            observeVideo(video);
         }
     }
     if (document.fonts !== undefined) {
@@ -535,7 +510,7 @@
         pendingMicrotasks: state.microtasks,
         pendingNetwork: state.network.size,
         pendingTimers: state.timers.size,
-        pendingVideos: state.videos.size,
+        pendingVideos: state.pendingVideos ?? 0,
         pendingWebSockets: state.webSockets.size,
         pendingXhr: state.xhr.size,
         policyChanges: state.policyChanges,

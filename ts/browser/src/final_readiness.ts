@@ -55,27 +55,22 @@
       });
     }
   };
+  // Videos without a usable source or with preload="none" fire no media event, so
+  // readiness reads the element state and waits only while Chromium loads metadata.
+  const loadingVideos = (): number =>
+    [...document.querySelectorAll("video")].filter(
+      (video) =>
+        video.readyState === HTMLMediaElement.HAVE_NOTHING &&
+        video.networkState === HTMLMediaElement.NETWORK_LOADING,
+    ).length;
   const waitVideos = async (): Promise<void> => {
-    const videos = [...document.querySelectorAll("video")];
-    await Promise.all(
-      videos.map(
-        (video) =>
-          new Promise<void>((resolve) => {
-            if (video.readyState >= 1) {
-              resolve();
-              return;
-            }
-            const done = (): void => {
-              video.removeEventListener("loadedmetadata", done);
-              video.removeEventListener("error", done);
-              resolve();
-            };
-            video.addEventListener("loadedmetadata", done, { once: true });
-            video.addEventListener("error", done, { once: true });
-            window.setTimeout(done, 5000);
-          }),
-      ),
-    );
+    const deadline = performance.now() + 5000;
+    while (loadingVideos() > 0 && performance.now() < deadline) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- media state must be polled sequentially until the deadline
+      await new Promise<void>((resolve) => {
+        window.setTimeout(resolve, 100);
+      });
+    }
   };
 
   await waitFonts();
@@ -239,7 +234,7 @@
     (state.network?.size ?? 0) +
     (state.xhr?.size ?? 0) +
     (state.images?.size ?? 0) +
-    (state.videos?.size ?? 0) +
+    loadingVideos() +
     (state.customElements?.size ?? 0) +
     (state.fonts?.size ?? 0) +
     (state.frames?.size ?? 0) +
@@ -310,6 +305,7 @@
   state.activityQuietPolls = activityQuiet;
   state.activityDeadlineMs = 5000;
   state.stableFrames = stable;
+  state.pendingVideos = loadingVideos();
   state.termination = stable >= 3 && activityQuiet >= 3 ? "stable" : "deadline";
   if (state.termination === "stable") {
     state.terminationReason = "stable";
@@ -319,7 +315,7 @@
     state.terminationReason = "xhr";
   } else if ((state.images?.size ?? 0) > 0) {
     state.terminationReason = "images";
-  } else if ((state.videos?.size ?? 0) > 0) {
+  } else if (state.pendingVideos > 0) {
     state.terminationReason = "videos";
   } else if ((state.fonts?.size ?? 0) > 0) {
     state.terminationReason = "fonts";

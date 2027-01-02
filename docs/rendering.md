@@ -44,7 +44,8 @@ then follows this sequence:
    browser network layer.
 6. Wait for finite network work, images, videos, fonts, custom elements,
    animation frames, and layout stability. Network idle is one input, not the
-   readiness decision.
+   readiness decision. A video counts only while the browser is loading its
+   metadata, so one with no usable source or `preload="none"` adds no wait.
 7. Serialize capture-only state: form values, video posters, pictures,
    canvases, shadow roots, adopted stylesheets, and the final stylesheet
    snapshot. Temporary markers and transforms are removed before HTML is
