@@ -101,8 +101,8 @@ there and run:
 sh tools/xsh tools/cdp.xsh -- build
 ```
 
-`make cdp-xsh-check`, which `make test` includes, fails when the file is stale.
-`xsht test .` in `xsh/` runs its tests. `xsh/tests/fixtures/messages.json` holds
+`make cdp-xsh-check`, which `make test` includes, fails when the file is stale
+and runs the tests in `xsh/`. `xsh/tests/fixtures/messages.json` holds
 messages that both languages must read and write the same way.
 
 - A command is a function with named, optional arguments. It returns the method
