@@ -842,7 +842,12 @@ where
             "repeated focused geometry capture changed the visual output"
         );
         let baseline = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/capture-geometry/baseline.png");
+            .join("tests/fixtures/capture-geometry")
+            .join(if cfg!(target_os = "linux") {
+                "baseline-linux.png"
+            } else {
+                "baseline.png"
+            });
         if std::env::var_os("GRAB_UPDATE_VISUAL_BASELINE").is_some() {
             fs::copy(&screenshot, &baseline).expect("write focused geometry baseline");
         }
