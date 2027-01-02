@@ -435,6 +435,7 @@ proc exercise(control_url: Str, origin: Str, other: Str, driver_path: Path) -> R
     Check(command: {op: "response", path: "/probe", request_body: "yes"}, error: "expected a boolean"),
     Check(command: {op: "other"}, error: "unknown op"),
     Check(command: {op: "command", method: "Page.nothing"}, error: "Page.nothing"),
+    Check(command: {op: "command", method: "Runtime.evaluate", params: {expression: "new Promise(() => {})", awaitPromise: true}, timeout_ms: 200}, error: "timed out"),
     Check(command: {op: "command", method: "Page.reload", params: []}, error: "expected an object"),
     Check(command: {op: "navigate", url: other + "/"}, error: "unexpected origin"),
     Check(command: {op: "show", url: other + "/"}, error: "unexpected origin"),
