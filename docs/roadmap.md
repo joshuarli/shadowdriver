@@ -16,7 +16,7 @@ This is the single plan for this repository: all current and future work, and th
 - L1 · Linux · `src/process.rs`, `src/rt.rs` · no prerequisite · `tools/linux-test.sh exec 'cargo test --locked -p shadowdriver --lib process::'`.
 - L2 · Linux · `src/chromium.rs`, `tests/fixtures/chromium_launch_args.json` · no prerequisite · `tools/linux-test.sh exec 'cargo test --locked --workspace chromium::tests'`.
 - CF1 · CloudFront · `grab/src/page/`, `grab/src/cloner.rs`, capture evidence · no prerequisite · compare recorded headers and request IDs for denied and successful routes against interactive Chrome as described below.
-- X3 · XSH orchestration · `src/crawler.rs`, `xsh/` · SHD-66 for a trustworthy browser baseline · `tools/test-shadowdriver-tab.xsh` passes with the XSH driver.
+- X3 · XSH orchestration · `src/crawler.rs`, `xsh/` · no prerequisite · `tools/test-shadowdriver-tab.xsh` passes with the XSH driver.
 - AUTH1 · Interactive authentication · `grab/` · no prerequisite · `cargo test --locked -p grab` and `make grab-browser-test`, then the manual checks below.
 
 ## Campaign: Linux as a first-class platform
@@ -289,7 +289,7 @@ XSH drives the browser; native code keeps only the transport primitives that XSH
 ### Execution slices
 
 - X1 CDP bindings. Done. `tools/cdp.xsh` generates them from the Rust generator's snapshots; see [CDP protocol](cdp-protocol.md#xsh-bindings). It is a second generator, so that X3 and X4 can delete the Rust one.
-- X2 Browser programs through XTS. Qualified 2027-01-01, not adopted. XTS compiles all 14 programs, and its output equals TypeScript's when whitespace and trailing commas are ignored. In Helium the completion-value and capture tests give the same results on both outputs; the failures they share are SHD-66. TypeScript's native compiler is still needed for type checks, because XTS does not type-check this project, so a second emitter would remove nothing. Acceptance: XTS reports the type errors that `make ts-check` reports, then replaces it.
+- X2 Browser programs through XTS. Qualified 2027-01-01, not adopted. XTS compiles all 14 programs, and its output equals TypeScript's when whitespace and trailing commas are ignored. In Helium the completion-value and capture tests give the same results on both outputs. TypeScript's native compiler is still needed for type checks, because XTS does not type-check this project, so a second emitter would remove nothing. Acceptance: XTS reports the type errors that `make ts-check` reports, then replaces it.
 - X3 Tab and session control. Port page lifetime, navigation and capture from `src/crawler.rs` to XSH on X1. Acceptance: `tools/test-shadowdriver-tab.xsh` passes with the XSH driver in place of the Rust one.
 - X4 Pools, adblock, profiles and process cleanup. Acceptance: the cleanup and crash tests pass with no orphaned browser or profile.
 - X5 Grab. Port its application logic module by module behind the existing integration suite. Acceptance: mirrors of the fixture sites are byte-identical.

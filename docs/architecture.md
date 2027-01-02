@@ -205,6 +205,11 @@ containing `manifest.json`. When extensions are requested, Chromium receives
 `--load-extension`; startup also verifies a `chrome-extension://` target so an
 extension-free persistent browser cannot be silently reused.
 
+Helium starts its own uBlock Origin even under `--disable-extensions`. That copy
+reloads open tabs when its filters become ready, which aborts navigations in
+progress, so a managed launch closes it before the first tab opens unless
+`keep_browser_extensions` is set.
+
 `ensure_ublock_origin()` downloads uBlock Origin `1.72.0`, verifies its
 SHA-256, and caches the unpacked extension under
 `<cache>/extensions/ublock-origin/1.72.0/chromium/`. The cache root defaults to

@@ -920,6 +920,7 @@ pub struct ChromiumStartupEnvironment {
     pub http_only: bool,
     pub identity_mode: crate::BrowserIdentityMode,
     pub extensions: Vec<PathBuf>,
+    pub keep_browser_extensions: bool,
     pub args: Vec<String>,
 }
 
@@ -934,10 +935,14 @@ impl ChromiumStartupEnvironment {
 
     pub async fn wait_for_devtools(&self, timeout: Duration) -> Result<String, String> {
         let websocket = poll_devtools(self.port, &self.profile_dir, timeout).await?;
-        if !self.extensions.is_empty() {
-            let conn = CdpConnection::connect(&websocket).await?;
-            require_extension_target(&conn, &self.profile_dir, &self.extensions).await?;
-        }
+        let conn = CdpConnection::connect(&websocket).await?;
+        settle_extensions(
+            &conn,
+            &self.profile_dir,
+            &self.extensions,
+            self.keep_browser_extensions,
+        )
+        .await?;
         save_devtools_port(&self.profile_dir, self.port);
         Ok(websocket)
     }
@@ -985,6 +990,7 @@ pub async fn chromium_startup_environment(
         http_only: options.http_only,
         identity_mode: options.identity_mode,
         extensions,
+        keep_browser_extensions: options.keep_browser_extensions,
         args,
     })
 }
@@ -1941,6 +1947,10 @@ impl Pool {
         let metrics =
             emulation::methods::SetDeviceMetricsOverride::new(1920, viewport_height, 1.0, false)
                 .send(&session);
+        // Only the front tab gets animation frames unless every tab emulates
+        // focus. Scrolling and readiness wait for frames, so concurrent
+        // renders would otherwise take turns.
+        let focus = emulation::methods::SetFocusEmulationEnabled::new(true).send(&session);
         let identity_overrides = async {
             if self.opts.common.identity_mode == crate::BrowserIdentityMode::Emulated {
                 let ua_override =
@@ -1969,7 +1979,7 @@ impl Pool {
                 page::methods::AddScriptToEvaluateOnNewDocument::new(chromium_stealth_js())
                     .send(&session)
             });
-        let (_, _, _) = rt::try_join3(auto_attach, metrics, identity_overrides)
+        rt::try_join4(auto_attach, metrics, focus, identity_overrides)
             .await
             .map_err(chromium_protocol_error)?;
         document_start_setup
@@ -4391,6 +4401,40 @@ async fn extension_target_count(conn: &CdpConnection) -> Result<usize, CdpError>
         .count())
 }
 
+/// Background page of the uBlock Origin that ships inside Helium.
+const HELIUM_UBLOCK_ORIGIN: &str = "chrome-extension://blockjmkbacgjkknlgpkjjiijinjdanf/";
+
+/// Bring a newly launched browser to the requested extension set before any
+/// tab opens. Helium starts its own uBlock Origin despite
+/// `--disable-extensions`, and that copy reloads open tabs once its filters
+/// are ready, which aborts navigations already in progress.
+pub(crate) async fn settle_extensions(
+    conn: &CdpConnection,
+    profile_dir: &Path,
+    extensions: &[PathBuf],
+    keep_browser_extensions: bool,
+) -> Result<(), String> {
+    if !keep_browser_extensions {
+        let targets = target::methods::GetTargets::default()
+            .send(conn.transport())
+            .await
+            .map_err(|error| format!("list browser extensions: {error}"))?;
+        for extension in targets
+            .target_infos
+            .iter()
+            .filter(|target| target.url.starts_with(HELIUM_UBLOCK_ORIGIN))
+        {
+            close_target(conn, extension.target_id.as_str())
+                .await
+                .map_err(|error| format!("close Helium's uBlock Origin: {error}"))?;
+        }
+    }
+    if extensions.is_empty() {
+        return Ok(());
+    }
+    require_extension_target(conn, profile_dir, extensions).await
+}
+
 /// Verify that Chromium actually activated the unpacked extensions requested
 /// at launch. A directory and a `--load-extension` argument are not evidence
 /// of activation: a persistent profile can retain an extension's disabled
@@ -4474,6 +4518,9 @@ async fn launch_managed_browser(
     for _ in 0..2 {
         cleanup_chromium_profile(&opts.profile_dir);
         let environment = opts.startup_environment.clone();
+        let keep_browser_extensions = environment
+            .as_ref()
+            .is_some_and(|environment| environment.keep_browser_extensions);
         let port = match &environment {
             Some(environment) => environment.port,
             None => process::free_port()?,
@@ -4542,9 +4589,13 @@ async fn launch_managed_browser(
                 continue;
             }
         };
-        if !opts.extensions.is_empty()
-            && let Err(error) =
-                require_extension_target(&conn, &opts.profile_dir, &opts.extensions).await
+        if let Err(error) = settle_extensions(
+            &conn,
+            &opts.profile_dir,
+            &opts.extensions,
+            keep_browser_extensions,
+        )
+        .await
         {
             last_error = Some(error);
             child.terminate().await;

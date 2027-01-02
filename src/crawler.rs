@@ -614,13 +614,13 @@ impl CrawlerSession {
             .map_err(|message| {
                 CrawlerError::protocol(ProtocolErrorKind::ConnectionDead, message)
             })?;
-        if !opts.extensions.is_empty()
-            && let Err(message) = crate::chromium::require_extension_target(
-                &conn,
-                &opts.profile_dir,
-                &opts.extensions,
-            )
-            .await
+        if let Err(message) = crate::chromium::settle_extensions(
+            &conn,
+            &opts.profile_dir,
+            &opts.extensions,
+            false,
+        )
+        .await
         {
             child.terminate().await;
             return Err(CrawlerError::backend(BackendErrorKind::Startup, message));

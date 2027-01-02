@@ -6,7 +6,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -26,8 +26,13 @@ impl TempDir {
             .duration_since(UNIX_EPOCH)
             .expect("system clock is before the Unix epoch")
             .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("grab-integration-{}-{nonce}", std::process::id()));
+        // Tests run in parallel, and two can read the same clock tick.
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "grab-integration-{}-{nonce}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         fs::create_dir(&path).expect("create integration test temp directory");
         Self(path)
     }
@@ -1257,7 +1262,7 @@ fn chromium_local_batch_crawls_four_mock_websites_under_grab_root() {
 
 /// Structural proof that aggregate browser capacity is the sum of the two
 /// per-site `-j2` limits, while neither site receives a third document tab or
-/// churns CDP tab connections beyond its six rendered documents.
+/// churns CDP tab connections beyond the eight rendered documents.
 #[test]
 #[ignore = "requires local Chromium"]
 fn chromium_multi_site_document_concurrency_is_per_site_and_aggregate() {
@@ -1266,7 +1271,13 @@ fn chromium_multi_site_document_concurrency_is_per_site_and_aggregate() {
     let barrier_for_server = barrier.clone();
     let (mut server, observer) = LocalHttpServer::bind_observed(move |request: &HttpRequest| {
         let body = match request.path.as_str() {
+            // Grab opens an origin one document at a time until two succeed.
             "/" => format!(
+                "<!doctype html><title>{}</title><a href=/second>second</a><main>{}</main>",
+                request.host,
+                "concurrency fixture ".repeat(40),
+            ),
+            "/second" => format!(
                 "<!doctype html><title>{}</title><a href=/child-one>one</a><a href=/child-two>two</a><main>{}</main>",
                 request.host,
                 "concurrency fixture ".repeat(40),
@@ -1422,9 +1433,9 @@ fn chromium_multi_site_document_concurrency_is_per_site_and_aggregate() {
             snapshots.iter().all(|row| {
                 row[tab_connections_created]
                     .parse::<usize>()
-                    .is_ok_and(|value| value <= 6)
+                    .is_ok_and(|value| value <= 8)
             }),
-            "six rendered documents caused unbounded CDP tab churn: {chromium_log}",
+            "eight rendered documents caused unbounded CDP tab churn: {chromium_log}",
         );
         assert_eq!(
             fs::read_to_string(mirror.join("_grab/chromium-telemetry.meta"))

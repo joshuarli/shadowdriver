@@ -329,7 +329,12 @@ fn multi_site_scale_smoke_completes_without_premature_browser_shutdown() {
     let barrier_for_server = barrier.clone();
     let (mut server, observer) = LocalHttpServer::bind_observed(move |request: &HttpRequest| {
         let body = match request.path.as_str() {
+            // Grab opens an origin one document at a time until two succeed.
             "/" => format!(
+                "<!doctype html><title>scale</title><a href=/second>second</a><main>{}</main>",
+                "bounded scale fixture ".repeat(40)
+            ),
+            "/second" => format!(
                 "<!doctype html><title>scale</title><a href=/child-one>one</a><a href=/child-two>two</a><main>{}</main>",
                 "bounded scale fixture ".repeat(40)
             ),

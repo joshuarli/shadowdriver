@@ -134,14 +134,24 @@ impl ManagedChromium {
         ublock: bool,
     ) -> Result<Self, String> {
         let environment = startup_environment(profile_root, extensions, ublock).await?;
-        let child = environment.spawn()?;
-        environment
-            .wait_for_devtools(std::time::Duration::from_secs(15))
-            .await?;
-        Ok(Self {
-            environment,
-            child: Some(child),
-        })
+        // Helium can deadlock in a fork while it starts, so launch a second
+        // time, as the library does for the browsers it manages.
+        let mut attempts = 2;
+        loop {
+            attempts -= 1;
+            let browser = Self {
+                environment: environment.clone(),
+                child: Some(environment.spawn()?),
+            };
+            let started = environment
+                .wait_for_devtools(std::time::Duration::from_secs(15))
+                .await;
+            match started {
+                Ok(_) => return Ok(browser),
+                Err(error) if attempts == 0 => return Err(error),
+                Err(error) => eprintln!("relaunching Chromium: {error}"),
+            }
+        }
     }
 }
 
