@@ -14,7 +14,7 @@ use shadowdriver::{CrawlerSession, CrawlerTab, TabOptions, rt};
 
 type Result<T> = std::result::Result<T, String>;
 
-const HELP: &str = r#"Usage: shadowdriver-tab CONTROL ORIGIN
+const HELP: &str = r#"Usage: shadowdriver-tab CONTROL ORIGIN [--visible] [OBSERVE...]
 
 Drive one hidden tab of a running Chromium with JSON lines on stdin.
 

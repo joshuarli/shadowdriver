@@ -39,6 +39,13 @@ const ALLOWANCES: &[Allowance] = &[
               goes through the generated bindings.",
     },
     Allowance {
+        path: "src/bin/shadowdriver-tab.rs",
+        command_sites: 1,
+        send_raw_sites: 0,
+        why: "The driver's `command` operation passes on a command that its \
+              caller names; the caller builds it, such as with xsh/cdp.xsh.",
+    },
+    Allowance {
         path: "src/blocking.rs",
         command_sites: 2,
         send_raw_sites: 0,
