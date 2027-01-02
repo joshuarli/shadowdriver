@@ -6,7 +6,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -26,8 +26,13 @@ impl TempDir {
             .duration_since(UNIX_EPOCH)
             .expect("system clock is before the Unix epoch")
             .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("grab-integration-{}-{nonce}", std::process::id()));
+        // Tests run in parallel, and two can read the same clock tick.
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "grab-integration-{}-{nonce}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         fs::create_dir(&path).expect("create integration test temp directory");
         Self(path)
     }
